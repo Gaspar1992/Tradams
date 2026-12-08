@@ -165,6 +165,9 @@ Tradams_Turret_0::
 .globl spawn_enemy_bullet_asm
 .globl spawn_enemy_mine_asm
 .globl check_obstacle_collision_asm
+.globl get_indexed_ptr_asm
+.globl move_entity_safe_asm
+.globl check_mine_collision_asm
 
 .globl cpct_getRandom_lcg_u8_asm
 ;;===============================================================================
@@ -230,6 +233,7 @@ enemy_ai_timer:    .db #0 , #0 , #0 , #0
 enemy_stun_timer:  .db #0 , #0 , #0 , #0
 enemy_attack_timer:.db #0 , #0 , #0 , #0
 ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
+DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
 
 .area _CODE 
 
@@ -658,7 +662,7 @@ robot_state_machine:
 	push bc 					;; Save enemy index C ----------(S1)
 	ld a  , c
 	ld hl , #enemy_stun_timer
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld a  , (hl)
 	or a
 	jr z , _ai_not_stunned
@@ -698,37 +702,58 @@ _left_state:
 	neg							;; A = -A
 	ld b , a 					;; B = A
 _check_last_movement::
-	push hl 					;; Save Enemy Pos --------------(S2)
-	call move_entity_asm 		;; Move Entity
-	pop  iy 					;; IY = Enemy Pos --------------(S1)
-	call check_obstacle_collision_asm
+	call move_entity_safe_asm	;; Move & revert if obstacle hit (sets IY=pos)
+	pop  bc 					;; Recover C (enemy index)
 	or a
-	jr z , _robot_obs_ok
+	jr nz , _robot_check_stuck
+	call check_other_enemy_collision_asm
+	or a
+	jr nz , _robot_revert_pos
+	call check_mine_collision_asm
+	or a
+	jr z , _robot_check_stuck
+_robot_revert_pos:
 	ld a , 2(iy)
 	ld 0(iy) , a
 	ld a , 5(iy)
 	ld 3(iy) , a
-_robot_obs_ok:
-	pop  bc 					;; Recover C (enemy index)
-	ld a , 0(iy) 				;; Check if stuck on wall
+_robot_check_stuck:
+	ld a , 0(iy) 				;; Check if stuck on wall/obstacle/mine
 	cp 2(iy)
 	jr nz , _ai_check_timer
 	ld a , 3(iy)
 	cp 5(iy)
-	jr z , _ai_choose_dir
+	jr z , _ai_unstuck_dir
 _ai_check_timer:
 	ld a , c
 	ld hl , #enemy_ai_timer
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld a , (hl)
 	or a
 	jr z , _ai_choose_dir_hl
 	dec (hl)
 	jr update_sprite_value
+_ai_unstuck_dir:
+	ld a , c
+	ld hl , #enemy_ai_timer
+	call get_indexed_ptr_asm
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	and #15
+	add #20
+	pop hl
+	ld (hl) , a
+	call cpct_getRandom_lcg_u8_asm
+	and #1
+	inc a						;; +1 or +2 (guaranteed different dir)
+	add 4(ix)
+	and #states_filter
+	ld 4(ix) , a
+	jr update_sprite_value
 _ai_choose_dir:
 	ld a , c
 	ld hl , #enemy_ai_timer
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 _ai_choose_dir_hl:
 	push hl
 	call cpct_getRandom_lcg_u8_asm
@@ -741,49 +766,11 @@ _ai_choose_dir_hl:
 	cp #3
 	jr c , _ai_flank_random
 _ai_smart_chase:
-	ld hl , #player_position
+	call aim_at_player_asm
+	ld hl , #DIR_TO_ROBOT_STATE
+	call get_indexed_ptr_asm
 	ld a  , (hl)
-	sub 0(iy)
-	jr nc , _dx_pos
-	neg
-_dx_pos:
-	ld d , a
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	sub 3(iy)
-	jr nc , _dy_pos
-	neg
-_dy_pos:
-	srl a
-	srl a
-	ld e , a
-	ld a , d
-	cp e
-	jr c , _chase_y
-_chase_x:
-	ld hl , #player_position
-	ld a  , (hl)
-	cp 0(iy)
-	jr c , _chase_left
-	ld 4(ix) , #ROBOT_RIGHT_STATE
-	jr update_sprite_value
-_chase_left:
-	ld 4(ix) , #ROBOT_LEFT_STATE
-	jr update_sprite_value
-_chase_y:
-	ld hl , #player_position
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	cp 3(iy)
-	jr c , _chase_up
-	ld 4(ix) , #ROBOT_DOWN_STATE
-	jr update_sprite_value
-_chase_up:
-	ld 4(ix) , #ROBOT_UP_STATE
+	ld 4(ix) , a
 	jr update_sprite_value
 _ai_flank_random:
 	call cpct_getRandom_lcg_u8_asm
@@ -948,6 +935,14 @@ _loop_player_enemies_collision:
 	ld a , (hl) 						;; A = Active Enemy
 	or a 								;; Active Flags
 	jp z , _next_PE_collision
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a , (hl)
+	pop hl
+	cp #ENEMY_ROBOT
+	jp nz , _next_PE_collision
 	call get_enemy_position 			;; HL = Position Enemy Pointer
 	push hl 							;; Save HL Values
 	pop  ix 							;; Recover HL Values into IX
@@ -990,21 +985,21 @@ _kb_x_ok:
 _kb_y_ok:
 	push ix
 	pop hl
-	call move_entity_asm
-	push ix
-	pop iy
-	call check_obstacle_collision_asm
-	or a
-	jr z , _kb_obs_ok
-	ld a , 2(iy)
-	ld 0(iy) , a
-	ld a , 5(iy)
-	ld 3(iy) , a
-_kb_obs_ok:
+	call move_entity_safe_asm
 	pop hl
 	pop bc
 	push bc
 	push hl
+	or a
+	jr nz , _kb_other_done
+	call check_other_enemy_collision_asm
+	or a
+	jr z , _kb_other_done
+	ld a , 2(iy)
+	ld 0(iy) , a
+	ld a , 5(iy)
+	ld 3(iy) , a
+_kb_other_done:
 	push bc
 	push hl
 	ld a  , c
@@ -1080,24 +1075,44 @@ _m_left:
 	neg
 	ld b , a
 _m_move:
-	push hl
-	call move_entity_asm
-	pop iy
-	call check_obstacle_collision_asm
+	call move_entity_safe_asm
+	pop bc
 	or a
-	jr z , _miner_obs_ok
+	jr nz , _m_check_stuck
+	call check_other_enemy_collision_asm
+	or a
+	jr nz , _m_revert_pos
+	push bc
+	push ix
+	push iy
+	ld ix , #player_position
+	call collision_entities_asm
+	pop iy
+	pop ix
+	pop bc
+	or a
+	jr nz , _m_revert_pos
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	cp #65
+	jr nc , _m_check_stuck		;; Grace period right after dropping own mine
+	call check_mine_collision_asm
+	or a
+	jr z , _m_check_stuck
+_m_revert_pos:
 	ld a , 2(iy)
 	ld 0(iy) , a
 	ld a , 5(iy)
 	ld 3(iy) , a
-_miner_obs_ok:
-	pop bc
+_m_check_stuck:
 	ld a , 0(iy)
 	cp 2(iy)
 	jr nz , _m_check_timer
 	ld a , 3(iy)
 	cp 5(iy)
-	jr z , _m_new_dir
+	jr z , _m_unstuck_dir
 _m_check_timer:
 	push bc
 	ld a , c
@@ -1107,6 +1122,25 @@ _m_check_timer:
 	or a
 	jr z , _m_new_dir_hl
 	dec (hl)
+	pop bc
+	jr _m_sprite_anim
+_m_unstuck_dir:
+	push bc
+	ld a , c
+	ld hl , #enemy_ai_timer
+	call simple_loop_inc_hl
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	and #15
+	add #20
+	pop hl
+	ld (hl) , a
+	call cpct_getRandom_lcg_u8_asm
+	and #1
+	inc a						;; +1 or +2 (guaranteed different dir)
+	add 4(ix)
+	and #states_filter
+	ld 4(ix) , a
 	pop bc
 	jr _m_sprite_anim
 _m_new_dir:
@@ -1197,51 +1231,116 @@ _t_fire:
 	call get_enemy_position
 	push hl
 	pop iy
+	call aim_at_player_asm
+	call spawn_enemy_bullet_asm
+ret
+
+;;===============================================================================
+;; FUNCTION AIM_AT_PLAYER_ASM
+;; Input: IY = enemy TEntity | Output: A = direction (0=D, 1=U, 2=R, 3=L)
+;;===============================================================================
+aim_at_player_asm:
 	ld hl , #player_position
 	ld a  , (hl)
 	sub 0(iy)
-	jr nc , _t_dx_pos
+	jr nc , _aim_dx_pos
 	neg
-_t_dx_pos:
+_aim_dx_pos:
 	ld d , a
 	inc hl
 	inc hl
 	inc hl
 	ld a  , (hl)
 	sub 3(iy)
-	jr nc , _t_dy_pos
+	jr nc , _aim_dy_pos
 	neg
-_t_dy_pos:
+_aim_dy_pos:
 	srl a
 	srl a
 	ld e , a
 	ld a , d
 	cp e
-	jr c , _t_aim_y
-_t_aim_x:
+	jr c , _aim_y
+_aim_x:
 	ld hl , #player_position
 	ld a  , (hl)
 	cp 0(iy)
-	jr c , _t_aim_left
+	jr c , _aim_left
 	ld a , #2
-	jr _t_do_fire
-_t_aim_left:
+	ret
+_aim_left:
 	ld a , #3
-	jr _t_do_fire
-_t_aim_y:
+	ret
+_aim_y:
 	ld hl , #player_position
 	inc hl
 	inc hl
 	inc hl
 	ld a  , (hl)
 	cp 3(iy)
-	jr c , _t_aim_up
+	jr c , _aim_up
 	ld a , #0
-	jr _t_do_fire
-_t_aim_up:
+	ret
+_aim_up:
 	ld a , #1
-_t_do_fire:
-	call spawn_enemy_bullet_asm
+ret
+
+;;===============================================================================
+;; FUNCTION CHECK_OTHER_ENEMY_COLLISION_ASM
+;; Input: C = self index, IY = self TEntity
+;; Output: A = 1 (NZ) if colliding with another active enemy, 0 (Z) otherwise
+;; Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+check_other_enemy_collision_asm:
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld d  , c
+	ld e  , #0
+	ld b  , #max_enemies_by_room
+	ld hl , #all_defined_enemies
+_loop_chk_other_enemy:
+	ld a  , e
+	cp d
+	jr z , _next_chk_other_enemy
+	ld a  , (hl)
+	or a
+	jr z , _next_chk_other_enemy
+	push bc
+	push de
+	push hl
+	ld c  , e
+	call get_enemy_position
+	push hl
+	pop ix
+	push iy
+	call collision_entities_asm
+	pop iy
+	pop hl
+	pop de
+	pop bc
+	or a
+	jr nz , _other_enemy_hit
+_next_chk_other_enemy:
+	push bc
+	ld bc , #defined_enemy_params
+	add hl , bc
+	pop bc
+	inc e
+	djnz _loop_chk_other_enemy
+	xor a
+	jr _other_enemy_done
+_other_enemy_hit:
+	ld a , #1
+	or a
+_other_enemy_done:
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
 ret
 
 ;;===============================================================================
@@ -1275,6 +1374,52 @@ _next_mine_contact:
 	pop bc
 	inc c
 	djnz _loop_mine_contact
+	xor a
+ret
+
+;;===============================================================================
+;; FUNCTION CHECK_SOLID_ENEMY_COLLISION_ASM
+;; Input: IY = TEntity | Output: A = 1 (NZ) if colliding with Turret/Minelayer, 0 (Z)
+;; Preserves: IY
+;;===============================================================================
+check_solid_enemy_collision_asm::
+	ld hl , #all_defined_enemies
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_loop_solid_chk:
+	push bc
+	push hl
+	ld a  , (hl)
+	or a
+	jr z , _next_solid_chk
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	pop hl
+	cp #ENEMY_ROBOT
+	jr z , _next_solid_chk
+	call get_enemy_position
+	push hl
+	pop ix
+	push iy
+	call collision_entities_asm
+	pop iy
+	or a
+	jr z , _next_solid_chk
+	pop hl
+	pop bc
+	ld a  , #1
+	or a
+	ret
+_next_solid_chk:
+	ld a  , #defined_enemy_params
+	pop hl
+	call simple_loop_inc_hl
+	pop bc
+	inc c
+	djnz _loop_solid_chk
 	xor a
 ret
 

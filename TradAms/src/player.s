@@ -120,6 +120,7 @@ player_damage_cooldown:: .db #0
 .globl set_attack_into_screen
 .globl spawn_player_mine_asm
 .globl check_obstacle_collision_asm
+.globl check_solid_enemy_collision_asm
 .globl actual_action
 
 .globl number_of_bag_parameters
@@ -398,7 +399,11 @@ _do_move_axes:
 	ld iy , #player_position
 	call check_obstacle_collision_asm
 	or a
+	jr nz , _x_obs_revert
+	call check_solid_enemy_collision_asm
+	or a
 	jr z , _x_obs_ok
+_x_obs_revert:
 	ld a , 2(iy)
 	ld 0(iy) , a
 _x_obs_ok:
@@ -413,7 +418,11 @@ _move_y_axis:
 	ld iy , #player_position
 	call check_obstacle_collision_asm
 	or a
+	jr nz , _y_obs_revert
+	call check_solid_enemy_collision_asm
+	or a
 	jr z , _after_move_axes
+_y_obs_revert:
 	ld a , 5(iy)
 	ld 3(iy) , a
 _after_move_axes:

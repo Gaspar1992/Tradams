@@ -4,13 +4,7 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
-Min_screen_W       = #4                     ;; Min Width of the screen (bytes)
-Max_screen_W       = #80 - Min_screen_W     ;; Max Width of the screen (bytes)
-Min_screen_H       = #32 + #8               ;; Min Height of the screen (pixels)
-Max_screen_H       = #200 - #17             ;; Max Height of the screen (pixels)
-
-SCREEN_W = #80
-SCREEN_H = #200
+.include "src/constants.inc"
 
 SCREEN_W_IT = SCREEN_W / #10
 SCREEN_H_IT = SCREEN_H / #10
@@ -21,6 +15,7 @@ pvideomem          = #0xC000  ;; First byte of video memory
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
 .globl StringBuffer
+.globl check_obstacle_collision_asm
 
 .globl clear_entity_position
 
@@ -251,6 +246,52 @@ simple_loop_inc_hl::
     ld  bc , #0             ;; BC = 0
     ld  c , a               ;; B = ITERATOR        
     add hl , bc             ;; HL = HL + BC
+ret
+
+;;===============================================================================
+;; FUNCTION GET_INDEXED_PTR_ASM
+;; Input: HL = array base, A = 8-bit offset | Output: HL = HL + A (preserves BC/DE/IX/IY)
+;;===============================================================================
+get_indexed_ptr_asm::
+    add l
+    ld l , a
+    ret nc
+    inc h
+ret
+
+;;===============================================================================
+;; FUNCTION DRAW_SPRITE_AT_ASM
+;; Input: HL = sprite pointer, B = Y, C = X, D = height, E = width
+;;===============================================================================
+draw_sprite_at_asm::
+    push de
+    push hl
+    ld de , #pvideomem
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop hl
+    pop bc
+    call cpct_drawSprite_asm
+ret
+
+;;===============================================================================
+;; FUNCTION MOVE_ENTITY_SAFE_ASM
+;; Input: HL = TEntity, B = dx, C = dy
+;; Output: IY = TEntity, A = 1 (NZ) if obstacle hit & reverted, 0 (Z) otherwise
+;;===============================================================================
+move_entity_safe_asm::
+    push hl
+    call move_entity_asm
+    pop iy
+    call check_obstacle_collision_asm
+    or a
+    ret z
+    ld a , 2(iy)
+    ld 0(iy) , a
+    ld a , 5(iy)
+    ld 3(iy) , a
+    ld a , #1
+    or a
 ret
 ;;===============================================================================
 ;; FUNCTION INT_TO_STRING_ASM

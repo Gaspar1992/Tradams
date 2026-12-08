@@ -1,3 +1,5 @@
+.include "src/build_mode.inc"
+
 .area _DATA
 ;;===============================================================================
 ;; DEFINED CONSTANTS
@@ -32,6 +34,9 @@
 .globl update_player_mines_asm
 .globl draw_player_mines_asm
 .globl reset_player_mines_asm
+.globl reset_attacks_asm
+.globl reset_blast_fx_asm
+.globl update_blast_fx_asm
 ;; OBJECTS
 .globl draw_objects_asm
 .globl set_object_screen_asm
@@ -62,6 +67,10 @@
 .globl draw_stairs_asm
 .globl check_room_clear_asm
 .globl clear_room_obstacles_asm
+.ifne DEBUG_BUILD
+.globl debug_update_asm
+.globl debug_draw_hud_asm
+.endif
 ;;===============================================================================
 ;; CODE SECTION
 ;;===============================================================================
@@ -108,6 +117,8 @@ game_bucle:
     call reset_enemies_room_asm
     call reset_enemy_hazards_asm
     call reset_player_mines_asm
+    call reset_attacks_asm
+    call reset_blast_fx_asm
     call clear_room_obstacles_asm
     call level_transition_screen
     call reset_player_position_asm
@@ -138,8 +149,12 @@ continue_game_bucle:
     call update_attacks_asm
     call update_enemy_hazards_asm
     call update_player_mines_asm
+    call update_blast_fx_asm
     call enemies_update_asm
     call player_update_asm
+.ifne DEBUG_BUILD
+    call debug_update_asm
+.endif
     ;; Collisions
     call stairs_collision_asm
     call enemies_bullet_collision_asm
@@ -163,6 +178,9 @@ continue_game_bucle:
     call draw_enemy_hazards_asm
     call draw_player_mines_asm
     call draw_player_hud_asm
+.ifne DEBUG_BUILD
+    call debug_draw_hud_asm
+.endif
     jr _loop_game_bucle
 _game_over:
     ld hl , #actual_level
@@ -173,6 +191,8 @@ _game_over:
     call reset_enemies_room_asm
     call reset_enemy_hazards_asm
     call reset_player_mines_asm
+    call reset_attacks_asm
+    call reset_blast_fx_asm
     call clear_room_obstacles_asm
     call clear_screen_asm
     call game_over_bucle

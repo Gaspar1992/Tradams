@@ -4,3 +4,5 @@ TradAms/*.dsk
 
 ~$emoria.docx
 Documento de Autoria*
+TradAms/src/build_mode.inc
+*.rvm

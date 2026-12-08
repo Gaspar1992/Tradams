@@ -50,6 +50,8 @@
 #   and Z80 memory location where code will start in the generated binary
 PROJNAME   := TradAms
 Z80CODELOC := 0x0100
+DEBUG      ?= 0
+$(shell echo "DEBUG_BUILD = $(DEBUG)" > src/build_mode.inc)
 
 ##
 ## Folders 
