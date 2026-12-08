@@ -139,8 +139,31 @@ Tradams_Robot_3::
 .globl cpct_getRandom_xsp40_u8_asm
 
 
+TURRET_WIDTH = #4
+TURRET_HEIGHT = #16
+
+Tradams_Turret_0::
+	.db #0x00, #0x66, #0x66, #0x00
+	.db #0x00, #0xff, #0xff, #0x00
+	.db #0x33, #0xff, #0xff, #0xcc
+	.db #0x77, #0xe2, #0x47, #0xee
+	.db #0xff, #0xc0, #0x03, #0xff
+	.db #0xff, #0x88, #0x11, #0xff
+	.db #0xee, #0xff, #0xff, #0x77
+	.db #0xff, #0xff, #0xff, #0xff
+	.db #0xff, #0xff, #0xff, #0xff
+	.db #0xee, #0xff, #0xff, #0x77
+	.db #0xff, #0x88, #0x11, #0xff
+	.db #0xff, #0xc0, #0x03, #0xff
+	.db #0x77, #0xe2, #0x47, #0xee
+	.db #0x33, #0xff, #0xff, #0xcc
+	.db #0x00, #0xff, #0xff, #0x00
+	.db #0x00, #0x66, #0x66, #0x00
+
 .globl max_attack_into_screen_asm
 .globl entity_attack_param_asm
+.globl spawn_enemy_bullet_asm
+.globl spawn_enemy_mine_asm
 
 .globl cpct_getRandom_lcg_u8_asm
 ;;===============================================================================
@@ -171,14 +194,13 @@ ENEMY_BOMBER_SPRITE:
 ENEMY_ROBOT_SPRITE: 
 	.dw Tradams_Robot_0 , Tradams_Robot_1 , Tradams_Robot_3 , Tradams_Robot_2
 
-;;ENEMY_TURRET_SPRITE: 
-;;	.db ENEMY_BOMBER
-;;	.dw Tradams_miner_0 , Tradams_miner_1 , Tradams_miner_1 , Tradams_miner_0
+ENEMY_TURRET_SPRITE:
+	.dw Tradams_Turret_0 , Tradams_Turret_0 , Tradams_Turret_0 , Tradams_Turret_0
 
-ALL_ENEMY_SIZE:: .db #MINER_WIDTH , MINER_HEIGHT , ROBOT_WIDTH , ROBOT_HEIGHT
+ALL_ENEMY_SIZE:: .db #MINER_WIDTH , MINER_HEIGHT , ROBOT_WIDTH , ROBOT_HEIGHT , TURRET_WIDTH , TURRET_HEIGHT
 
 ALL_ENEMY_SPRITES::
-	.dw ENEMY_BOMBER_SPRITE , ENEMY_ROBOT_SPRITE
+	.dw ENEMY_BOMBER_SPRITE , ENEMY_ROBOT_SPRITE , ENEMY_TURRET_SPRITE
 
 .macro defineEnemy name
     name'_enemy::
@@ -202,10 +224,11 @@ max_enemies_by_room = #3
 
 enemy_movement_turn: .db #0
 room_combat_locked:: .db #0
-enemy_hit_flash:  .db #0 , #0 , #0 , #0
-enemy_ai_timer:   .db #0 , #0 , #0 , #0
-enemy_stun_timer: .db #0 , #0 , #0 , #0
-ENEMY_DROP_TABLE: .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
+enemy_hit_flash:   .db #0 , #0 , #0 , #0
+enemy_ai_timer:    .db #0 , #0 , #0 , #0
+enemy_stun_timer:  .db #0 , #0 , #0 , #0
+enemy_attack_timer:.db #0 , #0 , #0 , #0
+ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 
 .area _CODE 
 
@@ -232,7 +255,24 @@ _set_enemies_init:
 _loop_enemies_room:
 	push bc 							;; Save BC Values -------------------(0)
 	push hl 							;; Save HL Values -------------------(1)
-	ld ix , #ENEMY_ROBOT_SPRITE
+	call cpct_getRandom_lcg_u8_asm
+	and #3
+	cp #3
+	jr nz , _enemy_type_ok
+	ld a , #ENEMY_ROBOT
+_enemy_type_ok:
+	ld d , a							;; D = Enemy Type (0..2)
+	add a								;; A = Type * 2
+	ld hl , #ALL_ENEMY_SPRITES
+	call simple_loop_inc_hl
+	ld e , (hl)
+	inc hl
+	ld b , (hl)
+	ld c , e
+	push bc
+	pop ix								;; IX = ENEMY_*_SPRITE table
+	pop hl								;; HL = Defined Enemy Pointer
+	push hl								;; Re-save HL -----------------------(1)
 	inc(hl)								;; Active Enemy
 	inc hl 								;; Next Pointer Position (SpriteA)
 	ld a , 1(ix)						;; A = First Part of Sprite Pointer
@@ -241,15 +281,30 @@ _loop_enemies_room:
 	ld a , 0(ix)						;; A = Second Part of Sprite Pointer
 	ld (hl) , a							;; HL = A
 	inc hl 								;; Next pointer Position (Type Enemy)
-	ld (hl) , #ENEMY_ROBOT				;; HL = Enemy Robot
+	ld (hl) , d							;; HL = Enemy Type
 	inc hl  							;; Next Pointer Position (State Enemy)
+	pop ix								;; IX = Defined Enemy Pointer
+	pop bc								;; BC = Loop + Array Pos
+	push bc								;; Re-save BC -----------------------(0)
+	push ix								;; Re-save HL -----------------------(1)
 	push bc 							;; Save BC Values -------------------(A)
 	push hl 							;; Save HL Values -------------------(B)
 	call cpct_getRandom_lcg_u8_asm 		;; A = Random Number
 	pop hl 								;; Recover HL Values ----------------(B)
 	and #states_filter 					;; A = A and states filter
 	ld (hl) , a 						;; HL = New Enemy State
+	call cpct_getRandom_lcg_u8_asm
+	and #31
+	add #40
 	pop bc 								;; Recover BC Values ----------------(A)
+	push bc
+	push af
+	ld a , c
+	ld hl , #enemy_attack_timer
+	call simple_loop_inc_hl
+	pop af
+	ld (hl) , a
+	pop bc
 	call get_enemy_position				;; HL = Enemy Position
 	push hl 							;; Save HL Values -------------------(2)
 	pop iy 								;; Recover HL into IY ---------------(2)
@@ -290,7 +345,8 @@ _next_enemy_setting:
 	call simple_loop_inc_hl	
 	pop bc 								;; Recover BC Values ----------------(4)
 	inc c								;; Increment Array Pos
-	djnz _loop_enemies_room
+	dec b
+	jp nz , _loop_enemies_room
 	ld hl , #room_combat_locked
 	ld (hl) , #1
 ret
@@ -527,7 +583,18 @@ _check_next_enemy_state:
 	pop  bc 							;; Recover BC Values ----------------(0)
 	push bc 							;; Save BC Values -------------------(A)
 	push ix 							;; Save HL Values -------------------(3)
+	ld a , 3(ix)
+	cp #ENEMY_BOMBER
+	jr z , _call_miner_sm
+	cp #ENEMY_TURRET
+	jr z , _call_turret_sm
 	call robot_state_machine
+	jr _check_next_enemy
+_call_miner_sm:
+	call miner_state_machine
+	jr _check_next_enemy
+_call_turret_sm:
+	call turret_state_machine
 _check_next_enemy:
 	ld a , #defined_enemy_params		;; Defined enemy params
 	pop  hl 							;; Recover HL Values ----------------(B - 3)
@@ -751,7 +818,7 @@ _next_reset_enemies_iteration:
 	ld hl , #room_combat_locked
 	ld (hl) , #0
 	ld hl , #enemy_hit_flash
-	ld b  , #12
+	ld b  , #16
 _loop_reset_flash:
 	ld (hl) , #0
 	inc hl
@@ -934,4 +1001,302 @@ _next_PE_collision:
 	inc c
 	dec b
 	jp nz , _loop_player_enemies_collision
+ret
+
+;;===============================================================================
+;; FUNCTION MINER_STATE_MACHINE
+;; Input Parameters: 	IX = Defined Enemy Pointer, C = Array Index
+;;===============================================================================
+miner_state_machine:
+	push bc
+	ld a  , c
+	ld hl , #enemy_stun_timer
+	call simple_loop_inc_hl
+	ld a  , (hl)
+	or a
+	jr z , _miner_not_stunned
+	dec (hl)
+	pop bc
+	ret
+_miner_not_stunned:
+	pop bc
+	push bc
+	call get_enemy_skills
+	pop bc
+	push bc
+	push hl
+	call get_enemy_position
+	pop iy
+	ld a , 4(ix)
+	ld bc , #0
+	cp #ROBOT_RIGHT_STATE
+	jr z , _m_right
+	cp #ROBOT_UP_STATE
+	jr z , _m_up
+	cp #ROBOT_LEFT_STATE
+	jr z , _m_left
+_m_down:
+	ld c , 1(iy)
+	jr _m_move
+_m_right:
+	ld b , 0(iy)
+	jr _m_move
+_m_up:
+	ld a , 1(iy)
+	neg
+	ld c , a
+	jr _m_move
+_m_left:
+	ld a , 0(iy)
+	neg
+	ld b , a
+_m_move:
+	push hl
+	call move_entity_asm
+	pop iy
+	pop bc
+	ld a , 0(iy)
+	cp 2(iy)
+	jr nz , _m_check_timer
+	ld a , 3(iy)
+	cp 5(iy)
+	jr z , _m_new_dir
+_m_check_timer:
+	push bc
+	ld a , c
+	ld hl , #enemy_ai_timer
+	call simple_loop_inc_hl
+	ld a , (hl)
+	or a
+	jr z , _m_new_dir_hl
+	dec (hl)
+	pop bc
+	jr _m_sprite_anim
+_m_new_dir:
+	push bc
+	ld a , c
+	ld hl , #enemy_ai_timer
+	call simple_loop_inc_hl
+_m_new_dir_hl:
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	and #31
+	add #20
+	pop hl
+	ld (hl) , a
+	call cpct_getRandom_lcg_u8_asm
+	and #states_filter
+	ld 4(ix) , a
+	pop bc
+_m_sprite_anim:
+	push bc
+	ld a , c
+	ld hl , #enemy_ai_timer
+	call simple_loop_inc_hl
+	ld a , (hl)
+	and #4
+	jr nz , _m_spr1
+	ld hl , #Tradams_miner_0
+	jr _m_spr_set
+_m_spr1:
+	ld hl , #Tradams_miner_1
+_m_spr_set:
+	ld 1(ix) , h
+	ld 2(ix) , l
+	pop bc
+	ld a , c
+	ld hl , #enemy_attack_timer
+	call simple_loop_inc_hl
+	ld a , (hl)
+	or a
+	jr z , _m_drop_mine
+	dec (hl)
+	ret
+_m_drop_mine:
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	and #31
+	add #75
+	pop hl
+	ld (hl) , a
+	call spawn_enemy_mine_asm
+ret
+
+;;===============================================================================
+;; FUNCTION TURRET_STATE_MACHINE
+;; Input Parameters: 	IX = Defined Enemy Pointer, C = Array Index
+;;===============================================================================
+turret_state_machine:
+	push bc
+	ld a  , c
+	ld hl , #enemy_stun_timer
+	call simple_loop_inc_hl
+	ld a  , (hl)
+	or a
+	jr z , _t_not_stunned
+	dec (hl)
+	pop bc
+	ret
+_t_not_stunned:
+	pop bc
+	push bc
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call simple_loop_inc_hl
+	ld a  , (hl)
+	or a
+	jr z , _t_fire
+	dec (hl)
+	pop bc
+	ret
+_t_fire:
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	and #31
+	add #55
+	pop hl
+	ld (hl) , a
+	pop bc
+	call get_enemy_position
+	push hl
+	pop iy
+	ld hl , #player_position
+	ld a  , (hl)
+	sub 0(iy)
+	jr nc , _t_dx_pos
+	neg
+_t_dx_pos:
+	ld d , a
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	sub 3(iy)
+	jr nc , _t_dy_pos
+	neg
+_t_dy_pos:
+	srl a
+	srl a
+	ld e , a
+	ld a , d
+	cp e
+	jr c , _t_aim_y
+_t_aim_x:
+	ld hl , #player_position
+	ld a  , (hl)
+	cp 0(iy)
+	jr c , _t_aim_left
+	ld a , #2
+	jr _t_do_fire
+_t_aim_left:
+	ld a , #3
+	jr _t_do_fire
+_t_aim_y:
+	ld hl , #player_position
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	cp 3(iy)
+	jr c , _t_aim_up
+	ld a , #0
+	jr _t_do_fire
+_t_aim_up:
+	ld a , #1
+_t_do_fire:
+	call spawn_enemy_bullet_asm
+ret
+
+;;===============================================================================
+;; FUNCTION MINE_CHECK_ENEMY_CONTACT_ASM
+;; Input: IY = Mine TEntity | Output: A = 1 if contact, 0 otherwise
+;;===============================================================================
+mine_check_enemy_contact_asm::
+	ld hl , #all_defined_enemies
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_loop_mine_contact:
+	push bc
+	push hl
+	ld a  , (hl)
+	or a
+	jr z , _next_mine_contact
+	call get_enemy_position
+	push hl
+	pop ix
+	call collision_entities_asm
+	or a
+	jr z , _next_mine_contact
+	pop hl
+	pop bc
+	ld a  , #1
+	ret
+_next_mine_contact:
+	ld a  , #defined_enemy_params
+	pop hl
+	call simple_loop_inc_hl
+	pop bc
+	inc c
+	djnz _loop_mine_contact
+	xor a
+ret
+
+;;===============================================================================
+;; FUNCTION MINE_EXPLODE_DAMAGE_ASM
+;; Input: IY = Mine TEntity
+;;===============================================================================
+mine_explode_damage_asm::
+	ld hl , #all_defined_enemies
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_loop_mine_dmg:
+	push bc
+	push hl
+	ld a  , (hl)
+	or a
+	jr z , _next_mine_dmg
+	call get_enemy_position
+	ld a  , (hl)
+	sub 0(iy)
+	jr nc , _mx_pos
+	neg
+_mx_pos:
+	cp #11
+	jr nc , _next_mine_dmg
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	sub 3(iy)
+	jr nc , _my_pos
+	neg
+_my_pos:
+	cp #29
+	jr nc , _next_mine_dmg
+	pop hl
+	pop bc
+	push bc
+	push hl
+	call get_enemy_skills
+	push hl
+	pop ix
+	ld a  , 2(ix)
+	sub #8
+	ld 2(ix) , a
+	pop hl
+	pop bc
+	push bc
+	push hl
+	ld a  , c
+	ld hl , #enemy_hit_flash
+	call simple_loop_inc_hl
+	ld (hl) , #10
+_next_mine_dmg:
+	ld a  , #defined_enemy_params
+	pop hl
+	call simple_loop_inc_hl
+	pop bc
+	inc c
+	dec b
+	jp nz , _loop_mine_dmg
 ret

@@ -4,6 +4,7 @@
 ;;===============================================================================
 
 keys:
+    .dw #0x0407 ;; KEY_E	| 7
     .dw #0x0408 ;; KEY_ESC	| 6
     .dw #0x8005 ;; KEY_SPACE| 5
 	.dw #0x2008 ;; KEY_A	| 4
@@ -11,7 +12,7 @@ keys:
     .dw #0x0807 ;; KEY_W	| 2
     .dw #0x1007 ;; KEY_S	| 1
 
-number_actions 	= #6		  ;; Number of Used Keys
+number_actions 	= #7		  ;; Number of Used Keys
 
 
 

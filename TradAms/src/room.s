@@ -314,6 +314,8 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 
 .globl reset_objects_asm
 .globl hide_room_objects_asm
+.globl reset_enemy_hazards_asm
+.globl reset_player_mines_asm
 .globl change_room
 .globl LAST_INDEX
 .globl AUX_INDEX
@@ -328,6 +330,8 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl simple_loop_inc_hl
 .globl reset_objects_asm
 .globl hide_room_objects_asm
+.globl reset_enemy_hazards_asm
+.globl reset_player_mines_asm
 
 .globl cpct_getRandom_xsp40_u8_asm
 
@@ -742,6 +746,8 @@ change_room_asm::
     or a 							;; Active CPU Flags
     ret z 							;; RETURN if A == 0
 	call hide_room_objects_asm
+	call reset_enemy_hazards_asm
+	call reset_player_mines_asm
 	ld ix , #actual_room			;; Pointer to Actual Room
 	ld  a , 0(ix)					;; A = Index Room
 	call find_room_by_id

@@ -84,6 +84,7 @@ player_sprites:
     .dw sprite_player_1 , sprite_player_2 , sprite_player_3 , sprite_player_4
 actual_sprite: .dw sprite_player_1
 
+MINE_BUTTON     = #7
 SPACE_BUTTON 	= #5
 LEFT_BUTTON 	= #4	
 RIGHT_BUTTON 	= #3						
@@ -117,6 +118,7 @@ player_damage_cooldown:: .db #0
 ;; OTHERS
 .globl hud_changes
 .globl set_attack_into_screen
+.globl spawn_player_mine_asm
 .globl actual_action
 
 .globl number_of_bag_parameters
@@ -267,6 +269,8 @@ player_update_asm::
 	ret z						;; Return IF A = 0
 	cp #SPACE_BUTTON
 	jp z , player_attack
+	cp #MINE_BUTTON
+	jp z , player_place_mine
 	jr move_player_general
 ret
 cooldown_control::
@@ -407,6 +411,29 @@ player_attack::
 	ld de , #player_position
 	ld hl , #player_vision
 	call set_attack_into_screen
+ret
+;;===============================================================================
+;; FUNCTION PLAYER_PLACE_MINE
+;;===============================================================================
+player_place_mine::
+	ld hl , #player_cooldown
+	ld a  , (hl)
+	or a
+	ret nz
+	ld hl , #player_bag
+	inc hl
+	inc hl
+	ld a  , (hl)
+	or a
+	ret z
+	call spawn_player_mine_asm
+	or a
+	ret z
+	ld hl , #player_cooldown
+	ld (hl) , #20
+	ld a  , #2
+	ld e  , #-1
+	call player_add_consumables_values_asm
 ret
 ;;===============================================================================
 ;; FUNCTION SET_DAMAGE_COOLDOWN

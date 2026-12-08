@@ -14,6 +14,15 @@
 .globl move_entity_asm
 .globl all_attack_position
 .globl number_of_position_parameters
+.globl TradamsMina_0
+.globl player_position
+.globl player_damage_cooldown
+.globl player_add_skills_values_asm
+.globl set_damage_cooldown
+.globl mine_check_enemy_contact_asm
+.globl mine_explode_damage_asm
+.globl cpct_getScreenPtr_asm
+.globl cpct_drawSprite_asm
 
 Min_screen_W       = #4                     ;; Min Width of the screen (bytes)
 Max_screen_W       = #80 - Min_screen_W     ;; Max Width of the screen (bytes)
@@ -75,6 +84,16 @@ max_attack_into_screen = 30
 
 max_attack_into_screen_asm:: .db #max_attack_into_screen
 defineEntityAttack aux , 0 , 0 , 0 , 0 , 0   ;; AUXILIAR
+
+MAX_ENEMY_HAZARDS = 6
+HAZARD_STRIDE     = 10
+enemy_hazards:
+    .ds MAX_ENEMY_HAZARDS * HAZARD_STRIDE
+
+MAX_PLAYER_MINES  = 3
+MINE_STRIDE       = 8
+player_mines:
+    .ds MAX_PLAYER_MINES * MINE_STRIDE
 .area _CODE 
 
 ;;===============================================================================
@@ -347,4 +366,373 @@ disabled_actual_attack::
     push iy                 ;; Save IY
     pop hl                  ;; Recover IY into HL
     call clean_last_position_entity
+ret
+
+;;===============================================================================
+;; ENEMY HAZARDS POOL (BULLETS & MINES)
+;;===============================================================================
+reset_enemy_hazards_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld hl , #enemy_hazards
+_loop_reset_eh:
+    ld a  , (hl)
+    or a
+    jr z , _next_reset_eh
+    ld (hl) , #0
+    push bc
+    push hl
+    ld de , #4
+    add hl , de
+    call clean_last_position_entity
+    pop hl
+    pop bc
+_next_reset_eh:
+    ld de , #HAZARD_STRIDE
+    add hl , de
+    djnz _loop_reset_eh
+ret
+
+find_free_enemy_hazard:
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld hl , #enemy_hazards
+_loop_find_eh:
+    ld a  , (hl)
+    or a
+    ret z
+    ld de , #HAZARD_STRIDE
+    add hl , de
+    djnz _loop_find_eh
+    ld a  , #1
+    or a
+ret
+
+;; Input: IY = enemy position, A = direction (0=D,1=U,2=R,3=L)
+spawn_enemy_bullet_asm::
+    push af
+    call find_free_enemy_hazard
+    jr z , _eh_slot_ok
+    pop af
+    ret
+_eh_slot_ok:
+    push hl
+    pop ix
+    ld 0(ix) , #1
+    ld 3(ix) , #45
+    ld 5(ix) , #1
+    ld 8(ix) , #2
+    ld a , 1(iy)
+    dec a
+    srl a
+    add 0(iy)
+    ld 4(ix) , a
+    ld 6(ix) , a
+    ld a , 4(iy)
+    sub #2
+    srl a
+    add 3(iy)
+    ld 7(ix) , a
+    ld 9(ix) , a
+    pop af
+    cp #1
+    jr z , _eb_up
+    cp #2
+    jr z , _eb_right
+    cp #3
+    jr z , _eb_left
+_eb_down:
+    ld 1(ix) , #0
+    ld 2(ix) , #4
+    ret
+_eb_up:
+    ld 1(ix) , #0
+    ld 2(ix) , #-4
+    ret
+_eb_right:
+    ld 1(ix) , #2
+    ld 2(ix) , #0
+    ret
+_eb_left:
+    ld 1(ix) , #-2
+    ld 2(ix) , #0
+ret
+
+;; Input: IY = enemy position
+spawn_enemy_mine_asm::
+    call find_free_enemy_hazard
+    ret nz
+    push hl
+    pop ix
+    ld 0(ix) , #2
+    ld 1(ix) , #0
+    ld 2(ix) , #0
+    ld 3(ix) , #120
+    ld a , 0(iy)
+    ld 4(ix) , a
+    ld 6(ix) , a
+    ld 5(ix) , #2
+    ld a , 3(iy)
+    ld 7(ix) , a
+    ld 9(ix) , a
+    ld 8(ix) , #8
+ret
+
+update_enemy_hazards_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_loop_eh_update:
+    ld a  , 0(ix)
+    or a
+    jp z , _next_eh_update
+    dec 3(ix)
+    jr z , _eh_expire
+    cp #1
+    jr nz , _eh_check_player
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    push hl
+    push bc
+    ld b  , 1(ix)
+    ld c  , 2(ix)
+    call move_entity_asm
+    pop bc
+    pop iy
+    ld a  , 0(iy)
+    cp 2(iy)
+    jr nz , _eh_check_player
+    ld a  , 3(iy)
+    cp 5(iy)
+    jr z , _eh_expire
+_eh_check_player:
+    ld hl , #player_damage_cooldown
+    ld a  , (hl)
+    or a
+    jr nz , _next_eh_update
+    push bc
+    push ix
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    push hl
+    pop ix
+    ld iy , #player_position
+    call collision_entities_asm
+    pop ix
+    pop bc
+    or a
+    jr z , _next_eh_update
+    push bc
+    push ix
+    ld a  , #2
+    ld e  , #-1
+    call player_add_skills_values_asm
+    call set_damage_cooldown
+    pop ix
+    pop bc
+_eh_expire:
+    ld 0(ix) , #0
+    push bc
+    push ix
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    call clean_last_position_entity
+    pop ix
+    pop bc
+_next_eh_update:
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_eh_update
+ret
+
+draw_enemy_hazards_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_loop_eh_draw:
+    ld a  , 0(ix)
+    or a
+    jr z , _next_eh_draw
+    push bc
+    push ix
+    cp #1
+    jr nz , _draw_eh_mine
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    ld de , #bullet_sprite
+    call draw_entity_asm
+    jr _eh_draw_done
+_draw_eh_mine:
+    ld a  , 3(ix)
+    cp #25
+    jr nc , _draw_eh_mine_sprite
+    and #2
+    jr z , _draw_eh_mine_sprite
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    call clean_last_position_entity
+    jr _eh_draw_done
+_draw_eh_mine_sprite:
+    ld c  , 4(ix)
+    ld b  , 7(ix)
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    ld hl , #TradamsMina_0
+    ld c  , #2
+    ld b  , #8
+    call cpct_drawSprite_asm
+_eh_draw_done:
+    pop ix
+    pop bc
+_next_eh_draw:
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_eh_draw
+ret
+
+;;===============================================================================
+;; ACTIVE PLAYER MINES POOL
+;;===============================================================================
+reset_player_mines_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld hl , #player_mines
+_loop_reset_pm:
+    ld a  , (hl)
+    or a
+    jr z , _next_reset_pm
+    ld (hl) , #0
+    push bc
+    push hl
+    inc hl
+    inc hl
+    call clean_last_position_entity
+    pop hl
+    pop bc
+_next_reset_pm:
+    ld de , #MINE_STRIDE
+    add hl , de
+    djnz _loop_reset_pm
+ret
+
+spawn_player_mine_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld hl , #player_mines
+_loop_find_pm:
+    ld a  , (hl)
+    or a
+    jr z , _pm_slot_found
+    ld de , #MINE_STRIDE
+    add hl , de
+    djnz _loop_find_pm
+    xor a
+    ret
+_pm_slot_found:
+    push hl
+    pop ix
+    ld iy , #player_position
+    ld 0(ix) , #1
+    ld 1(ix) , #60
+    ld a  , 0(iy)
+    inc a
+    ld 2(ix) , a
+    ld 4(ix) , a
+    ld 3(ix) , #2
+    ld a  , 3(iy)
+    add #4
+    ld 5(ix) , a
+    ld 7(ix) , a
+    ld 6(ix) , #8
+    ld a  , #1
+ret
+
+update_player_mines_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld ix , #player_mines
+_loop_pm_update:
+    ld a  , 0(ix)
+    or a
+    jr z , _next_pm_update
+    dec 1(ix)
+    jr z , _detonate_pm
+    push bc
+    push ix
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    push hl
+    pop iy
+    call mine_check_enemy_contact_asm
+    pop ix
+    pop bc
+    or a
+    jr z , _next_pm_update
+_detonate_pm:
+    ld 0(ix) , #0
+    push bc
+    push ix
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    push hl
+    call clean_last_position_entity
+    pop iy
+    call mine_explode_damage_asm
+    pop ix
+    pop bc
+_next_pm_update:
+    ld de , #MINE_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_pm_update
+ret
+
+draw_player_mines_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld ix , #player_mines
+_loop_pm_draw:
+    ld a  , 0(ix)
+    or a
+    jr z , _next_pm_draw
+    push bc
+    push ix
+    ld a  , 1(ix)
+    cp #20
+    jr nc , _draw_pm_sprite
+    and #2
+    jr z , _draw_pm_sprite
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    call clean_last_position_entity
+    jr _pm_draw_done
+_draw_pm_sprite:
+    ld c  , 2(ix)
+    ld b  , 5(ix)
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    ld hl , #TradamsMina_0
+    ld c  , #2
+    ld b  , #8
+    call cpct_drawSprite_asm
+_pm_draw_done:
+    pop ix
+    pop bc
+_next_pm_draw:
+    ld de , #MINE_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_pm_draw
 ret

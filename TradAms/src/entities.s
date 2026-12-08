@@ -80,7 +80,7 @@ defineEntitySkills       player , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0
 defineEntitySkills       player_ini , 1 , 3 , 10 , 10 , 4 , 2 , 20 , 10
 defineEntitySkills       player_limit , 4 , 6 , 20 , 20 , 99 , 1 , 99 , 10
 defineEntityBag          player , 0 , 0 , 0
-defineEntityBag          player_ini , 0 , 0 , 0
+defineEntityBag          player_ini , 0 , 0 , 1
 defineEntityBag          player_limit , 99 , 99 , 99
 
 defineEntityVision       player

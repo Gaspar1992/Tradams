@@ -26,6 +26,12 @@
 ;; ATTACK
 .globl update_attacks_asm
 .globl draw_attack_asm
+.globl update_enemy_hazards_asm
+.globl draw_enemy_hazards_asm
+.globl reset_enemy_hazards_asm
+.globl update_player_mines_asm
+.globl draw_player_mines_asm
+.globl reset_player_mines_asm
 ;; OBJECTS
 .globl draw_objects_asm
 .globl set_object_screen_asm
@@ -99,6 +105,8 @@ game_bucle:
     ld (hl) , #0
     call reset_objects_asm
     call reset_enemies_room_asm
+    call reset_enemy_hazards_asm
+    call reset_player_mines_asm
     call level_transition_screen
     call reset_player_position_asm
     call initialize_player_hud_asm
@@ -126,6 +134,8 @@ continue_game_bucle:
     call z , pause_bucle
     ;; Updates
     call update_attacks_asm
+    call update_enemy_hazards_asm
+    call update_player_mines_asm
     call enemies_update_asm
     call player_update_asm
     ;; Collisions
@@ -148,6 +158,8 @@ continue_game_bucle:
     
     call draw_objects_asm
     call draw_attack_asm
+    call draw_enemy_hazards_asm
+    call draw_player_mines_asm
     call draw_player_hud_asm
     jr _loop_game_bucle
 _game_over:
@@ -157,6 +169,8 @@ _game_over:
     call cpct_waitVSYNC_asm
     call reset_objects_asm
     call reset_enemies_room_asm
+    call reset_enemy_hazards_asm
+    call reset_player_mines_asm
     call clear_screen_asm
     call game_over_bucle
 ret
