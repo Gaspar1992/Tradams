@@ -313,6 +313,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 					 .db CONNECTION_RIGHT_OPEN , CONNECTION_LEFT_OPEN
 
 .globl reset_objects_asm
+.globl hide_room_objects_asm
 .globl change_room
 .globl LAST_INDEX
 .globl AUX_INDEX
@@ -326,6 +327,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl draw_door_room
 .globl simple_loop_inc_hl
 .globl reset_objects_asm
+.globl hide_room_objects_asm
 
 .globl cpct_getRandom_xsp40_u8_asm
 
@@ -345,6 +347,10 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl reset_enemies_room_asm
 
 .globl set_enemies_room_asm
+.globl room_combat_locked
+.globl count_active_enemies_asm
+.globl set_boss_room_asm
+.globl cpct_waitVSYNC_asm
 
 .globl player_position
 
@@ -617,6 +623,10 @@ _loop_draw_connection_room:
 	cp (hl)											;; Compare
 	jr nz , _next_draw_connection_room_iterator		;; IF A !=0 THEN JUMP
 	push hl											;; Save Connection Values
+	ld hl , #room_combat_locked
+	ld a  , (hl)
+	or a
+	jr nz , _draw_closed_door
 	push bc											;; Save Iterator
 	ld a , b										;; A = Iterator
 	dec a 											;; Decrement A
@@ -731,7 +741,7 @@ change_room_asm::
     ld a , (hl)         			;; A = Flag Value
     or a 							;; Active CPU Flags
     ret z 							;; RETURN if A == 0
-	call reset_objects_asm
+	call hide_room_objects_asm
 	ld ix , #actual_room			;; Pointer to Actual Room
 	ld  a , 0(ix)					;; A = Index Room
 	call find_room_by_id
@@ -881,7 +891,14 @@ set_specific_setting_room::
 	inc hl 							;; Next Pointer Position(FINISHED ROOM)
 	ld a , (hl)						;; A = FINISHED ROOM
 	or a 							;; Active Flags
-	ret nz							;; Return IF A != 0
+	jr z , _room_not_finished
+	dec hl
+	ld a , (hl)
+	cp #BOSSES_ROOM
+	ret nz
+	call set_stairs_asm
+	ret
+_room_not_finished:
 	dec hl 							;; Previous Pointer Position(ID ROOM)
 	ld a , (hl)						;; A = ID ROOM
 	ld hl , #ALL_ID_ROOMS			;; HL = ALL ID ROOMS Pointer
@@ -937,9 +954,36 @@ object_room_settings::
     call set_object_screen_asm			;; Set Object
 ret
 bosses_room_settings::
-    call set_stairs_asm
-	call draw_stairs_asm
+	call set_boss_room_asm
 ret
 initial_room_settings::
+ret
+
+;;===============================================================================
+;; FUNCTION CHECK_ROOM_CLEAR_ASM
+;;===============================================================================
+check_room_clear_asm::
+	ld hl , #room_combat_locked
+	ld a  , (hl)
+	or a
+	ret z
+	call count_active_enemies_asm
+	ret nz
+	ld hl , #room_combat_locked
+	ld (hl) , #0
+	ld hl , #actual_room
+	inc hl
+	inc hl
+	inc hl
+	ld (hl) , #1
+	dec hl
+	ld a  , (hl)
+	push af
+	call cpct_waitVSYNC_asm
+	call draw_connection_room
+	pop af
+	cp #BOSSES_ROOM
+	ret nz
+	call set_stairs_asm
 ret
 

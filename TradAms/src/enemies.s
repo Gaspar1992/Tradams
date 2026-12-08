@@ -201,6 +201,11 @@ defineEnemy d
 max_enemies_by_room = #3
 
 enemy_movement_turn: .db #0
+room_combat_locked:: .db #0
+enemy_hit_flash:  .db #0 , #0 , #0 , #0
+enemy_ai_timer:   .db #0 , #0 , #0 , #0
+enemy_stun_timer: .db #0 , #0 , #0 , #0
+ENEMY_DROP_TABLE: .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 
 .area _CODE 
 
@@ -286,6 +291,8 @@ _next_enemy_setting:
 	pop bc 								;; Recover BC Values ----------------(4)
 	inc c								;; Increment Array Pos
 	djnz _loop_enemies_room
+	ld hl , #room_combat_locked
+	ld (hl) , #1
 ret
 ;;===============================================================================
 ;; FUNCTION GET_ENEMY_SKILLS
@@ -373,9 +380,23 @@ _draw_all_enemies:
 	jr z , _next_iteration_draw_enemies
 	call get_enemy_position				;; HL = ENEMY Position
 	push hl 							;; Save HL Values
+	ld hl , #enemy_hit_flash
+	ld a  , c
+	call simple_loop_inc_hl
+	ld a  , (hl)
+	pop hl 								;; Recover HL Values
+	or a
+	jr z , _draw_enemy_normal
+	and #2
+	jr z , _draw_enemy_force
+	call clean_last_position_entity
+	jr _next_iteration_draw_enemies
+_draw_enemy_normal:
+	push hl 							;; Save HL Values
 	call check_sprite_draw
 	pop hl 								;; Recover HL Values
 	jr z , _next_iteration_draw_enemies
+_draw_enemy_force:
 	ld d , 1(ix)						;;  D = First Part of Sprite Pointer
 	ld e , 2(ix)						;;  C = Second Part of Sprite Pointer
 	call draw_entity_asm
@@ -412,6 +433,14 @@ _loop_enemies_bullet_collision:
 	ld a , 2(ix)						;; A = Enemy Life Points
 	sub 4(iy)							;; A = A - IY
 	ld 2(ix) , a						;; Decrement Life Points
+	pop hl
+	pop bc
+	push bc
+	push hl
+	ld a , c
+	ld hl , #enemy_hit_flash
+	call simple_loop_inc_hl
+	ld (hl) , #10
 _next_enemy_to_evaluate:
 	ld a , #defined_enemy_params		;; Defined enemy params
 	pop hl 								;; Recover HL Values ----------------(1B - 3)
@@ -476,6 +505,16 @@ _loop_enemies_update:
 	ld a , (hl)							;; A = Enemy Active
 	or a 								;; Active Flags
 	jr z , _check_next_enemy
+	push bc
+	ld a  , c
+	ld hl , #enemy_hit_flash
+	call simple_loop_inc_hl
+	ld a  , (hl)
+	or a
+	jr z , _no_flash_dec
+	dec (hl)
+_no_flash_dec:
+	pop bc
 	call get_enemy_skills
 	push hl 							;; Save HL Values -------------------(2)
 	pop ix 								;; Recover HL Values into IX --------(2)
@@ -514,7 +553,12 @@ disable_enemy:
 	call clean_last_position_entity
 
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
-	and #3								;; AND #7 Number of Random Objects
+	and #7
+	ld hl , #ENEMY_DROP_TABLE
+	call simple_loop_inc_hl
+	ld a , (hl)
+	or a
+	jr z , _check_next_enemy
 	ld d , a							;; D = Random ID Object
 	ld b , 3(ix)						;; B = Enemy Y Position
     ld c , 0(ix)						;; C = Enemy X Position
@@ -522,63 +566,36 @@ disable_enemy:
 
 	jr _check_next_enemy
 ;;===============================================================================
-;; FUNCTION ROBOT_PLAYER_CHECKER
-;; Input Parameters: 	IY = ENEMY POSITION
-;; OutPut Parameters: 	 B = New Enemy State (0-3 States | -1 fail)
-ROBOT_DOWN_STATE = #0
-ROBOT_LEFT_STATE = #1
-ROBOT_UP_STATE = #2
-ROBOT_RIGHT_STATE = #3
-;;===============================================================================
-robot_player_checker:
-	ld hl , #player_position
-	ld b , #-1
-	ld a , 0(iy)				;; A = Enemy X Position
-	cp  (hl)					;; Compare X Player Position
-	jr z , _x_positions
-	ld a , #3					;; A = 3
-	call simple_loop_inc_hl     ;; HL = Loop
-	ld b , #-1					;; B = 0
-	ld a , 3(iy)				;; A = Enemy Y Position
-	cp (hl)						;; Compare Y Player Position
-	ret nz 						;; IF CP != 0 THEN RETURN
-_y_positions:
-	dec hl						;; Last Pointer Position (X LAST)
-	dec hl						;; Last Pointer Position (WIDTH)
-	dec hl						;; Last Pointer Position (X POS)
-	ld a , (hl)					;; A = X Player
-	sub 0(iy)					;; A = X Player - X Enemy
-	jp m , _y_left_positions
-	ld b , #ROBOT_RIGHT_STATE
-	ret
-_y_left_positions:
-	ld b , #ROBOT_LEFT_STATE
-	ret
-_x_positions:
-	inc hl						;; Next Pointer Pos (WIDTH)
-	inc hl						;; Next Pointer Pos (X LAST)
-	inc hl						;; Next Pointer Pos (Y POS)
-	ld a , (hl)					;; A = Y Player
-	sub 3(iy)					;; A = Y Player - Y Enemy
-	jp m , _x_up_positions
-	ld b , #ROBOT_DOWN_STATE
-	ret
-_x_up_positions:
-	ld b , #ROBOT_UP_STATE
-ret
-
-;;===============================================================================
 ;; FUNCTION ROBOT_STATE_MACHINE
 ;; Input Parameters: 	IX = Defined Enemy Pointer
 ;; 						 C = Array Pointer
 ;;===============================================================================
+ROBOT_DOWN_STATE  = #0
+ROBOT_LEFT_STATE  = #1
+ROBOT_UP_STATE    = #2
+ROBOT_RIGHT_STATE = #3
+ROBOT_STATES      = #4
+
 robot_state_machine:
-	push bc 					;; Save BC Values ------------------(0)
+	push bc 					;; Save enemy index C ----------(S1)
+	ld a  , c
+	ld hl , #enemy_stun_timer
+	call simple_loop_inc_hl
+	ld a  , (hl)
+	or a
+	jr z , _ai_not_stunned
+	dec (hl)
+	pop bc
+	ret
+_ai_not_stunned:
+	pop bc						;; Recover C
+	push bc 					;; Save C ----------------------(S1)
 	call get_enemy_skills		;; HL = Enemy Skills
-	pop  bc 					;; Recover BC Values ---------------(0)
-	push hl 					;; Save HL Values ------------------(1)
-	pop iy 						;; Recover HL Values into IY -------(1)
+	pop bc 						;; Recover C
+	push bc 					;; Save C ----------------------(S1)
+	push hl 					;; Save Enemy Skills -----------(S2)
 	call get_enemy_position     ;; HL = Enemy Position
+	pop iy 						;; IY = Enemy Skills -----------(S1)
 	ld a , 4(ix) 				;; A = Enemy State
 	ld bc,#0					;; BC = 0
 	cp #ROBOT_RIGHT_STATE		;; COMPARE WITH STATES
@@ -591,7 +608,7 @@ _down_state:
 	ld c , 1(iy)				;; C = Enemy Y Speed
 	jr _check_last_movement
 _right_state:
-	ld b , 0(iy)				;; C = Enemy X Speed
+	ld b , 0(iy)				;; B = Enemy X Speed
 	jr _check_last_movement
 _up_state:
 	ld a , 1(iy)				;; A = Enemy Y Speed
@@ -603,27 +620,89 @@ _left_state:
 	neg							;; A = -A
 	ld b , a 					;; B = A
 _check_last_movement::
-	push hl 					;; Save HL Values --------------(2)
+	push hl 					;; Save Enemy Pos --------------(S2)
 	call move_entity_asm 		;; Move Entity
-	pop  iy 					;; Recover HL Values into IY ---(2)
-	call robot_player_checker
-	ld a , b 					;; A = B
-	or a 						;; Active Flags
-	jp m , _next_state_enemy
-	ld 4(ix) , a 				;; Change State
+	pop  iy 					;; IY = Enemy Pos --------------(S1)
+	pop  bc 					;; Recover C (enemy index)
+	ld a , 0(iy) 				;; Check if stuck on wall
+	cp 2(iy)
+	jr nz , _ai_check_timer
+	ld a , 3(iy)
+	cp 5(iy)
+	jr z , _ai_choose_dir
+_ai_check_timer:
+	ld a , c
+	ld hl , #enemy_ai_timer
+	call simple_loop_inc_hl
+	ld a , (hl)
+	or a
+	jr z , _ai_choose_dir_hl
+	dec (hl)
 	jr update_sprite_value
-_next_state_enemy:
-	ld a , 0(iy) 				;; A = Entity X Pos
-	cp 2(iy)					;; A CP Entity Last X Pos
-	jr nz , update_sprite_value
-	ld a , 3(iy) 				;; A = Entity Y Pos
-	cp 5(iy)					;; A CP Entity Last Y Pos
-	jr nz , update_sprite_value
-	inc 4(ix)					;; Increment State Value
-	ld a , 4(ix) 				;; A = New State
-	cp #ROBOT_STATES			;; IF A > Number of States
-	jr nz , update_sprite_value
-	ld 4(ix) , #0
+_ai_choose_dir:
+	ld a , c
+	ld hl , #enemy_ai_timer
+	call simple_loop_inc_hl
+_ai_choose_dir_hl:
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	and #31
+	add #25
+	pop hl
+	ld (hl) , a
+	call cpct_getRandom_lcg_u8_asm
+	and #7
+	cp #3
+	jr c , _ai_flank_random
+_ai_smart_chase:
+	ld hl , #player_position
+	ld a  , (hl)
+	sub 0(iy)
+	jr nc , _dx_pos
+	neg
+_dx_pos:
+	ld d , a
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	sub 3(iy)
+	jr nc , _dy_pos
+	neg
+_dy_pos:
+	srl a
+	srl a
+	ld e , a
+	ld a , d
+	cp e
+	jr c , _chase_y
+_chase_x:
+	ld hl , #player_position
+	ld a  , (hl)
+	cp 0(iy)
+	jr c , _chase_left
+	ld 4(ix) , #ROBOT_RIGHT_STATE
+	jr update_sprite_value
+_chase_left:
+	ld 4(ix) , #ROBOT_LEFT_STATE
+	jr update_sprite_value
+_chase_y:
+	ld hl , #player_position
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	cp 3(iy)
+	jr c , _chase_up
+	ld 4(ix) , #ROBOT_DOWN_STATE
+	jr update_sprite_value
+_chase_up:
+	ld 4(ix) , #ROBOT_UP_STATE
+	jr update_sprite_value
+_ai_flank_random:
+	call cpct_getRandom_lcg_u8_asm
+	and #states_filter
+	ld 4(ix) , a
 update_sprite_value:
 	ld a , 4(ix)				;; A = Enemy State
 	cp #ROBOT_RIGHT_STATE		;; COMPARE WITH STATES
@@ -669,6 +748,102 @@ _next_reset_enemies_iteration:
 	pop bc 								;; Recover BC Values ------------------(1)
 	inc c 								;; Incremente Array Position
 	djnz _loop_reset_enemies
+	ld hl , #room_combat_locked
+	ld (hl) , #0
+	ld hl , #enemy_hit_flash
+	ld b  , #12
+_loop_reset_flash:
+	ld (hl) , #0
+	inc hl
+	djnz _loop_reset_flash
+ret
+
+;;===============================================================================
+;; FUNCTION COUNT_ACTIVE_ENEMIES_ASM
+;; Output Parameters: A = Number of active enemies (Z flag set if 0)
+;;===============================================================================
+count_active_enemies_asm::
+	ld hl , #all_defined_enemies
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_loop_count_active_enemies:
+	ld a  , (hl)
+	or a
+	jr z , _next_count_active_enemy
+	inc c
+_next_count_active_enemy:
+	push bc
+	ld a  , #defined_enemy_params
+	call simple_loop_inc_hl
+	pop bc
+	djnz _loop_count_active_enemies
+	ld a  , c
+	or a
+ret
+
+;;===============================================================================
+;; FUNCTION SET_BOSS_ROOM_ASM
+;;===============================================================================
+set_boss_room_asm::
+	ld hl , #all_defined_enemies
+	ld (hl) , #1						;; Active Boss
+	inc hl
+	ld ix , #ENEMY_ROBOT_SPRITE
+	ld a , 1(ix)
+	ld (hl) , a
+	inc hl
+	ld a , 0(ix)
+	ld (hl) , a
+	inc hl
+	ld (hl) , #ENEMY_ROBOT
+	inc hl
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	pop hl
+	and #states_filter
+	ld (hl) , a
+
+	ld c , #0
+	call get_enemy_position
+	push hl
+	pop iy
+	ld 0(iy) , #38						;; X Pos
+	ld 1(iy) , #ROBOT_WIDTH				;; Width
+	ld 2(iy) , #38						;; Last X
+	ld 3(iy) , #84						;; Y Pos
+	ld 4(iy) , #ROBOT_HEIGHT			;; Height
+	ld 5(iy) , #83						;; Last Y
+
+	ld c , #0
+	call get_enemy_skills
+	push hl
+	pop iy
+	ld 0(iy) , #2						;; X Speed
+	ld 1(iy) , #3						;; Y Speed
+	ld hl , #actual_level
+	ld b  , (hl)
+	ld a  , #12
+	inc b
+	dec b
+	jr z , _boss_hp_ready
+_boss_hp_loop:
+	add #4
+	cp #100
+	jr c , _boss_hp_next
+	ld a , #100
+	jr _boss_hp_ready
+_boss_hp_next:
+	djnz _boss_hp_loop
+_boss_hp_ready:
+	ld 2(iy) , a						;; Life
+	ld 3(iy) , a						;; Max Life
+	ld 4(iy) , #2						;; Damage
+	ld 5(iy) , #0						;; Fire Rate
+	ld 6(iy) , #0						;; Bullet Speed
+	ld 7(iy) , #0						;; Bullet Range
+
+	ld hl , #room_combat_locked
+	ld (hl) , #1
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ENEMIES_COLLISION_ASM
@@ -707,11 +882,56 @@ _loop_player_enemies_collision:
 	ld a , #2 						    ;; A = Skills Position
 	call player_add_skills_values_asm
 	call set_damage_cooldown
+	pop hl
+	pop bc
+	push bc
+	push hl
+	call get_enemy_position
+	push hl
+	pop ix
+	ld iy , #player_position
+	ld b  , #6
+	ld a  , 0(ix)
+	cp 0(iy)
+	jr nc , _kb_x_ok
+	ld b  , #-6
+_kb_x_ok:
+	ld c  , #16
+	ld a  , 3(ix)
+	cp 3(iy)
+	jr nc , _kb_y_ok
+	ld c  , #-16
+_kb_y_ok:
+	push ix
+	pop hl
+	call move_entity_asm
+	pop hl
+	pop bc
+	push bc
+	push hl
+	push bc
+	push hl
+	ld a  , c
+	ld hl , #enemy_stun_timer
+	call simple_loop_inc_hl
+	ld (hl) , #25
+	pop hl
+	pop bc
+	push hl
+	ld a  , c
+	ld hl , #enemy_ai_timer
+	call simple_loop_inc_hl
+	ld (hl) , #35
+	call cpct_getRandom_lcg_u8_asm
+	and #states_filter
+	pop ix
+	ld 4(ix) , a
 _next_PE_collision:
 	ld a , #defined_enemy_params
 	pop hl 								;; Recover HL Values
 	call simple_loop_inc_hl
 	pop bc 								;; Recover BC Values
 	inc c
-	djnz _loop_player_enemies_collision
+	dec b
+	jp nz , _loop_player_enemies_collision
 ret

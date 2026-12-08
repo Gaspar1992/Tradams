@@ -22,6 +22,15 @@ initial_main_text_pos_y = #100
 game_instruction_text_pos_x = #10
 game_instruction_text_pos_y = #120
 
+pause_text_pos_x     = #34
+pause_text_pos_y     = #92
+gameover_text_pos_x  = #35
+gameover_text_pos_y  = #88
+gameover_sub_pos_x   = #33
+gameover_sub_pos_y   = #104
+level_text_pos_x     = #36
+level_text_pos_y     = #92
+
 Sentence_selected: .db 0      ;; Actual Sentence
 Sentence_Tremble:  .db 4      ;; Tremble Loop
 
@@ -89,6 +98,10 @@ CharSet::
                  .db 0 , 0 , 19 , 16 ,  1 ,  3 , 5 , 39 , 1 , 20 , 20 , 1 , 3 , 11 , 99 
                 ;;   P    R    E    S   S    _   A   N    Y    _   K    E   Y    FN
     Press_any:   .db 16 , 18 , 5 , 19 , 19 , 0 , 1 , 14 , 25 , 0 , 11 , 5 , 25 , 99
+                ;;   G   A   M    E   _   O    V    E   R    FN
+    Game_Over:   .db 7 , 1 , 13 , 5 , 0 , 15 , 22 , 5 , 18 , 99
+                ;;   L    E   V    E   L    _   FN
+    Level_Text:  .db 12 , 5 , 22 , 5 , 12 , 0 , 99
 
     ;; BUFFER TO FUNCTION INT TO STRING
                         ;;   0    0    FN
@@ -109,6 +122,8 @@ Music:
 .globl cpct_drawSprite_asm
 .globl Music_option
 .globl cpct_drawSolidBox_asm
+.globl int_to_string_asm
+.globl actual_level
 
 ;;===============================================================================
 ;; CODE SECTION
@@ -350,6 +365,58 @@ draw_initial_senteces::
     ld 2(ix) , #0
     ld hl , #Controlls
     call draw_sentence          ;; Draw Sentences
+    call reset_values
+ret
+
+;;======================================================
+;;  PAUSE & GAME OVER SCREENS
+;;======================================================
+draw_pause_screen::
+    ld ix , #Sentences_values
+    ld 0(ix) , #pause_text_pos_x
+    ld 1(ix) , #pause_text_pos_y
+    ld 2(ix) , #0
+    ld hl , #Game_Paused
+    call draw_sentence
+    call reset_values
+ret
+
+clear_pause_screen::
+    ld ix , #Sentences_values
+    ld 0(ix) , #pause_text_pos_x
+    ld 1(ix) , #pause_text_pos_y
+    ld 2(ix) , #0
+    ld hl , #Game_Paused
+    call clear_sentence
+    call reset_values
+ret
+
+draw_game_over_screen::
+    ld ix , #Sentences_values
+    ld 0(ix) , #gameover_text_pos_x
+    ld 1(ix) , #gameover_text_pos_y
+    ld 2(ix) , #0
+    ld hl , #Game_Over
+    call draw_sentence
+    ld ix , #Sentences_values
+    ld 0(ix) , #gameover_sub_pos_x
+    ld 1(ix) , #gameover_sub_pos_y
+    ld 2(ix) , #0
+    ld hl , #Press_any
+    call draw_sentence
+    call reset_values
+ret
+
+draw_level_screen::
+    ld ix , #Sentences_values
+    ld 0(ix) , #level_text_pos_x
+    ld 1(ix) , #level_text_pos_y
+    ld 2(ix) , #0
+    ld hl , #Level_Text
+    call draw_sentence
+    ld hl , #actual_level
+    call int_to_string_asm
+    call draw_sentence
     call reset_values
 ret
 

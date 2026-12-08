@@ -229,6 +229,8 @@ draw_player_life_hud:
 	ld  a , (hl)						;; A = Hud Changes(1 - Life)
 	or a 								;; Active Flags
 	ret z 								;; Return IF A == 0
+	ld hl , #X_hud_position
+	ld (hl) , #0
 	ld hl , #player_skills				;; Pointer to Player Skills
 	inc hl 								;; Next Pointer Position Speed Y
 	inc hl 								;; Next Pointer Position Life
@@ -238,6 +240,7 @@ draw_player_life_hud:
 _loop_draw_player_hud:
 	push bc 							;; Save Iterator Value(B) and Actual Player Life (C)
 	call get_screen_hud_pointer
+	ex de , hl
 	pop bc 								;; Recover Iterator Value(B) and Actual Player Life (C)
 	ld a  , c 							;; A = Actual Player Life(C)
 	ld hl , #player_lifes_sprites		;; HL = Player Life Sprites Pointer

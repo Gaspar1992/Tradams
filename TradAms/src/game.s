@@ -19,6 +19,10 @@
 ;; MAIN MENU
 .globl draw_main_menu
 .globl clear_main_menu
+.globl draw_pause_screen
+.globl clear_pause_screen
+.globl draw_game_over_screen
+.globl draw_level_screen
 ;; ATTACK
 .globl update_attacks_asm
 .globl draw_attack_asm
@@ -26,9 +30,11 @@
 .globl draw_objects_asm
 .globl set_object_screen_asm
 .globl objects_collision_asm
+.globl reset_objects_asm
 ;; PLAYER
 .globl player_life
 .globl initialize_player_asm
+.globl reset_player_position_asm
 .globl initialize_player_hud_asm
 .globl player_update_asm
 .globl draw_player_asm
@@ -47,6 +53,8 @@
 .globl draw_room_asm
 .globl doors_collision_asm
 .globl actual_action
+.globl draw_stairs_asm
+.globl check_room_clear_asm
 ;;===============================================================================
 ;; CODE SECTION
 ;;===============================================================================
@@ -89,6 +97,10 @@ game_bucle:
     inc (hl)
     ld hl , #change_level
     ld (hl) , #0
+    call reset_objects_asm
+    call reset_enemies_room_asm
+    call level_transition_screen
+    call reset_player_position_asm
     call initialize_player_hud_asm
     call generate_new_level_asm
 _change_actual_room:
@@ -108,6 +120,10 @@ _loop_game_bucle:
     call unset_stairs_asm
     jr game_bucle
 continue_game_bucle:
+    ld hl , #actual_action
+    ld a  , (hl)
+    cp #6
+    call z , pause_bucle
     ;; Updates
     call update_attacks_asm
     call enemies_update_asm
@@ -118,6 +134,7 @@ continue_game_bucle:
     call doors_collision_asm
     call objects_collision_asm
     call player_enemies_collision_asm
+    call check_room_clear_asm
     
     ;; Room Changer
     call change_room_asm
@@ -125,6 +142,7 @@ continue_game_bucle:
     ;; Wait VSYNC
     call cpct_waitVSYNC_asm
     ;; DRAW
+    call draw_stairs_asm
     call draw_all_enemies_asm
     call draw_player_asm
     
@@ -137,20 +155,71 @@ _game_over:
     ld (hl) , #0
     ;; Wait VSYNC
     call cpct_waitVSYNC_asm
+    call reset_objects_asm
     call reset_enemies_room_asm
+    call clear_screen_asm
+    call game_over_bucle
+ret
+
+level_transition_screen:
+    call cpct_waitVSYNC_asm
+    call clear_screen_asm
+    call cpct_waitVSYNC_asm
+    call draw_level_screen
+    ld b , #60
+_level_wait_loop:
+    push bc
+    call cpct_waitVSYNC_asm
+    pop bc
+    djnz _level_wait_loop
+    call cpct_waitVSYNC_asm
     call clear_screen_asm
 ret
 
 pause_bucle:
     call cpct_waitVSYNC_asm
-    ;; DRAW
-
-    ;; ACTIONS
-    ld hl , #actual_action  ;; Actual Action Pointer
-    ld a  , (hl)            ;; Actual Action Value       
+    call draw_pause_screen
+_pause_wait_rel1:
+    call cpct_waitVSYNC_asm
+    ld hl , #actual_action
+    ld a  , (hl)
     cp #6
-    jp nz , pause_bucle
+    jr z , _pause_wait_rel1
+_pause_wait_press:
+    call cpct_waitVSYNC_asm
+    ld hl , #actual_action
+    ld a  , (hl)
+    cp #6
+    jr nz , _pause_wait_press
+_pause_wait_rel2:
+    call cpct_waitVSYNC_asm
+    ld hl , #actual_action
+    ld a  , (hl)
+    cp #6
+    jr z , _pause_wait_rel2
+    call cpct_waitVSYNC_asm
+    call clear_pause_screen
 ret
+
 game_over_bucle:
+    call cpct_waitVSYNC_asm
+    call draw_game_over_screen
+_go_wait_release1:
+    call cpct_waitVSYNC_asm
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr nz , _go_wait_release1
+_go_wait_press:
+    call cpct_waitVSYNC_asm
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr z , _go_wait_press
+_go_wait_release2:
+    call cpct_waitVSYNC_asm
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr nz , _go_wait_release2
+    call cpct_waitVSYNC_asm
+    call clear_screen_asm
 ret
 

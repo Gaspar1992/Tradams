@@ -139,16 +139,7 @@ _first_init_loop:
 	inc ix 
 	inc iy
 	djnz _first_init_loop
-	ld ix , #player_ini_position
-	ld iy , #player_position
-	ld hl , #number_of_position_parameters
-	ld  b , (hl)
-_second_init_loop:
-	ld a , (ix)
-	ld (iy) , a 
-	inc ix 
-	inc iy
-	djnz _second_init_loop
+	call reset_player_position_asm
 	ld ix , #player_ini_bag
 	ld iy , #player_bag
 	ld hl , #number_of_bag_parameters
@@ -159,6 +150,26 @@ _third_init_loop:
 	inc ix 
 	inc iy
 	djnz _third_init_loop
+	xor a
+	ld hl , #player_cooldown
+	ld (hl) , a
+	ld hl , #player_damage_cooldown
+	ld (hl) , a
+	ld hl , #actual_action
+	ld (hl) , a
+ret
+
+reset_player_position_asm::
+	ld ix , #player_ini_position
+	ld iy , #player_position
+	ld hl , #number_of_position_parameters
+	ld  b , (hl)
+_second_init_loop:
+	ld a , (ix)
+	ld (iy) , a 
+	inc ix 
+	inc iy
+	djnz _second_init_loop
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ADD_SKILLS_VALUES_ASM
@@ -176,24 +187,37 @@ player_add_skills_values_asm::
 	call simple_loop_inc_hl				;; Simple Loop
 	push hl 							;; Save HL
 	pop iy 								;; Recover HL into IY
+	ld a , d
+	cp #2
+	jr nz , _non_life_skill
+	ld a , e
+	or a
+	jp m , _life_damage
+_life_heal:
+	ld a , (ix)
+	add e
+	jr c , _life_clamp_max
+	cp 1(ix)
+	jr c , _life_store
+_life_clamp_max:
+	ld a , 1(ix)
+_life_store:
+	ld (ix) , a
+	ld hl , #hud_changes
+	inc (hl)
+	ret
+_life_damage:
+	ld a , (ix)
+	add e
+	jr _life_store
+_non_life_skill:
 	ld a , (ix)							;; A = IX
 	add e 								;; A = A + E
 	cp (iy)								;; Compare With Limit Skills
 	jp p , _limit_skill_exceeded
 	ld (ix) , a 						;; IX = New Skill Value
 	ld a , d 							;; A = Position
-	cp #2 								;; Life Compare
-	jr nz , _extend_life_skill			;; Check Max Life
-	ld hl , #hud_changes				;; Hud Changes
-	inc (hl)							;; Increment HL
-	ld a , (ix) 						;; A = IX
-	cp 1(ix)							;; Compare
-	ret z 								;; Return CP = 0
-	ret m 								;; Return CP < 0
-_max_life_exceeded:
-	ld a , 1(ix)						;; A = Max Life
-	ld (ix) , a 						;; IX = Max Life
-	ret
+	jr _extend_life_skill				;; Check Max Life
 _limit_skill_exceeded:
 	ld a , (iy)							;; A = Limit Skill
 	ld (ix) , a 						;; IX = Skill Limit
@@ -286,9 +310,20 @@ ret
 ;; FUNCTION DRAW_PLAYER
 ;;===============================================================================
 draw_player_asm::
+	ld hl , #player_damage_cooldown
+	ld  a , (hl)
+	or a
+	jr z , _draw_player_normal
+	and #2
+	jr z , _draw_player_force
+	ld hl , #player_position
+	call clean_last_position_entity
+	ret
+_draw_player_normal:
 	ld  hl , #player_position	;; Pointer to Player Position
 	call check_sprite_draw
 	ret z                       ;; Return IF Z Flag is Active
+_draw_player_force:
 	ld hl , #actual_sprite
 	ld  e , (hl)				;; E = First Part of Sprite Pointer
 	inc hl 						;; Increment HL Memory Pointer
@@ -378,7 +413,7 @@ ret
 ;;===============================================================================
 set_damage_cooldown::
 	ld hl , #player_damage_cooldown
-	ld (hl) , #100
+	ld (hl) , #50
 ret
 ;;===============================================================================
 ;; FUNCTION CLEAR_PLAYER_ASM

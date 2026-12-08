@@ -682,6 +682,7 @@ TILE_DOOR_OPEN = #4
 .globl entity_doors_asm
 .globl player_position
 .globl player_bag
+.globl room_combat_locked
 
 .area _CODE 
 ;;================================================================
@@ -692,6 +693,10 @@ TILE_DOOR_OPEN = #4
 ;; DOORS_COLLISION_ASM
 ;;================================================================
 doors_collision_asm::
+	ld hl , #room_combat_locked
+	ld a  , (hl)
+	or a
+	ret nz
 	ld hl , #entity_doors_asm		;; Pointer to Entity Doors
 	ld ix , #EXISTING_DOORS			;; Existing Doors
 	ld  b , #4						;; Number of Doors

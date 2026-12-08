@@ -47,9 +47,9 @@ number_of_bag_parameters::      .db #3
 
 .macro defineEntityBag name , bits , keys , bombs
     name'_bag::
-    name'_bits: .db bits        ;; Entity Bits
-    name'_bombs:.db keys        ;; Entity KEYS
-    name'_keys: .db bombs       ;; Entity BOMBS
+    name'_bits:  .db bits        ;; Entity Bits
+    name'_keys:  .db keys        ;; Entity KEYS
+    name'_bombs: .db bombs       ;; Entity BOMBS
 .endm
 
 
@@ -77,7 +77,7 @@ defineEntityPosition     PlayerHQ_1 , Title_width*3 , PlayerHQ_height , Title_wi
 defineEntityPosition     player , 0 , 0 , 0 , 0  , 0 , 0
 defineEntityPosition     player_ini , 40 , 100 , 39 , 100  , 4 , 16
 defineEntitySkills       player , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0
-defineEntitySkills       player_ini , 1 , 3 , 10 , 10 , 3 , 2 , 20 , 10
+defineEntitySkills       player_ini , 1 , 3 , 10 , 10 , 4 , 2 , 20 , 10
 defineEntitySkills       player_limit , 4 , 6 , 20 , 20 , 99 , 1 , 99 , 10
 defineEntityBag          player , 0 , 0 , 0
 defineEntityBag          player_ini , 0 , 0 , 0

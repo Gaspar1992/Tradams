@@ -181,6 +181,14 @@ _left_attack_direction:
 _x_axis_changes:
     ld 0(ix) , a                        ;; Attack X pos = A
     ld 2(ix) , a                        ;; Attack X Last pos = A
+    push af
+    ld a , 4(iy)                        ;; Entity Height
+    sub #bullet_height                  ;; Height - Bullet Height
+    srl a                               ;; / 2
+    add 3(iy)                           ;; + Entity Y
+    ld 3(ix) , a                        ;; Centered Attack Y pos
+    ld 5(ix) , a                        ;; Centered Attack Y Last pos
+    pop af
     cp #Min_screen_W                    ;; Compare with Min Screen W
     jp m , disabled_new_attack
     cp #Max_screen_W                    ;; Compare with Max Screen W
@@ -202,6 +210,14 @@ _up_attack_direction:
 _y_axis_changes:
     ld 3(ix) , a                        ;; Attack Y pos = A
     ld 5(ix) , a                        ;; Attack Y Last pos = A
+    push af
+    ld a , 1(iy)                        ;; Entity Width
+    sub #bullet_width                   ;; Width - Bullet Width
+    srl a                               ;; / 2
+    add 0(iy)                           ;; + Entity X
+    ld 0(ix) , a                        ;; Centered Attack X pos
+    ld 2(ix) , a                        ;; Centered Attack X Last pos
+    pop af
     or a                                ;; Active Flags
     jp p , _min_y_axis                  ;; IF A >= 0
 ;;_max_y_axis:

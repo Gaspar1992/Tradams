@@ -61,38 +61,39 @@ ret
 ;;===============================================================================
 movement:
     ld a , b                ;; A = Mov(B)
-    or a                    ;; Active de Flags
+    or a                    ;; Active Flags
     ret z                   ;; IF A = 0
-    jp p , limit_max        ;; IF A < 0
-    neg                     ;; Negate A
-    ld b , a                ;; B = -A
-    ld a , (hl)             ;; A = Pos(HL)
-    sub e                   ;; A = Pos(HL) - Min_Limit(E)
-limit_min_bucle:
-    ret z                   ;; IF A = 0
-    dec (hl)                ;; (HL)Pos = (HL)Pos--
-    dec a                   ;; A = A--
-    djnz limit_min_bucle    ;; IF B !=0
+    jp p , limit_max        ;; IF A > 0
+    neg                     ;; A = |B| (requested steps)
+    ld b , a                ;; B = requested steps
+    ld a , (hl)             ;; A = Pos
+    sub e                   ;; A = Pos - Min_Limit (margin)
+    ret c                   ;; Already < Min_Limit
+    ret z                   ;; Already == Min_Limit
+    cp b                    ;; Compare margin with requested steps
+    jr nc , _min_steps_ok
+    ld b , a                ;; Clamp steps to available margin
+_min_steps_ok:
+    ld a , (hl)
+    sub b
+    ld (hl) , a
 ret
 
 limit_max:
-    ld a , (hl)             ;; A = Pos(HL)
-    inc hl                  ;; Next Position HL (Width | Height)
-    add (hl)                ;; A = Pos(A) + (Width | Height)(HL)
-    dec hl                  ;; Previous Position HL (Pos X | Pos Y)
-    sub d                   ;; A = Pos(A) + (Width | Height)(HL) - Limit Max(D)
-    jp p , limit_change_position
-limit_max_bucle:
-    ret z                   ;; IF A = 0
-    inc (hl)                ;; (HL)Pos = (HL)Pos++
-    dec a                   ;; A = A--
-    djnz limit_max_bucle    ;; IF B !=0
-ret
-limit_change_position:
-    ld a , d                ;; A = Limit Max
-    inc hl                  ;; Next Position HL (Width | Height)
-    sub (hl)                ;; A = Limit Max - (Width | Height)
-    dec hl                  ;; Previous Position HL (Pos X | Pos Y)
+    ld a , d                ;; A = Max_Limit
+    inc hl                  ;; HL -> Width | Height
+    sub (hl)                ;; A = Max_Limit - Size
+    dec hl                  ;; HL -> Pos
+    sub (hl)                ;; A = (Max_Limit - Size) - Pos (margin)
+    ret c                   ;; Already past Max_Limit - Size
+    ret z                   ;; Already at Max_Limit - Size
+    cp b                    ;; Compare margin with requested steps
+    jr nc , _max_steps_ok
+    ld b , a                ;; Clamp steps to available margin
+_max_steps_ok:
+    ld a , (hl)
+    add b
+    ld (hl) , a
 ret
 
 ;;===============================================================================
@@ -222,17 +223,18 @@ ret
 axis_collision:
     ld a , (ix)         ;; First Entity X/Y Pos
     add 1(ix)           ;; A = X/Y Pos(A) + Width/Height(IX) 
-    sub (iy)            ;; A = [X/Y Pos(A) + Width/Height(A)] - Second Entity X/Y Pos(IY)
+    cp (iy)             ;; Unsigned compare with Second Entity X/Y Pos
+    jr c , no_collision ;; No collision
     jr z , no_collision ;; No collision
-    jp m , no_collision ;; No collision
 
     ;; Second Check
 
     ld a , (iy)         ;; Second Entity X/Y Pos 
     add 1(iy)           ;; A = X/Y Pos(A) + Width/Height(IY)
-    sub (ix)            ;; A = [X/Y Pos(A) + Width/Height(A)] - Second Entity X/Y Pos(IX)
+    cp (ix)             ;; Unsigned compare with First Entity X/Y Pos
+    jr c , no_collision ;; No collision
     jr z , no_collision ;; No collision
-    jp m , no_collision ;; No collision
+    ld a , #1
 ret
 
 no_collision:

@@ -178,6 +178,7 @@ defineObjectValues g , 7    ;; 7
 defineObjectValues h , 8    ;; 8
 defineObjectValues i , 9    ;; 9
 defineObjectValues j , 10   ;; 10
+all_objects_room: .db #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF
 
 
 ;;==============================================================================================
@@ -255,6 +256,9 @@ number_of_parameters = #8
 .globl move_entity_asm
 .globl simple_loop_inc_hl
 .globl clean_last_position_entity
+.globl cpct_getScreenPtr_asm
+.globl cpct_drawSprite_asm
+.globl actual_room
 
 .area _CODE 
 
@@ -289,6 +293,16 @@ set_object_screen_asm::
     ret nz                  ;; IF NoT exist Space
     push bc                 ;; Save BC Values (Screen Position)
     ld (hl) , d             ;; (HL) Objects Array = Id Object
+    push de
+    push bc
+    ld a , e
+    ld hl , #all_objects_room
+    call simple_loop_inc_hl
+    ld de , #actual_room
+    ld a  , (de)
+    ld (hl) , a
+    pop bc
+    pop de
     call get_object_by_id   ;; Get Object by ID
     push hl                 ;; Save HL
     pop  ix                 ;; Recover HL into IX
@@ -301,7 +315,6 @@ set_object_screen_asm::
     ld a , 4(ix)            ;; A = Height Object
     ld 4(iy) , a            ;; IY = Height Object
     ld 0(iy) , c            ;; IY = X Pos
-    dec c                   ;; Decrement C
     ld 2(iy) , c            ;; IY = Last X
     ld 3(iy) , b            ;; IY = Y Pos
     ld 5(iy) , b            ;; IY = Last Y
@@ -361,6 +374,46 @@ _loop_reset_objects::
     ld (hl) , #0                ;; HL = 0
     inc hl                      ;; Next Object (HL)
     djnz _loop_reset_objects
+    ld hl , #all_objects_room
+    ld  b , #number_of_objects
+_loop_reset_objects_room:
+    ld (hl) , #0xFF
+    inc hl
+    djnz _loop_reset_objects_room
+ret
+
+;;=============================================================
+;; FUNCTION HIDE_ROOM_OBJECTS_ASM
+;;=============================================================
+hide_room_objects_asm::
+    ld hl , #all_objects
+    ld b  , #number_of_objects
+    ld c  , #0
+_loop_hide_objects:
+    ld a , (hl)
+    or a
+    jr z , _next_hide_object
+    push hl
+    push bc
+    ld a , c
+    ld hl , #all_objects_room
+    call simple_loop_inc_hl
+    ld de , #actual_room
+    ld a  , (de)
+    cp (hl)
+    pop bc
+    push bc
+    jr nz , _skip_hide_object
+    ld e , c
+    call get_object_position_by_array_pos
+    call clean_last_position_entity
+_skip_hide_object:
+    pop bc
+    pop hl
+_next_hide_object:
+    inc hl
+    inc c
+    djnz _loop_hide_objects
 ret
 ;;=============================================================
 ;; FUNCTION USE OBJECT ASM
@@ -402,7 +455,25 @@ draw_objects_asm::
 _loop_draw_objects:
     ld a , (hl)                 ;; A = Id Object
     or a                        ;; Active Flags
-    call nz , draw_single_object;; Draw Single Object
+    jr z , _next_draw_object
+    push af
+    push hl
+    push bc
+    ld a , c
+    ld hl , #all_objects_room
+    call simple_loop_inc_hl
+    ld de , #actual_room
+    ld a  , (de)
+    cp (hl)
+    pop bc
+    pop hl
+    jr nz , _skip_draw_object
+    pop af
+    call draw_single_object     ;; Draw Single Object
+    jr _next_draw_object
+_skip_draw_object:
+    pop af
+_next_draw_object:
     inc hl                      ;; Next HL Position
     inc c                       ;; Increment Array Pos
     djnz _loop_draw_objects
@@ -423,12 +494,18 @@ draw_single_object:
     push bc                                     ;; Save BC
     ld e , c                                    ;; E = Array Pos(C)
     call get_object_position_by_array_pos       ;; Object Array Pos
-    ld e , 1(ix)                                ;; First Sprite Part
-    ld d , 2(ix)                                ;; Second Sprite Part
-    push hl                                     ;; Save HL
-    call check_sprite_draw                      ;; CHECK DRAW
-    pop hl                                      ;; Recover HL
-    call nz , draw_entity_asm                   ;; Draw Entity
+    push hl
+    pop iy
+    ld de , #0xC000
+    ld c  , 0(iy)
+    ld b  , 3(iy)
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    ld l  , 1(ix)
+    ld h  , 2(ix)
+    ld c  , 1(iy)
+    ld b  , 4(iy)
+    call cpct_drawSprite_asm
     pop  bc                                     ;; Recover BC Values
     pop  hl                                     ;; Recover HL Values
 ret
@@ -442,7 +519,25 @@ objects_collision_asm::
 _loop_object_collision:
     ld a , (hl)                 ;; A = HL
     or a                        ;; Active Flags
-    call nz , collision_single_object
+    jr z , _next_col_object
+    push af
+    push hl
+    push bc
+    ld a , c
+    ld hl , #all_objects_room
+    call simple_loop_inc_hl
+    ld de , #actual_room
+    ld a  , (de)
+    cp (hl)
+    pop bc
+    pop hl
+    jr nz , _skip_col_object
+    pop af
+    call collision_single_object
+    jr _next_col_object
+_skip_col_object:
+    pop af
+_next_col_object:
     inc c                       ;; Array Pos
     inc hl                      ;; HL Pos
     djnz _loop_object_collision
