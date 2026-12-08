@@ -164,6 +164,7 @@ Tradams_Turret_0::
 .globl entity_attack_param_asm
 .globl spawn_enemy_bullet_asm
 .globl spawn_enemy_mine_asm
+.globl check_obstacle_collision_asm
 
 .globl cpct_getRandom_lcg_u8_asm
 ;;===============================================================================
@@ -336,6 +337,16 @@ _next_enemy_setting:
 	ld a , (hl)							;; A = Enemy Height
 	ld 4(iy) , a 						;; Enemy Height = A
 	pop ix 								;; Recover HL Values INTO IX --------(3)
+	push ix
+	call check_obstacle_collision_asm
+	or a
+	jr z , _enemy_spawn_obs_ok
+	ld 0(iy) , #38
+	ld 2(iy) , #38
+	ld 3(iy) , #96
+	ld 5(iy) , #95
+_enemy_spawn_obs_ok:
+	pop ix
 	pop bc 								;; Recover BC Values ----------------(0)
 	push bc 							;; Save BC Values -------------------(4)
 	push ix 							;; Save HL Values -------------------(5)
@@ -690,6 +701,14 @@ _check_last_movement::
 	push hl 					;; Save Enemy Pos --------------(S2)
 	call move_entity_asm 		;; Move Entity
 	pop  iy 					;; IY = Enemy Pos --------------(S1)
+	call check_obstacle_collision_asm
+	or a
+	jr z , _robot_obs_ok
+	ld a , 2(iy)
+	ld 0(iy) , a
+	ld a , 5(iy)
+	ld 3(iy) , a
+_robot_obs_ok:
 	pop  bc 					;; Recover C (enemy index)
 	ld a , 0(iy) 				;; Check if stuck on wall
 	cp 2(iy)
@@ -928,14 +947,14 @@ _loop_player_enemies_collision:
 	push hl 							;; Save HL Values
 	ld a , (hl) 						;; A = Active Enemy
 	or a 								;; Active Flags
-	jr z , _next_PE_collision
+	jp z , _next_PE_collision
 	call get_enemy_position 			;; HL = Position Enemy Pointer
 	push hl 							;; Save HL Values
 	pop  ix 							;; Recover HL Values into IX
 	ld iy , #player_position			;; IY = Player Position
 	call collision_entities_asm 		;; Check Collision
 	or a 								;; Active Flags
-	jr z , _next_PE_collision 			;; Jump if no collision
+	jp z , _next_PE_collision 			;; Jump if no collision
 	pop hl 								;; Recover HL Values
 	pop bc 								;; Recover BC Values
 	push bc 							;; Save BC Values
@@ -972,6 +991,16 @@ _kb_y_ok:
 	push ix
 	pop hl
 	call move_entity_asm
+	push ix
+	pop iy
+	call check_obstacle_collision_asm
+	or a
+	jr z , _kb_obs_ok
+	ld a , 2(iy)
+	ld 0(iy) , a
+	ld a , 5(iy)
+	ld 3(iy) , a
+_kb_obs_ok:
 	pop hl
 	pop bc
 	push bc
@@ -1054,6 +1083,14 @@ _m_move:
 	push hl
 	call move_entity_asm
 	pop iy
+	call check_obstacle_collision_asm
+	or a
+	jr z , _miner_obs_ok
+	ld a , 2(iy)
+	ld 0(iy) , a
+	ld a , 5(iy)
+	ld 3(iy) , a
+_miner_obs_ok:
 	pop bc
 	ld a , 0(iy)
 	cp 2(iy)

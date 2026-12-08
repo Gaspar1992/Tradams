@@ -23,6 +23,8 @@
 .globl mine_explode_damage_asm
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
+.globl check_obstacle_collision_asm
+.globl draw_room_obstacles_asm
 
 Min_screen_W       = #4                     ;; Min Width of the screen (bytes)
 Max_screen_W       = #80 - Min_screen_W     ;; Max Width of the screen (bytes)
@@ -30,10 +32,19 @@ Min_screen_H       = #32 + #8               ;; Min Height of the screen (pixels)
 Max_screen_H       = #200 - #16             ;; Max Height of the screen (pixels)
 
 
-bullet_sprite: .db #0x46, #0x26
+bullet_sprite:
+    .db #0x33, #0xcc
+    .db #0x77, #0xee
+    .db #0xff, #0xff
+    .db #0xff, #0xff
+    .db #0x77, #0xee
+    .db #0x33, #0xcc
 
-bullet_width = #1
-bullet_height = #2
+bullet_width = #2
+bullet_height = #6
+
+enemy_bullet_sprite:
+    .db #0x66, #0xff, #0xff, #0x66
 
 ;; Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
 .macro defineEntityAttack name , Active,  Speed , life , Direction , Damage
@@ -59,28 +70,8 @@ defineEntityAttack g , 0 , 0 , 0 , 0 , 0   ;; 7
 defineEntityAttack h , 0 , 0 , 0 , 0 , 0   ;; 8
 defineEntityAttack i , 0 , 0 , 0 , 0 , 0   ;; 9
 defineEntityAttack j , 0 , 0 , 0 , 0 , 0   ;; 10
-defineEntityAttack k , 0 , 0 , 0 , 0 , 0   ;; 11
-defineEntityAttack l , 0 , 0 , 0 , 0 , 0   ;; 12
-defineEntityAttack m , 0 , 0 , 0 , 0 , 0   ;; 13
-defineEntityAttack n , 0 , 0 , 0 , 0 , 0   ;; 14
-defineEntityAttack o , 0 , 0 , 0 , 0 , 0   ;; 15
-defineEntityAttack p , 0 , 0 , 0 , 0 , 0   ;; 16
-defineEntityAttack q , 0 , 0 , 0 , 0 , 0   ;; 17
-defineEntityAttack r , 0 , 0 , 0 , 0 , 0   ;; 18
-defineEntityAttack s , 0 , 0 , 0 , 0 , 0   ;; 19
-defineEntityAttack t , 0 , 0 , 0 , 0 , 0   ;; 20
-defineEntityAttack u , 0 , 0 , 0 , 0 , 0   ;; 21
-defineEntityAttack v , 0 , 0 , 0 , 0 , 0   ;; 22
-defineEntityAttack w , 0 , 0 , 0 , 0 , 0   ;; 23
-defineEntityAttack x , 0 , 0 , 0 , 0 , 0   ;; 24
-defineEntityAttack y , 0 , 0 , 0 , 0 , 0   ;; 25
-defineEntityAttack z , 0 , 0 , 0 , 0 , 0   ;; 26
-defineEntityAttack aa , 0 , 0 , 0 , 0 , 0  ;; 27
-defineEntityAttack ab , 0 , 0 , 0 , 0 , 0  ;; 28
-defineEntityAttack ac , 0 , 0 , 0 , 0 , 0  ;; 29
-defineEntityAttack ad , 0 , 0 , 0 , 0 , 0  ;; 30
 
-max_attack_into_screen = 30
+max_attack_into_screen = 10
 
 max_attack_into_screen_asm:: .db #max_attack_into_screen
 defineEntityAttack aux , 0 , 0 , 0 , 0 , 0   ;; AUXILIAR
@@ -344,6 +335,13 @@ _x_attack_movement:
     ld b , 1(ix)
 _attack_movement:
     call move_entity_asm
+    call check_obstacle_collision_asm
+    or a
+    jr z , _attack_no_obs
+    call disabled_actual_attack
+    call draw_room_obstacles_asm
+    ret
+_attack_no_obs:
     ld a , 3(ix)                            ;; A = Attack Direction
     cp #3                                   ;; Left
     jr z , _check_x_movement
@@ -419,7 +417,7 @@ _eh_slot_ok:
     ld 0(ix) , #1
     ld 3(ix) , #45
     ld 5(ix) , #1
-    ld 8(ix) , #2
+    ld 8(ix) , #4
     ld a , 1(iy)
     dec a
     srl a
@@ -427,7 +425,7 @@ _eh_slot_ok:
     ld 4(ix) , a
     ld 6(ix) , a
     ld a , 4(iy)
-    sub #2
+    sub #4
     srl a
     add 3(iy)
     ld 7(ix) , a
@@ -504,6 +502,25 @@ _loop_eh_update:
     ld a  , 3(iy)
     cp 5(iy)
     jr z , _eh_expire
+    push bc
+    push ix
+    call check_obstacle_collision_asm
+    pop ix
+    pop bc
+    or a
+    jr z , _eh_check_player
+    ld 0(ix) , #0
+    push bc
+    push ix
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    call clean_last_position_entity
+    call draw_room_obstacles_asm
+    pop ix
+    pop bc
+    jr _next_eh_update
 _eh_check_player:
     ld hl , #player_damage_cooldown
     ld a  , (hl)
@@ -564,7 +581,7 @@ _loop_eh_draw:
     pop hl
     ld de , #4
     add hl , de
-    ld de , #bullet_sprite
+    ld de , #enemy_bullet_sprite
     call draw_entity_asm
     jr _eh_draw_done
 _draw_eh_mine:

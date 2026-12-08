@@ -18,7 +18,7 @@ init_game_instructions: .db #1 ;; Initial Room
 
 interruption:   .db interruption_value      ;; Wait interruptions
 
-interruption_value = #12
+interruption_value = #6
 
 .globl keyboard_function
 
@@ -61,7 +61,7 @@ palette_ORANGE::
 palette_BLACK::
 	.db #0x54	;; BLACK
 	.db #0x44	;; BLUE
-	.db #0x54	;; BLACK
+	.db #0x58	;; PURPLE (keeps walls/HUD visible in HIDDEN_ROOM)
 	.db #0x40	;; GREY
 
 palette_MAUVE::

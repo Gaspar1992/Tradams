@@ -119,6 +119,7 @@ player_damage_cooldown:: .db #0
 .globl hud_changes
 .globl set_attack_into_screen
 .globl spawn_player_mine_asm
+.globl check_obstacle_collision_asm
 .globl actual_action
 
 .globl number_of_bag_parameters
@@ -264,14 +265,18 @@ player_update_asm::
 	call cooldown_control
 	call damage_cooldown_control
 	ld hl , #actual_action		;; Actual Action Pointer
-	ld a , (hl)					;; Action Value
+	ld a , (hl)					;; Action Bitmask
 	or a 						;; Active Flags
 	ret z						;; Return IF A = 0
-	cp #SPACE_BUTTON
-	jp z , player_attack
-	cp #MINE_BUTTON
-	jp z , player_place_mine
-	jr move_player_general
+	call move_player_bitmask
+	ld hl , #actual_action
+	ld a , (hl)
+	bit 4 , a
+	call nz , player_attack
+	ld hl , #actual_action
+	ld a , (hl)
+	bit 6 , a
+	call nz , player_place_mine
 ret
 cooldown_control::
 	ld hl , #player_cooldown		;; HL = Pointer to CoolDown
@@ -294,7 +299,7 @@ select_player_sprite:
 	ld hl , #player_vision	;; Pointer to Player Vision
 	ld  a , (hl)			;; A = Player Vision
 	ld  b , a  				;; B = A
-	inc (hl)				;; Next Position
+	inc hl					;; Next Position (last_vision)
 	sub (hl)				;; A = A - (HL)
 	ret z 					;; If A = 0 Return
 	ld (hl) , b				;; (HL)last vision = B(New vision)
@@ -339,63 +344,80 @@ ret
 ;;===============================================================================
 ;; FUNCTION MOVE_PLAYER_GENERAL
 ;;===============================================================================
-move_player_general:
-	ld bc , #0					;; BC = 0
-	ld hl , #player_skills		;; HL = Pointer to Skills
-	cp #UP_BUTTON				;; IF PRESS UP (W)
-	jr z , move_player_up		;; IF A == 0 THEN JUMP
-	cp #RIGHT_BUTTON			;; IF PRESS RIGHT (D)
-	jr z , move_player_right	;; IF A == 0 THEN JUMP
-	cp #LEFT_BUTTON				;; IF PRESS LEFT (A)
-	jr z , move_player_left		;; IF A == 0 THEN JUMP
-;;===============================================================================
-;; FUNCTION MOVE_PLAYER_DOWN
-;;===============================================================================
-	ld a , #DOWN_BUTTON			;; A = DOWN_BUTTON
-	dec a 						;; Decrement A Value
-	ld de , #player_vision		;; DE = Pointer to player vision
-	ld (de) , a 				;; (DE) Player Vision = A
-	inc hl 						;; Next Position Speed Y
-	ld c  , (hl)				;; C = Speed Value(HL)
-	jr _move_player
-;;===============================================================================
-;; FUNCTION MOVE_PLAYER_UP
-;;===============================================================================
-move_player_up:
-	ld a , #UP_BUTTON			;; A = UP_BUTTON
-	dec a 						;; Decrement A Value
-	ld de , #player_vision		;; DE = Pointer to player vision
-	ld (de) , a 				;; (DE) Player Vision = A
-	inc hl 						;; Next Position Speed Y
-	ld a  , (hl)				;; A = Speed Value(HL)
-	neg 						;; A = -A
-	ld c  ,  a 					;; B = -A
-	jr _move_player
-;;===============================================================================
-;; FUNCTION MOVE_PLAYER_RIGHT
-;;===============================================================================
-move_player_right:
-	ld a , #RIGHT_BUTTON		;; A = UP_BUTTON
-	dec a 						;; Decrement A Value
-	ld de , #player_vision		;; DE = Pointer to player vision
-	ld (de) , a 				;; (DE) Player Vision = A
-	ld b  , (hl) 				;; B = Speed Value(HL)
-	jr _move_player
-;;===============================================================================
-;; FUNCTION MOVE_PLAYER_LEFT
-;;===============================================================================
-move_player_left:
-	ld a , #LEFT_BUTTON			;; A = UP_BUTTON
-	dec a 						;; Decrement A Value
-	ld de , #player_vision		;; DE = Pointer to player vision
-	ld (de) , a 				;; (DE) Player Vision = A
-	ld a  , (hl) 				;; A = Speed Value(HL)
-	neg 						;; A = -A
-	ld b  ,  a					;; B = -A
-_move_player:
-	ld hl , #player_position	;; HL = Player Position Pointer
-	call move_entity_asm		;; Move Player
-	call select_player_sprite	;; Select Next Player Sprite
+move_player_bitmask:
+	ld d , a					;; D = action bitmask
+	ld b , #0					;; B = dx
+	ld c , #0					;; C = dy
+	ld hl , #player_skills
+	bit 2 , d					;; D (Right)
+	jr z , _check_bit_left
+	ld b , (hl)
+	ld e , #2
+	ld hl , #player_vision
+	ld (hl) , e
+	jr _check_bit_vert
+_check_bit_left:
+	bit 3 , d					;; A (Left)
+	jr z , _check_bit_vert
+	ld a , (hl)
+	neg
+	ld b , a
+	ld e , #3
+	ld hl , #player_vision
+	ld (hl) , e
+_check_bit_vert:
+	ld hl , #player_skills
+	inc hl						;; spY
+	bit 0 , d					;; S (Down)
+	jr z , _check_bit_up
+	ld c , (hl)
+	ld e , #0
+	ld hl , #player_vision
+	ld (hl) , e
+	jr _do_move_axes
+_check_bit_up:
+	bit 1 , d					;; W (Up)
+	jr z , _do_move_axes
+	ld a , (hl)
+	neg
+	ld c , a
+	ld e , #1
+	ld hl , #player_vision
+	ld (hl) , e
+_do_move_axes:
+	ld a , b
+	or c
+	ret z
+	ld a , b
+	or a
+	jr z , _move_y_axis
+	push bc
+	ld c , #0
+	ld hl , #player_position
+	call move_entity_asm
+	ld iy , #player_position
+	call check_obstacle_collision_asm
+	or a
+	jr z , _x_obs_ok
+	ld a , 2(iy)
+	ld 0(iy) , a
+_x_obs_ok:
+	pop bc
+_move_y_axis:
+	ld a , c
+	or a
+	jr z , _after_move_axes
+	ld b , #0
+	ld hl , #player_position
+	call move_entity_asm
+	ld iy , #player_position
+	call check_obstacle_collision_asm
+	or a
+	jr z , _after_move_axes
+	ld a , 5(iy)
+	ld 3(iy) , a
+_after_move_axes:
+	call select_player_sprite
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ATTACK

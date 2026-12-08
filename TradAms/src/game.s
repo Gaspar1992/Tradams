@@ -61,6 +61,7 @@
 .globl actual_action
 .globl draw_stairs_asm
 .globl check_room_clear_asm
+.globl clear_room_obstacles_asm
 ;;===============================================================================
 ;; CODE SECTION
 ;;===============================================================================
@@ -107,6 +108,7 @@ game_bucle:
     call reset_enemies_room_asm
     call reset_enemy_hazards_asm
     call reset_player_mines_asm
+    call clear_room_obstacles_asm
     call level_transition_screen
     call reset_player_position_asm
     call initialize_player_hud_asm
@@ -130,8 +132,8 @@ _loop_game_bucle:
 continue_game_bucle:
     ld hl , #actual_action
     ld a  , (hl)
-    cp #6
-    call z , pause_bucle
+    bit 5 , a
+    call nz , pause_bucle
     ;; Updates
     call update_attacks_asm
     call update_enemy_hazards_asm
@@ -171,6 +173,7 @@ _game_over:
     call reset_enemies_room_asm
     call reset_enemy_hazards_asm
     call reset_player_mines_asm
+    call clear_room_obstacles_asm
     call clear_screen_asm
     call game_over_bucle
 ret
@@ -197,20 +200,20 @@ _pause_wait_rel1:
     call cpct_waitVSYNC_asm
     ld hl , #actual_action
     ld a  , (hl)
-    cp #6
-    jr z , _pause_wait_rel1
+    bit 5 , a
+    jr nz , _pause_wait_rel1
 _pause_wait_press:
     call cpct_waitVSYNC_asm
     ld hl , #actual_action
     ld a  , (hl)
-    cp #6
-    jr nz , _pause_wait_press
+    bit 5 , a
+    jr z , _pause_wait_press
 _pause_wait_rel2:
     call cpct_waitVSYNC_asm
     ld hl , #actual_action
     ld a  , (hl)
-    cp #6
-    jr z , _pause_wait_rel2
+    bit 5 , a
+    jr nz , _pause_wait_rel2
     call cpct_waitVSYNC_asm
     call clear_pause_screen
 ret

@@ -39,9 +39,12 @@ keyboard_function::
 	call cpct_scanKeyboard_asm  ;; Read KeyBoard
 	ld hl , #keys			    ;; Keys
 	ld b , #number_actions		;; Prepare to KeyBoard Function
-	call key_check				;; Check Keys
+	ld c , #0					;; Bitmask accumulator
+	call key_check				;; Check all Keys
 	ld hl , #actual_action		;; Actual_Action
-	ld (hl) , b					;; Give value
+	ld (hl) , c					;; Store bitmask
+	ld a , c
+	or a						;; Z/NZ flag for interruption handler
 ret
 
 key_check:
@@ -49,13 +52,16 @@ key_check:
 	inc hl						;; Increment to Next Part of Key
 	ld d , (hl)					;; Second Part of key 
 	inc hl 						;; Increment to Next Key
-	ex de , hl					;; ExChange DE <=> HL
-	push de						;; Save DE (KEY VALUES)
-	push bc						;; Save BC (B = Action)
+	sla c						;; Shift bitmask left
+	push hl						;; Save next key pointer
+	push bc						;; Save B (counter) & C (bitmask)
+	ex de , hl					;; HL = key code
 	call cpct_isKeyPressed_asm	;; Check Key hl
-	pop bc						;; Recover (B = Action)
-	pop hl						;; Recover (KEY VALUES)
+	pop bc						;; Recover B & C
+	pop hl						;; Recover next key pointer
 	or a						;; Active Flags
-	ret nz						;; IF A != 0 KEY ACTIVE
+	jr z , _key_not_pressed
+	set 0 , c
+_key_not_pressed:
 	djnz key_check
 ret

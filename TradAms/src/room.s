@@ -355,6 +355,31 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl count_active_enemies_asm
 .globl set_boss_room_asm
 .globl cpct_waitVSYNC_asm
+.globl collision_entities_asm
+.globl actual_level
+.globl clean_last_position_entity
+
+MAX_ROOM_OBSTACLES = 4
+room_obstacles_count:: .db #0
+room_obstacles:: .ds 24
+
+SAFE_OBSTACLE_SLOTS:
+	.db 18 , 58
+	.db 58 , 58
+	.db 18 , 138
+	.db 58 , 138
+	.db 22 , 98
+	.db 54 , 98
+	.db 38 , 64
+	.db 38 , 132
+
+PAT_CORNERS:  .db 4 , 0 , 1 , 2 , 3
+PAT_SIDES:    .db 2 , 4 , 5
+PAT_DIAG_A:   .db 2 , 0 , 3
+PAT_VERTICAL: .db 2 , 6 , 7
+PAT_DIAG_B:   .db 2 , 1 , 2
+OBSTACLE_PATTERNS:
+	.dw PAT_CORNERS , PAT_SIDES , PAT_DIAG_A , PAT_VERTICAL , PAT_DIAG_B
 
 .globl player_position
 
@@ -382,6 +407,12 @@ set_initial_room::
 	inc hl 						;; Pointer to Actual Room ID Value
 	ld a , (de)					;; A = First Room ID Value
 	ld (hl) , a					;; (HL)Actual ID value = First Room ID Value
+	inc hl
+	ld (hl) , #0				;; Actual Finished = 0
+	ld hl , #room_obstacles_count
+	ld (hl) , #0
+	ld ix , #actual_room
+	call select_palette_colour
 ret
 ;;===============================================================================
 ;; FUNCTION SET_ACTUAL_ROOM:
@@ -519,6 +550,9 @@ _loop_set_connector_connections:
 	ld a , (de)											;; A = Index Hole Value
 	or a 												;; Active Flags
 	jp m , _next_iteration_connector_connections		;; IF A < 0 THEN JUMP
+	ld a , (ix)											;; A = Room Hole
+	or a
+	jr z , _next_iteration_connector_connections		;; Empty slot: no door
 	ld a , c 											;; A = C 
 	add (hl)											;; A = Connection Value(HL)
 	ld c , a 											;; C = Connection Value(A)
@@ -602,6 +636,7 @@ draw_room_asm::
 	ld  c , #1
 	call draw_room_construction
 	call draw_connection_room
+	call draw_room_obstacles_asm
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_CONNECTION_ROOM:
@@ -748,6 +783,7 @@ change_room_asm::
 	call hide_room_objects_asm
 	call reset_enemy_hazards_asm
 	call reset_player_mines_asm
+	call clear_room_obstacles_asm
 	ld ix , #actual_room			;; Pointer to Actual Room
 	ld  a , 0(ix)					;; A = Index Room
 	call find_room_by_id
@@ -864,8 +900,9 @@ ret
 ;;	Output Parameters:		HL = Pointer to Room
 ;;===============================================================================
 find_room_by_id:
+	ld hl , #NUMBER_OF_GENERATED_ROOMS		;; Number of Generated Rooms
+	ld  b , (hl)
 	ld hl , #generated_rooms				;; Generated Room Pointer
-	ld  b , #NUMBER_OF_GENERATED_ROOMS		;; Number of Generated Rooms
 	ld  c , a 								;; C = A(ID)
 _loop_find_by_id:
 	cp (hl)									;; Compare ID 
@@ -890,6 +927,7 @@ ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_r
 set_specific_setting_room::
 	call unset_stairs_asm
 	call reset_enemies_room_asm
+	call setup_room_obstacles
 	ld b  , #INITIAL_ROOM
 	ld hl , #actual_room			;; Actual Room
 	inc hl							;; Next Pointer Position(Connect Values)
@@ -991,5 +1029,199 @@ check_room_clear_asm::
 	cp #BOSSES_ROOM
 	ret nz
 	call set_stairs_asm
+ret
+
+;;===============================================================================
+;; ROOM OBSTACLES (PATTERNS + DETERMINISTIC SAFE MIX)
+;;===============================================================================
+;; Input: A = slot index (0..7), IY = destination TEntity in room_obstacles
+add_obstacle_slot:
+	and #7
+	add a
+	ld hl , #SAFE_OBSTACLE_SLOTS
+	call simple_loop_inc_hl
+	ld a  , (hl)
+	ld 0(iy) , a
+	ld 1(iy) , #4
+	ld 2(iy) , a
+	inc hl
+	ld a  , (hl)
+	ld 3(iy) , a
+	ld 4(iy) , #16
+	ld 5(iy) , a
+ret
+
+setup_room_obstacles:
+	ld hl , #room_obstacles_count
+	ld (hl) , #0
+	ld hl , #actual_room
+	inc hl
+	inc hl
+	ld a  , (hl)
+	cp #CONNECTOR_ROOM
+	jr z , _obs_room_allowed
+	cp #SURVIVE_ROOM
+	jr z , _obs_room_allowed
+	cp #BOSSES_ROOM
+	ret nz
+_obs_room_allowed:
+	ld hl , #actual_room
+	ld a  , (hl)
+	ld hl , #actual_level
+	add (hl)
+	and #7
+	or a
+	ret z
+	cp #6
+	jr nc , _obs_random_mix
+	dec a
+	add a
+	ld hl , #OBSTACLE_PATTERNS
+	call simple_loop_inc_hl
+	ld e , (hl)
+	inc hl
+	ld d , (hl)
+	ex de , hl
+	ld b  , (hl)
+	inc hl
+	ld de , #room_obstacles_count
+	ld a  , b
+	ld (de) , a
+	ld iy , #room_obstacles
+_obs_pat_loop:
+	push bc
+	push hl
+	ld a , (hl)
+	call add_obstacle_slot
+	ld de , #6
+	add iy , de
+	pop hl
+	inc hl
+	pop bc
+	djnz _obs_pat_loop
+ret
+
+_obs_random_mix:
+	ld hl , #actual_room
+	ld a  , (hl)
+	ld hl , #actual_level
+	add (hl)
+	ld c  , a
+	ld b  , #3
+	ld de , #room_obstacles_count
+	ld a  , b
+	ld (de) , a
+	ld iy , #room_obstacles
+_obs_rand_loop:
+	push bc
+	ld a  , c
+	add b
+	add b
+	add b
+	call add_obstacle_slot
+	ld de , #6
+	add iy , de
+	pop bc
+	djnz _obs_rand_loop
+ret
+
+clear_room_obstacles_asm::
+	push bc
+	push de
+	push hl
+	push ix
+	ld hl , #room_obstacles_count
+	ld a  , (hl)
+	or a
+	jr z , _done_clear_obs
+	ld b  , a
+	ld (hl) , #0
+	ld hl , #room_obstacles
+_loop_clear_obs:
+	push bc
+	push hl
+	call clean_last_position_entity
+	pop hl
+	ld de , #6
+	add hl , de
+	pop bc
+	djnz _loop_clear_obs
+_done_clear_obs:
+	pop ix
+	pop hl
+	pop de
+	pop bc
+ret
+
+draw_room_obstacles_asm::
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld hl , #room_obstacles_count
+	ld a  , (hl)
+	or a
+	jr z , _done_draw_obs
+	ld b  , a
+	ld ix , #room_obstacles
+_loop_draw_obs:
+	push bc
+	push ix
+	ld c  , 0(ix)
+	ld b  , 3(ix)
+	ld hl , #TRADAMS_TILE_4
+	call draw_room_tile
+	pop ix
+	ld de , #6
+	add ix , de
+	pop bc
+	djnz _loop_draw_obs
+_done_draw_obs:
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+ret
+
+;; Input: IY = entity TEntity | Output: A = 1 if collision, 0 otherwise (preserves BC, DE, HL, IX, IY)
+check_obstacle_collision_asm::
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld hl , #room_obstacles_count
+	ld a  , (hl)
+	or a
+	jr z , _obs_no_collision
+	ld b  , a
+	ld ix , #room_obstacles
+_loop_chk_obs:
+	push bc
+	push ix
+	push iy
+	call collision_entities_asm
+	pop iy
+	pop ix
+	pop bc
+	or a
+	jr nz , _obs_collided
+	ld de , #6
+	add ix , de
+	djnz _loop_chk_obs
+_obs_no_collision:
+	xor a
+	jr _obs_ret
+_obs_collided:
+	ld a , #1
+	or a
+_obs_ret:
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
 ret
 
