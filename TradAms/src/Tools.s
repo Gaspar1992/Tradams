@@ -11,6 +11,7 @@ SCREEN_H_IT = SCREEN_H / #10
 
 pvideomem          = #0xC000  ;; First byte of video memory
 frame_redraw_dirty:: .db #1
+player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
 
 .globl cpct_getScreenPtr_asm
@@ -135,52 +136,176 @@ clean_last_position_entity::
     call cpct_drawSolidBox_asm
 ret
 ;;===============================================================================
-;; FUNCTION MARK_FLOOR_HEAL (cheap zone test, preserves all registers)
-;; Input: HL => TEntity (X Last Pos at +2 offset is read as lx/ly via +0/+3)
+;; FUNCTION MARK_FLOOR_HEAL (per-piece rect overlap, preserves all registers)
+;; Input: HL => TEntity (x,w,lx,y,h,ly). Sets one bit per decoration piece touched.
 ;;===============================================================================
 mark_floor_heal:
     push af
+    push bc
     push de
     push hl
-    ld  d , (hl)        ;; D = X Last Pos
+    inc hl
+    ld  a , (hl)         ;; width
+    inc hl
+    ld  d , (hl)         ;; D = lx
+    add d
+    ld  e , a            ;; E = lx + width
     inc hl
     inc hl
-    ld  d , (hl)
     inc hl
+    ld  b , (hl)         ;; B = ly
+    dec hl
+    ld  a , (hl)         ;; height
     inc hl
-    inc hl
-    ld  e , (hl)        ;; E = Y Last Pos
-    ;; Vertical band: x 28..45 (center emblem + vertical traces)
-    ld  a , d
-    sub #28
-    cp  #18
-    jr  c , _mfh_set
-    ;; Horizontal trace band: y 93..108
-    ld  a , e
-    sub #93
-    cp  #16
-    jr  c , _mfh_set
-    ;; Corner brackets: x <= 9 or x >= 62, and y 37..51 or 155..178
+    add b
+    ld  c , a            ;; C = ly + height
+    ld  a , #6
+    cp  e
+    jr  nc , _mfh_n0
     ld  a , d
     cp  #10
-    jr  c , _mfh_corner
-    cp  #62
-    jr  c , _mfh_done
-_mfh_corner:
-    ld  a , e
-    sub #37
-    cp  #15
-    jr  c , _mfh_set
-    ld  a , e
-    sub #155
-    cp  #24
-    jr  nc , _mfh_done
-_mfh_set:
-    ld  a , #1
+    jr  nc , _mfh_n0
+    ld  a , #44
+    cp  c
+    jr  nc , _mfh_n0
+    ld  a , b
+    cp  #52
+    jr  nc , _mfh_n0
+    ld  a , (floor_heal_needed)
+    or  #1
     ld  (floor_heal_needed) , a
-_mfh_done:
+_mfh_n0:
+    ld  a , #70
+    cp  e
+    jr  nc , _mfh_n1
+    ld  a , d
+    cp  #74
+    jr  nc , _mfh_n1
+    ld  a , #44
+    cp  c
+    jr  nc , _mfh_n1
+    ld  a , b
+    cp  #52
+    jr  nc , _mfh_n1
+    ld  a , (floor_heal_needed)
+    or  #2
+    ld  (floor_heal_needed) , a
+_mfh_n1:
+    ld  a , #6
+    cp  e
+    jr  nc , _mfh_n2
+    ld  a , d
+    cp  #10
+    jr  nc , _mfh_n2
+    ld  a , #170
+    cp  c
+    jr  nc , _mfh_n2
+    ld  a , b
+    cp  #178
+    jr  nc , _mfh_n2
+    ld  a , (floor_heal_needed)
+    or  #4
+    ld  (floor_heal_needed) , a
+_mfh_n2:
+    ld  a , #70
+    cp  e
+    jr  nc , _mfh_n3
+    ld  a , d
+    cp  #74
+    jr  nc , _mfh_n3
+    ld  a , #170
+    cp  c
+    jr  nc , _mfh_n3
+    ld  a , b
+    cp  #178
+    jr  nc , _mfh_n3
+    ld  a , (floor_heal_needed)
+    or  #8
+    ld  (floor_heal_needed) , a
+_mfh_n3:
+    ld  a , #10
+    cp  e
+    jr  nc , _mfh_n4
+    ld  a , d
+    cp  #20
+    jr  nc , _mfh_n4
+    ld  a , #108
+    cp  c
+    jr  nc , _mfh_n4
+    ld  a , b
+    cp  #109
+    jr  nc , _mfh_n4
+    ld  a , (floor_heal_needed)
+    or  #16
+    ld  (floor_heal_needed) , a
+_mfh_n4:
+    ld  a , #60
+    cp  e
+    jr  nc , _mfh_n5
+    ld  a , d
+    cp  #70
+    jr  nc , _mfh_n5
+    ld  a , #108
+    cp  c
+    jr  nc , _mfh_n5
+    ld  a , b
+    cp  #109
+    jr  nc , _mfh_n5
+    ld  a , (floor_heal_needed)
+    or  #16
+    ld  (floor_heal_needed) , a
+_mfh_n5:
+    ld  a , #39
+    cp  e
+    jr  nc , _mfh_n6
+    ld  a , d
+    cp  #40
+    jr  nc , _mfh_n6
+    ld  a , #46
+    cp  c
+    jr  nc , _mfh_n6
+    ld  a , b
+    cp  #60
+    jr  nc , _mfh_n6
+    ld  a , (floor_heal_needed)
+    or  #32
+    ld  (floor_heal_needed) , a
+_mfh_n6:
+    ld  a , #39
+    cp  e
+    jr  nc , _mfh_n7
+    ld  a , d
+    cp  #40
+    jr  nc , _mfh_n7
+    ld  a , #154
+    cp  c
+    jr  nc , _mfh_n7
+    ld  a , b
+    cp  #168
+    jr  nc , _mfh_n7
+    ld  a , (floor_heal_needed)
+    or  #32
+    ld  (floor_heal_needed) , a
+_mfh_n7:
+    ld  a , #35
+    cp  e
+    jr  nc , _mfh_n8
+    ld  a , d
+    cp  #45
+    jr  nc , _mfh_n8
+    ld  a , #86
+    cp  c
+    jr  nc , _mfh_n8
+    ld  a , b
+    cp  #114
+    jr  nc , _mfh_n8
+    ld  a , (floor_heal_needed)
+    or  #64
+    ld  (floor_heal_needed) , a
+_mfh_n8:
     pop hl
     pop de
+    pop bc
     pop af
 ret
 ;;===============================================================================

@@ -52,6 +52,8 @@
 .globl breached_room_hard
 .globl redraw_room_floor_art_asm
 .globl update_wall_hardware_asm
+.globl draw_player_early_asm
+.globl redraw_player_if_enemy_overlap_asm
 ;; PLAYER
 .globl player_life
 .globl initialize_player_asm
@@ -202,10 +204,11 @@ continue_game_bucle:
     call draw_objects_asm
     call draw_enemy_hazards_asm
     call draw_player_mines_asm
+    call draw_player_early_asm
     call draw_all_enemies_asm
     call draw_front_mines_asm
     call draw_attack_asm
-    call draw_player_asm
+    call redraw_player_if_enemy_overlap_asm
     call hud_update_msg_asm
     call draw_player_hud_asm
     call update_wall_hardware_asm

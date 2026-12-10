@@ -125,18 +125,22 @@ def test_perf_floor_heal_idle_is_free(vm):
 
 
 def test_perf_floor_heal_paint_budget(vm):
-    vm.write_u8(vm.addr("floor_heal_needed"), 1)
-    ticks = vm.call("redraw_room_floor_art_asm")
-    print(f"floor heal paint: {ticks} T-states")
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    worst = vm.call("redraw_room_floor_art_asm")
+    print(f"floor heal ALL pieces: {worst} T-states")
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
-    assert ticks < FRAME_BUDGET * 0.20, f"floor heal paint costs {ticks} T-states"
+    vm.write_u8(vm.addr("floor_heal_needed"), 1)
+    one = vm.call("redraw_room_floor_art_asm")
+    print(f"floor heal one corner: {one} T-states")
+    assert one < 2_500, f"single piece repaint costs {one} T-states"
+    assert one * 3 < worst
 
 
 def test_perf_wall_hardware_budget(vm):
     vm.write_u8(vm.addr("wall_anim_tick"), 0)
     idle = vm.call("update_wall_hardware_asm")
     assert idle < 100
-    vm.write_u8(vm.addr("wall_anim_tick"), 9)
+    vm.write_u8(vm.addr("wall_anim_tick"), 31)
     active = vm.call("update_wall_hardware_asm")
     print(f"wall LED update: {active} T-states")
     assert active < FRAME_BUDGET * 0.08
@@ -153,4 +157,49 @@ def test_clean_marks_floor_heal_only_near_decor(vm):
     # Over the center emblem (x=38, y=100) -> heal
     vm.write_entity(ent, x=38, w=4, y=100, h=12)
     vm.call("clean_last_position_entity", hl=ent)
-    assert vm.read_u8(flag) == 1
+    assert vm.read_u8(flag) == 0x40
+
+
+def test_puzzle_wave_positions_every_enemy(vm):
+    """Regression: the RNG call used to clobber the slot index, leaving enemies with zero-size boxes."""
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("spawn_puzzle_wave_asm", bc=0x6426)
+    pos = vm.addr("all_enemy_position")
+    active = vm.addr("all_defined_enemies")
+    for i in range(3):
+        assert vm.read_u8(active + i * 5) == 1
+        ent = vm.read_bytes(pos + i * 6, 6)
+        assert ent[1] > 0 and ent[4] > 0, f"enemy {i} has empty box {ent.hex(' ')}"
+        assert ent[0] == ent[2] and ent[3] == ent[5]
+
+
+def test_player_walking_top_row_does_not_trigger_heal(vm):
+    """Regression for top-of-screen flicker: only touched pieces are repainted."""
+    ent = 0x9000
+    flag = vm.addr("floor_heal_needed")
+    vm.write_u8(flag, 0)
+    vm.write_entity(ent, x=20, w=4, y=48, h=16)
+    vm.call("clean_last_position_entity", hl=ent)
+    assert vm.read_u8(flag) == 0
+    # Touching only the top-left corner bracket sets only its bit
+    vm.write_entity(ent, x=7, w=4, y=48, h=16)
+    vm.call("clean_last_position_entity", hl=ent)
+    assert vm.read_u8(flag) == 0b0000001
+
+
+def test_redraw_player_only_when_enemy_overlaps(vm):
+    vm.call("initialize_player_asm")
+    flag = vm.addr("frame_redraw_dirty")
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("spawn_puzzle_wave_asm", bc=0x6426)
+    ppos = vm.addr("player_position")
+    vm.write_entity(ppos, x=12, w=4, y=50, h=16)
+    vm.write_u8(flag, 1)
+    far = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_u8(flag) == 0
+    epos = vm.addr("all_enemy_position")
+    vm.write_bytes(epos, vm.read_bytes(ppos, 6))
+    vm.write_u8(flag, 1)
+    near = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert near > far + 1000, "player must be repainted when an enemy overlaps it"

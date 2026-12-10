@@ -36,6 +36,8 @@ TURRET_HEIGHT = #16
 
 .globl cpct_getRandom_lcg_u8_asm
 .globl player_position
+.globl draw_player_asm
+.globl player_dirty_after
 .globl player_add_skills_values_asm
 .globl all_enemy_position
 .globl all_enemy_vision
@@ -400,6 +402,45 @@ get_enemy_position::
 	ld hl , #all_enemy_position
 	jp get_indexed_ptr_asm
 ;;===============================================================================
+;; FUNCTION REDRAW_PLAYER_IF_ENEMY_OVERLAP_ASM
+;; The player is drawn early (tight clean->draw gap to avoid beam flicker). Enemies are
+;; drawn afterwards, so repaint the player on top only if one of them overlaps it.
+;;===============================================================================
+redraw_player_if_enemy_overlap_asm::
+	ld  b , #max_enemies_by_room
+	ld  c , #0
+_rpo_loop:
+	push bc
+	ld  hl , #all_defined_enemies
+	ld  a , c
+	add a
+	add a
+	add c
+	call get_indexed_ptr_asm
+	ld  a , (hl)
+	or  a
+	jr  z , _rpo_next
+	call get_enemy_position
+	push hl
+	pop iy
+	ld  ix , #player_position
+	call collision_entities_asm
+	or  a
+	jr  nz , _rpo_found
+_rpo_next:
+	pop bc
+	inc c
+	djnz _rpo_loop
+	ld  a , (player_dirty_after)
+	ld  (frame_redraw_dirty) , a
+ret
+_rpo_found:
+	pop bc
+	ld  a , #1
+	ld  (frame_redraw_dirty) , a
+	jp  draw_player_asm
+
+;;===============================================================================
 ;; FUNCTION CLEAN_MOVED_ENEMIES_ASM
 ;;===============================================================================
 clean_moved_enemies_asm::
@@ -732,9 +773,12 @@ _check_next_enemy_state:
 	ld a , 3(ix)
 	cp #ENEMY_BOMBER
 	jr z , _call_miner_sm
-	ld hl , #enemy_ai_tick
-	bit 0 , (hl)
+	ld  e , a
+	ld  a , (enemy_ai_tick)
+	add c								;; Offset by enemy index: half the enemies think each frame
+	and #1
 	jr nz , _check_next_enemy
+	ld  a , e
 	cp #ENEMY_TURRET
 	jr z , _call_turret_sm
 	call robot_state_machine
@@ -1031,7 +1075,9 @@ _loop_spw:
 	push bc
 	push de
 	push hl
+	push bc
 	call cpct_getRandom_lcg_u8_asm
+	pop bc
 	and #3
 	cp #3
 	jr nz , _spw_type_ok

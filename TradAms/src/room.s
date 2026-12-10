@@ -763,13 +763,37 @@ WALL_LED_OFF:
 	.db #0x08, #0x00, #0x00, #0x01
 	.db #0x0F, #0x0F, #0x0F, #0x0F
 
+floor_heal_cur: .db #0
+
+;; Repaints ONLY the floor decorations flagged in floor_heal_needed (bit per piece)
 redraw_room_floor_art_asm::
 	ld hl , #floor_heal_needed
 	ld a  , (hl)
 	or a
 	ret z
 	ld (hl) , #0
-	jr _draw_floor_art_paint_dec
+	ld (floor_heal_cur) , a
+	bit 0 , a
+	call nz , _fa_corner_tl_top
+	ld a  , (floor_heal_cur)
+	bit 1 , a
+	call nz , _fa_corner_tr_top
+	ld a  , (floor_heal_cur)
+	bit 2 , a
+	call nz , _fa_corner_bl
+	ld a  , (floor_heal_cur)
+	bit 3 , a
+	call nz , _fa_corner_br
+	ld a  , (floor_heal_cur)
+	bit 4 , a
+	call nz , _fa_traces_h
+	ld a  , (floor_heal_cur)
+	bit 5 , a
+	call nz , _fa_traces_v
+	ld a  , (floor_heal_cur)
+	bit 6 , a
+	call nz , _fa_emblem
+ret
 
 draw_room_floor_art:
 	;; 1. Clear previous center emblem & pedestal areas
@@ -777,9 +801,8 @@ draw_room_floor_art:
 	ld b  , #86
 	ld e  , #10
 	ld d  , #28
-	xor a
+	ld a  , #0
 	call _dr_box
-_draw_floor_art_paint:
 	;; 2. 2.5D Inner wall drop-shadows (top & left) - unreachable by entities, room entry only
 	ld c  , #4
 	ld b  , #40
@@ -793,33 +816,47 @@ _draw_floor_art_paint:
 	ld d  , #141
 	ld a  , #0x80
 	call _dr_box
-_draw_floor_art_paint_dec:
-	;; 3. Four PCB corner brackets
+	call _fa_corner_tl_top
+	call _fa_corner_tr_top
+	call _fa_corner_bl
+	call _fa_corner_br
+	call _fa_traces_h
+	call _fa_traces_v
+	jp _fa_emblem
+
+_fa_corner_tl_top:
 	ld c  , #6
 	ld b  , #44
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TL
 	call _dr_spr
+ret
+_fa_corner_tr_top:
 	ld c  , #70
 	ld b  , #44
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TR
 	call _dr_spr
+ret
+_fa_corner_bl:
 	ld c  , #6
 	ld b  , #170
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TL
 	call _dr_spr
+ret
+_fa_corner_br:
 	ld c  , #70
 	ld b  , #170
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TR
 	call _dr_spr
-	;; 4. Subtle 1px PCB bus traces (outside SAFE_OBSTACLE_SLOTS)
+ret
+_fa_traces_h:
 	ld c  , #10
 	ld b  , #108
 	ld e  , #10
@@ -832,6 +869,8 @@ _draw_floor_art_paint_dec:
 	ld d  , #1
 	ld a  , #0xF0
 	call _dr_box
+ret
+_fa_traces_v:
 	ld c  , #39
 	ld b  , #46
 	ld e  , #1
@@ -844,7 +883,8 @@ _draw_floor_art_paint_dec:
 	ld d  , #14
 	ld a  , #0x80
 	call _dr_box
-	;; 5. Room-specific center emblem
+ret
+_fa_emblem:
 	ld hl , #actual_room + 2
 	ld a  , (hl)
 	cp #OBJECT_ROOM
@@ -901,7 +941,7 @@ update_wall_hardware_asm::
 	ld hl , #wall_anim_tick
 	inc (hl)
 	ld a  , (hl)
-	cp #10
+	cp #32
 	ret c
 	ld (hl) , #0
 	call cpct_getRandom_xsp40_u8_asm

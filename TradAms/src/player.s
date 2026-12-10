@@ -117,6 +117,7 @@ player_damage_cooldown:: .db #0
 .globl draw_sprite_masked_at_asm
 .globl update_entity_position
 .globl frame_redraw_dirty
+.globl player_dirty_after
 
 ;; OTHERS
 .globl hud_changes
@@ -334,6 +335,16 @@ clean_moved_player_asm::
 	call clean_last_position_entity
 	ld hl , #player_position
 	call update_entity_position
+ret
+
+draw_player_early_asm::
+	ld  a , (frame_redraw_dirty)
+	push af
+	call draw_player_asm
+	ld  a , (frame_redraw_dirty)
+	ld  (player_dirty_after) , a
+	pop af
+	ld  (frame_redraw_dirty) , a
 ret
 
 draw_player_asm::
