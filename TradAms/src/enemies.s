@@ -1,165 +1,29 @@
 
 .area _DATA
 
+MINER_WIDTH = #2
+MINER_HEIGHT = #8
+ROBOT_WIDTH = #4
+ROBOT_HEIGHT = #16
+TURRET_WIDTH = #4
+TURRET_HEIGHT = #16
+
 ;;===============================================================================
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 ;;Tile id_Tradams_miner: 8x8 pixels, 2x8 bytes.
 
-MINER_WIDTH = #2
-MINER_HEIGHT = #8
-
-Tradams_miner_0::
-	.db #0x11, #0x88
-	.db #0x33, #0xcc
-	.db #0x67, #0x6e
-	.db #0xfd, #0xfb
-	.db #0x77, #0xee
-	.db #0x22, #0x44
-	.db #0x55, #0xaa
-	.db #0x88, #0x11
-
-
-Tradams_miner_1::
-	.db #0x11, #0x88
-	.db #0x33, #0xcc
-	.db #0x67, #0x6e
-	.db #0xfd, #0xfb
-	.db #0x77, #0xee
-	.db #0x32, #0xc4
-	.db #0x11, #0x88
-	.db #0x00, #0x00
-
-;; Tile id_Tradams_Robot_0: 16x16 pixels, 4x16 bytes.
-
-ROBOT_WIDTH = #4
-ROBOT_HEIGHT = #16
-
-Tradams_Robot_0::
-	.db #0x11, #0x00, #0x00, #0x88
-	.db #0x00, #0x88, #0x11, #0x00
-	.db #0x00, #0x44, #0x22, #0x00
-	.db #0x11, #0xff, #0xff, #0x88
-	.db #0x22, #0x77, #0xee, #0x44
-	.db #0x44, #0xff, #0xff, #0x22
-	.db #0x55, #0xe2, #0x74, #0xaa
-	.db #0x76, #0xf1, #0xf8, #0xe6
-	.db #0x55, #0xf2, #0xf4, #0xaa
-	.db #0x44, #0xef, #0x7f, #0x22
-	.db #0x55, #0xdd, #0xbb, #0xaa
-	.db #0x55, #0xee, #0x77, #0xaa
-	.db #0x55, #0x33, #0xcc, #0xaa
-	.db #0x00, #0x88, #0x11, #0x00
-	.db #0x00, #0x66, #0x66, #0x00
-	.db #0x00, #0x77, #0xee, #0x00
-
-Tradams_Robot_1::
-	.db #0x11,#0x00,#0x00,#0x88
-	.db #0x00,#0x88,#0x11,#0x00
-	.db #0x00,#0x44,#0x22,#0x00
-	.db #0x11,#0xff,#0xff,#0x88
-	.db #0x22,#0x77,#0xee,#0x44
-	.db #0x44,#0xcc,#0x33,#0x22
-	.db #0x55,#0xee,#0x77,#0xaa
-	.db #0x77,#0xff,#0xff,#0xee
-	.db #0x55,#0xee,#0x77,#0xaa
-	.db #0x44,#0xdd,#0xbb,#0x22
-	.db #0x55,#0x22,#0x44,#0xaa
-	.db #0x55,#0xdd,#0xbb,#0xaa
-	.db #0x00,#0xbb,#0xdd,#0x00
-	.db #0x00,#0x44,#0x22,#0x00
-	.db #0x00,#0x66,#0x66,#0x00
-	.db #0x00,#0x77,#0xee,#0x00
-
-
-Tradams_Robot_2::
-	.db #0x00,#0x44,#0x00,#0x00
-	.db #0x00,#0x22,#0x00,#0x00
-	.db #0x00,#0x11,#0x00,#0x00
-	.db #0x00,#0xff,#0xcc,#0x00
-	.db #0x11,#0x22,#0xaa,#0x00
-	.db #0x30,#0xcc,#0x33,#0xcc
-	.db #0x30,#0x99,#0xbb,#0x22
-	.db #0x30,#0x99,#0xbb,#0xaa
-	.db #0x10,#0x99,#0xbb,#0x66
-	.db #0x01,#0x99,#0xbb,#0xaa
-	.db #0x77,#0x99,#0x99,#0x22
-	.db #0x77,#0x44,#0x11,#0xcc
-	.db #0x77,#0xaa,#0x66,#0x00
-	.db #0x33,#0x66,#0xcc,#0x00
-	.db #0x00,#0x22,#0x88,#0x00
-	.db #0x00,#0x33,#0x88,#0x00
-
-Tradams_Robot_3::
-	.db #0x00,#0x00,#0x22,#0x00
-	.db #0x00,#0x00,#0x44,#0x00
-	.db #0x00,#0x00,#0x88,#0x00
-	.db #0x00,#0x33,#0xff,#0x00
-	.db #0x00,#0x55,#0x44,#0x88
-	.db #0x33,#0xcc,#0x33,#0xc0
-	.db #0x44,#0xdd,#0x99,#0xc0
-	.db #0x55,#0xdd,#0x99,#0xc0
-	.db #0x66,#0xdd,#0x99,#0x80
-	.db #0x55,#0xdd,#0x99,#0x08
-	.db #0x44,#0x99,#0x99,#0xee
-	.db #0x33,#0x88,#0x22,#0xee
-	.db #0x00,#0x66,#0x55,#0xee
-	.db #0x00,#0x33,#0x66,#0xcc
-	.db #0x00,#0x11,#0x44,#0x00
-	.db #0x00,#0x11,#0xcc,#0x00
-
-.globl player_position
-.globl player_add_skills_values_asm
-
-.globl all_enemy_position
-.globl all_enemy_vision
-.globl all_enemy_skills
-.globl enemy_skills
-
-.globl simple_loop_inc_hl
-.globl draw_entity_asm
-.globl clean_last_position_entity
-.globl collision_entities_asm
-.globl move_entity_asm
-.globl number_of_position_parameters
-.globl number_of_skill_parameters
-
-.globl all_attacks
-.globl all_attack_position
-.globl get_attack_position
-
-.globl actual_level
-.globl check_sprite_draw
-
-.globl set_damage_cooldown
-.globl player_damage_cooldown
-.globl player_position
-
-.globl set_object_screen_asm
-.globl cpct_getRandom_xsp40_u8_asm
-
-
-TURRET_WIDTH = #4
-TURRET_HEIGHT = #16
-
-Tradams_Turret_0::
-	.db #0x00, #0x66, #0x66, #0x00
-	.db #0x00, #0xff, #0xff, #0x00
-	.db #0x33, #0xff, #0xff, #0xcc
-	.db #0x77, #0xe2, #0x47, #0xee
-	.db #0xff, #0xc0, #0x03, #0xff
-	.db #0xff, #0x88, #0x11, #0xff
-	.db #0xee, #0xff, #0xff, #0x77
-	.db #0xff, #0xff, #0xff, #0xff
-	.db #0xff, #0xff, #0xff, #0xff
-	.db #0xee, #0xff, #0xff, #0x77
-	.db #0xff, #0x88, #0x11, #0xff
-	.db #0xff, #0xc0, #0x03, #0xff
-	.db #0x77, #0xe2, #0x47, #0xee
-	.db #0x33, #0xff, #0xff, #0xcc
-	.db #0x00, #0xff, #0xff, #0x00
-	.db #0x00, #0x66, #0x66, #0x00
-
+.globl ENEMY_BOMBER_SPRITE
+.globl ENEMY_ROBOT_SPRITE
+.globl ENEMY_TURRET_SPRITE
+.globl ALL_ENEMY_SIZE
+.globl ALL_ENEMY_SPRITES
+.globl Tradams_Robot_0
+.globl Tradams_Robot_1
+.globl Tradams_Robot_2
+.globl Tradams_Robot_3
+.globl Tradams_miner_0
+.globl Tradams_miner_1
 .globl max_attack_into_screen_asm
 .globl entity_attack_param_asm
 .globl spawn_enemy_bullet_asm
@@ -171,6 +35,28 @@ Tradams_Turret_0::
 .globl check_spike_collision_asm
 
 .globl cpct_getRandom_lcg_u8_asm
+.globl player_position
+.globl player_add_skills_values_asm
+.globl all_enemy_position
+.globl all_enemy_vision
+.globl all_enemy_skills
+.globl enemy_skills
+.globl simple_loop_inc_hl
+.globl draw_entity_asm
+.globl clean_last_position_entity
+.globl collision_entities_asm
+.globl move_entity_asm
+.globl number_of_position_parameters
+.globl number_of_skill_parameters
+.globl all_attacks
+.globl all_attack_position
+.globl get_attack_position
+.globl actual_level
+.globl check_sprite_draw
+.globl set_damage_cooldown
+.globl player_damage_cooldown
+.globl set_object_screen_asm
+.globl cpct_getRandom_xsp40_u8_asm
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
@@ -194,19 +80,6 @@ Y_MAX_ENEMY_POS = #88
 ACTUAL_DEFINED_ENEMY = #2
 
 ;; 					Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
-ENEMY_BOMBER_SPRITE: 
-	.dw Tradams_miner_0 , Tradams_miner_1 , Tradams_miner_1 , Tradams_miner_0
-ENEMY_ROBOT_SPRITE: 
-	.dw Tradams_Robot_0 , Tradams_Robot_1 , Tradams_Robot_3 , Tradams_Robot_2
-
-ENEMY_TURRET_SPRITE:
-	.dw Tradams_Turret_0 , Tradams_Turret_0 , Tradams_Turret_0 , Tradams_Turret_0
-
-ALL_ENEMY_SIZE:: .db #MINER_WIDTH , MINER_HEIGHT , ROBOT_WIDTH , ROBOT_HEIGHT , TURRET_WIDTH , TURRET_HEIGHT
-
-ALL_ENEMY_SPRITES::
-	.dw ENEMY_BOMBER_SPRITE , ENEMY_ROBOT_SPRITE , ENEMY_TURRET_SPRITE
-
 .macro defineEnemy name
     name'_enemy::
 	name'_active: .db #0		;;(1)
@@ -244,6 +117,8 @@ DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE 
 .globl frame_redraw_dirty
 .globl draw_connection_room
 .globl cpct_waitVSYNC_asm
+.globl actual_room
+.globl breached_room_hard
 
 .area _CODE 
 
@@ -255,6 +130,10 @@ DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE 
 ;; FUNCTION SET_ENEMIES_ROOM @TODO
 ;;===============================================================================
 set_enemies_room_asm::
+	ld hl , #breached_room_hard
+	ld a  , (hl)
+	or a
+	jr nz , _max_enemies_by_p
 	ld hl , #actual_level
 	ld a , (hl)
 	cp #max_enemies_by_room
@@ -352,19 +231,32 @@ _next_enemy_setting:
 	ld 4(iy) , a 						;; Enemy Height = A
 	pop ix 								;; Recover HL Values INTO IX --------(3)
 	push ix
-	call check_obstacle_collision_asm
-	or a
-	jr z , _enemy_spawn_obs_ok
-	ld 0(iy) , #38
-	ld 2(iy) , #38
-	ld 3(iy) , #96
-	ld 5(iy) , #95
-_enemy_spawn_obs_ok:
+	call _ensure_enemy_clear_of_map
 	pop ix
 	pop bc 								;; Recover BC Values ----------------(0)
 	push bc 							;; Save BC Values -------------------(4)
 	push ix 							;; Save HL Values -------------------(5)
 	call set_enemy_skills
+	ld hl , #breached_room_hard
+	ld a  , (hl)
+	or a
+	jr z  , _no_breach_buff
+	pop hl
+	push hl
+	ld a  , c
+	push bc
+	push hl
+	pop ix
+	call get_enemy_skills
+	push hl
+	pop iy
+	ld a  , 2(iy)
+	add #4
+	ld 2(iy) , a
+	ld 3(iy) , a
+	inc 4(iy)
+	pop bc
+_no_breach_buff:
 	pop hl 								;; Recover HL Values ----------------(5)
 	ld a,  #defined_enemy_params		;; A = Defined Enemy Params
 	call simple_loop_inc_hl	
@@ -372,8 +264,70 @@ _enemy_spawn_obs_ok:
 	inc c								;; Increment Array Pos
 	dec b
 	jp nz , _loop_enemies_room
+	ld hl , #breached_room_hard
+	ld (hl) , #0
 	ld hl , #room_combat_locked
 	ld (hl) , #1
+ret
+
+_ENEMY_NUDGE_OFFSETS:
+	.db #0, #20, #0, #-20, #10, #0, #-10, #0
+
+_ensure_enemy_clear_of_map:
+	call check_obstacle_collision_asm
+	or a
+	ret z
+	ld c  , 0(iy)
+	ld b  , 3(iy)
+	ld hl , #_ENEMY_NUDGE_OFFSETS
+	ld e  , #4
+_loop_e_nudge:
+	push bc
+	push de
+	ld a  , c
+	add (hl)
+	inc hl
+	ld d  , a
+	cp #6
+	jr c  , _e_nudge_next
+	ld a  , d
+	add 1(iy)
+	jr c  , _e_nudge_next
+	cp #75
+	jr nc , _e_nudge_next
+	ld a  , b
+	add (hl)
+	ld e  , a
+	cp #42
+	jr c  , _e_nudge_next
+	ld a  , e
+	add 4(iy)
+	jr c  , _e_nudge_next
+	cp #181
+	jr nc , _e_nudge_next
+	ld 0(iy) , d
+	ld 2(iy) , d
+	ld 3(iy) , e
+	ld 5(iy) , e
+	push hl
+	call check_obstacle_collision_asm
+	pop hl
+	or a
+	jr z  , _e_nudge_found
+_e_nudge_next:
+	inc hl
+	pop de
+	pop bc
+	dec e
+	jr nz , _loop_e_nudge
+	ld 0(iy) , c
+	ld 2(iy) , c
+	ld 3(iy) , b
+	ld 5(iy) , b
+ret
+_e_nudge_found:
+	pop de
+	pop bc
 ret
 
 ;;===============================================================================
@@ -382,7 +336,7 @@ ret
 ;; Input Parameters : C = Array Pos
 ;; Output Parameters: HL = Array Pointer Position
 ;;===============================================================================
-get_enemy_skills:
+get_enemy_skills::
 	ld hl , #number_of_skill_parameters
 	ld  b , (hl)
 	ld hl , #all_enemy_skills
@@ -438,7 +392,7 @@ ret
 ;; Input Parameters : C = Array Pos
 ;; Output Parameters: HL = Array Pointer Position
 ;;===============================================================================
-get_enemy_position:
+get_enemy_position::
 	ld a  , c
 	add a
 	add c
@@ -820,6 +774,11 @@ disable_enemy:
 	pop ix 								;; Recover HL into IX
 	call clean_last_position_entity
 
+	ld hl , #actual_room + 2
+	ld a  , (hl)
+	cp #2						;; PUZZLE_ROOM: no enemy drops
+	jr z , _check_next_enemy
+
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
 	and #7
 	ld hl , #ENEMY_DROP_TABLE
@@ -1044,71 +1003,6 @@ _next_count_active_enemy:
 ret
 
 ;;===============================================================================
-;; FUNCTION SET_BOSS_ROOM_ASM
-;;===============================================================================
-set_boss_room_asm::
-	ld hl , #all_defined_enemies
-	ld (hl) , #1						;; Active Boss
-	inc hl
-	ld ix , #ENEMY_ROBOT_SPRITE
-	ld a , 1(ix)
-	ld (hl) , a
-	inc hl
-	ld a , 0(ix)
-	ld (hl) , a
-	inc hl
-	ld (hl) , #ENEMY_ROBOT
-	inc hl
-	push hl
-	call cpct_getRandom_lcg_u8_asm
-	pop hl
-	and #states_filter
-	ld (hl) , a
-
-	ld c , #0
-	call get_enemy_position
-	push hl
-	pop iy
-	ld 0(iy) , #38						;; X Pos
-	ld 1(iy) , #ROBOT_WIDTH				;; Width
-	ld 2(iy) , #38						;; Last X
-	ld 3(iy) , #84						;; Y Pos
-	ld 4(iy) , #ROBOT_HEIGHT			;; Height
-	ld 5(iy) , #83						;; Last Y
-
-	ld c , #0
-	call get_enemy_skills
-	push hl
-	pop iy
-	ld 0(iy) , #2						;; X Speed
-	ld 1(iy) , #3						;; Y Speed
-	ld hl , #actual_level
-	ld b  , (hl)
-	ld a  , #12
-	inc b
-	dec b
-	jr z , _boss_hp_ready
-_boss_hp_loop:
-	add #4
-	cp #100
-	jr c , _boss_hp_next
-	ld a , #100
-	jr _boss_hp_ready
-_boss_hp_next:
-	djnz _boss_hp_loop
-_boss_hp_ready:
-	ld 2(iy) , a						;; Life
-	ld 3(iy) , a						;; Max Life
-	ld 4(iy) , #2						;; Damage
-	ld 5(iy) , #0						;; Fire Rate
-	ld 6(iy) , #0						;; Bullet Speed
-	ld 7(iy) , #0						;; Bullet Range
-
-	ld hl , #room_combat_locked
-	ld (hl) , #1
-ret
-
-;;===============================================================================
 ;; FUNCTION SPAWN_PUZZLE_WAVE_ASM
 ;; Input: C = base_x, B = base_y
 ;; Spawns min(actual_level, max_enemies_by_room) enemies & locks room doors
@@ -1214,6 +1108,7 @@ _spw_y_ok:
 	inc hl
 	ld a  , (hl)
 	ld 4(iy) , a
+	call _ensure_enemy_clear_of_map
 	pop ix
 	pop de
 	pop bc

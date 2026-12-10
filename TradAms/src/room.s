@@ -65,7 +65,7 @@ TRADAMS_TILE_3:
 	.db #0x01, #0x01, #0x01, #0x01
 	.db #0x0f, #0x0f, #0x0f, #0x0f
 
-TRADAMS_TILE_4:
+TRADAMS_TILE_4::
     .db #0x0a, #0x05, #0x02, #0x09
 	.db #0x0a, #0x07, #0x02, #0x0f
 	.db #0x09, #0x09, #0x03, #0x01
@@ -287,6 +287,8 @@ definedRoom initValues
 
 MAX_NUMBER_GENERATED_ROOMS  = #25
 NUMBER_OF_GENERATED_ROOMS: .db #0
+room_walls_drawn::   .db #0
+breached_room_hard:: .db #0
 
 ;; CONNECTIONS 
 
@@ -327,6 +329,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl cpct_getRandom_lcg_u8_asm
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
+.globl cpct_drawSolidBox_asm
 
 .globl draw_door_room
 .globl simple_loop_inc_hl
@@ -363,27 +366,10 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl actual_level
 .globl clean_last_position_entity
 
-MAX_ROOM_OBSTACLES = 4
-room_obstacles_count:: .db #0
-room_obstacles:: .ds 24
-
-SAFE_OBSTACLE_SLOTS:
-	.db 18 , 58
-	.db 58 , 58
-	.db 18 , 138
-	.db 58 , 138
-	.db 22 , 98
-	.db 54 , 98
-	.db 38 , 64
-	.db 38 , 132
-
-PAT_CORNERS:  .db 4 , 0 , 1 , 2 , 3
-PAT_SIDES:    .db 2 , 4 , 5
-PAT_DIAG_A:   .db 2 , 0 , 3
-PAT_VERTICAL: .db 2 , 6 , 7
-PAT_DIAG_B:   .db 2 , 1 , 2
-OBSTACLE_PATTERNS:
-	.dw PAT_CORNERS , PAT_SIDES , PAT_DIAG_A , PAT_VERTICAL , PAT_DIAG_B
+.globl setup_room_obstacles
+.globl room_obstacles_count
+.globl draw_room_obstacles_asm
+.globl clear_room_obstacles_asm
 
 .globl player_position
 
@@ -597,7 +583,7 @@ ret
 ;;					   C  = X Position
 ;;					   HL = TILE  
 ;;===============================================================================
-draw_room_tile:
+draw_room_tile::
 
 	push hl 						;; Save Pointer to Tile
 	ld de , #Screen_Start			;; Pointer to Screen
@@ -614,6 +600,11 @@ ret
 ;; FUNCTION DRAW_ROOM:
 ;;===============================================================================
 draw_room_asm::
+	ld hl , #room_walls_drawn
+	ld a  , (hl)
+	or a
+	jr nz , _dr_patch_doors
+	ld (hl) , #1
 	ld hl , #Horizontal_Construction_2
 	ld de , #C_H_2
 	ld  b , #N_Tile_WIDTH
@@ -634,10 +625,303 @@ draw_room_asm::
 	ld  b , #N_Tile_Vertical
 	ld  c , #1
 	call draw_room_construction
+	jr _dr_doors_obs
+_dr_patch_doors:
+	ld bc , #0x1824
+	ld hl , #TRADAMS_TILE_1
+	call draw_room_tile
+	ld bc , #0x1828
+	ld hl , #TRADAMS_TILE_1
+	call draw_room_tile
+	ld bc , #0xB824
+	ld hl , #TRADAMS_TILE_1
+	call draw_room_tile
+	ld bc , #0xB828
+	ld hl , #TRADAMS_TILE_2
+	call draw_room_tile
+	ld bc , #0x5800
+	ld hl , #TRADAMS_TILE_4
+	call draw_room_tile
+	ld bc , #0x6800
+	ld hl , #TRADAMS_TILE_4
+	call draw_room_tile
+	ld bc , #0x584C
+	ld hl , #TRADAMS_TILE_4
+	call draw_room_tile
+	ld bc , #0x684C
+	ld hl , #TRADAMS_TILE_4
+	call draw_room_tile
+_dr_doors_obs:
 	call draw_connection_room
+	call draw_room_floor_art
 	call draw_room_obstacles_asm
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
+ret
+
+;;===============================================================================
+;; MOTHERBOARD 2.5D FLOOR ART (DROP-SHADOWS, PCB TRACES & ROOM EMBLEMS)
+;;===============================================================================
+PCB_CORNER_TL:
+	.db #0xF0, #0xF0, #0xF0, #0x80
+	.db #0xF0, #0x60, #0x00, #0x00
+	.db #0xF0, #0x00, #0x00, #0x00
+	.db #0xF0, #0x00, #0x00, #0x00
+	.db #0xF0, #0x00, #0x00, #0x00
+	.db #0x80, #0x00, #0x00, #0x00
+	.db #0x80, #0x00, #0x00, #0x00
+	.db #0x00, #0x00, #0x00, #0x00
+
+PCB_CORNER_TR:
+	.db #0x10, #0xF0, #0xF0, #0xF0
+	.db #0x00, #0x00, #0x60, #0xF0
+	.db #0x00, #0x00, #0x00, #0xF0
+	.db #0x00, #0x00, #0x00, #0xF0
+	.db #0x00, #0x00, #0x00, #0xF0
+	.db #0x00, #0x00, #0x00, #0x10
+	.db #0x00, #0x00, #0x00, #0x10
+	.db #0x00, #0x00, #0x00, #0x00
+
+;; 6x12 subtle CPU socket emblem
+EMBLEM_CPU_SOCKET:
+	.db #0x00, #0x80, #0x80, #0x80, #0x80, #0x00
+	.db #0x00, #0xF0, #0x60, #0x60, #0xF0, #0x00
+	.db #0xF0, #0x80, #0x00, #0x00, #0x10, #0xF0
+	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
+	.db #0xF0, #0x80, #0x60, #0x60, #0x10, #0xF0
+	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
+	.db #0xF0, #0x80, #0x00, #0x00, #0x10, #0xF0
+	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
+	.db #0xF0, #0x80, #0x60, #0x60, #0x10, #0xF0
+	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
+	.db #0x00, #0xF0, #0xF0, #0xF0, #0xF0, #0x00
+	.db #0x00, #0x80, #0x80, #0x80, #0x80, #0x00
+
+;; 4x12 Boss room skull / danger emblem
+EMBLEM_BOSS_SKULL:
+	.db #0x00, #0xF0, #0xF0, #0x00
+	.db #0x70, #0xF0, #0xF0, #0xE0
+	.db #0xF0, #0xF0, #0xF0, #0xF0
+	.db #0xF0, #0x0F, #0x0F, #0xF0
+	.db #0xF0, #0x0F, #0x0F, #0xF0
+	.db #0x70, #0xF0, #0xF0, #0xE0
+	.db #0x00, #0xF0, #0xF0, #0x00
+	.db #0x00, #0xA0, #0x50, #0x00
+	.db #0x00, #0xF0, #0xF0, #0x00
+	.db #0x70, #0x00, #0x00, #0xE0
+	.db #0x00, #0x70, #0xE0, #0x00
+	.db #0x00, #0x00, #0x00, #0x00
+
+;; 6x6 Object room pedestal under (40, 72) item
+EMBLEM_PEDESTAL:
+	.db #0x77, #0xFF, #0xFF, #0xFF, #0xFF, #0xEE
+	.db #0xFF, #0x0F, #0x0F, #0x0F, #0x0F, #0xFF
+	.db #0xF0, #0xF0, #0xF0, #0xF0, #0xF0, #0xF0
+	.db #0x00, #0xF0, #0x80, #0x10, #0xF0, #0x00
+	.db #0x00, #0xF0, #0xF0, #0xF0, #0xF0, #0x00
+	.db #0x00, #0x77, #0xFF, #0xFF, #0xEE, #0x00
+
+;; Living Amstrad hardware wall LED panels (4x16 Mode 1)
+wall_anim_tick:: .db #0
+WALL_LED_SLOTS:
+	.db #12, #24, #20, #24, #56, #24, #64, #24
+	.db #12, #184, #20, #184, #56, #184, #64, #184
+
+WALL_LED_ON:
+	.db #0x0F, #0x0F, #0x0F, #0x0F
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0x0F, #0x0F, #0x01
+	.db #0x08, #0xF0, #0xF0, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0xFF, #0x6F, #0x01
+	.db #0x08, #0xF6, #0xFF, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0x6F, #0xF6, #0x01
+	.db #0x08, #0xFF, #0xFF, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0xF0, #0xF0, #0x01
+	.db #0x08, #0x0F, #0x0F, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x0F, #0x0F, #0x0F, #0x0F
+
+WALL_LED_OFF:
+	.db #0x0F, #0x0F, #0x0F, #0x0F
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0x0F, #0x0F, #0x01
+	.db #0x08, #0xF0, #0xF0, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0xF0, #0x00, #0x01
+	.db #0x08, #0x00, #0xF0, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0x00, #0xF0, #0x01
+	.db #0x08, #0xF0, #0x00, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0xF0, #0xF0, #0x01
+	.db #0x08, #0x0F, #0x0F, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x08, #0x00, #0x00, #0x01
+	.db #0x0F, #0x0F, #0x0F, #0x0F
+
+redraw_room_floor_art_asm::
+	ld hl , #floor_heal_needed
+	ld a  , (hl)
+	or a
+	ret z
+	ld (hl) , #0
+	jr _draw_floor_art_paint_dec
+
+draw_room_floor_art:
+	;; 1. Clear previous center emblem & pedestal areas
+	ld c  , #35
+	ld b  , #86
+	ld e  , #10
+	ld d  , #28
+	xor a
+	call _dr_box
+_draw_floor_art_paint:
+	;; 2. 2.5D Inner wall drop-shadows (top & left) - unreachable by entities, room entry only
+	ld c  , #4
+	ld b  , #40
+	ld e  , #72
+	ld d  , #2
+	ld a  , #0xA0
+	call _dr_box
+	ld c  , #4
+	ld b  , #42
+	ld e  , #1
+	ld d  , #141
+	ld a  , #0x80
+	call _dr_box
+_draw_floor_art_paint_dec:
+	;; 3. Four PCB corner brackets
+	ld c  , #6
+	ld b  , #44
+	ld e  , #4
+	ld d  , #8
+	ld hl , #PCB_CORNER_TL
+	call _dr_spr
+	ld c  , #70
+	ld b  , #44
+	ld e  , #4
+	ld d  , #8
+	ld hl , #PCB_CORNER_TR
+	call _dr_spr
+	ld c  , #6
+	ld b  , #170
+	ld e  , #4
+	ld d  , #8
+	ld hl , #PCB_CORNER_TL
+	call _dr_spr
+	ld c  , #70
+	ld b  , #170
+	ld e  , #4
+	ld d  , #8
+	ld hl , #PCB_CORNER_TR
+	call _dr_spr
+	;; 4. Subtle 1px PCB bus traces (outside SAFE_OBSTACLE_SLOTS)
+	ld c  , #10
+	ld b  , #108
+	ld e  , #10
+	ld d  , #1
+	ld a  , #0xF0
+	call _dr_box
+	ld c  , #60
+	ld b  , #108
+	ld e  , #10
+	ld d  , #1
+	ld a  , #0xF0
+	call _dr_box
+	ld c  , #39
+	ld b  , #46
+	ld e  , #1
+	ld d  , #14
+	ld a  , #0x80
+	call _dr_box
+	ld c  , #39
+	ld b  , #154
+	ld e  , #1
+	ld d  , #14
+	ld a  , #0x80
+	call _dr_box
+	;; 5. Room-specific center emblem
+	ld hl , #actual_room + 2
+	ld a  , (hl)
+	cp #OBJECT_ROOM
+	jr z  , _fa_object
+	cp #BOSSES_ROOM
+	jr z  , _fa_boss
+	ld c  , #37
+	ld b  , #100
+	ld e  , #6
+	ld d  , #12
+	ld hl , #EMBLEM_CPU_SOCKET
+	call _dr_spr
+ret
+_fa_object:
+	ld c  , #39
+	ld b  , #88
+	ld e  , #6
+	ld d  , #6
+	ld hl , #EMBLEM_PEDESTAL
+	call _dr_spr
+ret
+_fa_boss:
+	ld c  , #38
+	ld b  , #100
+	ld e  , #4
+	ld d  , #12
+	ld hl , #EMBLEM_BOSS_SKULL
+	call _dr_spr
+ret
+
+_dr_box:
+	push af
+	push de
+	ld de , #Screen_Start
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	pop bc
+	pop af
+	call cpct_drawSolidBox_asm
+ret
+
+_dr_spr:
+	push hl
+	push de
+	ld de , #Screen_Start
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	pop bc
+	pop hl
+	call cpct_drawSprite_asm
+ret
+
+update_wall_hardware_asm::
+	ld hl , #wall_anim_tick
+	inc (hl)
+	ld a  , (hl)
+	cp #10
+	ret c
+	ld (hl) , #0
+	call cpct_getRandom_xsp40_u8_asm
+	push af
+	and #7
+	add a
+	ld hl , #WALL_LED_SLOTS
+	ld e  , a
+	ld d  , #0
+	add hl , de
+	ld c  , (hl)
+	inc hl
+	ld b  , (hl)
+	pop af
+	bit 3 , a
+	ld hl , #WALL_LED_ON
+	jr nz , _uwh_draw
+	ld hl , #WALL_LED_OFF
+_uwh_draw:
+	call draw_room_tile
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_CONNECTION_ROOM:
@@ -840,11 +1124,22 @@ down_initial_pos_update:
 	ld iy , #down_initial_pos
 set_new_initial_pos:
 	ld (hl) ,#0						;; Reset Flag
+	push iy
+	ld hl , #player_position
+	call clean_last_position_entity
+	pop iy
 	ld ix , #player_position 
 	ld a , 0(iy)
 	ld 0(ix) , a
+	ld 2(ix) , a
 	ld a , 1(iy)
 	ld 3(ix) , a
+	ld 5(ix) , a
+	xor a
+	ld hl , #actual_action
+	ld (hl) , a
+	ld hl , #door_entry_cd
+	ld (hl) , #15
 ret
 ;;===============================================================================
 ;; FUNCTION SELECT_PALETTE_COLOUR
@@ -930,6 +1225,12 @@ ret
 .globl enter_store_banner_asm
 .globl setup_room_spikes_asm
 .globl frame_redraw_dirty
+.globl floor_heal_needed
+.globl door_entry_cd
+.globl actual_action
+.globl clean_last_position_entity
+.globl get_indexed_ptr_asm
+.globl spawn_puzzle_wave_asm
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings
@@ -958,8 +1259,16 @@ set_specific_setting_room::
 	ret
 _chk_fin_store:
 	cp #STORE_ROOM
-	ret nz
+	jr nz , _chk_fin_breach
 	call enter_store_banner_asm
+_chk_fin_breach:
+	ld hl , #breached_room_hard
+	ld a  , (hl)
+	or a
+	ret z
+	ld (hl) , #0
+	ld bc , #0x6426
+	call spawn_puzzle_wave_asm
 	ret
 _room_not_finished:
 	dec hl 							;; Previous Pointer Position(ID ROOM)
@@ -988,7 +1297,7 @@ puzzle_room_settings::
 ret
 temple_room_settings::
 	call setup_temple_room_asm
-ret
+	jr _chk_fin_breach
 survive_room_settings::
 	call set_enemies_room_asm
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
@@ -1005,13 +1314,13 @@ hidden_room_settings::
 	ld d , a							;; D = Random ID Object
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object
-ret
+	jr _chk_fin_breach
 store_room_settings::
 	call setup_store_room_asm
-ret
+	jr _chk_fin_breach
 bet_room_settings::
 	call setup_bet_room_asm
-ret
+	jr _chk_fin_breach
 object_room_settings::
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
 	and #15								;; AND #7 Number of Random Objects
@@ -1019,7 +1328,7 @@ object_room_settings::
 	ld d , a							;; D = Random ID Object
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object
-ret
+	jr _chk_fin_breach
 bosses_room_settings::
 	call set_boss_room_asm
 ret
@@ -1030,6 +1339,12 @@ ret
 ;; FUNCTION CHECK_ROOM_CLEAR_ASM
 ;;===============================================================================
 check_room_clear_asm::
+	ld hl , #actual_room
+	inc hl
+	inc hl
+	ld a  , (hl)
+	cp #PUZZLE_ROOM
+	ret z
 	ld hl , #room_combat_locked
 	ld a  , (hl)
 	or a
@@ -1056,199 +1371,5 @@ _crc_skip_fin:
 	cp #BOSSES_ROOM
 	ret nz
 	call set_stairs_asm
-ret
-
-;;===============================================================================
-;; ROOM OBSTACLES (PATTERNS + DETERMINISTIC SAFE MIX)
-;;===============================================================================
-;; Input: A = slot index (0..7), IY = destination TEntity in room_obstacles
-add_obstacle_slot:
-	and #7
-	add a
-	ld hl , #SAFE_OBSTACLE_SLOTS
-	call simple_loop_inc_hl
-	ld a  , (hl)
-	ld 0(iy) , a
-	ld 1(iy) , #4
-	ld 2(iy) , a
-	inc hl
-	ld a  , (hl)
-	ld 3(iy) , a
-	ld 4(iy) , #16
-	ld 5(iy) , a
-ret
-
-setup_room_obstacles:
-	ld hl , #room_obstacles_count
-	ld (hl) , #0
-	ld hl , #actual_room
-	inc hl
-	inc hl
-	ld a  , (hl)
-	cp #CONNECTOR_ROOM
-	jr z , _obs_room_allowed
-	cp #SURVIVE_ROOM
-	jr z , _obs_room_allowed
-	cp #BOSSES_ROOM
-	ret nz
-_obs_room_allowed:
-	ld hl , #actual_room
-	ld a  , (hl)
-	ld hl , #actual_level
-	add (hl)
-	and #7
-	or a
-	ret z
-	cp #6
-	jr nc , _obs_random_mix
-	dec a
-	add a
-	ld hl , #OBSTACLE_PATTERNS
-	call simple_loop_inc_hl
-	ld e , (hl)
-	inc hl
-	ld d , (hl)
-	ex de , hl
-	ld b  , (hl)
-	inc hl
-	ld de , #room_obstacles_count
-	ld a  , b
-	ld (de) , a
-	ld iy , #room_obstacles
-_obs_pat_loop:
-	push bc
-	push hl
-	ld a , (hl)
-	call add_obstacle_slot
-	ld de , #6
-	add iy , de
-	pop hl
-	inc hl
-	pop bc
-	djnz _obs_pat_loop
-ret
-
-_obs_random_mix:
-	ld hl , #actual_room
-	ld a  , (hl)
-	ld hl , #actual_level
-	add (hl)
-	ld c  , a
-	ld b  , #3
-	ld de , #room_obstacles_count
-	ld a  , b
-	ld (de) , a
-	ld iy , #room_obstacles
-_obs_rand_loop:
-	push bc
-	ld a  , c
-	add b
-	add b
-	add b
-	call add_obstacle_slot
-	ld de , #6
-	add iy , de
-	pop bc
-	djnz _obs_rand_loop
-ret
-
-clear_room_obstacles_asm::
-	push bc
-	push de
-	push hl
-	push ix
-	ld hl , #room_obstacles_count
-	ld a  , (hl)
-	or a
-	jr z , _done_clear_obs
-	ld b  , a
-	ld (hl) , #0
-	ld hl , #room_obstacles
-_loop_clear_obs:
-	push bc
-	push hl
-	call clean_last_position_entity
-	pop hl
-	ld de , #6
-	add hl , de
-	pop bc
-	djnz _loop_clear_obs
-_done_clear_obs:
-	pop ix
-	pop hl
-	pop de
-	pop bc
-ret
-
-draw_room_obstacles_asm::
-	push bc
-	push de
-	push hl
-	push ix
-	push iy
-	ld hl , #room_obstacles_count
-	ld a  , (hl)
-	or a
-	jr z , _done_draw_obs
-	ld b  , a
-	ld ix , #room_obstacles
-_loop_draw_obs:
-	push bc
-	push ix
-	ld c  , 0(ix)
-	ld b  , 3(ix)
-	ld hl , #TRADAMS_TILE_4
-	call draw_room_tile
-	pop ix
-	ld de , #6
-	add ix , de
-	pop bc
-	djnz _loop_draw_obs
-_done_draw_obs:
-	pop iy
-	pop ix
-	pop hl
-	pop de
-	pop bc
-ret
-
-;; Input: IY = entity TEntity | Output: A = 1 if collision, 0 otherwise (preserves BC, DE, HL, IX, IY)
-check_obstacle_collision_asm::
-	push bc
-	push de
-	push hl
-	push ix
-	push iy
-	ld hl , #room_obstacles_count
-	ld a  , (hl)
-	or a
-	jr z , _obs_no_collision
-	ld b  , a
-	ld ix , #room_obstacles
-_loop_chk_obs:
-	push bc
-	push ix
-	push iy
-	call collision_entities_asm
-	pop iy
-	pop ix
-	pop bc
-	or a
-	jr nz , _obs_collided
-	ld de , #6
-	add ix , de
-	djnz _loop_chk_obs
-_obs_no_collision:
-	xor a
-	jr _obs_ret
-_obs_collided:
-	ld a , #1
-	or a
-_obs_ret:
-	pop iy
-	pop ix
-	pop hl
-	pop de
-	pop bc
 ret
 

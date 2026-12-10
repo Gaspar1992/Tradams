@@ -1,0 +1,76 @@
+"""Headless Z80 binary test harness for TradAms (reads TradAms.bin + TradAms.noi)."""
+from pathlib import Path
+import re
+import z80
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+BIN_PATH = ROOT_DIR / "obj" / "TradAms.bin"
+NOI_PATH = ROOT_DIR / "obj" / "TradAms.noi"
+LOAD_ADDR = 0x0100
+SENTINEL_RET = 0xFFFF
+STACK_TOP = 0xC000
+
+
+def load_symbols(noi_path: Path = NOI_PATH) -> dict[str, int]:
+    """Parse SDCC .noi file into a symbol -> 16-bit address dict."""
+    syms: dict[str, int] = {}
+    pat = re.compile(r"^DEF\s+(\S+)\s+0x([0-9a-fA-F]+)")
+    for line in noi_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        m = pat.match(line.strip())
+        if m:
+            syms[m.group(1)] = int(m.group(2), 16)
+    return syms
+
+
+class TradAmsVM:
+    """Isolated headless Z80 machine loaded with TradAms.bin."""
+
+    def __init__(self, bin_path: Path = BIN_PATH, noi_path: Path = NOI_PATH) -> None:
+        self.symbols = load_symbols(noi_path)
+        self.cpu = z80.Z80Machine()
+        self.cpu.set_memory_block(LOAD_ADDR, bin_path.read_bytes())
+        # Ignore I/O writes (PSG / Gate Array) cleanly
+        self.cpu.set_input_callback(lambda port: 0xFF)
+        self.cpu.set_output_callback(lambda port, val: None)
+
+    def addr(self, symbol: str) -> int:
+        return self.symbols[symbol]
+
+    def write_u8(self, addr: int, val: int) -> None:
+        self.cpu.memory[addr & 0xFFFF] = val & 0xFF
+
+    def read_u8(self, addr: int) -> int:
+        return self.cpu.memory[addr & 0xFFFF]
+
+    def write_bytes(self, addr: int, data: bytes | list[int]) -> None:
+        self.cpu.set_memory_block(addr & 0xFFFF, bytes(data))
+
+    def read_bytes(self, addr: int, length: int) -> bytes:
+        base = addr & 0xFFFF
+        return bytes(self.cpu.memory[base : base + length])
+
+    def write_entity(self, addr: int, x: int, w: int, y: int, h: int, lx: int | None = None, ly: int | None = None) -> None:
+        lx = x if lx is None else lx
+        ly = y if ly is None else ly
+        self.write_bytes(addr, [x & 0xFF, w & 0xFF, lx & 0xFF, y & 0xFF, h & 0xFF, ly & 0xFF])
+
+    def call(self, symbol: str, max_ticks: int = 2_000_000, **regs: int) -> int:
+        """Call a Z80 routine by symbol name, verify clean stack return, return T-states used."""
+        target = self.addr(symbol)
+        sp = STACK_TOP - 2
+        self.cpu.memory[sp] = SENTINEL_RET & 0xFF
+        self.cpu.memory[sp + 1] = (SENTINEL_RET >> 8) & 0xFF
+        self.cpu.sp = sp
+        self.cpu.pc = target
+        for name, val in regs.items():
+            setattr(self.cpu, name, val)
+        self.cpu.set_breakpoint(SENTINEL_RET)
+        self.cpu.ticks_to_stop = max_ticks
+        self.cpu.run()
+        assert self.cpu.pc == SENTINEL_RET, (
+            f"{symbol} did not return within {max_ticks} ticks (PC=0x{self.cpu.pc:04X})"
+        )
+        assert self.cpu.sp == STACK_TOP, (
+            f"{symbol} left stack unbalanced: SP=0x{self.cpu.sp:04X} (expected 0x{STACK_TOP:04X})"
+        )
+        return max_ticks - self.cpu.ticks_to_stop

@@ -1,0 +1,804 @@
+.area _DATA
+
+.include "src/constants.inc"
+
+.globl clean_last_position_entity
+.globl collision_entities_asm
+.globl move_entity_asm
+.globl TradamsMina_0
+.globl player_position
+.globl player_damage_cooldown
+.globl player_add_skills_values_asm
+.globl set_damage_cooldown
+.globl mine_check_enemy_contact_asm
+.globl mine_explode_damage_asm
+.globl check_obstacle_collision_asm
+.globl draw_room_obstacles_asm
+.globl cpct_drawSolidBox_asm
+.globl cpct_getScreenPtr_asm
+.globl draw_entity_asm
+.globl draw_merged_box_asm
+.globl draw_sprite_masked_at_asm
+.globl is_mine_in_front_of_enemy_asm
+.globl sfx_play_explosion_asm
+.globl try_blast_locked_doors_asm
+
+enemy_bullet_sprite:
+    .db #0x66, #0xff, #0xff, #0x66
+
+MAX_ENEMY_HAZARDS = 6
+HAZARD_STRIDE     = 10
+enemy_hazards:
+    .ds MAX_ENEMY_HAZARDS * HAZARD_STRIDE
+
+MAX_PLAYER_MINES  = 3
+MINE_STRIDE       = 8
+player_mines:
+    .ds MAX_PLAYER_MINES * MINE_STRIDE
+
+blast_fx_timer: .db #0
+blast_fx_x:     .db #0
+blast_fx_y:     .db #0
+oct_base_x:     .db #0
+oct_base_y:     .db #0
+oct_color:      .db #0
+
+MINE_OCT_COUNT = #12
+;; 12 segments x 4 bytes: dx (signed), dy (signed), w, h
+mine_oct_segments:
+    .db #-4, #-22, #10, #2     ;; Top bar
+    .db #-4, #28,  #10, #2     ;; Bottom bar
+    .db #-9, #-10, #1,  #28    ;; Left bar
+    .db #10, #-10, #1,  #28    ;; Right bar
+    .db #-6, #-19, #2,  #3     ;; Top-Left bevel 1
+    .db #-8, #-15, #2,  #5     ;; Top-Left bevel 2
+    .db #6,  #-19, #2,  #3     ;; Top-Right bevel 1
+    .db #8,  #-15, #2,  #5     ;; Top-Right bevel 2
+    .db #-6, #24,  #2,  #4     ;; Bottom-Left bevel 1
+    .db #-8, #18,  #2,  #6     ;; Bottom-Left bevel 2
+    .db #6,  #24,  #2,  #4     ;; Bottom-Right bevel 1
+    .db #8,  #18,  #2,  #6     ;; Bottom-Right bevel 2
+
+.area _CODE
+
+;;===============================================================================
+;; ENEMY HAZARDS POOL (BULLETS & MINES)
+;;===============================================================================
+reset_enemy_hazards_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld hl , #enemy_hazards
+_loop_reset_eh:
+    ld a  , (hl)
+    or a
+    jr z , _next_reset_eh
+    ld (hl) , #0
+    push bc
+    push hl
+    ld de , #4
+    add hl , de
+    call clean_last_position_entity
+    pop hl
+    pop bc
+_next_reset_eh:
+    ld de , #HAZARD_STRIDE
+    add hl , de
+    djnz _loop_reset_eh
+ret
+
+find_free_enemy_hazard:
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld hl , #enemy_hazards
+_loop_find_eh:
+    ld a  , (hl)
+    or a
+    ret z
+    ld de , #HAZARD_STRIDE
+    add hl , de
+    djnz _loop_find_eh
+    ld a  , #1
+    or a
+ret
+
+;; Input: IY = enemy position, A = direction (0=D,1=U,2=R,3=L)
+spawn_enemy_bullet_asm::
+    push af
+    call find_free_enemy_hazard
+    jr z , _eh_slot_ok
+    pop af
+    ret
+_eh_slot_ok:
+    push hl
+    pop ix
+    ld 0(ix) , #1
+    ld 3(ix) , #45
+    ld 5(ix) , #1
+    ld 8(ix) , #4
+    ld a , 1(iy)
+    dec a
+    srl a
+    add 0(iy)
+    ld 4(ix) , a
+    ld 6(ix) , a
+    ld a , 4(iy)
+    sub #4
+    srl a
+    add 3(iy)
+    ld 7(ix) , a
+    ld 9(ix) , a
+    pop af
+    cp #1
+    jr z , _eb_up
+    cp #2
+    jr z , _eb_right
+    cp #3
+    jr z , _eb_left
+_eb_down:
+    ld 1(ix) , #0
+    ld 2(ix) , #4
+    ret
+_eb_up:
+    ld 1(ix) , #0
+    ld 2(ix) , #-4
+    ret
+_eb_right:
+    ld 1(ix) , #2
+    ld 2(ix) , #0
+    ret
+_eb_left:
+    ld 1(ix) , #-2
+    ld 2(ix) , #0
+ret
+
+;; Input: IY = enemy position
+spawn_enemy_mine_asm::
+    call find_free_enemy_hazard
+    ret nz
+    push hl
+    pop ix
+    ld 0(ix) , #2
+    ld 1(ix) , #0
+    ld 2(ix) , #0
+    ld 3(ix) , #120
+    ld a , 0(iy)
+    ld 4(ix) , a
+    ld 6(ix) , a
+    ld 5(ix) , #2
+    ld a , 3(iy)
+    ld 7(ix) , a
+    ld 9(ix) , a
+    ld 8(ix) , #8
+ret
+
+update_enemy_hazards_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_loop_eh_update:
+    ld a  , 0(ix)
+    or a
+    jp z , _next_eh_update
+    dec 3(ix)
+    jp z , _eh_expire
+    cp #1
+    jr nz , _eh_check_player
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    push hl
+    push bc
+    ld b  , 1(ix)
+    ld c  , 2(ix)
+    call move_entity_asm
+    pop bc
+    pop iy
+    ld a  , 0(iy)
+    cp 2(iy)
+    jr nz , _eh_check_player
+    ld a  , 3(iy)
+    cp 5(iy)
+    jp z , _eh_expire
+    push bc
+    push ix
+    call check_obstacle_collision_asm
+    pop ix
+    pop bc
+    or a
+    jr z , _eh_check_player
+    ld 0(ix) , #0
+    push bc
+    push ix
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    call clean_last_position_entity
+    call draw_room_obstacles_asm
+    pop ix
+    pop bc
+    jr _next_eh_update
+_eh_check_player:
+    ld hl , #player_damage_cooldown
+    ld a  , (hl)
+    or a
+    jr nz , _next_eh_update
+    push bc
+    push ix
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    push hl
+    pop ix
+    ld iy , #player_position
+    call collision_entities_asm
+    pop ix
+    pop bc
+    or a
+    jr z , _next_eh_update
+    ld a  , 0(ix)
+    cp #2
+    jr z  , _eh_expire
+    push bc
+    push ix
+    ld a  , #2
+    ld e  , #-1
+    call player_add_skills_values_asm
+    call set_damage_cooldown
+    pop ix
+    pop bc
+_eh_expire:
+    ld a  , 0(ix)
+    ld 0(ix) , #0
+    push bc
+    push ix
+    push af
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    push hl
+    call clean_last_position_entity
+    pop iy
+    pop af
+    cp #2
+    call z , detonate_mine_at_asm
+    pop ix
+    pop bc
+_next_eh_update:
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_eh_update
+ret
+
+draw_enemy_hazards_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_loop_eh_draw:
+    ld a  , 0(ix)
+    or a
+    jr z , _next_eh_draw
+    push bc
+    push ix
+    cp #1
+    jr nz , _draw_eh_mine
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    ld de , #enemy_bullet_sprite
+    call draw_entity_asm
+    jr _eh_draw_done
+_draw_eh_mine:
+    ld a  , 3(ix)
+    cp #25
+    jr nc , _draw_eh_mine_sprite
+    and #2
+    jr z , _draw_eh_mine_sprite
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    call clean_last_position_entity
+    jr _eh_draw_done
+_draw_eh_mine_sprite:
+    ld c  , 4(ix)
+    ld b  , 7(ix)
+    ld e  , #2
+    ld d  , #8
+    ld hl , #TradamsMina_0
+    call draw_sprite_masked_at_asm
+_eh_draw_done:
+    pop ix
+    pop bc
+_next_eh_draw:
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_eh_draw
+ret
+
+;;===============================================================================
+;; ACTIVE PLAYER MINES POOL
+;;===============================================================================
+reset_player_mines_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld hl , #player_mines
+_loop_reset_pm:
+    ld a  , (hl)
+    or a
+    jr z , _next_reset_pm
+    ld (hl) , #0
+    push bc
+    push hl
+    inc hl
+    inc hl
+    call clean_last_position_entity
+    pop hl
+    pop bc
+_next_reset_pm:
+    ld de , #MINE_STRIDE
+    add hl , de
+    djnz _loop_reset_pm
+ret
+
+spawn_player_mine_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld hl , #player_mines
+_loop_find_pm:
+    ld a  , (hl)
+    or a
+    jr z , _pm_slot_found
+    ld de , #MINE_STRIDE
+    add hl , de
+    djnz _loop_find_pm
+    xor a
+    ret
+_pm_slot_found:
+    push hl
+    pop ix
+    ld iy , #player_position
+    ld 0(ix) , #1
+    ld 1(ix) , #60
+    ld a  , 0(iy)
+    inc a
+    ld 2(ix) , a
+    ld 4(ix) , a
+    ld 3(ix) , #2
+    ld a  , 3(iy)
+    add #4
+    ld 5(ix) , a
+    ld 7(ix) , a
+    ld 6(ix) , #8
+    ld a  , #1
+ret
+
+update_player_mines_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld ix , #player_mines
+_loop_pm_update:
+    ld a  , 0(ix)
+    or a
+    jr z , _next_pm_update
+    dec 1(ix)
+    jr z , _detonate_pm
+    push bc
+    push ix
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    push hl
+    pop iy
+    call mine_check_enemy_contact_asm
+    pop ix
+    pop bc
+    or a
+    jr z , _next_pm_update
+_detonate_pm:
+    ld 0(ix) , #0
+    push bc
+    push ix
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    push hl
+    call clean_last_position_entity
+    pop iy
+    call detonate_mine_at_asm
+    call try_blast_locked_doors_asm
+    pop ix
+    pop bc
+_next_pm_update:
+    ld de , #MINE_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_pm_update
+ret
+
+draw_player_mines_asm::
+    ld b  , #MAX_PLAYER_MINES
+    ld ix , #player_mines
+_loop_pm_draw:
+    ld a  , 0(ix)
+    or a
+    jr z , _next_pm_draw
+    push bc
+    push ix
+    ld a  , 1(ix)
+    cp #20
+    jr nc , _draw_pm_sprite
+    and #2
+    jr z , _draw_pm_sprite
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    call clean_last_position_entity
+    jr _pm_draw_done
+_draw_pm_sprite:
+    ld c  , 2(ix)
+    ld b  , 5(ix)
+    ld e  , #2
+    ld d  , #8
+    ld hl , #TradamsMina_0
+    call draw_sprite_masked_at_asm
+_pm_draw_done:
+    pop ix
+    pop bc
+_next_pm_draw:
+    ld de , #MINE_STRIDE
+    add ix , de
+    dec b
+    jp nz , _loop_pm_draw
+ret
+
+;;===============================================================================
+;; DRAW_FRONT_MINES_ASM (Redraw mines positioned in front of any enemy)
+;;===============================================================================
+draw_front_mines_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_loop_fm_eh:
+    ld a  , 0(ix)
+    cp #2
+    jr nz , _next_fm_eh
+    ld a  , 3(ix)
+    cp #25
+    jr nc , _chk_fm_eh
+    and #2
+    jr nz , _next_fm_eh
+_chk_fm_eh:
+    push bc
+    push ix
+    ld a  , 7(ix)
+    call is_mine_in_front_of_enemy_asm
+    or a
+    jr z  , _skip_fm_eh
+    ld c  , 4(ix)
+    ld b  , 7(ix)
+    ld e  , #2
+    ld d  , #8
+    ld hl , #TradamsMina_0
+    call draw_sprite_masked_at_asm
+_skip_fm_eh:
+    pop ix
+    pop bc
+_next_fm_eh:
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    djnz _loop_fm_eh
+    ld b  , #MAX_PLAYER_MINES
+    ld ix , #player_mines
+_loop_fm_pm:
+    ld a  , 0(ix)
+    or a
+    jr z  , _next_fm_pm
+    ld a  , 1(ix)
+    cp #20
+    jr nc , _chk_fm_pm
+    and #2
+    jr nz , _next_fm_pm
+_chk_fm_pm:
+    push bc
+    push ix
+    ld a  , 5(ix)
+    call is_mine_in_front_of_enemy_asm
+    or a
+    jr z  , _skip_fm_pm
+    ld c  , 2(ix)
+    ld b  , 5(ix)
+    ld e  , #2
+    ld d  , #8
+    ld hl , #TradamsMina_0
+    call draw_sprite_masked_at_asm
+_skip_fm_pm:
+    pop ix
+    pop bc
+_next_fm_pm:
+    ld de , #MINE_STRIDE
+    add ix , de
+    djnz _loop_fm_pm
+ret
+
+;;===============================================================================
+;; DETONATE MINE AT ASM (BLAST FX + DAMAGE ALL ENEMIES & PLAYER IN RADIUS)
+;; Input: IY = mine TEntity (preserves IY)
+;;===============================================================================
+detonate_mine_at_asm:
+    push iy
+    call sfx_play_explosion_asm
+    pop iy
+    push iy
+    call start_blast_fx
+    pop iy
+    push iy
+    call mine_explode_damage_asm
+    pop iy
+    ld hl , #player_damage_cooldown
+    ld a  , (hl)
+    or a
+    ret nz
+    ld hl , #player_position
+    ld a  , (hl)
+    sub 0(iy)
+    jr nc , _pm_pdx_ok
+    neg
+_pm_pdx_ok:
+    cp #11
+    ret nc
+    inc hl
+    inc hl
+    inc hl
+    ld a  , (hl)
+    sub 3(iy)
+    jr nc , _pm_pdy_ok
+    neg
+_pm_pdy_ok:
+    cp #29
+    ret nc
+    push iy
+    ld a  , #2
+    ld e  , #-2
+    call player_add_skills_values_asm
+    call set_damage_cooldown
+    pop iy
+ret
+
+;;===============================================================================
+;; BLAST RADIUS VISUAL FX
+;;===============================================================================
+reset_blast_fx_asm::
+    ld hl , #blast_fx_timer
+    ld a  , (hl)
+    or a
+    ret z
+    ld (hl) , #0
+    ld a  , #0x00
+    call render_blast_fx_boxes
+ret
+
+update_blast_fx_asm::
+    ld hl , #blast_fx_timer
+    ld a  , (hl)
+    or a
+    ret z
+    dec (hl)
+    ret nz
+    ld a  , #0x00
+    call render_blast_fx_boxes
+    call draw_room_obstacles_asm
+ret
+
+start_blast_fx:
+    ld hl , #blast_fx_timer
+    ld a  , (hl)
+    or a
+    jr z , _sbf_new
+    ld a  , #0x00
+    call render_blast_fx_boxes
+_sbf_new:
+    ld hl , #blast_fx_x
+    ld a  , 0(iy)
+    ld (hl) , a
+    ld hl , #blast_fx_y
+    ld a  , 3(iy)
+    ld (hl) , a
+    ld hl , #blast_fx_timer
+    ld (hl) , #10
+    ld a  , #0xF2
+    call render_blast_fx_boxes
+ret
+
+;; Input: A = fill byte (#0xFF draw, #0x00 erase)
+render_blast_fx_boxes:
+    ld hl , #blast_fx_x
+    ld c  , (hl)
+    ld hl , #blast_fx_y
+    ld b  , (hl)
+;; Input: C = base_x, B = base_y, A = fill_byte (#0x00, #0xF2, #0xFF)
+;; Preserves: IX, IY
+render_mine_octagon_asm:
+    ld hl , #oct_color
+    ld (hl) , a
+    ld hl , #oct_base_x
+    ld (hl) , c
+    ld hl , #oct_base_y
+    ld (hl) , b
+    ld b  , #MINE_OCT_COUNT
+    ld hl , #mine_oct_segments
+_loop_oct_seg:
+    push bc
+    ld d  , (hl)
+    inc hl
+    ld e  , (hl)
+    inc hl
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    push hl
+    ;; Clip X (d = seg_x, c = w) against [Min_screen_W, Max_screen_W)
+    ld hl , #oct_base_x
+    ld a  , (hl)
+    add d
+    ld d  , a
+    bit 7 , a
+    jr nz , _oct_x_clip_l
+    cp #Min_screen_W
+    jr nc , _oct_x_chk_r
+_oct_x_clip_l:
+    ld a  , #Min_screen_W
+    sub d
+    cp c
+    jr nc , _oct_skip_seg
+    ld h  , a
+    ld a  , c
+    sub h
+    ld c  , a
+    ld d  , #Min_screen_W
+    jr _oct_x_chk_end
+_oct_x_chk_r:
+    cp #Max_screen_W
+    jr nc , _oct_skip_seg
+_oct_x_chk_end:
+    ld a  , d
+    add c
+    jr c  , _oct_x_clip_r
+    cp #Max_screen_W + 1
+    jr c  , _oct_x_ok
+_oct_x_clip_r:
+    ld a  , #Max_screen_W
+    sub d
+    jr z  , _oct_skip_seg
+    ld c  , a
+_oct_x_ok:
+    ;; Clip Y (e = seg_y, b = h) against [Min_screen_H, Max_screen_H)
+    ld hl , #oct_base_y
+    ld a  , (hl)
+    add e
+    ld e  , a
+    cp #Min_screen_H
+    jr nc , _oct_y_chk_b
+    ld a  , #Min_screen_H
+    sub e
+    cp b
+    jr nc , _oct_skip_seg
+    ld h  , a
+    ld a  , b
+    sub h
+    ld b  , a
+    ld e  , #Min_screen_H
+    jr _oct_y_chk_end
+_oct_y_chk_b:
+    cp #Max_screen_H
+    jr nc , _oct_skip_seg
+_oct_y_chk_end:
+    ld a  , e
+    add b
+    jr c  , _oct_y_clip_b
+    cp #Max_screen_H + 1
+    jr c  , _oct_y_ok
+_oct_y_clip_b:
+    ld a  , #Max_screen_H
+    sub e
+    jr z  , _oct_skip_seg
+    ld b  , a
+_oct_y_ok:
+    push bc
+    ld c  , d
+    ld b  , e
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc
+    ld hl , #oct_color
+    ld a  , (hl)
+    or a
+    jr z  , _oct_erase_seg
+    call draw_merged_box_asm
+    jr _oct_skip_seg
+_oct_erase_seg:
+    call cpct_drawSolidBox_asm
+_oct_skip_seg:
+    pop hl
+    pop bc
+    djnz _loop_oct_seg
+ret
+
+;;===============================================================================
+;; CHECK_MINE_COLLISION_ASM
+;; Input: IY = enemy TEntity | Output: A = 1 (NZ) if touching any mine, 0 (Z)
+;; Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+check_mine_collision_asm::
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    ;; Check enemy mines (enemy_hazards where active == 2)
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_loop_chk_eh_mine:
+    ld a  , 0(ix)
+    cp #2
+    jr nz , _next_chk_eh_mine
+    push bc
+    push ix
+    push iy
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    push hl
+    pop ix
+    call collision_entities_asm
+    pop iy
+    pop ix
+    pop bc
+    or a
+    jr nz , _mine_collided
+_next_chk_eh_mine:
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    djnz _loop_chk_eh_mine
+    ;; Check player mines (player_mines where active == 1)
+    ld b  , #MAX_PLAYER_MINES
+    ld ix , #player_mines
+_loop_chk_pm_mine:
+    ld a  , 0(ix)
+    or a
+    jr z  , _next_chk_pm_mine
+    push bc
+    push ix
+    push iy
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    push hl
+    pop ix
+    call collision_entities_asm
+    pop iy
+    pop ix
+    pop bc
+    or a
+    jr nz , _mine_collided
+_next_chk_pm_mine:
+    ld de , #MINE_STRIDE
+    add ix , de
+    djnz _loop_chk_pm_mine
+    xor a
+    jr _mine_chk_done
+_mine_collided:
+    ld a  , #1
+    or a
+_mine_chk_done:
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+ret

@@ -89,6 +89,10 @@ SAFE_SPIKE_SLOTS:
 .globl hud_show_msg_asm
 .globl count_active_enemies_asm
 .globl spawn_puzzle_wave_asm
+.globl player_skills
+.globl room_combat_locked
+.globl draw_connection_room
+.globl cpct_waitVSYNC_asm
 
 .area _CODE
 
@@ -296,15 +300,43 @@ _upd_puzzle:
     xor a
     ld hl , #sr_mode
     ld (hl) , a
+    ld hl , #room_combat_locked
+    ld (hl) , a
     call _sr_mark_finished
-    ;; Spawn stat upgrade at (34, 96) and Key at (44, 96)
+    call cpct_waitVSYNC_asm
+    call draw_connection_room
+    ;; Reward 1: stat modifier at (34, 96)
     call cpct_getRandom_lcg_u8_asm
     and #7
     add #6
     ld d  , a
     ld bc , #0x6022             ;; B=96, C=34
     call set_object_screen_asm
-    ld d  , #4
+    ;; Reward 2: need-based consumable at (44, 96)
+    ld hl , #player_skills + 3  ;; max_life
+    ld a  , (hl)
+    dec a
+    ld hl , #player_life
+    cp (hl)                     ;; (max_life - 1) > life -> low HP
+    jr z  , _puz_chk_keys
+    jr c  , _puz_chk_keys
+    ld d  , #2                  ;; Full Heart
+    jr _puz_spawn_r2
+_puz_chk_keys:
+    ld hl , #player_bag + 1
+    ld a  , (hl)
+    or a
+    jr nz , _puz_rnd_cons
+    ld d  , #4                  ;; Key
+    jr _puz_spawn_r2
+_puz_rnd_cons:
+    call cpct_getRandom_lcg_u8_asm
+    and #1
+    or a
+    ld d  , #5                  ;; Mine
+    jr z  , _puz_spawn_r2
+    ld d  , #3                  ;; Bits
+_puz_spawn_r2:
     ld bc , #0x602C             ;; B=96, C=44
     call set_object_screen_asm
     ld hl , #SR_MSG_PUZ

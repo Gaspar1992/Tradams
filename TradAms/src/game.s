@@ -48,6 +48,10 @@
 .globl draw_special_room_asm
 .globl hud_update_msg_asm
 .globl hud_clear_msg_asm
+.globl room_walls_drawn
+.globl breached_room_hard
+.globl redraw_room_floor_art_asm
+.globl update_wall_hardware_asm
 ;; PLAYER
 .globl player_life
 .globl initialize_player_asm
@@ -130,6 +134,11 @@ game_bucle:
     call clear_room_obstacles_asm
     call reset_special_room_asm
     call hud_clear_msg_asm
+    xor a
+    ld hl , #room_walls_drawn
+    ld (hl) , a
+    ld hl , #breached_room_hard
+    ld (hl) , a
     call level_transition_screen
     call reset_player_position_asm
     call initialize_player_hud_asm
@@ -137,11 +146,15 @@ game_bucle:
 _change_actual_room:
     call cpct_waitVSYNC_asm
     call draw_room_asm
+    call draw_special_room_asm
+    call draw_objects_asm
+    call draw_all_enemies_asm
+    call draw_player_asm
 _loop_game_bucle:
     ld hl , #player_life
     ld  a , (hl)
     or  a
-    jr z , _game_over
+    jp z , _game_over
     jp m , _game_over
     ld hl , #change_level
     ld  a , (hl)
@@ -182,6 +195,7 @@ continue_game_bucle:
     ;; PASS 1: Clean moved entities
     call clean_moved_enemies_asm
     call clean_moved_player_asm
+    call redraw_room_floor_art_asm
     ;; PASS 2: Painter's algorithm (back-to-front with transparent masking)
     call draw_stairs_asm
     call draw_special_room_asm
@@ -194,10 +208,11 @@ continue_game_bucle:
     call draw_player_asm
     call hud_update_msg_asm
     call draw_player_hud_asm
+    call update_wall_hardware_asm
 .ifne DEBUG_BUILD
     call debug_draw_hud_asm
 .endif
-    jr _loop_game_bucle
+    jp _loop_game_bucle
 _game_over:
     ld hl , #actual_level
     ld (hl) , #0
@@ -212,6 +227,11 @@ _game_over:
     call clear_room_obstacles_asm
     call reset_special_room_asm
     call hud_clear_msg_asm
+    xor a
+    ld hl , #room_walls_drawn
+    ld (hl) , a
+    ld hl , #breached_room_hard
+    ld (hl) , a
     call clear_screen_asm
     call game_over_bucle
 ret

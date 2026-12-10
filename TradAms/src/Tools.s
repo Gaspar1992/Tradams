@@ -11,6 +11,7 @@ SCREEN_H_IT = SCREEN_H / #10
 
 pvideomem          = #0xC000  ;; First byte of video memory
 frame_redraw_dirty:: .db #1
+floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -120,6 +121,7 @@ ret
 ;; Input parameters :  HL => Pointer to TEntity 
 ;;===============================================================================
 clean_last_position_entity::
+    call mark_floor_heal
     inc hl              ;; Next Position Width
     ld c , (hl)         ;; C = Entity Width
     inc hl              ;; Next Position Last X Pos
@@ -131,6 +133,55 @@ clean_last_position_entity::
     ld b , (hl)         ;; B = Height Value
     ld a , #0x00        ;; A = Black Pixel
     call cpct_drawSolidBox_asm
+ret
+;;===============================================================================
+;; FUNCTION MARK_FLOOR_HEAL (cheap zone test, preserves all registers)
+;; Input: HL => TEntity (X Last Pos at +2 offset is read as lx/ly via +0/+3)
+;;===============================================================================
+mark_floor_heal:
+    push af
+    push de
+    push hl
+    ld  d , (hl)        ;; D = X Last Pos
+    inc hl
+    inc hl
+    ld  d , (hl)
+    inc hl
+    inc hl
+    inc hl
+    ld  e , (hl)        ;; E = Y Last Pos
+    ;; Vertical band: x 28..45 (center emblem + vertical traces)
+    ld  a , d
+    sub #28
+    cp  #18
+    jr  c , _mfh_set
+    ;; Horizontal trace band: y 93..108
+    ld  a , e
+    sub #93
+    cp  #16
+    jr  c , _mfh_set
+    ;; Corner brackets: x <= 9 or x >= 62, and y 37..51 or 155..178
+    ld  a , d
+    cp  #10
+    jr  c , _mfh_corner
+    cp  #62
+    jr  c , _mfh_done
+_mfh_corner:
+    ld  a , e
+    sub #37
+    cp  #15
+    jr  c , _mfh_set
+    ld  a , e
+    sub #155
+    cp  #24
+    jr  nc , _mfh_done
+_mfh_set:
+    ld  a , #1
+    ld  (floor_heal_needed) , a
+_mfh_done:
+    pop hl
+    pop de
+    pop af
 ret
 ;;===============================================================================
 ;; FUNCTION POSITION_ENTITY

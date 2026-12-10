@@ -6,3 +6,5 @@ TradAms/*.dsk
 Documento de Autoria*
 TradAms/src/build_mode.inc
 *.rvm
+TradAms/tests/.venv/
+__pycache__/

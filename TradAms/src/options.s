@@ -21,6 +21,7 @@ interruption:   .db interruption_value      ;; Wait interruptions
 interruption_value = #6
 
 .globl keyboard_function
+.globl sfx_update_asm
 
 palette_GREEN::
 	.db #0x54	;; BLACK
@@ -77,6 +78,7 @@ palette_MAUVE::
 ;;===============================================================================
 
 interruption_function::
+	call sfx_update_asm
 	ld hl , #interruption 			;; Asign Interruption Value
 	dec (hl)						;; Decement (HL)
 	ld a , (hl)						;; A = Updated Interruption Value

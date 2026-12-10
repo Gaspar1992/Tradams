@@ -480,7 +480,10 @@ EXISTING_DOORS:: .db #-1 , #-1 , #-1 , #-1
 
 DOOR_OPEN = #1
 TILE_DOOR_OPEN = #4
-door_draw_idx: .db #0
+door_draw_idx:  .db #0
+door_entry_cd:: .db #0
+DOOR_DIR_MASK:  .db #0x01, #0x02, #0x04, #0x08
+DOOR_MSG_BREACH:.db #4, #15, #15, #18, #0, #2, #18, #5, #1, #3, #8, #5, #4, #99 ;; "DOOR BREACHED"
 
 
 ;; TOOLS
@@ -503,6 +506,10 @@ door_draw_idx: .db #0
 .globl player_position
 .globl player_bag
 .globl room_combat_locked
+.globl actual_action
+.globl get_indexed_ptr_asm
+.globl hud_show_msg_asm
+.globl breached_room_hard
 
 .area _CODE 
 ;;================================================================
@@ -513,6 +520,13 @@ door_draw_idx: .db #0
 ;; DOORS_COLLISION_ASM
 ;;================================================================
 doors_collision_asm::
+	ld hl , #door_entry_cd
+	ld a  , (hl)
+	or a
+	jr z  , _dc_cd_ok
+	dec (hl)
+	ret
+_dc_cd_ok:
 	ld hl , #room_combat_locked
 	ld a  , (hl)
 	or a
@@ -544,6 +558,19 @@ _next_doors_iteration::
 ret
 
 doors_collision_action:
+	push bc
+	push hl
+	ld a  , b
+	dec a
+	ld hl , #DOOR_DIR_MASK
+	call get_indexed_ptr_asm
+	ld c  , (hl)
+	ld hl , #actual_action
+	ld a  , (hl)
+	and c
+	pop hl
+	pop bc
+	ret z
 	ld a , (ix)						;; A = Actual Door
 	or a 							;; Type of Door	
 	jp nz , prepare_change					
@@ -747,6 +774,73 @@ _vflip_hl_ok:
 	pop hl
 _vflip_next:
 	djnz _vflip_row
+ret
+
+;;===============================================================================
+;; TRY_BLAST_LOCKED_DOORS_ASM (Player mine blasts open adjacent key-locked door)
+;; Input: IY = player mine TEntity
+;;===============================================================================
+try_blast_locked_doors_asm::
+	ld hl , #room_combat_locked
+	ld a  , (hl)
+	or a
+	ret nz
+	ld ix , #EXISTING_DOORS
+	ld b  , #4
+_loop_blast_door:
+	ld a  , (ix)
+	or a
+	jr nz , _next_blast_door
+	push bc
+	ld a  , b
+	dec a
+	add a
+	ld hl , #DOORS_POSITIONS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	inc hl
+	ld h  , (hl)				;; A = door_x, H = door_y
+	sub 0(iy)
+	jr nc , _bd_dx_ok
+	neg
+_bd_dx_ok:
+	cp #14
+	jr nc , _bd_no_hit
+	ld a  , h
+	sub 3(iy)
+	jr nc , _bd_dy_ok
+	neg
+_bd_dy_ok:
+	cp #26
+	jr nc , _bd_no_hit
+	;; Breach this locked door!
+	ld (ix) , #1
+	pop bc
+	push bc
+	ld a  , b
+	dec a
+	ld hl , #CONNECTIONS_OPENED
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld hl , #actual_room + 1
+	or (hl)
+	ld (hl) , a
+	pop bc
+	push bc
+	dec b
+	ld c  , #1
+	call draw_door_room
+	ld hl , #breached_room_hard
+	ld (hl) , #1
+	ld hl , #DOOR_MSG_BREACH
+	call hud_show_msg_asm
+	pop bc
+	jr _next_blast_door
+_bd_no_hit:
+	pop bc
+_next_blast_door:
+	inc ix
+	djnz _loop_blast_door
 ret
 
 
