@@ -33,6 +33,7 @@
 .globl reset_enemy_hazards_asm
 .globl update_player_mines_asm
 .globl draw_player_mines_asm
+.globl draw_front_mines_asm
 .globl reset_player_mines_asm
 .globl reset_attacks_asm
 .globl reset_blast_fx_asm
@@ -42,6 +43,11 @@
 .globl set_object_screen_asm
 .globl objects_collision_asm
 .globl reset_objects_asm
+.globl reset_special_room_asm
+.globl update_special_room_asm
+.globl draw_special_room_asm
+.globl hud_update_msg_asm
+.globl hud_clear_msg_asm
 ;; PLAYER
 .globl player_life
 .globl initialize_player_asm
@@ -49,12 +55,14 @@
 .globl initialize_player_hud_asm
 .globl player_update_asm
 .globl draw_player_asm
+.globl clean_moved_player_asm
 .globl draw_player_hud_asm
 .globl clear_player_asm
 ;; ENEMIES
 .globl enemies_update_asm
 .globl enemies_bullet_collision_asm
 .globl draw_all_enemies_asm
+.globl clean_moved_enemies_asm
 .globl reset_enemies_room_asm
 .globl player_enemies_collision_asm
 ;;LEVEL && ROOMS
@@ -120,6 +128,8 @@ game_bucle:
     call reset_attacks_asm
     call reset_blast_fx_asm
     call clear_room_obstacles_asm
+    call reset_special_room_asm
+    call hud_clear_msg_asm
     call level_transition_screen
     call reset_player_position_asm
     call initialize_player_hud_asm
@@ -160,6 +170,7 @@ continue_game_bucle:
     call enemies_bullet_collision_asm
     call doors_collision_asm
     call objects_collision_asm
+    call update_special_room_asm
     call player_enemies_collision_asm
     call check_room_clear_asm
     
@@ -168,15 +179,20 @@ continue_game_bucle:
     jr nz , _change_actual_room
     ;; Wait VSYNC
     call cpct_waitVSYNC_asm
-    ;; DRAW
+    ;; PASS 1: Clean moved entities
+    call clean_moved_enemies_asm
+    call clean_moved_player_asm
+    ;; PASS 2: Painter's algorithm (back-to-front with transparent masking)
     call draw_stairs_asm
-    call draw_all_enemies_asm
-    call draw_player_asm
-    
+    call draw_special_room_asm
     call draw_objects_asm
-    call draw_attack_asm
     call draw_enemy_hazards_asm
     call draw_player_mines_asm
+    call draw_all_enemies_asm
+    call draw_front_mines_asm
+    call draw_attack_asm
+    call draw_player_asm
+    call hud_update_msg_asm
     call draw_player_hud_asm
 .ifne DEBUG_BUILD
     call debug_draw_hud_asm
@@ -194,6 +210,8 @@ _game_over:
     call reset_attacks_asm
     call reset_blast_fx_asm
     call clear_room_obstacles_asm
+    call reset_special_room_asm
+    call hud_clear_msg_asm
     call clear_screen_asm
     call game_over_bucle
 ret

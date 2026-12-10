@@ -1,0 +1,813 @@
+.area _DATA
+
+;;===============================================================================
+;; SPECIAL ROOMS STATE (STORE, PUZZLE, TEMPLE, BET)
+;;===============================================================================
+
+sr_mode:        .db #0          ;; 0 = none, 1 = puzzle, 2 = temple, 3 = bet
+sr_plates:      .db #0          ;; 4-bit mask of pressed puzzle plates
+sr_uses:        .db #0          ;; remaining uses for bet room
+sr_cooldown:    .db #0          ;; interaction cooldown in frames
+
+;; Scratch TEntity (x, w, lx, y, h, ly)
+sr_box_ent:     .db #0, #4, #0, #0, #8, #0
+
+PUZZLE_PLATES:
+    .db #18, #64
+    .db #58, #64
+    .db #18, #140
+    .db #58, #140
+
+PUZZLE_OPPOSITE_SPAWN:
+    .db #56, #132
+    .db #18, #132
+    .db #56, #68
+    .db #18, #68
+
+SR_LBL_HP:      .db #16, #1, #25, #0, #28, #8, #16, #99 ;; "PAY 1HP"
+SR_LBL_BET:     .db #2, #5, #20, #0, #29, #2, #9, #20, #99 ;; "BET 2BIT"
+SR_LBL_SHOP:    .db #19, #8, #15, #16, #0, #2, #9, #20, #19, #99 ;; "SHOP BITS"
+SR_MSG_WIN4:    .db #23, #9, #14, #0, #31, #0, #2, #9, #20, #19, #99 ;; "WIN 4 BITS"
+SR_MSG_WINI:    .db #23, #9, #14, #0, #9, #20, #5, #13, #99 ;; "WIN ITEM"
+SR_MSG_LOSE:    .db #14, #15, #0, #12, #21, #3, #11, #99 ;; "NO LUCK"
+SR_MSG_PUZ:     .db #16, #21, #26, #26, #12, #5, #0, #15, #11, #99 ;; "PUZZLE OK"
+SR_MSG_SAC:     .db #19, #1, #3, #18, #9, #6, #9, #3, #5, #0, #15, #11, #99 ;; "SACRIFICE OK"
+SR_MSG_WAVE:    .db #3, #12, #5, #1, #18, #0, #5, #14, #5, #13, #9, #5, #19, #99 ;; "CLEAR ENEMIES"
+
+;; Reusable Mode 1 Spikes sprite (4 bytes wide x 12 lines tall)
+Tradams_Spikes::
+    .db #0x11, #0x00, #0x11, #0x00
+    .db #0x11, #0x00, #0x11, #0x00
+    .db #0x11, #0x88, #0x11, #0x88
+    .db #0x11, #0x88, #0x11, #0x88
+    .db #0x33, #0x80, #0x33, #0x80
+    .db #0x33, #0x80, #0x33, #0x80
+    .db #0x33, #0xC8, #0x33, #0xC8
+    .db #0x33, #0xC8, #0x33, #0xC8
+    .db #0x77, #0xC0, #0x77, #0xC0
+    .db #0x37, #0xE0, #0x37, #0xE0
+    .db #0xFF, #0xFF, #0xFF, #0xFF
+    .db #0x0F, #0x0F, #0x0F, #0x0F
+
+MAX_ROOM_SPIKES   = #2
+room_spikes_count: .db #0
+room_spikes:       .ds MAX_ROOM_SPIKES * 6
+
+SAFE_SPIKE_SLOTS:
+    .db #16, #68
+    .db #60, #68
+    .db #16, #136
+    .db #60, #136
+    .db #28, #84
+    .db #48, #84
+    .db #28, #124
+    .db #48, #124
+
+;;===============================================================================
+;; EXTERNAL SYMBOLS
+;;===============================================================================
+.globl cpct_getScreenPtr_asm
+.globl cpct_drawSolidBox_asm
+.globl cpct_getRandom_lcg_u8_asm
+.globl collision_entities_asm
+.globl set_object_screen_asm
+.globl set_priced_object_screen_asm
+.globl player_add_skills_values_asm
+.globl player_add_consumables_values_asm
+.globl set_damage_cooldown
+.globl player_position
+.globl player_life
+.globl player_bag
+.globl actual_room
+.globl Sentences_values
+.globl draw_sentence
+.globl draw_sprite_masked_at_asm
+.globl actual_level
+.globl player_damage_cooldown
+.globl check_obstacle_collision_asm
+.globl get_indexed_ptr_asm
+.globl hud_show_msg_asm
+.globl count_active_enemies_asm
+.globl spawn_puzzle_wave_asm
+
+.area _CODE
+
+;;===============================================================================
+;; RESET_SPECIAL_ROOM_ASM
+;;===============================================================================
+reset_special_room_asm::
+    ld hl , #sr_mode
+    ld a  , (hl)
+    or a
+    jr z  , _rsr_zero
+    cp #1
+    jr nz , _rsr_chk_pad
+    call _sr_erase_puzzle_plates
+    jr _rsr_zero
+_rsr_chk_pad:
+    cp #4
+    jr z  , _rsr_erase_shop
+    call _sr_erase_center_pad
+    jr _rsr_zero
+_rsr_erase_shop:
+    call _sr_erase_store_banner
+_rsr_zero:
+    xor a
+    ld hl , #sr_mode
+    ld (hl) , a
+    ld hl , #sr_plates
+    ld (hl) , a
+    ld hl , #sr_uses
+    ld (hl) , a
+    ld hl , #sr_cooldown
+    ld (hl) , a
+    call _sr_erase_room_spikes
+ret
+
+;;===============================================================================
+;; SETUP_ROOM_SPIKES_ASM (Level >= 3 in CONNECTOR / SURVIVE rooms)
+;;===============================================================================
+setup_room_spikes_asm::
+    ld hl , #room_spikes_count
+    ld (hl) , #0
+    ld hl , #actual_level
+    ld a  , (hl)
+    cp #3
+    ret c                       ;; Only after Level 2 (Level >= 3)
+    ld hl , #actual_room
+    inc hl
+    inc hl
+    ld a  , (hl)
+    cp #1                       ;; CONNECTOR_ROOM
+    jr z  , _srs_allowed
+    cp #4                       ;; SURVIVE_ROOM
+    ret nz
+_srs_allowed:
+    ld hl , #actual_room
+    ld a  , (hl)
+    ld hl , #actual_level
+    add (hl)
+    ld c  , a                   ;; C = room_id + level seed
+    ld b  , #MAX_ROOM_SPIKES
+_srs_loop:
+    push bc
+    ld a  , c
+    and #7
+    add a
+    ld hl , #SAFE_SPIKE_SLOTS
+    call get_indexed_ptr_asm
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    ld e  , #4
+    ld d  , #12
+    call _sr_set_box
+    ld iy , #sr_box_ent
+    call check_obstacle_collision_asm
+    or a
+    jr nz , _srs_next
+    ld hl , #room_spikes_count
+    ld a  , (hl)
+    cp #MAX_ROOM_SPIKES
+    jr nc , _srs_next
+    inc (hl)
+    ld d  , a
+    add a
+    ld e  , a
+    add a
+    add e                       ;; A = index * 6
+    ld hl , #room_spikes
+    call get_indexed_ptr_asm
+    ex de , hl
+    ld hl , #sr_box_ent
+    ld bc , #6
+    ldir
+_srs_next:
+    pop bc
+    ld a  , c
+    add #3
+    ld c  , a
+    djnz _srs_loop
+ret
+
+enter_store_banner_asm::
+    ld hl , #sr_mode
+    ld (hl) , #4
+ret
+
+;;===============================================================================
+;; SETUP_STORE_ROOM_ASM
+;;===============================================================================
+setup_store_room_asm::
+    call _sr_mark_finished
+    call enter_store_banner_asm
+    ;; Slot 1: Life (ID = 2) at (22, 92), price = 2 bits
+    ld d  , #2
+    ld bc , #0x5C16             ;; B=92 (0x5C), C=22 (0x16)
+    ld a  , #2
+    call set_priced_object_screen_asm
+    ;; Slot 2: Key (4) or Mine (5) at (38, 92), price = 3 bits
+    call cpct_getRandom_lcg_u8_asm
+    and #1
+    add #4
+    ld d  , a
+    ld bc , #0x5C26             ;; B=92 (0x5C), C=38 (0x26)
+    ld a  , #3
+    call set_priced_object_screen_asm
+    ;; Slot 3: Random stat upgrade (ID 6..13) at (54, 92), price = 5 bits
+    call cpct_getRandom_lcg_u8_asm
+    and #7
+    add #6
+    ld d  , a
+    ld bc , #0x5C36             ;; B=92 (0x5C), C=54 (0x36)
+    ld a  , #5
+    call set_priced_object_screen_asm
+ret
+
+;;===============================================================================
+;; SETUP_PUZZLE_ROOM_ASM
+;;===============================================================================
+setup_puzzle_room_asm::
+    ld hl , #sr_mode
+    ld (hl) , #1
+    xor a
+    ld hl , #sr_plates
+    ld (hl) , a
+    ld hl , #sr_cooldown
+    ld (hl) , a
+ret
+
+;;===============================================================================
+;; SETUP_TEMPLE_ROOM_ASM
+;;===============================================================================
+setup_temple_room_asm::
+    ld hl , #sr_mode
+    ld (hl) , #2
+    ld hl , #sr_cooldown
+    ld (hl) , #15
+ret
+
+;;===============================================================================
+;; SETUP_BET_ROOM_ASM
+;;===============================================================================
+setup_bet_room_asm::
+    ld hl , #sr_mode
+    ld (hl) , #3
+    ld hl , #sr_uses
+    ld (hl) , #3
+    ld hl , #sr_cooldown
+    ld (hl) , #15
+ret
+
+;;===============================================================================
+;; UPDATE_SPECIAL_ROOM_ASM
+;;===============================================================================
+update_special_room_asm::
+    call _sr_update_room_spikes
+    ld hl , #sr_mode
+    ld a  , (hl)
+    or a
+    ret z
+    cp #4
+    ret z
+    cp #1
+    jr z , _upd_puzzle
+    ld hl , #sr_cooldown
+    ld b  , a
+    ld a  , (hl)
+    or a
+    jr z  , _upd_cd_ok
+    dec (hl)
+    ret
+_upd_cd_ok:
+    ld a  , b
+    cp #2
+    jp z , _upd_temple
+    jp _upd_bet
+
+_upd_puzzle:
+    call count_active_enemies_asm
+    ret nz                      ;; Plates locked while wave enemies remain
+    ld hl , #sr_plates
+    ld a  , (hl)
+    cp #0x0F
+    jr nz , _upd_puz_scan
+    call _sr_erase_puzzle_plates
+    xor a
+    ld hl , #sr_mode
+    ld (hl) , a
+    call _sr_mark_finished
+    ;; Spawn stat upgrade at (34, 96) and Key at (44, 96)
+    call cpct_getRandom_lcg_u8_asm
+    and #7
+    add #6
+    ld d  , a
+    ld bc , #0x6022             ;; B=96, C=34
+    call set_object_screen_asm
+    ld d  , #4
+    ld bc , #0x602C             ;; B=96, C=44
+    call set_object_screen_asm
+    ld hl , #SR_MSG_PUZ
+    call hud_show_msg_asm
+ret
+_upd_puz_scan:
+    ld hl , #PUZZLE_PLATES
+    ld b  , #4
+    ld e  , #1
+_loop_upd_puz:
+    push bc
+    push de
+    push hl
+    ld a  , (hl)
+    inc hl
+    ld d  , (hl)                ;; A = X, D = Y
+    ld hl , #sr_plates
+    ld c  , (hl)
+    ld h  , a
+    ld a  , c
+    and e
+    jr nz , _next_upd_puz
+    ld c  , h                   ;; C = X
+    ld b  , d                   ;; B = Y
+    ld e  , #4                  ;; w = 4
+    ld d  , #8                  ;; h = 8
+    call _sr_set_box
+    ld ix , #sr_box_ent
+    ld iy , #player_position
+    call collision_entities_asm
+    or a
+    jr z , _next_upd_puz
+    pop hl
+    pop de
+    pop bc                      ;; B = remaining (4..1), so plate idx = 4 - B
+    ld hl , #sr_plates
+    ld a  , (hl)
+    or e
+    ld (hl) , a
+    ld a  , #4
+    sub b
+    add a
+    ld hl , #PUZZLE_OPPOSITE_SPAWN
+    call get_indexed_ptr_asm
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    call spawn_puzzle_wave_asm
+    ld hl , #SR_MSG_WAVE
+    call hud_show_msg_asm
+ret
+_next_upd_puz:
+    pop hl
+    inc hl
+    inc hl
+    pop de
+    sla e
+    pop bc
+    djnz _loop_upd_puz
+ret
+
+_upd_temple:
+    ld c  , #38
+    ld b  , #92
+    ld e  , #4
+    ld d  , #12
+    call _sr_set_box
+    ld ix , #sr_box_ent
+    ld iy , #player_position
+    call collision_entities_asm
+    or a
+    ret z
+    ld hl , #player_life
+    ld a  , (hl)
+    cp #2
+    ret c                       ;; Require >= 2 HP so sacrifice never kills
+    ld a  , #2
+    ld e  , #-1
+    call player_add_skills_values_asm
+    call set_damage_cooldown
+    ;; Spawn stat upgrade at (38, 114)
+    call cpct_getRandom_lcg_u8_asm
+    and #7
+    add #6
+    ld d  , a
+    ld bc , #0x7226             ;; B=114, C=38
+    call set_object_screen_asm
+    ;; Erase altar & label
+    call _sr_erase_center_pad
+    xor a
+    ld hl , #sr_mode
+    ld (hl) , a
+    call _sr_mark_finished
+    ld hl , #SR_MSG_SAC
+    call hud_show_msg_asm
+ret
+
+_upd_bet:
+    ld c  , #38
+    ld b  , #92
+    ld e  , #4
+    ld d  , #12
+    call _sr_set_box
+    ld ix , #sr_box_ent
+    ld iy , #player_position
+    call collision_entities_asm
+    or a
+    ret z
+    ld hl , #player_bag
+    ld a  , (hl)
+    cp #2
+    ret c                       ;; Require >= 2 bits
+    xor a
+    ld e  , #-2
+    call player_add_consumables_values_asm
+    ld hl , #sr_cooldown
+    ld (hl) , #35
+    ld hl , #sr_uses
+    dec (hl)
+    call cpct_getRandom_lcg_u8_asm
+    bit 0 , a
+    jr nz , _bet_lose           ;; 50% lose
+    bit 1 , a
+    jr nz , _bet_win_item
+    ;; Win +4 bits
+    xor a
+    ld e  , #4
+    call player_add_consumables_values_asm
+    ld hl , #SR_MSG_WIN4
+    call hud_show_msg_asm
+    jr _bet_check_done
+_bet_lose:
+    ld hl , #SR_MSG_LOSE
+    call hud_show_msg_asm
+    jr _bet_check_done
+_bet_win_item:
+    call cpct_getRandom_lcg_u8_asm
+    and #3
+    add #4                      ;; ID 4..7 (Key, Mine, +Life, +DMG)
+    ld d  , a
+    ld bc , #0x7226             ;; B=114, C=38
+    call set_object_screen_asm
+    ld hl , #SR_MSG_WINI
+    call hud_show_msg_asm
+_bet_check_done:
+    ld hl , #sr_uses
+    ld a  , (hl)
+    or a
+    ret nz
+    call _sr_erase_center_pad
+    xor a
+    ld hl , #sr_mode
+    ld (hl) , a
+    call _sr_mark_finished
+    ld hl , #SR_MSG_SAC
+    call hud_show_msg_asm
+ret
+
+;;===============================================================================
+;; DRAW_SPECIAL_ROOM_ASM
+;;===============================================================================
+draw_special_room_asm::
+    call _sr_draw_room_spikes
+    ld hl , #sr_mode
+    ld a  , (hl)
+    or a
+    ret z
+    cp #1
+    jr z , _draw_puzzle
+    cp #2
+    jr z , _draw_temple
+    cp #4
+    jr z , _draw_store
+_draw_bet:
+    ld c  , #38
+    ld b  , #92
+    ld e  , #4
+    ld d  , #12
+    ld a  , #0xF0
+    call _sr_draw_framed_pad
+    ld c  , #36
+    ld b  , #82
+    ld hl , #SR_LBL_BET
+    call _sr_draw_label
+ret
+_draw_store:
+    ld c  , #35
+    ld b  , #56
+    ld hl , #SR_LBL_SHOP
+    call _sr_draw_label
+    ld c  , #20
+    ld b  , #74
+    ld e  , #40
+    ld d  , #2
+    ld a  , #0xF2
+    call _sr_draw_box
+ret
+_draw_temple:
+    ld c  , #38
+    ld b  , #92
+    ld e  , #4
+    ld d  , #12
+    ld hl , #Tradams_Spikes
+    call draw_sprite_masked_at_asm
+    ld c  , #36
+    ld b  , #82
+    ld hl , #SR_LBL_HP
+    call _sr_draw_label
+ret
+_draw_puzzle:
+    call count_active_enemies_asm
+    ld d  , a                   ;; D != 0 -> plates locked
+    ld hl , #PUZZLE_PLATES
+    ld b  , #4
+    ld e  , #1
+_loop_draw_puz:
+    push bc
+    push de
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    push hl
+    ld hl , #sr_plates
+    ld a  , (hl)
+    and e
+    jr nz , _puz_draw_lit
+    ld a  , d
+    or a
+    jr nz , _puz_draw_locked
+    ld e  , #4
+    ld d  , #8
+    xor a
+    call _sr_draw_framed_pad
+    jr _puz_draw_next
+_puz_draw_locked:
+    push bc
+    ld e  , #4
+    ld d  , #8
+    ld a  , #0xF0               ;; Dim blue locked border
+    call _sr_draw_box
+    pop bc
+    inc c
+    inc b
+    inc b
+    ld e  , #2
+    ld d  , #4
+    ld a  , #0xF2               ;; Hatched locked core
+    call _sr_draw_box
+    jr _puz_draw_next
+_puz_draw_lit:
+    ld e  , #4
+    ld d  , #8
+    ld a  , #0x0F
+    call _sr_draw_framed_pad
+_puz_draw_next:
+    pop hl
+    pop de
+    sla e
+    pop bc
+    djnz _loop_draw_puz
+ret
+
+;;===============================================================================
+;; INTERNAL HELPERS
+;;===============================================================================
+_sr_mark_finished:
+    ld hl , #actual_room
+    inc hl
+    inc hl
+    inc hl
+    ld (hl) , #1
+ret
+
+;; Input: C = x, B = y, E = w, D = h
+_sr_set_box:
+    ld hl , #sr_box_ent
+    ld (hl) , c
+    inc hl
+    ld (hl) , e
+    inc hl
+    ld (hl) , c
+    inc hl
+    ld (hl) , b
+    inc hl
+    ld (hl) , d
+    inc hl
+    ld (hl) , b
+ret
+
+;; Input: C = x, B = y, E = w, D = h, A = fill
+_sr_draw_box:
+    push af
+    push de
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc                      ;; B = h, C = w
+    pop af
+    call cpct_drawSolidBox_asm
+ret
+
+;; Input: C = x, B = y, HL = string ptr
+_sr_draw_label:
+    push hl
+    ld ix , #Sentences_values
+    ld 0(ix) , c
+    ld 1(ix) , b
+    ld 2(ix) , #0
+    pop hl
+    call draw_sentence
+ret
+
+_sr_erase_center_pad:
+    ld c  , #38
+    ld b  , #92
+    ld e  , #4
+    ld d  , #12
+    xor a
+    call _sr_draw_box
+    ld c  , #36
+    ld b  , #82
+    ld e  , #8
+    ld d  , #6
+    xor a
+    call _sr_draw_box
+ret
+
+;; Input: C = x, B = y, E = w, D = h, A = inner color
+_sr_draw_framed_pad:
+    push af
+    push bc
+    push de
+    ld a  , #0xFF
+    call _sr_draw_box
+    pop de
+    pop bc
+    pop af
+    inc c
+    inc b
+    inc b
+    dec e
+    dec e
+    dec d
+    dec d
+    dec d
+    dec d
+    call _sr_draw_box
+ret
+
+_sr_erase_puzzle_plates:
+    ld hl , #PUZZLE_PLATES
+    ld b  , #4
+_loop_erase_puz:
+    push bc
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    push hl
+    ld e  , #4
+    ld d  , #8
+    xor a
+    call _sr_draw_box
+    pop hl
+    pop bc
+    djnz _loop_erase_puz
+ret
+
+_sr_erase_store_banner:
+    ld c  , #35
+    ld b  , #56
+    ld e  , #9
+    ld d  , #6
+    xor a
+    call _sr_draw_box
+    ld c  , #20
+    ld b  , #74
+    ld e  , #40
+    ld d  , #2
+    xor a
+    call _sr_draw_box
+ret
+
+_sr_erase_room_spikes:
+    ld hl , #room_spikes_count
+    ld a  , (hl)
+    or a
+    ret z
+    ld b  , a
+    ld (hl) , #0
+    ld ix , #room_spikes
+_loop_ers_spk:
+    push bc
+    push ix
+    ld c  , 0(ix)
+    ld b  , 3(ix)
+    ld e  , #4
+    ld d  , #12
+    xor a
+    call _sr_draw_box
+    pop ix
+    ld de , #6
+    add ix , de
+    pop bc
+    djnz _loop_ers_spk
+ret
+
+_sr_update_room_spikes:
+    ld hl , #room_spikes_count
+    ld a  , (hl)
+    or a
+    ret z
+    ld hl , #player_damage_cooldown
+    ld a  , (hl)
+    or a
+    ret nz
+    ld hl , #room_spikes_count
+    ld b  , (hl)
+    ld ix , #room_spikes
+_loop_upd_spk:
+    push bc
+    push ix
+    ld iy , #player_position
+    call collision_entities_asm
+    pop ix
+    pop bc
+    or a
+    jr nz , _spk_hit_player
+    ld de , #6
+    add ix , de
+    djnz _loop_upd_spk
+ret
+_spk_hit_player:
+    ld a  , #2
+    ld e  , #-1
+    call player_add_skills_values_asm
+    call set_damage_cooldown
+ret
+
+_sr_draw_room_spikes:
+    ld hl , #room_spikes_count
+    ld a  , (hl)
+    or a
+    ret z
+    ld b  , a
+    ld ix , #room_spikes
+_loop_drw_spk:
+    push bc
+    push ix
+    ld c  , 0(ix)
+    ld b  , 3(ix)
+    ld e  , #4
+    ld d  , #12
+    ld hl , #Tradams_Spikes
+    call draw_sprite_masked_at_asm
+    pop ix
+    ld de , #6
+    add ix , de
+    pop bc
+    djnz _loop_drw_spk
+ret
+
+;;===============================================================================
+;; CHECK_SPIKE_COLLISION_ASM
+;; Input: IY = entity TEntity | Output: A = 1 (NZ) if touching spike, 0 (Z)
+;; Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+check_spike_collision_asm::
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    ld hl , #room_spikes_count
+    ld a  , (hl)
+    or a
+    jr z  , _spk_no_col
+    ld b  , a
+    ld ix , #room_spikes
+_loop_chk_spk:
+    push bc
+    push ix
+    push iy
+    call collision_entities_asm
+    pop iy
+    pop ix
+    pop bc
+    or a
+    jr nz , _spk_col_hit
+    ld de , #6
+    add ix , de
+    djnz _loop_chk_spk
+_spk_no_col:
+    xor a
+    jr _spk_chk_done
+_spk_col_hit:
+    ld a  , #1
+    or a
+_spk_chk_done:
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+ret

@@ -10,6 +10,7 @@ SCREEN_W_IT = SCREEN_W / #10
 SCREEN_H_IT = SCREEN_H / #10
 
 pvideomem          = #0xC000  ;; First byte of video memory
+frame_redraw_dirty:: .db #1
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -177,7 +178,7 @@ ret
 ;;
 ;; Input parameters :  HL => Pointer to TEntity            
 ;;===============================================================================
-update_entity_position:
+update_entity_position::
     push hl                     ;; Save Entity Pointer
     ld a , (hl)                 ;; A = X Pos
     inc hl                      ;; Next Position HL (Width)
@@ -423,4 +424,92 @@ limit_clear_max_bucle:
     inc (hl)                ;; (HL)Pos = (HL)Pos++
     dec a                   ;; A = A--
     djnz limit_clear_max_bucle    ;; IF B !=0
+ret
+
+;;===============================================================================
+;; FUNCTION DRAW_MERGED_BOX_ASM (Mode 1 bit-level merge: background-only FX)
+;; Input: DE = video mem ptr, A = fill byte, C = width (bytes), B = height (lines)
+;; Preserves: IX, IY
+;;===============================================================================
+draw_merged_box_asm::
+    ex de , hl              ;; HL = screen ptr
+    ld d  , a               ;; D = fill_byte
+_dmb_row_loop:
+    push bc                 ;; Save B = height, C = width
+    push hl                 ;; Save start-of-row video ptr
+    ld b  , c               ;; B = width counter
+_dmb_col_loop:
+    ld a  , (hl)            ;; A = screen byte S
+    ld e  , a               ;; E = S
+    rrca
+    rrca
+    rrca
+    rrca                    ;; A = ror4(S)
+    or e                    ;; A = mask = S | ror4(S)
+    cpl                     ;; A = ~mask (1s only in black pixels)
+    and d                   ;; A = (~mask) & fill_byte
+    or e                    ;; A = S | ((~mask) & fill_byte)
+    ld (hl) , a
+    inc hl
+    djnz _dmb_col_loop
+    pop hl                  ;; Restore start-of-row video ptr
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dmb_next_row
+    push de                 ;; Preserve D = fill_byte
+    ld de , #0xC050
+    add hl , de
+    pop de
+_dmb_next_row:
+    pop bc                  ;; Restore B = remaining height, C = width
+    djnz _dmb_row_loop
+ret
+
+;;===============================================================================
+;; FUNCTION DRAW_SPRITE_MASKED_AT_ASM (Mode 1 transparent-black sprite blit)
+;; Input: C = x, B = y, E = width (bytes), D = height (lines), HL = sprite ptr
+;; Preserves: IX, IY
+;;===============================================================================
+draw_sprite_masked_at_asm::
+    push de
+    push hl
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    pop de
+    pop bc
+_dsm_row_loop:
+    push bc
+    push hl
+    ld b  , c
+_dsm_col_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsm_skip_byte
+    ld c  , a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    cpl
+    and (hl)
+    or c
+    ld (hl) , a
+_dsm_skip_byte:
+    inc hl
+    djnz _dsm_col_loop
+    pop hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsm_next_row
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_dsm_next_row:
+    pop bc
+    djnz _dsm_row_loop
 ret

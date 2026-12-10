@@ -127,7 +127,7 @@ _dbg_draw_pair:
 	push hl
 	ld ix , #Sentences_values
 	ld 0(ix) , c
-	ld 1(ix) , #0
+	ld 1(ix) , #12
 	ld 2(ix) , #0
 	pop hl
 	call draw_sentence

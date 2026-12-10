@@ -43,13 +43,13 @@ SEC_POSI_FILTER     = #3       ;; FULTER TO Positions
 ;; SPC ROOMS
 FIRST_ROOM_ID        = #2
 
-NUMBER_PUZZLE_ROOM  = #0       ;; ID 2 
-NUMBER_TEMPLE_ROOM  = #0       ;; ID 3 
-NUMBER_SURVIVE_ROOM = #2       ;; ID 4
+NUMBER_PUZZLE_ROOM  = #1       ;; ID 2 
+NUMBER_TEMPLE_ROOM  = #1       ;; ID 3 
+NUMBER_SURVIVE_ROOM = #1       ;; ID 4
 NUMBER_HIDDEN_ROOM  = #1       ;; ID 5
 NUMBER_STORE_ROOM   = #1       ;; ID 6
-NUMBER_BET_ROOM     = #0       ;; ID 7
-NUMBER_OBJECT_ROOM  = #2       ;; ID 8
+NUMBER_BET_ROOM     = #1       ;; ID 7
+NUMBER_OBJECT_ROOM  = #1       ;; ID 8
 NUMBER_BOSSES_ROOM  = #1       ;; ID 9 
 
 NUMBER_OF_TYPE_ROOMS  = #8

@@ -614,11 +614,6 @@ ret
 ;; FUNCTION DRAW_ROOM:
 ;;===============================================================================
 draw_room_asm::
-	ld hl , #Horizontal_Construction_1
-	ld de , #C_H_1
-	ld  b , #N_Tile_WIDTH
-	ld  c , #0
-	call draw_room_construction
 	ld hl , #Horizontal_Construction_2
 	ld de , #C_H_2
 	ld  b , #N_Tile_WIDTH
@@ -641,6 +636,8 @@ draw_room_asm::
 	call draw_room_construction
 	call draw_connection_room
 	call draw_room_obstacles_asm
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #1
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_CONNECTION_ROOM:
@@ -925,6 +922,15 @@ ret
 ;;===============================================================================
 
 
+.globl reset_special_room_asm
+.globl setup_store_room_asm
+.globl setup_puzzle_room_asm
+.globl setup_temple_room_asm
+.globl setup_bet_room_asm
+.globl enter_store_banner_asm
+.globl setup_room_spikes_asm
+.globl frame_redraw_dirty
+
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings
 					.dw bet_room_settings		, object_room_settings , bosses_room_settings
@@ -934,6 +940,8 @@ set_specific_setting_room::
 	call unset_stairs_asm
 	call reset_enemies_room_asm
 	call setup_room_obstacles
+	call reset_special_room_asm
+	call setup_room_spikes_asm
 	ld b  , #INITIAL_ROOM
 	ld hl , #actual_room			;; Actual Room
 	inc hl							;; Next Pointer Position(Connect Values)
@@ -945,8 +953,13 @@ set_specific_setting_room::
 	dec hl
 	ld a , (hl)
 	cp #BOSSES_ROOM
-	ret nz
+	jr nz , _chk_fin_store
 	call set_stairs_asm
+	ret
+_chk_fin_store:
+	cp #STORE_ROOM
+	ret nz
+	call enter_store_banner_asm
 	ret
 _room_not_finished:
 	dec hl 							;; Previous Pointer Position(ID ROOM)
@@ -971,8 +984,10 @@ connector_room_settings::
 	call set_enemies_room_asm
 ret
 puzzle_room_settings::
+	call setup_puzzle_room_asm
 ret
 temple_room_settings::
+	call setup_temple_room_asm
 ret
 survive_room_settings::
 	call set_enemies_room_asm
@@ -992,8 +1007,10 @@ hidden_room_settings::
     call set_object_screen_asm			;; Set Object
 ret
 store_room_settings::
+	call setup_store_room_asm
 ret
 bet_room_settings::
+	call setup_bet_room_asm
 ret
 object_room_settings::
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
@@ -1024,9 +1041,13 @@ check_room_clear_asm::
 	ld hl , #actual_room
 	inc hl
 	inc hl
+	ld a  , (hl)
+	cp #PUZZLE_ROOM
+	jr z  , _crc_skip_fin
 	inc hl
 	ld (hl) , #1
 	dec hl
+_crc_skip_fin:
 	ld a  , (hl)
 	push af
 	call cpct_waitVSYNC_asm

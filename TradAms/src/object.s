@@ -179,6 +179,8 @@ defineObjectValues h , 8    ;; 8
 defineObjectValues i , 9    ;; 9
 defineObjectValues j , 10   ;; 10
 all_objects_room: .db #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF
+all_objects_price:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
+last_obj_slot: .db #0xFF
 
 
 ;;==============================================================================================
@@ -259,6 +261,12 @@ number_of_parameters = #8
 .globl get_indexed_ptr_asm
 .globl draw_sprite_at_asm
 .globl actual_room
+.globl Sentences_values
+.globl int_to_string_asm
+.globl draw_sentence
+.globl cpct_getScreenPtr_asm
+.globl cpct_drawSolidBox_asm
+.globl check_obstacle_collision_asm
 
 .area _CODE 
 
@@ -286,11 +294,21 @@ ret
 ;;                     BC = Screen Position (B = Y , C = X)
 ;;=============================================================
 set_object_screen_asm::
+    ld hl , #last_obj_slot
+    ld (hl) , #0xFF
     push bc                 ;; Save BC Values (Screen Position)
     call get_object_void    ;; Get Space to Fill
     ld  e , c               ;; E = Array Position(C)
     pop bc                  ;; Recover BC
     ret nz                  ;; IF NoT exist Space
+    push hl
+    ld hl , #last_obj_slot
+    ld (hl) , e
+    ld a  , e
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld (hl) , #0
+    pop hl
     push bc                 ;; Save BC Values (Screen Position)
     ld (hl) , d             ;; (HL) Objects Array = Id Object
     push hl
@@ -318,6 +336,85 @@ set_object_screen_asm::
     ld 2(iy) , c            ;; IY = Last X
     ld 3(iy) , b            ;; IY = Y Pos
     ld 5(iy) , b            ;; IY = Last Y
+    call _ensure_obj_clear_of_map
+ret
+
+_OBJ_NUDGE_OFFSETS:
+    .db #0, #20, #0, #-20, #10, #0, #-10, #0
+
+_ensure_obj_clear_of_map:
+    call check_obstacle_collision_asm
+    or a
+    ret z
+    ld c  , 0(iy)
+    ld b  , 3(iy)
+    ld hl , #_OBJ_NUDGE_OFFSETS
+    ld e  , #4
+_loop_obj_nudge:
+    push bc
+    push de
+    ld a  , c
+    add (hl)
+    inc hl
+    ld d  , a               ;; D = cand_x
+    cp #4
+    jr c  , _nudge_next
+    ld a  , d
+    add 1(iy)
+    jr c  , _nudge_next
+    cp #77
+    jr nc , _nudge_next
+    ld a  , b
+    add (hl)
+    ld e  , a               ;; E = cand_y
+    cp #40
+    jr c  , _nudge_next
+    ld a  , e
+    add 4(iy)
+    jr c  , _nudge_next
+    cp #184
+    jr nc , _nudge_next
+    ld 0(iy) , d
+    ld 2(iy) , d
+    ld 3(iy) , e
+    ld 5(iy) , e
+    push hl
+    call check_obstacle_collision_asm
+    pop hl
+    or a
+    jr z  , _nudge_found
+_nudge_next:
+    inc hl
+    pop de
+    pop bc
+    dec e
+    jr nz , _loop_obj_nudge
+    ld 0(iy) , c
+    ld 2(iy) , c
+    ld 3(iy) , b
+    ld 5(iy) , b
+ret
+_nudge_found:
+    pop de
+    pop bc
+ret
+
+;;=============================================================
+;; FUNCTION SET PRICED OBJECT SCREEN ASM
+;;  Input Parameters :  D = id, BC = Screen Pos (B=Y, C=X), A = price
+;;=============================================================
+set_priced_object_screen_asm::
+    push af
+    call set_object_screen_asm
+    pop af
+    ld de , #last_obj_slot
+    ld b  , a
+    ld a  , (de)
+    cp #0xFF
+    ret z
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld (hl) , b
 ret
 
 ;;=============================================================
@@ -380,6 +477,12 @@ _loop_reset_objects_room:
     ld (hl) , #0xFF
     inc hl
     djnz _loop_reset_objects_room
+    ld hl , #all_objects_price
+    ld  b , #number_of_objects
+_loop_reset_objects_price:
+    ld (hl) , #0
+    inc hl
+    djnz _loop_reset_objects_price
 ret
 
 ;;=============================================================
@@ -404,7 +507,30 @@ _loop_hide_objects:
     ld e , c
     push bc
     call get_object_position_by_array_pos
+    push hl
+    pop iy
     call clean_last_position_entity
+    pop bc
+    push bc
+    ld a  , c
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    or a
+    jr z  , _skip_hide_price
+    ld c  , 0(iy)
+    ld a  , 3(iy)
+    add 4(iy)
+    add #2
+    ld b  , a
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    xor a
+    ld c  , #2
+    ld b  , #6
+    call cpct_drawSolidBox_asm
+_skip_hide_price:
     pop bc
 _skip_hide_object:
     pop hl
@@ -501,6 +627,27 @@ draw_single_object:
     ld h  , 2(ix)
     call draw_sprite_at_asm
     pop  bc                                     ;; Recover BC Values
+    push bc
+    ld a  , c
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    or a
+    jr z  , _draw_obj_no_price
+    push hl
+    ld ix , #Sentences_values
+    ld a  , 0(iy)
+    ld 0(ix) , a
+    ld a  , 3(iy)
+    add 4(iy)
+    add #2
+    ld 1(ix) , a
+    ld 2(ix) , #0
+    pop hl
+    call int_to_string_asm
+    call draw_sentence
+_draw_obj_no_price:
+    pop  bc
     pop  hl                                     ;; Recover HL Values
 ret
 ;;=============================================================
@@ -553,8 +700,54 @@ collision_single_object:
     call collision_entities_asm                 ;; Collision A != 0
     or a                                        ;; Active Flags
     pop bc                                      ;; Recover BC Values
+    jr z , _col_obj_done
+    push hl
+    push bc
+    push de
+    ld a  , c
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    or a
+    jr z  , _col_obj_free
+    ld b  , a
+    ld de , #player_bag
+    ld a  , (de)
+    cp b
+    jr nc , _col_obj_buy
+    pop de
+    pop bc
+    pop hl
+_col_obj_done:
+    pop  hl
+ret
+_col_obj_buy:
+    ld (hl) , #0
+    push ix
+    ld a  , b
+    neg
+    ld e  , a
+    xor a
+    call player_add_consumables_values_asm
+    pop ix
+    ld c  , 0(ix)
+    ld a  , 3(ix)
+    add 4(ix)
+    add #2
+    ld b  , a
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    xor a
+    ld c  , #2
+    ld b  , #6
+    call cpct_drawSolidBox_asm
+_col_obj_free:
+    pop de
+    pop bc
+    pop hl
     push bc                                     ;; Save BC
-    call nz , use_object_asm                    ;; USE Object
+    call use_object_asm                         ;; USE Object
     pop  bc                                     ;; Recover BC Values
     pop  hl                                     ;; Recover HL Values
 ret

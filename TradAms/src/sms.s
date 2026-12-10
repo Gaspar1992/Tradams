@@ -98,6 +98,10 @@ CharSet::
                  .db 0 , 0 , 19 , 16 ,  1 ,  3 , 5 , 39 , 1 , 20 , 20 , 1 , 3 , 11 , 99 
                 ;;   P    R    E    S   S    _   A   N    Y    _   K    E   Y    FN
     Press_any:   .db 16 , 18 , 5 , 19 , 19 , 0 , 1 , 14 , 25 , 0 , 11 , 5 , 25 , 99
+                ;;   W   A  S   D  _  M   O   V   E  _  _  S   P   A  C  E  _  S   H  O   O   T   FN
+    Menu_Ctrl_1: .db 23, 1, 19, 4, 0, 13, 15, 22, 5, 0, 0, 19, 16, 1, 3, 5, 0, 19, 8, 15, 15, 20, 99
+                ;;   M   _  M   I  N   E  _  _  E  S   C  _  P   A  U   S   E   FN
+    Menu_Ctrl_2: .db 13, 0, 13, 9, 14, 5, 0, 0, 5, 19, 3, 0, 16, 1, 21, 19, 5, 99
                 ;;   G   A   M    E   _   O    V    E   R    FN
     Game_Over:   .db 7 , 1 , 13 , 5 , 0 , 15 , 22 , 5 , 18 , 99
                 ;;   L    E   V    E   L    _   FN
@@ -309,6 +313,22 @@ clear_main_menu_sentences::
     ld (hl) , #0
     ld hl , #Press_any
     call clear_sentence
+    ld hl , #Sentences_values
+    ld (hl) , #29
+    inc hl
+    ld (hl) , #120
+    inc hl
+    ld (hl) , #0
+    ld hl , #Menu_Ctrl_1
+    call clear_sentence
+    ld hl , #Sentences_values
+    ld (hl) , #31
+    inc hl
+    ld (hl) , #132
+    inc hl
+    ld (hl) , #0
+    ld hl , #Menu_Ctrl_2
+    call clear_sentence
     call reset_values
 ret
 ;;======================================================
@@ -323,6 +343,22 @@ draw_main_senteces_menu::
     ld (hl) , #0
     ld hl , #Press_any
     call draw_sentence          ;; Draw Sentences
+    ld hl , #Sentences_values
+    ld (hl) , #29
+    inc hl
+    ld (hl) , #120
+    inc hl
+    ld (hl) , #0
+    ld hl , #Menu_Ctrl_1
+    call draw_sentence
+    ld hl , #Sentences_values
+    ld (hl) , #31
+    inc hl
+    ld (hl) , #132
+    inc hl
+    ld (hl) , #0
+    ld hl , #Menu_Ctrl_2
+    call draw_sentence
 ret
 
 draw_real_main_senteces_menu::

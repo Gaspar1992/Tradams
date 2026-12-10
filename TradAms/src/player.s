@@ -114,6 +114,9 @@ player_damage_cooldown:: .db #0
 .globl check_sprite_draw
 .globl simple_loop_inc_hl
 .globl clean_last_position_entity
+.globl draw_sprite_masked_at_asm
+.globl update_entity_position
+.globl frame_redraw_dirty
 
 ;; OTHERS
 .globl hud_changes
@@ -220,6 +223,8 @@ _non_life_skill:
 	cp (iy)								;; Compare With Limit Skills
 	jp p , _limit_skill_exceeded
 	ld (ix) , a 						;; IX = New Skill Value
+	ld hl , #hud_changes + 4
+	inc (hl)
 	ld a , d 							;; A = Position
 	jr _extend_life_skill				;; Check Max Life
 _limit_skill_exceeded:
@@ -317,29 +322,51 @@ select_player_sprite:
 	ld  (hl) , b 			;; Second Part of Pointer 
 ret
 ;;===============================================================================
-;; FUNCTION DRAW_PLAYER
+;; FUNCTION CLEAN_MOVED_PLAYER_ASM & DRAW_PLAYER_ASM
 ;;===============================================================================
+clean_moved_player_asm::
+	ld hl , #player_position
+	call check_sprite_draw
+	ret z
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #1
+	ld hl , #player_position
+	call clean_last_position_entity
+	ld hl , #player_position
+	call update_entity_position
+ret
+
 draw_player_asm::
 	ld hl , #player_damage_cooldown
 	ld  a , (hl)
 	or a
-	jr z , _draw_player_normal
+	jr z , _draw_player_chk_dirty
 	and #2
 	jr z , _draw_player_force
 	ld hl , #player_position
 	call clean_last_position_entity
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #1
 	ret
-_draw_player_normal:
-	ld  hl , #player_position	;; Pointer to Player Position
-	call check_sprite_draw
-	ret z                       ;; Return IF Z Flag is Active
+_draw_player_chk_dirty:
+	ld hl , #frame_redraw_dirty
+	ld  a , (hl)
+	or a
+	ret z
 _draw_player_force:
 	ld hl , #actual_sprite
-	ld  e , (hl)				;; E = First Part of Sprite Pointer
-	inc hl 						;; Increment HL Memory Pointer
-	ld  d , (hl)				;; D = Second Part of Sprite Pointer
-	ld hl , #player_position	;; Pointer to Player Position
-	call draw_entity_asm		;; Draw Entities
+	ld  a , (hl)
+	inc hl
+	ld  h , (hl)
+	ld  l , a
+	ld iy , #player_position
+	ld  c , 0(iy)
+	ld  b , 3(iy)
+	ld  e , 1(iy)
+	ld  d , 4(iy)
+	call draw_sprite_masked_at_asm
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #0
 ret
 
 ;;===============================================================================

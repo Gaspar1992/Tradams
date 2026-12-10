@@ -115,6 +115,20 @@ TradamsFireRate::
 	.db #0xaf, #0xff
 	.db #0xff, #0xf8
 
+TradamsSPD:
+	.db #0x00, #0x44
+	.db #0x00, #0x66
+	.db #0x00, #0x33
+	.db #0xff, #0xff
+	.db #0xff, #0xff
+	.db #0x00, #0x33
+	.db #0x00, #0x66
+	.db #0x00, #0x44
+
+HUD_LBL_LV:    .db #12, #22, #99       ;; "LV"
+hud_msg_timer: .db #0
+hud_tmp_val:   .db #0
+
 rate_size = damage_size
 rate_position = damage_position + string_separator*2
 
@@ -148,6 +162,8 @@ skills_position: .db #damage_position , #rate_position
 
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
+.globl cpct_drawSolidBox_asm
+.globl actual_level
 
 .globl player_skills
 .globl player_bag
@@ -190,26 +206,122 @@ draw_player_hud_asm::
 	xor a 							;; A = 0
 	ld (hl) , a						;; HUD LIFE CHANGES = 0
 	inc hl 							;; Next Pointer Position (Bit Change)
+	ld ix , #Sentences_values
+	ld 1(ix) , #0
+	ld 2(ix) , #0
 	ld ix , #objects				;; Pointer to Objects Sprite
 	ld iy , #objects_size			;; Pointer to Objects Size
 	ld de , #objects_position		;; Pointer to Objects Position
 	ld b , #number_consumable_obj	;; B = Number of Consumbles Objects
 	call consumable_objects_hud
-	;;ld de , #player_skills			;; DE = Player Skills
-	;;inc de 							;; Next Pointer Position (Speed Y)
-	;;inc de 							;; Next Pointer Position (Life)
-	;;inc de 							;; Next Pointer Position (MXlife)
-	;;inc de 							;; Next Pointer Position (Damage)
-	;;ld  a , (de)					;; A = Player Skills Damage Value
-	;;ld bc , #player_skills_value	;; Player Skills Value
-	;;ld (bc) , a 					;; BC = A
-	;;ld ix , #skills					;; Pointer to Skills Sprite
-	;;ld iy , #skills_size			;; Pointer to Skills Size
-	;;ld de , #skills_position		;; Pointer to Skills Position
-	;;ld b  , #number_skills			;; B = Number of Skills
-	;;call player_skills_hud
+	call draw_player_stats_hud
 	ld hl , #X_hud_position			;; HL = Pointer to X Hud Position
 	ld (hl) , #0					;; (HL) = 0
+ret
+
+;;===============================================================================
+;; DRAW_PLAYER_STATS_HUD (Row 1 right: DMG, FireRate, SPD, LV at Y=0)
+;;===============================================================================
+draw_player_stats_hud:
+	ld hl , #hud_changes + 4
+	ld a  , (hl)
+	or a
+	ret z
+	ld (hl) , #0
+	;; DMG: icon at (50,0), val at (53,0)
+	ld c  , #50
+	ld hl , #TradamsDMG
+	call _hud_draw_icon
+	ld hl , #player_skills + 4
+	ld a  , (hl)
+	ld c  , #53
+	call _hud_draw_2dig
+	;; FireRate: icon at (58,0), val at (61,0)
+	ld c  , #58
+	ld hl , #TradamsFireRate
+	call _hud_draw_icon
+	ld hl , #player_skills + 5
+	ld a  , (hl)
+	ld c  , #61
+	call _hud_draw_2dig
+	;; SPD: icon at (66,0), val at (69,0)
+	ld c  , #66
+	ld hl , #TradamsSPD
+	call _hud_draw_icon
+	ld hl , #player_skills
+	ld a  , (hl)
+	ld c  , #69
+	call _hud_draw_2dig
+	;; LV: "LV" at (74,0), val at (76,0)
+	ld ix , #Sentences_values
+	ld 0(ix) , #74
+	ld 1(ix) , #0
+	ld 2(ix) , #0
+	ld hl , #HUD_LBL_LV
+	call draw_sentence
+	ld hl , #actual_level
+	ld a  , (hl)
+	ld c  , #76
+	call _hud_draw_2dig
+ret
+
+_hud_draw_icon:
+	push hl
+	ld b  , #0
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	pop hl
+	ld bc , #0x0802
+	call cpct_drawSprite_asm
+ret
+
+_hud_draw_2dig:
+	ld hl , #hud_tmp_val
+	ld (hl) , a
+	ld ix , #Sentences_values
+	ld 0(ix) , c
+	ld 1(ix) , #0
+	ld 2(ix) , #0
+	call int_to_string_asm
+	call draw_sentence
+ret
+
+;;===============================================================================
+;; ROW 2 EVENT MESSAGE BANNER (X=2, Y=12)
+;;===============================================================================
+hud_show_msg_asm::
+	push hl
+	call hud_clear_msg_asm
+	ld ix , #Sentences_values
+	ld 0(ix) , #2
+	ld 1(ix) , #12
+	ld 2(ix) , #0
+	pop hl
+	call draw_sentence
+	ld hl , #hud_msg_timer
+	ld (hl) , #50
+ret
+
+hud_update_msg_asm::
+	ld hl , #hud_msg_timer
+	ld a  , (hl)
+	or a
+	ret z
+	dec (hl)
+	ret nz
+hud_clear_msg_asm::
+	ld hl , #hud_msg_timer
+	ld (hl) , #0
+	ld c  , #2
+	ld b  , #12
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	xor a
+	ld c  , #48
+	ld b  , #6
+	call cpct_drawSolidBox_asm
 ret
 ;;===============================================================================
 ;; FUNCTION GET_SCREEN_HUD_POINTER

@@ -27,6 +27,9 @@
 .globl cpct_drawSolidBox_asm
 .globl cpct_getScreenPtr_asm
 .globl get_indexed_ptr_asm
+.globl draw_merged_box_asm
+.globl draw_sprite_masked_at_asm
+.globl is_mine_in_front_of_enemy_asm
 
 .include "src/constants.inc"
 
@@ -656,7 +659,7 @@ _draw_eh_mine_sprite:
     ld e  , #2
     ld d  , #8
     ld hl , #TradamsMina_0
-    call draw_sprite_at_asm
+    call draw_sprite_masked_at_asm
 _eh_draw_done:
     pop ix
     pop bc
@@ -791,7 +794,7 @@ _draw_pm_sprite:
     ld e  , #2
     ld d  , #8
     ld hl , #TradamsMina_0
-    call draw_sprite_at_asm
+    call draw_sprite_masked_at_asm
 _pm_draw_done:
     pop ix
     pop bc
@@ -800,6 +803,74 @@ _next_pm_draw:
     add ix , de
     dec b
     jp nz , _loop_pm_draw
+ret
+
+;;===============================================================================
+;; DRAW_FRONT_MINES_ASM (Redraw mines positioned in front of any enemy)
+;;===============================================================================
+draw_front_mines_asm::
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_loop_fm_eh:
+    ld a  , 0(ix)
+    cp #2
+    jr nz , _next_fm_eh
+    ld a  , 3(ix)
+    cp #25
+    jr nc , _chk_fm_eh
+    and #2
+    jr nz , _next_fm_eh
+_chk_fm_eh:
+    push bc
+    push ix
+    ld a  , 7(ix)
+    call is_mine_in_front_of_enemy_asm
+    or a
+    jr z  , _skip_fm_eh
+    ld c  , 4(ix)
+    ld b  , 7(ix)
+    ld e  , #2
+    ld d  , #8
+    ld hl , #TradamsMina_0
+    call draw_sprite_masked_at_asm
+_skip_fm_eh:
+    pop ix
+    pop bc
+_next_fm_eh:
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    djnz _loop_fm_eh
+    ld b  , #MAX_PLAYER_MINES
+    ld ix , #player_mines
+_loop_fm_pm:
+    ld a  , 0(ix)
+    or a
+    jr z  , _next_fm_pm
+    ld a  , 1(ix)
+    cp #20
+    jr nc , _chk_fm_pm
+    and #2
+    jr nz , _next_fm_pm
+_chk_fm_pm:
+    push bc
+    push ix
+    ld a  , 5(ix)
+    call is_mine_in_front_of_enemy_asm
+    or a
+    jr z  , _skip_fm_pm
+    ld c  , 2(ix)
+    ld b  , 5(ix)
+    ld e  , #2
+    ld d  , #8
+    ld hl , #TradamsMina_0
+    call draw_sprite_masked_at_asm
+_skip_fm_pm:
+    pop ix
+    pop bc
+_next_fm_pm:
+    ld de , #MINE_STRIDE
+    add ix , de
+    djnz _loop_fm_pm
 ret
 
 ;;===============================================================================
@@ -916,30 +987,73 @@ _loop_oct_seg:
     ld b  , (hl)
     inc hl
     push hl
+    ;; Clip X (d = seg_x, c = w) against [Min_screen_W, Max_screen_W)
     ld hl , #oct_base_x
     ld a  , (hl)
     add d
+    ld d  , a
+    bit 7 , a
+    jr nz , _oct_x_clip_l
     cp #Min_screen_W
-    jr c  , _oct_skip_seg
+    jr nc , _oct_x_chk_r
+_oct_x_clip_l:
+    ld a  , #Min_screen_W
+    sub d
+    cp c
+    jr nc , _oct_skip_seg
+    ld h  , a
+    ld a  , c
+    sub h
+    ld c  , a
+    ld d  , #Min_screen_W
+    jr _oct_x_chk_end
+_oct_x_chk_r:
     cp #Max_screen_W
     jr nc , _oct_skip_seg
-    ld d  , a
+_oct_x_chk_end:
+    ld a  , d
     add c
-    jr c  , _oct_skip_seg
+    jr c  , _oct_x_clip_r
     cp #Max_screen_W + 1
-    jr nc , _oct_skip_seg
+    jr c  , _oct_x_ok
+_oct_x_clip_r:
+    ld a  , #Max_screen_W
+    sub d
+    jr z  , _oct_skip_seg
+    ld c  , a
+_oct_x_ok:
+    ;; Clip Y (e = seg_y, b = h) against [Min_screen_H, Max_screen_H)
     ld hl , #oct_base_y
     ld a  , (hl)
     add e
+    ld e  , a
     cp #Min_screen_H
-    jr c  , _oct_skip_seg
+    jr nc , _oct_y_chk_b
+    ld a  , #Min_screen_H
+    sub e
+    cp b
+    jr nc , _oct_skip_seg
+    ld h  , a
+    ld a  , b
+    sub h
+    ld b  , a
+    ld e  , #Min_screen_H
+    jr _oct_y_chk_end
+_oct_y_chk_b:
     cp #Max_screen_H
     jr nc , _oct_skip_seg
-    ld e  , a
+_oct_y_chk_end:
+    ld a  , e
     add b
-    jr c  , _oct_skip_seg
+    jr c  , _oct_y_clip_b
     cp #Max_screen_H + 1
-    jr nc , _oct_skip_seg
+    jr c  , _oct_y_ok
+_oct_y_clip_b:
+    ld a  , #Max_screen_H
+    sub e
+    jr z  , _oct_skip_seg
+    ld b  , a
+_oct_y_ok:
     push bc
     ld c  , d
     ld b  , e
@@ -949,6 +1063,11 @@ _loop_oct_seg:
     pop bc
     ld hl , #oct_color
     ld a  , (hl)
+    or a
+    jr z  , _oct_erase_seg
+    call draw_merged_box_asm
+    jr _oct_skip_seg
+_oct_erase_seg:
     call cpct_drawSolidBox_asm
 _oct_skip_seg:
     pop hl

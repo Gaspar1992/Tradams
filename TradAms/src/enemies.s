@@ -168,6 +168,7 @@ Tradams_Turret_0::
 .globl get_indexed_ptr_asm
 .globl move_entity_safe_asm
 .globl check_mine_collision_asm
+.globl check_spike_collision_asm
 
 .globl cpct_getRandom_lcg_u8_asm
 ;;===============================================================================
@@ -227,6 +228,9 @@ defineEnemy d
 max_enemies_by_room = #3
 
 enemy_movement_turn: .db #0
+enemy_ai_tick:       .db #0
+miner_ai_tick:       .db #0
+enemy_draw_order:    .db #0 , #1 , #2
 room_combat_locked:: .db #0
 enemy_hit_flash:   .db #0 , #0 , #0 , #0
 enemy_ai_timer:    .db #0 , #0 , #0 , #0
@@ -234,6 +238,12 @@ enemy_stun_timer:  .db #0 , #0 , #0 , #0
 enemy_attack_timer:.db #0 , #0 , #0 , #0
 ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
+
+.globl draw_sprite_masked_at_asm
+.globl update_entity_position
+.globl frame_redraw_dirty
+.globl draw_connection_room
+.globl cpct_waitVSYNC_asm
 
 .area _CODE 
 
@@ -365,6 +375,8 @@ _enemy_spawn_obs_ok:
 	ld hl , #room_combat_locked
 	ld (hl) , #1
 ret
+
+;;===============================================================================
 ;;===============================================================================
 ;; FUNCTION GET_ENEMY_SKILLS
 ;; Input Parameters : C = Array Pos
@@ -427,57 +439,213 @@ ret
 ;; Output Parameters: HL = Array Pointer Position
 ;;===============================================================================
 get_enemy_position:
-	ld hl , #number_of_position_parameters
-	ld b , (hl)
-	ld hl , #all_enemy_position			;; HL = All enemy position array
-	xor a 								;; A = 0
-_loop_get_enemy_position:
-	add c 								;; A = A + C
-	ret z								;; IF A = 0 THEN RETURN
-	djnz _loop_get_enemy_position
-	call simple_loop_inc_hl
-ret
+	ld a  , c
+	add a
+	add c
+	add a
+	ld hl , #all_enemy_position
+	jp get_indexed_ptr_asm
 ;;===============================================================================
-;; FUNCTION DRAW_ALL_ENEMIES_ASM
+;; FUNCTION CLEAN_MOVED_ENEMIES_ASM
+;;===============================================================================
+clean_moved_enemies_asm::
+	ld ix , #all_defined_enemies
+	ld  b , #max_enemies_by_room
+	ld  c , #0
+_loop_clean_moved_e:
+	push bc
+	ld  a , 0(ix)
+	or a
+	jr z , _next_clean_moved_e
+	call get_enemy_position
+	push hl
+	call check_sprite_draw
+	pop hl
+	jr z , _next_clean_moved_e
+	push hl
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #1
+	pop hl
+	push hl
+	call clean_last_position_entity
+	pop hl
+	call update_entity_position
+_next_clean_moved_e:
+	ld de , #defined_enemy_params
+	add ix , de
+	pop bc
+	inc c
+	djnz _loop_clean_moved_e
+ret
+
+;;===============================================================================
+;; FUNCTION DRAW_ALL_ENEMIES_ASM (Y-SORTED BACK-TO-FRONT + TRANSPARENT MASK)
 ;;===============================================================================
 draw_all_enemies_asm::
-	ld ix , #all_defined_enemies		;; IX = Pointer to Defined Enemies
-	ld  b , #max_enemies_by_room		;;  B = Max enemies like iterator
-	ld  c , #0 							;;  C = Array Position
-_draw_all_enemies:
-	push bc 							;; Save BC Values -----------------(0)
-	ld  a , 0(ix)						;; Active Enemy
-	or a 								;; Active Flags
-	jr z , _next_iteration_draw_enemies
-	call get_enemy_position				;; HL = ENEMY Position
-	push hl 							;; Save HL Values
-	ld hl , #enemy_hit_flash
-	ld a  , c
-	call simple_loop_inc_hl
+	ld hl , #frame_redraw_dirty
 	ld a  , (hl)
-	pop hl 								;; Recover HL Values
 	or a
-	jr z , _draw_enemy_normal
+	jr nz , _dae_do_draw
+	ld hl , #enemy_hit_flash
+	ld b  , #max_enemies_by_room
+_dae_chk_flash:
+	ld a  , (hl)
+	or a
+	jr nz , _dae_do_draw
+	inc hl
+	djnz _dae_chk_flash
+	ret
+_dae_do_draw:
+	ld hl , #enemy_draw_order
+	ld (hl) , #0
+	inc hl
+	ld (hl) , #1
+	inc hl
+	ld (hl) , #2
+	ld hl , #enemy_draw_order
+	ld de , #enemy_draw_order + 1
+	call _cmp_swap_enemies
+	ld hl , #enemy_draw_order + 1
+	ld de , #enemy_draw_order + 2
+	call _cmp_swap_enemies
+	ld hl , #enemy_draw_order
+	ld de , #enemy_draw_order + 1
+	call _cmp_swap_enemies
+	ld b  , #max_enemies_by_room
+	ld hl , #enemy_draw_order
+_draw_sorted_enemies:
+	push bc
+	push hl
+	ld c  , (hl)
+	ld a  , c
+	add a
+	add a
+	add c
+	ld hl , #all_defined_enemies
+	call get_indexed_ptr_asm
+	push hl
+	pop ix
+	ld a  , 0(ix)
+	or a
+	jr z , _next_sorted_draw_e
+	ld a  , c
+	ld hl , #enemy_hit_flash
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z , _draw_sorted_sprite_e
 	and #2
-	jr z , _draw_enemy_force
+	jr z , _draw_sorted_sprite_e
+	call get_enemy_position
 	call clean_last_position_entity
-	jr _next_iteration_draw_enemies
-_draw_enemy_normal:
-	push hl 							;; Save HL Values
-	call check_sprite_draw
-	pop hl 								;; Recover HL Values
-	jr z , _next_iteration_draw_enemies
-_draw_enemy_force:
-	ld d , 1(ix)						;;  D = First Part of Sprite Pointer
-	ld e , 2(ix)						;;  C = Second Part of Sprite Pointer
-	call draw_entity_asm
-_next_iteration_draw_enemies:
-	ld bc , #0							;; BC = 0
-	ld  c , #defined_enemy_params		;; C = Defined Enemy Params
-	add ix , bc 						;; Next Entity Position
-	pop bc 								;; Recover BC Values --------------(0)
-	inc c 								;; Increment C Value
-	djnz _draw_all_enemies
+	jr _next_sorted_draw_e
+_draw_sorted_sprite_e:
+	call get_enemy_position
+	push hl
+	pop iy
+	ld c  , 0(iy)
+	ld b  , 3(iy)
+	ld e  , 1(iy)
+	ld d  , 4(iy)
+	ld h  , 1(ix)
+	ld l  , 2(ix)
+	call draw_sprite_masked_at_asm
+_next_sorted_draw_e:
+	pop hl
+	inc hl
+	pop bc
+	djnz _draw_sorted_enemies
+ret
+
+_cmp_swap_enemies:
+	push hl
+	push de
+	ld c  , (hl)
+	call _get_enemy_draw_y
+	ld b  , a
+	pop de
+	push de
+	ld a  , (de)
+	ld c  , a
+	call _get_enemy_draw_y
+	cp b
+	jr nc , _no_swap_e
+	pop de
+	pop hl
+	ld b  , (hl)
+	ld a  , (de)
+	ld (hl) , a
+	ld a  , b
+	ld (de) , a
+	ret
+_no_swap_e:
+	pop de
+	pop hl
+ret
+
+_get_enemy_draw_y:
+	ld a  , c
+	add a
+	add a
+	add c
+	ld hl , #all_defined_enemies
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	ret z
+	call get_enemy_position
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+ret
+
+;;===============================================================================
+;; FUNCTION IS_MINE_IN_FRONT_OF_ENEMY_ASM
+;; Input: A = mine_y | Output: A = 1 (NZ) if mine_y > enemy_y + 8, 0 (Z) else
+;; Preserves: IX, IY
+;;===============================================================================
+is_mine_in_front_of_enemy_asm::
+	push ix
+	push iy
+	ld d  , a
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+	ld hl , #all_defined_enemies
+_loop_mine_front:
+	push bc
+	push de
+	push hl
+	ld a  , (hl)
+	or a
+	jr z , _next_mine_front
+	call get_enemy_position
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	add #8
+	cp d
+	jr c , _mine_is_front
+_next_mine_front:
+	pop hl
+	ld de , #defined_enemy_params
+	add hl , de
+	pop de
+	pop bc
+	inc c
+	djnz _loop_mine_front
+	xor a
+	jr _mine_front_done
+_mine_is_front:
+	pop hl
+	pop de
+	pop bc
+	ld a  , #1
+	or a
+_mine_front_done:
+	pop iy
+	pop ix
 ret
 ;;===============================================================================
 ;; FUNCTION ENEMIES_BULLET_COLLISION_ASM
@@ -567,6 +735,15 @@ ret
 ;; FUNCTION ENEMIES_UPDATE_ASM
 ;;===============================================================================
 enemies_update_asm::
+	ld hl , #enemy_ai_tick
+	inc (hl)
+	ld hl , #miner_ai_tick
+	inc (hl)
+	ld a  , (hl)
+	cp #3
+	jr c , _ticks_ready
+	ld (hl) , #0
+_ticks_ready:
 	ld hl , #all_defined_enemies		;; HL = Pointer to All defined enemies
 	ld  b , #max_enemies_by_room		;;  B = Max enemies by room Pointer
 	ld  c , #0							;;  C = Array Position
@@ -601,11 +778,18 @@ _check_next_enemy_state:
 	ld a , 3(ix)
 	cp #ENEMY_BOMBER
 	jr z , _call_miner_sm
+	ld hl , #enemy_ai_tick
+	bit 0 , (hl)
+	jr nz , _check_next_enemy
 	cp #ENEMY_TURRET
 	jr z , _call_turret_sm
 	call robot_state_machine
 	jr _check_next_enemy
 _call_miner_sm:
+	ld hl , #miner_ai_tick
+	ld a  , (hl)
+	or a
+	jr nz , _check_next_enemy
 	call miner_state_machine
 	jr _check_next_enemy
 _call_turret_sm:
@@ -629,6 +813,8 @@ disable_enemy:
 	push bc 							;; Save BC Values -------------------(3)
 	push hl 							;; Save HL Values -------------------(4)
 	ld (hl) , #0						;; HL = 0
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #1
 	call get_enemy_position				;; HL = Get Enemy Position
 	push hl 							;; Save HL Position
 	pop ix 								;; Recover HL into IX
@@ -710,6 +896,9 @@ _check_last_movement::
 	or a
 	jr nz , _robot_revert_pos
 	call check_mine_collision_asm
+	or a
+	jr nz , _robot_revert_pos
+	call check_spike_collision_asm
 	or a
 	jr z , _robot_check_stuck
 _robot_revert_pos:
@@ -918,6 +1107,135 @@ _boss_hp_ready:
 	ld hl , #room_combat_locked
 	ld (hl) , #1
 ret
+
+;;===============================================================================
+;; FUNCTION SPAWN_PUZZLE_WAVE_ASM
+;; Input: C = base_x, B = base_y
+;; Spawns min(actual_level, max_enemies_by_room) enemies & locks room doors
+;;===============================================================================
+_PUZ_WAVE_OFFSETS:
+	.db #0, #0, #-8, #0, #0, #-16
+
+spawn_puzzle_wave_asm::
+	push bc						;; Save (B=base_y, C=base_x)
+	call reset_enemies_room_asm
+	ld hl , #actual_level
+	ld a  , (hl)
+	or a
+	jr nz , _spw_lvl_nz
+	ld a  , #1
+_spw_lvl_nz:
+	cp #max_enemies_by_room
+	jr c  , _spw_cnt_ok
+	ld a  , #max_enemies_by_room
+_spw_cnt_ok:
+	pop de						;; D = base_y, E = base_x
+	ld b  , a					;; B = wave count (1..3)
+	ld c  , #0					;; C = slot index
+	ld hl , #all_defined_enemies
+_loop_spw:
+	push bc
+	push de
+	push hl
+	call cpct_getRandom_lcg_u8_asm
+	and #3
+	cp #3
+	jr nz , _spw_type_ok
+	ld a  , #ENEMY_ROBOT
+_spw_type_ok:
+	ld d  , a					;; D = enemy type
+	add a
+	ld hl , #ALL_ENEMY_SPRITES
+	call get_indexed_ptr_asm
+	ld e  , (hl)
+	inc hl
+	ld h  , (hl)
+	ld l  , e
+	ld e  , (hl)
+	inc hl
+	ld a  , (hl)
+	pop hl						;; HL = all_defined_enemies[c]
+	push hl
+	ld (hl) , #1				;; active = 1
+	inc hl
+	ld (hl) , a					;; sprite hi
+	inc hl
+	ld (hl) , e					;; sprite lo
+	inc hl
+	ld (hl) , d					;; type
+	inc hl
+	ld (hl) , #0				;; state = 0
+	;; Position from base + _PUZ_WAVE_OFFSETS[c]
+	ld a  , c
+	add a
+	ld hl , #_PUZ_WAVE_OFFSETS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	inc hl
+	ld b  , (hl)				;; A = dx, B = dy
+	pop ix						;; IX = all_defined_enemies[c]
+	pop de						;; D = base_y, E = base_x
+	push de
+	push ix
+	add e
+	cp #8
+	jr nc , _spw_x_min_ok
+	ld a  , #8
+_spw_x_min_ok:
+	cp #68
+	jr c  , _spw_x_ok
+	ld a  , #68
+_spw_x_ok:
+	ld e  , a
+	ld a  , d
+	add b
+	cp #44
+	jr nc , _spw_y_min_ok
+	ld a  , #44
+_spw_y_min_ok:
+	cp #164
+	jr c  , _spw_y_ok
+	ld a  , #164
+_spw_y_ok:
+	ld d  , a
+	call get_enemy_position
+	push hl
+	pop iy
+	ld 0(iy) , e
+	ld 2(iy) , e
+	ld 3(iy) , d
+	ld 5(iy) , d
+	ld a  , 3(ix)
+	add a
+	ld hl , #ALL_ENEMY_SIZE
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld 1(iy) , a
+	inc hl
+	ld a  , (hl)
+	ld 4(iy) , a
+	pop ix
+	pop de
+	pop bc
+	push bc
+	push de
+	push ix
+	call set_enemy_skills
+	pop hl
+	ld de , #defined_enemy_params
+	add hl , de
+	pop de
+	pop bc
+	inc c
+	dec b
+	jp nz , _loop_spw
+	ld hl , #room_combat_locked
+	ld (hl) , #1
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #1
+	call cpct_waitVSYNC_asm
+	call draw_connection_room
+ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ENEMIES_COLLISION_ASM
 ;;===============================================================================
@@ -1090,6 +1408,9 @@ _m_move:
 	pop iy
 	pop ix
 	pop bc
+	or a
+	jr nz , _m_revert_pos
+	call check_spike_collision_asm
 	or a
 	jr nz , _m_revert_pos
 	ld a  , c
