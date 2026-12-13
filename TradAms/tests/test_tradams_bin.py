@@ -512,16 +512,18 @@ def test_store_purchase_checks_bits_and_marks_objects_dirty(vm: TradAmsVM) -> No
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
 
 
-def test_set_enemies_room_never_spawns_overlapping_enemies(vm: TradAmsVM) -> None:
-    vm.write_u8(vm.addr("actual_level"), 3)
-    vm.call("clear_room_obstacles_asm")
-    pos_base = vm.addr("all_enemy_position")
-
-    for _ in range(4):
+def test_set_enemies_room_never_spawns_overlapping_enemies() -> None:
+    for seed_adv in range(4):
+        vm = TradAmsVM()
+        vm.write_u8(vm.addr("actual_level"), 3)
+        vm.call("clear_room_obstacles_asm")
+        for _ in range(seed_adv):
+            vm.call("cpct_getRandom_lcg_u8_asm")
         vm.call("reset_enemies_room_asm")
         vm.call("set_enemies_room_asm")
+        pos_base = vm.addr("all_enemy_position")
         boxes = []
-        for i in range(3):
+        for i in range(8):
             if vm.read_u8(vm.addr("all_defined_enemies") + i * 5) == 0:
                 continue
             x = vm.read_u8(pos_base + i * 6)
@@ -624,3 +626,55 @@ def test_enemy_dirty_mask_skips_stationary_enemies(vm: TradAmsVM) -> None:
     vm.call("clean_last_position_entity", hl=scratch)
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+
+
+def test_eight_enemies_supported_and_drawn_within_budget(vm: TradAmsVM) -> None:
+    vm.call("init_mask_lut_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("sr_mode"), 0)
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16)
+    spr = vm.addr("Tradams_Robot_0")
+    hi, lo = (spr >> 8) & 0xFF, spr & 0xFF
+    coords = [(12, 60), (20, 60), (28, 60), (36, 60), (12, 100), (20, 100), (28, 100), (36, 100)]
+    for i, (x, y) in enumerate(coords):
+        vm.write_bytes(vm.addr("all_defined_enemies") + i * 5, [1, hi, lo, 1, 0])
+        vm.write_entity(vm.addr("all_enemy_position") + i * 6, x=x, w=4, y=y, h=16)
+
+    # All 8 dirty (room entry)
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    t_all = vm.call("draw_all_enemies_asm")
+    assert t_all < 90_000
+
+    # 4 dirty (in-frame staggered movement) on a fresh VM
+    vm2 = TradAmsVM()
+    vm2.call("init_mask_lut_asm")
+    vm2.call("reset_enemies_room_asm")
+    vm2.write_u8(vm2.addr("sr_mode"), 0)
+    vm2.write_entity(vm2.addr("player_position"), x=68, w=4, y=160, h=16)
+    for i, (x, y) in enumerate(coords):
+        vm2.write_bytes(vm2.addr("all_defined_enemies") + i * 5, [1, hi, lo, 1, 0])
+        vm2.write_entity(vm2.addr("all_enemy_position") + i * 6, x=x, w=4, y=y, h=16)
+    vm2.write_u8(vm2.addr("dirty_groups"), 0xFF)
+    vm2.write_u8(vm2.addr("enemy_dirty_mask"), 0x0F)
+    t_half = vm2.call("draw_all_enemies_asm")
+    assert t_half < 45_000
+
+
+def test_jumper_unmasked_fast_path_in_open_space(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.write_u8(vm.addr("sr_mode"), 0)
+    vm.write_entity(pos, x=20, w=12, y=60, h=48, lx=20, ly=60)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=140, h=16)
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    t_fast = vm.call("draw_all_enemies_asm")
+    assert t_fast < 18_000
+
+
+def test_get_enemy_skills_o1_all_eight_slots(vm: TradAmsVM) -> None:
+    base = vm.addr("all_enemy_skills")
+    for c in range(8):
+        t = vm.call("get_enemy_skills", c=c)
+        assert vm.cpu.hl == base + c * 8
+        assert t < 100

@@ -125,12 +125,20 @@ defineEntityPosition        enemy_1 , 0 , 0 , 0 , 0 , 0 , 0 ;;
 defineEntityPosition        enemy_2 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
 defineEntityPosition        enemy_3 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
 defineEntityPosition        enemy_4 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
+defineEntityPosition        enemy_5 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
+defineEntityPosition        enemy_6 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
+defineEntityPosition        enemy_7 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
+defineEntityPosition        enemy_8 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
 
 all_enemy_vision::
 defineEntityVision          enemy_1
 defineEntityVision          enemy_2
 defineEntityVision          enemy_3
 defineEntityVision          enemy_4
+defineEntityVision          enemy_5
+defineEntityVision          enemy_6
+defineEntityVision          enemy_7
+defineEntityVision          enemy_8
 
 enemy_skills::
 defineEntitySkills          enemy_T1 , 1 , 2 , 8 , 8 , 1 , 0 , 10 , 6   ;; Bomberman
@@ -142,6 +150,10 @@ defineEntitySkills          enemy_1 , 0 , 0 , 0 , 0 , 0 , 0 , 00 , 0   ;;
 defineEntitySkills          enemy_2 , 0 , 0 , 0 , 0 , 0 , 00 ,00 , 0   ;; 
 defineEntitySkills          enemy_3 , 0 , 0 , 0 , 0 , 0 , 0 , 00 , 0   ;; 
 defineEntitySkills          enemy_4 , 0 , 0 , 0 , 0 , 0 , 0 , 00 , 0   ;; 
+defineEntitySkills          enemy_5 , 0 , 0 , 0 , 0 , 0 , 0 , 00 , 0   ;; 
+defineEntitySkills          enemy_6 , 0 , 0 , 0 , 0 , 0 , 0 , 00 , 0   ;; 
+defineEntitySkills          enemy_7 , 0 , 0 , 0 , 0 , 0 , 0 , 00 , 0   ;; 
+defineEntitySkills          enemy_8 , 0 , 0 , 0 , 0 , 0 , 0 , 00 , 0   ;; 
 
 ;;===============================================================================
 ;;  ATTACK DEFINITIONS

@@ -103,25 +103,34 @@ defineEnemy a
 defineEnemy b
 defineEnemy c
 defineEnemy d
+defineEnemy e
+defineEnemy f
+defineEnemy g
+defineEnemy h
 
-max_enemies_by_room = #3
+max_enemies_by_room = #8
 
 enemy_movement_turn: .db #0
 enemy_ai_tick:       .db #0
 miner_ai_tick:       .db #0
-enemy_draw_order:    .db #0 , #1 , #2
+enemy_draw_order:    .db #0 , #1 , #2 , #3 , #4 , #5 , #6 , #7
+_dae_draw_count:     .db #0
+_ai_stagger_mask:    .db #1
 room_combat_locked:: .db #0
-enemy_hit_flash:   .db #0 , #0 , #0 , #0
-enemy_ai_timer:    .db #0 , #0 , #0 , #0
-enemy_stun_timer:  .db #0 , #0 , #0 , #0
-enemy_attack_timer:.db #0 , #0 , #0 , #0
+enemy_hit_flash:   .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
+enemy_ai_timer:    .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
+enemy_stun_timer:  .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
+enemy_attack_timer:.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_dirty_mask:: .db #0xFF
-ENEMY_BIT_MASKS:   .db #0x01 , #0x02 , #0x04 , #0x08
+ENEMY_BIT_MASKS:   .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask:    .db #0
 ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
 
 .globl draw_sprite_masked_at_asm
+.globl draw_sprite_at_asm
+.globl check_floor_decor_overlap_asm
+.globl sr_mode
 .globl update_entity_position
 .globl frame_redraw_dirty
 .globl draw_connection_room
@@ -146,7 +155,10 @@ set_enemies_room_asm::
 	ld hl , #breached_room_hard
 	ld a  , (hl)
 	or a
-	jr nz , _max_enemies_by_p
+	jr z  , _ser_lvl_check
+	ld b  , #4
+	jr _set_enemies_init
+_ser_lvl_check:
 	ld hl , #actual_level
 	ld a , (hl)
 	cp #max_enemies_by_room
@@ -405,16 +417,12 @@ ret
 ;; Output Parameters: HL = Array Pointer Position
 ;;===============================================================================
 get_enemy_skills::
-	ld hl , #number_of_skill_parameters
-	ld  b , (hl)
+	ld a  , c
+	add a
+	add a
+	add a
 	ld hl , #all_enemy_skills
-	xor a
-_loop_get_enemy_skills:
-	add c
-	ret z
-	djnz _loop_get_enemy_skills
-	call simple_loop_inc_hl
-ret
+	jp get_indexed_ptr_asm
 ;;===============================================================================
 ;; FUNCTION GET_ENEMY_DEFAULT_SKILLS
 ;; Input Parameters : C = Array Pos
@@ -553,22 +561,57 @@ draw_all_enemies_asm::
 	ld (hl) , #0
 	ld (_dae_draw_mask) , a
 _dae_do_draw:
-	ld hl , #enemy_draw_order
-	ld (hl) , #0
-	inc hl
-	ld (hl) , #1
-	inc hl
-	ld (hl) , #2
-	ld hl , #enemy_draw_order
-	ld de , #enemy_draw_order + 1
-	call _cmp_swap_enemies
-	ld hl , #enemy_draw_order + 1
-	ld de , #enemy_draw_order + 2
-	call _cmp_swap_enemies
-	ld hl , #enemy_draw_order
-	ld de , #enemy_draw_order + 1
-	call _cmp_swap_enemies
+	ld ix , #all_defined_enemies
+	ld de , #enemy_draw_order
+	ld hl , #ENEMY_BIT_MASKS
 	ld b  , #max_enemies_by_room
+	ld c  , #0
+	xor a
+	ld (_dae_draw_count) , a
+_dae_collect:
+	ld a  , 0(ix)
+	or a
+	jr z  , _dae_col_next
+	ld a  , (_dae_draw_mask)
+	and (hl)
+	jr z  , _dae_col_next
+	ld a  , c
+	ld (de) , a
+	inc de
+	ld a  , (_dae_draw_count)
+	inc a
+	ld (_dae_draw_count) , a
+_dae_col_next:
+	inc hl
+	push bc
+	ld bc , #defined_enemy_params
+	add ix , bc
+	pop bc
+	inc c
+	djnz _dae_collect
+	ld a  , (_dae_draw_count)
+	or a
+	ret z
+	cp #2
+	jr c  , _dae_sort_done
+	dec a
+	ld b  , a
+_dae_sort_outer:
+	push bc
+	ld hl , #enemy_draw_order
+	ld de , #enemy_draw_order + 1
+_dae_sort_inner:
+	push bc
+	call _cmp_swap_enemies
+	pop bc
+	inc hl
+	inc de
+	djnz _dae_sort_inner
+	pop bc
+	djnz _dae_sort_outer
+_dae_sort_done:
+	ld a  , (_dae_draw_count)
+	ld b  , a
 	ld hl , #enemy_draw_order
 _draw_sorted_enemies:
 	push bc
@@ -582,18 +625,6 @@ _draw_sorted_enemies:
 	call get_indexed_ptr_asm
 	push hl
 	pop ix
-	ld a  , 0(ix)
-	or a
-	jr z , _next_sorted_draw_e
-	push hl
-	ld b  , #0
-	ld hl , #ENEMY_BIT_MASKS
-	add hl , bc
-	ld a  , (hl)
-	ld hl , #_dae_draw_mask
-	and (hl)
-	pop hl
-	jr z , _next_sorted_draw_e
 	ld a  , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
@@ -609,6 +640,31 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
+	ld a  , (sr_mode)
+	or a
+	jr nz , _use_masked_e
+	call check_floor_decor_overlap_asm
+	jr nz , _use_masked_e
+	push ix
+	push iy
+	ld ix , #player_position
+	call collision_entities_asm
+	pop iy
+	pop ix
+	or a
+	jr nz , _use_masked_e
+	call check_other_enemy_collision_asm
+	or a
+	jr nz , _use_masked_e
+	ld c  , 0(iy)
+	ld b  , 3(iy)
+	ld e  , 1(iy)
+	ld d  , 4(iy)
+	ld h  , 1(ix)
+	ld l  , 2(ix)
+	call draw_sprite_at_asm
+	jr _next_sorted_draw_e
+_use_masked_e:
 	ld c  , 0(iy)
 	ld b  , 3(iy)
 	ld e  , 1(iy)
@@ -620,7 +676,8 @@ _next_sorted_draw_e:
 	pop hl
 	inc hl
 	pop bc
-	djnz _draw_sorted_enemies
+	dec b
+	jp nz , _draw_sorted_enemies
 ret
 
 _cmp_swap_enemies:
@@ -822,6 +879,13 @@ enemies_update_asm::
 	jr c , _ticks_ready
 	ld (hl) , #0
 _ticks_ready:
+	call count_active_enemies_asm
+	cp #5
+	ld a  , #1
+	jr c  , _eu_mask_ok
+	ld a  , #3
+_eu_mask_ok:
+	ld (_ai_stagger_mask) , a
 	ld hl , #all_defined_enemies		;; HL = Pointer to All defined enemies
 	ld  b , #max_enemies_by_room		;;  B = Max enemies by room Pointer
 	ld  c , #0							;;  C = Array Position
@@ -860,7 +924,8 @@ _check_next_enemy_state:
 	ld  e , a
 	ld  a , (enemy_ai_tick)
 	add c								;; Offset by enemy index: half the enemies think each frame
-	and #1
+	ld hl , #_ai_stagger_mask
+	and (hl)
 	jr nz , _check_next_enemy
 	ld  a , e
 	cp #ENEMY_TURRET
@@ -1152,9 +1217,9 @@ spawn_puzzle_wave_asm::
 	jr nz , _spw_lvl_nz
 	ld a  , #1
 _spw_lvl_nz:
-	cp #max_enemies_by_room
+	cp #3
 	jr c  , _spw_cnt_ok
-	ld a  , #max_enemies_by_room
+	ld a  , #3
 _spw_cnt_ok:
 	pop de						;; D = base_y, E = base_x
 	ld b  , a					;; B = wave count (1..3)

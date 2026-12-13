@@ -144,6 +144,27 @@ clean_last_position_entity::
     ld a , #0x00        ;; A = Black Pixel
     call cpct_drawSolidBox_asm
 ret
+
+;;===============================================================================
+;; FUNCTION CHECK_FLOOR_DECOR_OVERLAP_ASM
+;; Input: HL => TEntity (x,w,lx,y,h,ly). Output: A != 0 (NZ) if floor decor touched.
+;; Preserves: BC, DE, HL, IX, IY and floor_heal_needed.
+;;===============================================================================
+check_floor_decor_overlap_asm::
+    push bc
+    ld a  , (floor_heal_needed)
+    ld b  , a
+    xor a
+    ld (floor_heal_needed) , a
+    call mark_floor_heal
+    ld a  , (floor_heal_needed)
+    ld c  , a
+    ld a  , b
+    ld (floor_heal_needed) , a
+    ld a  , c
+    pop bc
+    or a
+ret
 ;;===============================================================================
 ;; FUNCTION MARK_FLOOR_HEAL (per-piece rect overlap, preserves all registers)
 ;; Input: HL => TEntity (x,w,lx,y,h,ly). Sets one bit per decoration piece touched.

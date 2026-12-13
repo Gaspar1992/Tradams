@@ -4,7 +4,7 @@
 ;; SPECIAL ROOMS STATE (STORE, PUZZLE, TEMPLE, BET)
 ;;===============================================================================
 
-sr_mode:        .db #0          ;; 0 = none, 1 = puzzle, 2 = temple, 3 = bet
+sr_mode::       .db #0          ;; 0 = none, 1 = puzzle, 2 = temple, 3 = bet
 sr_plates:      .db #0          ;; 4-bit mask of pressed puzzle plates
 sr_uses:        .db #0          ;; remaining uses for bet room
 sr_cooldown:    .db #0          ;; interaction cooldown in frames
