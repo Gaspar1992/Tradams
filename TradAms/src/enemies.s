@@ -73,6 +73,8 @@ TURRET_HEIGHT = #16
 .globl snake_damage_tail_asm
 .globl SNAKE_SPRITE_HEAD
 .globl SNAKE_SPRITE_BODY
+.globl player_shot_flags
+.globl attack_pierce_cd
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
@@ -972,6 +974,24 @@ _loop_bullet_enemy_collision:
 	jr z , _next_bullet_to_evaluate		;; JUMP If no exist Collision
 	pop iy 								;; Recover IY Values ------------------(2A)
 	pop bc 								;; Recover BC Values ------------------(1A)
+	ld a  , (player_shot_flags)
+	bit 0 , a							;; SHOT_PIERCE
+	jr z  , _bec_kill_bullet
+	ld a  , c
+	ld hl , #attack_pierce_cd
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _bec_pierce_hit
+	push bc
+	push iy
+	jr _next_bullet_to_evaluate
+_bec_pierce_hit:
+	ld (hl) , #4
+	ld a  , #1
+	or a
+ret
+_bec_kill_bullet:
 	ld 2(iy) , #0						;; Bullet Life = 0
 	ld a , #1 							;; A = 1
 	or a 								;; Active Flags

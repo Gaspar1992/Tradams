@@ -33,6 +33,7 @@
 .globl sfx_play_shot_asm
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
+.globl player_shot_flags
 
 .include "src/constants.inc"
 
@@ -47,6 +48,12 @@ bullet_sprite:
 
 bullet_width = #2
 bullet_height = #6
+
+attack_pierce_cd:: .ds 10
+attack_arc_step::  .ds 10
+attack_bounced::   .ds 10
+_ua_slot:          .db #0
+PARABOLIC_ARC_DY:  .db #-3, #-3, #-2, #-2, #-1, #-1, #0, #0, #0, #0, #1, #1, #2, #2, #3, #3
 
 ;; Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
 .macro defineEntityAttack name , Active,  Speed , life , Direction , Damage
@@ -132,6 +139,18 @@ set_attack_into_screen::
     cp #not_found_disabled              ;; COMPARE WITH NOT FOUND
     ret z                               ;; IF COMPARE == TRUE RETURN
     push hl                             ;; Save HL Values
+    ld a , c
+    ld hl , #attack_pierce_cd
+    call get_indexed_ptr_asm
+    ld (hl) , #0
+    ld a , c
+    ld hl , #attack_arc_step
+    call get_indexed_ptr_asm
+    ld (hl) , #0
+    ld a , c
+    ld hl , #attack_bounced
+    call get_indexed_ptr_asm
+    ld (hl) , #0
     pop ix                              ;; Recover HL into IX
     ld 0(ix) , #1                       ;; Attack Active
     push ix
@@ -310,14 +329,23 @@ ret
 ;;                  HL = Attack Atributes
 ;;===============================================================================
 update_attack:
+    ld a , c
+    ld (_ua_slot) , a
     push hl                                 ;; Save HL Values -----------(2)
+    ld hl , #attack_pierce_cd
+    call get_indexed_ptr_asm
+    ld a , (hl)
+    or a
+    jr z , _ua_no_pcd
+    dec (hl)
+_ua_no_pcd:
     call get_attack_position                ;; HL = Attack Pos Pointer
     pop  ix                                 ;; Recover HL into IX -------(2)
     push hl                                 ;; Save HL Values -----------(4)
     pop iy                                  ;; Recover HL Values into IY (4)
     ld a , 2(ix)                            ;; A = Attack Life
     or a                                    ;;
-    jr z , disabled_actual_attack
+    jp z , disabled_actual_attack
     dec 2(ix)                               ;; Decrement Attack Life
     ld a , 3(ix)                            ;; A = Attack Direction
     ld bc , #0                              ;; Reset BC Values
@@ -332,11 +360,49 @@ update_attack:
 _x_attack_movement:
     ld b , 1(ix)
 _attack_movement:
+    ld a , (player_shot_flags)
+    bit 1 , a                               ;; SHOT_PARABOLIC
+    jr z , _ua_do_move
+    push bc
+    ld a , (_ua_slot)
+    ld hl , #attack_arc_step
+    call get_indexed_ptr_asm
+    ld a , (hl)
+    cp #15
+    jr nc , _ua_arc_max
+    inc (hl)
+_ua_arc_max:
+    ld hl , #PARABOLIC_ARC_DY
+    call get_indexed_ptr_asm
+    ld d , (hl)                             ;; D = arc dy
+    pop bc
+    ld a , 3(ix)
+    cp #2
+    jr c , _ua_do_move                      ;; vertical shot keeps X=0, Y=speed
+    ld a , c
+    add d
+    ld c , a
+_ua_do_move:
+    push iy
+    pop hl
     call move_entity_asm
+    ld a , (player_shot_flags)
+    bit 1 , a                               ;; SHOT_PARABOLIC flies over obstacles
+    jr z , _ua_chk_obs
+    ld a , (_ua_slot)
+    ld hl , #attack_arc_step
+    call get_indexed_ptr_asm
+    ld a , (hl)
+    cp #14
+    jr c , _attack_no_obs
+_ua_chk_obs:
     call check_obstacle_collision_asm
     or a
     jr z , _attack_no_obs
+    call _try_bounce_attack
+    jr nz , _ua_bounced_obs
     call disabled_actual_attack
+_ua_bounced_obs:
     call draw_room_obstacles_asm
     ret
 _attack_no_obs:
@@ -347,14 +413,42 @@ _attack_no_obs:
     jr z , _check_x_movement
     ld a , 3(iy)                            ;; A = Attack Y Pos
     cp 5(iy)                                ;; COMPARE WITH LAST Y Pos
-    jr z , disabled_actual_attack
-ret
+    ret nz
+_ua_wall_hit:
+    call _try_bounce_attack
+    ret nz
+    jp disabled_actual_attack
 _check_x_movement:
     ld a , 0(iy)                            ;; A = Attack X Pos
     cp 2(iy)                                ;; COMPARE WITH LAST X Pos
-    jr z , disabled_actual_attack
+    jr z , _ua_wall_hit
     cp #Max_screen_W
-    jp p , disabled_actual_attack
+    jp p , _ua_wall_hit
+ret
+
+;; Returns NZ if bounced (reversed speed & direction), Z if should die
+_try_bounce_attack:
+    ld a , (player_shot_flags)
+    bit 2 , a                               ;; SHOT_BOUNCE
+    ret z
+    ld a , (_ua_slot)
+    ld hl , #attack_bounced
+    call get_indexed_ptr_asm
+    ld a , (hl)
+    or a
+    jr nz , _tba_fail
+    ld (hl) , #1
+    ld a , 1(ix)
+    neg
+    ld 1(ix) , a
+    ld a , 3(ix)
+    xor #1                                  ;; flip 0<->1, 2<->3
+    ld 3(ix) , a
+    ld a , #1
+    or a
+    ret
+_tba_fail:
+    xor a
 ret
 
 disabled_actual_attack::
@@ -384,5 +478,12 @@ _next_reset_atk:
     call get_indexed_ptr_asm
     inc c
     djnz _loop_reset_atk
+    ld hl , #attack_pierce_cd
+    ld b  , #30
+    xor a
+_loop_reset_atk_flags:
+    ld (hl) , a
+    inc hl
+    djnz _loop_reset_atk_flags
 ret
 

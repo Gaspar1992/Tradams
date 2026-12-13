@@ -240,6 +240,7 @@ number_of_parameters = #8
 .globl number_of_position_parameters
 ;;Player
 .globl player_add_skills_values_asm
+.globl player_add_shot_flag_asm
 .globl player_add_consumables_values_asm
 .globl player_bag
 .globl player_skills
@@ -577,6 +578,9 @@ use_object_asm::
     call get_object_by_id           ;; Get Object By ID
     push hl                         ;; Save HL
     pop ix                          ;; Recover HL into IX
+    ld a , 5(ix)                    ;; Player Part Objective (0=skill, 1=bag, 2=shot_flag)
+    cp #2
+    jr z  , _player_shot_flag
     ld e , 7(ix)                    ;; E = Value 
     ld hl , #object_room_variant
     bit 0 , (hl)
@@ -594,6 +598,9 @@ _uo_no_dbl:
 _player_bag:
     call player_add_consumables_values_asm
 ret
+_player_shot_flag:
+    ld a , 7(ix)
+    jp player_add_shot_flag_asm
 
 ;;=============================================================
 ;; FUNCTION DRAW_OBJECTS_ASM

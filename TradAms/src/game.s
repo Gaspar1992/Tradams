@@ -20,6 +20,7 @@
 .globl stairs_collision_asm
 .globl unset_stairs_asm
 .globl actual_level
+.globl get_indexed_ptr_asm
 .globl dirty_groups
 .globl enemy_dirty_mask
 .globl raster_zone
@@ -94,6 +95,11 @@
 ;; CODE SECTION
 ;;===============================================================================
 
+.area _DATA
+
+max_unlocked_tier:: .db #0           ;; 0..4, persists across runs in RAM
+TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
+
 .area _CODE 
 
 main_game_bucle::
@@ -103,6 +109,44 @@ come_back:
     call main_menu
     call game_bucle
     jp come_back
+ret
+
+;;===============================================================================
+;; FUNCTION GET_MAX_LEVEL_CAP_ASM
+;; Output: A = current level cap (2, 4, 8, 12, or 16)
+;;===============================================================================
+get_max_level_cap_asm::
+    ld a  , (max_unlocked_tier)
+    cp #5
+    jr c  , _gmlc_ok
+    ld a  , #4
+_gmlc_ok:
+    ld hl , #TIER_LEVEL_CAPS
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+ret
+
+;;===============================================================================
+;; FUNCTION CHECK_LEVEL_MILESTONE_ASM
+;; Output: A = 1 (NZ) if actual_level >= cap (unlocks next tier), 0 (Z) else
+;;===============================================================================
+check_level_milestone_asm::
+    call get_max_level_cap_asm
+    ld b  , a                       ;; B = cap
+    ld a  , (actual_level)
+    cp b
+    jr c  , _clm_not_reached
+    ld a  , (max_unlocked_tier)
+    cp #4
+    jr nc , _clm_done
+    inc a
+    ld (max_unlocked_tier) , a
+_clm_done:
+    ld a  , #1
+    or a
+ret
+_clm_not_reached:
+    xor a
 ret
 
 ;;=============================================================
@@ -183,7 +227,9 @@ _loop_game_bucle:
     jr z , continue_game_bucle
     call clear_player_asm
     call unset_stairs_asm
-    jr game_bucle
+    call check_level_milestone_asm
+    jr z , game_bucle
+    jp _run_victory
 continue_game_bucle:
     ld hl , #actual_action
     ld a  , (hl)
@@ -240,6 +286,7 @@ continue_game_bucle:
     call debug_draw_hud_asm
 .endif
     jp _loop_game_bucle
+_run_victory:
 _game_over:
     call music_stop_asm
     ld hl , #actual_level

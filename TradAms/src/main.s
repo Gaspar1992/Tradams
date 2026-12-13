@@ -37,6 +37,7 @@ palette_size 	= #4		  ;; Number of Colors
 .globl cpct_setVideoMode_asm
 
 .globl main_game_bucle
+.globl init_doors_sprites_asm
 
 .globl palette_GREEN
 
@@ -49,6 +50,7 @@ initialize:
 	call cpct_setPalette_asm		;; Set Palette
 	ld hl , #border_colour			;; HL = Border Color
 	call cpct_setPALColour_asm		;; Set Border Color
+	call init_doors_sprites_asm
 ret
 
 _main::

@@ -77,6 +77,7 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 .globl generate_new_room
 .globl generate_new_connector_room
 .globl set_initial_room
+.globl actual_level
 
 .area _CODE 
 
@@ -109,37 +110,42 @@ _bucle_generate_new_level_asm:
     ;; STEP 9
     call finalize_matrix_construct
 ret
+TIER_ROOMS_L1_2:  .db 1 , 0 , 0 , 0 , 1 , 0 , 1 , 1
+TIER_ROOMS_L3_4:  .db 1 , 1 , 0 , 1 , 1 , 0 , 1 , 1
+TIER_ROOMS_L5_8:  .db 1 , 1 , 1 , 1 , 1 , 0 , 1 , 1
+TIER_ROOMS_L9_16: .db 1 , 1 , 1 , 1 , 1 , 1 , 1 , 1
+
 ;;===============================================================================
 ;; FUNCTION INIT_NUMBER_OF_ROOMS
+;; Scales room count and special room availability by actual_level.
 ;;===============================================================================
 init_number_of_rooms:
-    ld hl , #NUMBER_OF_ROOMS
-    ld  a , #0
-    add #NUMBER_PUZZLE_ROOM
-    add #NUMBER_TEMPLE_ROOM
-    add #NUMBER_SURVIVE_ROOM
-    add #NUMBER_HIDDEN_ROOM
-    add #NUMBER_STORE_ROOM
-    add #NUMBER_BET_ROOM
-    add #NUMBER_OBJECT_ROOM
-    add #NUMBER_BOSSES_ROOM
-    ld (hl) , a
-    ld hl , #LEVEL_ROOMS
-    ld (hl) , #NUMBER_PUZZLE_ROOM
-    inc hl
-    ld (hl) , #NUMBER_TEMPLE_ROOM
-    inc hl
-    ld (hl) , #NUMBER_SURVIVE_ROOM
-    inc hl
-    ld (hl) , #NUMBER_HIDDEN_ROOM
-    inc hl
-    ld (hl) , #NUMBER_STORE_ROOM
-    inc hl
-    ld (hl) , #NUMBER_BET_ROOM
-    inc hl
-    ld (hl) , #NUMBER_OBJECT_ROOM
-    inc hl
-    ld (hl) , #NUMBER_BOSSES_ROOM
+    ld a  , (actual_level)
+    cp #3
+    jr c  , _inr_l1_2
+    cp #5
+    jr c  , _inr_l3_4
+    cp #9
+    jr c  , _inr_l5_8
+    ld hl , #TIER_ROOMS_L9_16
+    ld a  , #8
+    jr _inr_copy
+_inr_l1_2:
+    ld hl , #TIER_ROOMS_L1_2
+    ld a  , #4
+    jr _inr_copy
+_inr_l3_4:
+    ld hl , #TIER_ROOMS_L3_4
+    ld a  , #6
+    jr _inr_copy
+_inr_l5_8:
+    ld hl , #TIER_ROOMS_L5_8
+    ld a  , #7
+_inr_copy:
+    ld (NUMBER_OF_ROOMS) , a
+    ld de , #LEVEL_ROOMS
+    ld bc , #NUMBER_OF_TYPE_ROOMS
+    ldir
 ret
 ;;===============================================================================
 ;; FUNCTION INIT_CONSTRUCT_GENERATOR_VALUES

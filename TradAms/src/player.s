@@ -93,6 +93,11 @@ DOWN_BUTTON 	= #1
 
 player_cooldown: .db #0
 player_damage_cooldown:: .db #0
+player_shot_flags:: .db #0
+
+SHOT_PIERCE    = #0x01
+SHOT_PARABOLIC = #0x02
+SHOT_BOUNCE    = #0x04
 
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
@@ -163,7 +168,19 @@ _third_init_loop:
 	ld (hl) , a
 	ld hl , #player_damage_cooldown
 	ld (hl) , a
+	ld hl , #player_shot_flags
+	ld (hl) , a
 	ld hl , #actual_action
+	ld (hl) , a
+ret
+
+;;===============================================================================
+;; FUNCTION PLAYER_ADD_SHOT_FLAG_ASM
+;; Input: A = shot flag bitmask (SHOT_PIERCE / SHOT_PARABOLIC / SHOT_BOUNCE)
+;;===============================================================================
+player_add_shot_flag_asm::
+	ld hl , #player_shot_flags
+	or (hl)
 	ld (hl) , a
 ret
 
