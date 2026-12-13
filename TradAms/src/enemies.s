@@ -59,12 +59,15 @@ TURRET_HEIGHT = #16
 .globl player_damage_cooldown
 .globl set_object_screen_asm
 .globl cpct_getRandom_xsp40_u8_asm
+.globl jumper_state_machine
+.globl jumper_tired
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
 ENEMY_BOMBER = #0
 ENEMY_ROBOT  = #1
 ENEMY_TURRET = #2
+ENEMY_JUMPER = #3
 
 ROBOT_DOWN_STATE = #0
 ROBOT_LEFT_STATE = #1
@@ -661,6 +664,18 @@ _loop_enemies_bullet_collision:
 	pop bc 								;; Recover BC Values ----------------(0A)
 	push bc 							;; Save BC Values -------------------(2)
 	push hl 							;; Save HL Values -------------------(3)
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a , (hl)
+	pop hl
+	cp #ENEMY_JUMPER
+	jr nz , _bec_damage
+	ld a , (jumper_tired)
+	or a
+	jr z , _next_enemy_to_evaluate	;; Jumper is armored unless tired: bullet absorbed
+_bec_damage:
 	call get_enemy_skills
 	push hl 							;; Save HL Values -------------------(4)
 	pop ix 								;; Recover HL Values into IX --------(4)
@@ -781,7 +796,12 @@ _check_next_enemy_state:
 	ld  a , e
 	cp #ENEMY_TURRET
 	jr z , _call_turret_sm
+	cp #ENEMY_JUMPER
+	jr z , _call_jumper_sm
 	call robot_state_machine
+	jr _check_next_enemy
+_call_jumper_sm:
+	call jumper_state_machine
 	jr _check_next_enemy
 _call_miner_sm:
 	ld hl , #miner_ai_tick
@@ -1201,7 +1221,10 @@ _loop_player_enemies_collision:
 	ld a , (hl)
 	pop hl
 	cp #ENEMY_ROBOT
+	jr z , _pe_type_ok
+	cp #ENEMY_JUMPER
 	jp nz , _next_PE_collision
+_pe_type_ok:
 	call get_enemy_position 			;; HL = Position Enemy Pointer
 	push hl 							;; Save HL Values
 	pop  ix 							;; Recover HL Values into IX
@@ -1226,6 +1249,14 @@ _loop_player_enemies_collision:
 	pop bc
 	push bc
 	push hl
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a , (hl)
+	pop hl
+	cp #ENEMY_JUMPER
+	jp z , _next_PE_collision	;; The jumper boss is never knocked back
 	call get_enemy_position
 	push hl
 	pop ix

@@ -1,16 +1,17 @@
 .area _DATA
 
 .globl all_defined_enemies
-.globl ENEMY_ROBOT_SPRITE
+.globl JUMPER_SPRITE_NORMAL
+.globl jumper_reset_asm
 .globl get_enemy_position
 .globl get_enemy_skills
 .globl actual_level
 .globl room_combat_locked
 .globl cpct_getRandom_lcg_u8_asm
 
-ENEMY_ROBOT  = #1
-ROBOT_WIDTH  = #4
-ROBOT_HEIGHT = #16
+ENEMY_JUMPER  = #3
+JUMPER_WIDTH  = #12                   ;; 3x player width (4)
+JUMPER_HEIGHT = #48                   ;; 3x player height (16)
 states_filter = #0x03
 
 .area _CODE
@@ -22,31 +23,25 @@ set_boss_room_asm::
 	ld hl , #all_defined_enemies
 	ld (hl) , #1						;; Active Boss
 	inc hl
-	ld ix , #ENEMY_ROBOT_SPRITE
-	ld a , 1(ix)
-	ld (hl) , a
+	ld (hl) , #>JUMPER_SPRITE_NORMAL
 	inc hl
-	ld a , 0(ix)
-	ld (hl) , a
+	ld (hl) , #<JUMPER_SPRITE_NORMAL
 	inc hl
-	ld (hl) , #ENEMY_ROBOT
+	ld (hl) , #ENEMY_JUMPER
 	inc hl
-	push hl
-	call cpct_getRandom_lcg_u8_asm
-	pop hl
-	and #states_filter
-	ld (hl) , a
+	ld (hl) , #0
+	call jumper_reset_asm
 
 	ld c , #0
 	call get_enemy_position
 	push hl
 	pop iy
-	ld 0(iy) , #38						;; X Pos
-	ld 1(iy) , #ROBOT_WIDTH				;; Width
-	ld 2(iy) , #38						;; Last X
-	ld 3(iy) , #84						;; Y Pos
-	ld 4(iy) , #ROBOT_HEIGHT			;; Height
-	ld 5(iy) , #83						;; Last Y
+	ld 0(iy) , #34						;; X Pos (room centre)
+	ld 1(iy) , #JUMPER_WIDTH			;; Width
+	ld 2(iy) , #34						;; Last X
+	ld 3(iy) , #60						;; Y Pos
+	ld 4(iy) , #JUMPER_HEIGHT			;; Height
+	ld 5(iy) , #59						;; Last Y (differs: forces first draw)
 
 	ld c , #0
 	call get_enemy_skills

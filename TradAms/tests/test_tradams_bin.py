@@ -237,3 +237,60 @@ def test_music_stop_requests_silence(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("music_on")) == 0
     assert vm.read_u8(vm.addr("music_vol_b")) == 0
     assert vm.read_u8(vm.addr("music_vol_c")) == 0
+
+
+def _spawn_boss(vm: TradAmsVM) -> int:
+    vm.call("set_boss_room_asm")
+    return vm.addr("all_enemy_position")
+
+
+def test_boss_is_jumper_three_times_player_size(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # ENEMY_JUMPER
+    assert vm.read_u8(pos + 1) == 4 * 3    # width = 3x player (4 bytes)
+    assert vm.read_u8(pos + 4) == 16 * 3   # height = 3x player (16 lines)
+
+
+def test_jumper_tires_after_three_jumps(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=120, h=16)
+    jumps = 0
+    last_phase = 0
+    for _ in range(400):
+        vm.call("jumper_state_machine")
+        phase = vm.read_u8(vm.addr("jumper_phase"))
+        if phase == 1 and last_phase != 1:
+            jumps += 1
+        last_phase = phase
+        if vm.read_u8(vm.addr("jumper_tired")) == 1:
+            break
+    assert vm.read_u8(vm.addr("jumper_tired")) == 1
+    assert jumps == 3
+    assert vm.read_u8(vm.addr("jumper_count")) == 0
+    assert vm.read_u8(pos) > 34  # it jumped towards the player on the right
+
+
+def _fire_bullet_at_boss(vm: TradAmsVM) -> None:
+    bullet = vm.addr("all_attacks")
+    vm.write_bytes(bullet, [1, 0, 5, 0, 4])  # active, speed, life, dir, damage
+    boss_x = vm.read_u8(vm.addr("all_enemy_position"))
+    boss_y = vm.read_u8(vm.addr("all_enemy_position") + 3)
+    vm.write_entity(vm.addr("all_attack_position"), x=boss_x + 2, w=1, y=boss_y + 10, h=2)
+
+
+def test_jumper_only_takes_damage_while_tired(vm: TradAmsVM) -> None:
+    _spawn_boss(vm)
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+
+    vm.write_u8(vm.addr("jumper_tired"), 0)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life          # armored
+    assert vm.read_u8(vm.addr("all_attacks") + 2) == 0  # bullet absorbed
+
+    vm.write_u8(vm.addr("jumper_tired"), 1)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life - 4
