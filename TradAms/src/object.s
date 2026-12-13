@@ -269,6 +269,7 @@ number_of_parameters = #8
 .globl check_obstacle_collision_asm
 
 .area _CODE 
+.globl dirty_groups
 
 number_of_objects = #10
 ;;=============================================================
@@ -294,6 +295,8 @@ ret
 ;;                     BC = Screen Position (B = Y , C = X)
 ;;=============================================================
 set_object_screen_asm::
+    ld hl , #dirty_groups
+    set 1 , (hl)
     ld hl , #last_obj_slot
     ld (hl) , #0xFF
     push bc                 ;; Save BC Values (Screen Position)
@@ -483,12 +486,16 @@ _loop_reset_objects_price:
     ld (hl) , #0
     inc hl
     djnz _loop_reset_objects_price
+    ld hl , #dirty_groups
+    set 1 , (hl)
 ret
 
 ;;=============================================================
 ;; FUNCTION HIDE_ROOM_OBJECTS_ASM
 ;;=============================================================
 hide_room_objects_asm::
+    ld hl , #dirty_groups
+    set 1 , (hl)
     ld hl , #all_objects
     ld b  , #number_of_objects
     ld c  , #0
@@ -573,6 +580,10 @@ ret
 ;; FUNCTION DRAW_OBJECTS_ASM
 ;;=============================================================
 draw_objects_asm::
+    ld hl , #dirty_groups
+    bit 1 , (hl)
+    ret z
+    res 1 , (hl)
     ld hl , #all_objects        ;; HL = Pointer to Array Objects
     ld  b , #number_of_objects  ;; B = Number of Objects
     ld  c , #0                  ;; Array Pos
@@ -746,8 +757,105 @@ _col_obj_free:
     pop de
     pop bc
     pop hl
+    push hl
+    ld hl , #dirty_groups
+    set 1 , (hl)
+    pop hl
     push bc                                     ;; Save BC
     call use_object_asm                         ;; USE Object
     pop  bc                                     ;; Recover BC Values
     pop  hl                                     ;; Recover HL Values
+ret
+
+;;===============================================================================
+;; MARK_OBJECTS_DIRTY_IF_OVERLAP_ASM
+;; Input: HL = TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
+;;===============================================================================
+mark_objects_dirty_if_overlap_asm::
+    push af
+    ld a  , (dirty_groups)
+    bit 1 , a
+    jp nz , _mod_ret
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    push hl
+    pop ix                      ;; IX = cleaned TEntity
+    ld hl , #all_objects
+    ld b  , #number_of_objects
+    ld c  , #0
+_mod_loop:
+    ld a  , (hl)
+    or a
+    jr z  , _mod_next
+    push hl
+    ld a  , c
+    ld hl , #all_objects_room
+    call get_indexed_ptr_asm
+    ld de , #actual_room
+    ld a  , (de)
+    cp (hl)
+    pop hl
+    jr nz , _mod_next
+    push hl
+    push bc
+    ld e  , c
+    call get_object_position_by_array_pos
+    push hl
+    pop iy                      ;; IY = object TEntity
+    ;; Check X overlap: lx < ox+ow && ox < lx+w
+    ld a  , 0(iy)
+    add 1(iy)
+    dec a
+    cp 2(ix)
+    jr c  , _mod_no_hit
+    ld a  , 2(ix)
+    add 1(ix)
+    dec a
+    cp 0(iy)
+    jr c  , _mod_no_hit
+    ;; Check Y overlap (include +12 lines if priced for price tag below sprite)
+    ld a  , c
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld d  , 4(iy)               ;; D = oh
+    ld a  , (hl)
+    or a
+    jr z  , _mod_y_chk
+    ld a  , d
+    add #12
+    ld d  , a
+_mod_y_chk:
+    ld a  , 3(iy)
+    add d
+    dec a
+    cp 5(ix)
+    jr c  , _mod_no_hit
+    ld a  , 5(ix)
+    add 4(ix)
+    dec a
+    cp 3(iy)
+    jr c  , _mod_no_hit
+    pop bc
+    pop hl
+    ld hl , #dirty_groups
+    set 1 , (hl)
+    jr _mod_done
+_mod_no_hit:
+    pop bc
+    pop hl
+_mod_next:
+    inc hl
+    inc c
+    djnz _mod_loop
+_mod_done:
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+_mod_ret:
+    pop af
 ret

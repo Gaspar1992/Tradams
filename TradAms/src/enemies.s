@@ -277,15 +277,16 @@ ret
 
 _ENEMY_NUDGE_OFFSETS:
 	.db #0, #20, #0, #-20, #10, #0, #-10, #0
+	.db #10, #20, #-10, #20, #10, #-20, #-10, #-20
 
 _ensure_enemy_clear_of_map:
-	call check_obstacle_collision_asm
+	call _check_enemy_spawn_conflict
 	or a
 	ret z
 	ld c  , 0(iy)
 	ld b  , 3(iy)
 	ld hl , #_ENEMY_NUDGE_OFFSETS
-	ld e  , #4
+	ld e  , #8
 _loop_e_nudge:
 	push bc
 	push de
@@ -315,7 +316,7 @@ _loop_e_nudge:
 	ld 3(iy) , e
 	ld 5(iy) , e
 	push hl
-	call check_obstacle_collision_asm
+	call _check_enemy_spawn_conflict
 	pop hl
 	or a
 	jr z  , _e_nudge_found
@@ -333,6 +334,60 @@ ret
 _e_nudge_found:
 	pop de
 	pop bc
+ret
+
+;; Input: IY = candidate enemy TEntity. Output: A != 0 (NZ) if obstacle or active enemy overlap.
+_check_enemy_spawn_conflict:
+	call check_obstacle_collision_asm
+	or a
+	ret nz
+	push hl
+	push bc
+	push de
+	ld hl , #all_defined_enemies
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_loop_spawn_ovl:
+	push bc
+	push hl
+	ld a  , (hl)
+	or a
+	jr z  , _spawn_ovl_next
+	call get_enemy_position
+	push iy
+	pop de
+	ld a  , l
+	cp e
+	jr nz , _spawn_ovl_diff
+	ld a  , h
+	cp d
+	jr z  , _spawn_ovl_next
+_spawn_ovl_diff:
+	push hl
+	pop ix
+	call collision_entities_asm
+	or a
+	jr nz , _spawn_ovl_hit
+_spawn_ovl_next:
+	pop hl
+	ld a  , #defined_enemy_params
+	call simple_loop_inc_hl
+	pop bc
+	inc c
+	djnz _loop_spawn_ovl
+	pop de
+	pop bc
+	pop hl
+	xor a
+ret
+_spawn_ovl_hit:
+	pop hl
+	pop bc
+	pop de
+	pop bc
+	pop hl
+	ld a  , #1
+	or a
 ret
 
 ;;===============================================================================

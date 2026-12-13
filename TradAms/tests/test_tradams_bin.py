@@ -380,3 +380,59 @@ def test_jumper_death_clears_boss_room_and_spawns_stairs(vm: TradAmsVM) -> None:
 
     assert vm.read_u8(vm.addr("room_combat_locked")) == 0
     assert vm.read_u8(vm.addr("set_stairs")) == 1
+
+
+def test_boss_room_has_no_obstacles(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    for room_idx in range(8):
+        vm.write_u8(vm.addr("actual_room"), room_idx)
+        vm.call("setup_room_obstacles")
+        assert vm.read_u8(vm.addr("room_obstacles_count")) == 0
+
+
+def test_player_invulnerability_is_three_seconds(vm: TradAmsVM) -> None:
+    vm.call("set_damage_cooldown")
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
+
+
+def test_enemy_spawn_avoids_duplicate_positions(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    # Corner (x=8, y=44) where puzzle wave offsets (-8, 0) and (0, -16) clamp to the same coords
+    vm.call("spawn_puzzle_wave_asm", bc=(44 << 8) | 8)
+
+    boxes = []
+    pos_base = vm.addr("all_enemy_position")
+    for i in range(3):
+        x = vm.read_u8(pos_base + i * 6)
+        w = vm.read_u8(pos_base + i * 6 + 1)
+        y = vm.read_u8(pos_base + i * 6 + 3)
+        h = vm.read_u8(pos_base + i * 6 + 4)
+        boxes.append((x, x + w, y, y + h))
+
+    for i in range(3):
+        for j in range(i + 1, 3):
+            ax0, ax1, ay0, ay1 = boxes[i]
+            bx0, bx1, by0, by1 = boxes[j]
+            overlap = (ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1)
+            assert not overlap, f"enemies {i} and {j} overlap: {boxes}"
+
+
+def test_dirty_groups_skip_special_and_objects_when_clean(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+    vm.call("draw_special_room_asm")
+    vm.call("draw_objects_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0
+
+    t_sr = vm.call("draw_special_room_asm")
+    t_obj = vm.call("draw_objects_asm")
+    assert t_sr < 100
+    assert t_obj < 100
+
+    # Cleaning player at top of store room (Y=42, h=12 -> 42..53? Use Y=40, h=12 -> 40..51)
+    player_pos = vm.addr("player_position")
+    vm.write_entity(player_pos, x=10, w=4, y=40, h=12, lx=10, ly=40)
+    vm.call("clean_last_position_entity", hl=player_pos)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0

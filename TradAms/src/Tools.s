@@ -13,6 +13,7 @@ pvideomem          = #0xC000  ;; First byte of video memory
 frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
+dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: enemies
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -21,6 +22,8 @@ floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
 .globl check_obstacle_collision_asm
 
 .globl clear_entity_position
+.globl mark_special_dirty_if_overlap_asm
+.globl mark_objects_dirty_if_overlap_asm
 
 .area _CODE 
 
@@ -123,6 +126,8 @@ ret
 ;;===============================================================================
 clean_last_position_entity::
     call mark_floor_heal
+    call mark_special_dirty_if_overlap_asm
+    call mark_objects_dirty_if_overlap_asm
     inc hl              ;; Next Position Width
     ld c , (hl)         ;; C = Entity Width
     inc hl              ;; Next Position Last X Pos

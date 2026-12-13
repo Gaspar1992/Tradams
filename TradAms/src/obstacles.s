@@ -103,8 +103,6 @@ setup_room_obstacles::
 	cp #CONNECTOR_ROOM
 	jr z , _obs_room_allowed
 	cp #SURVIVE_ROOM
-	jr z , _obs_room_allowed
-	cp #BOSSES_ROOM
 	ret nz
 _obs_room_allowed:
 	ld hl , #actual_room

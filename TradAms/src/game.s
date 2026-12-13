@@ -20,6 +20,7 @@
 .globl stairs_collision_asm
 .globl unset_stairs_asm
 .globl actual_level
+.globl dirty_groups
 ;; MAIN MENU
 .globl draw_main_menu
 .globl clear_main_menu
@@ -150,6 +151,8 @@ game_bucle:
     call generate_new_level_asm
     call music_room_theme_asm
 _change_actual_room:
+    ld hl , #dirty_groups
+    ld (hl) , #0xFF
     call cpct_waitVSYNC_asm
     call draw_room_asm
     call draw_special_room_asm

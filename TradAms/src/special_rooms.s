@@ -76,6 +76,7 @@ SAFE_SPIKE_SLOTS:
 .globl player_add_consumables_values_asm
 .globl set_damage_cooldown
 .globl player_position
+.globl dirty_groups
 .globl player_life
 .globl player_bag
 .globl actual_room
@@ -192,11 +193,15 @@ _srs_next:
     add #3
     ld c  , a
     djnz _srs_loop
+    ld hl , #dirty_groups
+    set 0 , (hl)
 ret
 
 enter_store_banner_asm::
     ld hl , #sr_mode
     ld (hl) , #4
+    ld hl , #dirty_groups
+    set 0 , (hl)
 ret
 
 ;;===============================================================================
@@ -239,6 +244,8 @@ setup_puzzle_room_asm::
     ld (hl) , a
     ld hl , #sr_cooldown
     ld (hl) , a
+    ld hl , #dirty_groups
+    set 0 , (hl)
 ret
 
 ;;===============================================================================
@@ -249,6 +256,8 @@ setup_temple_room_asm::
     ld (hl) , #2
     ld hl , #sr_cooldown
     ld (hl) , #15
+    ld hl , #dirty_groups
+    set 0 , (hl)
 ret
 
 ;;===============================================================================
@@ -261,6 +270,8 @@ setup_bet_room_asm::
     ld (hl) , #3
     ld hl , #sr_cooldown
     ld (hl) , #15
+    ld hl , #dirty_groups
+    set 0 , (hl)
 ret
 
 ;;===============================================================================
@@ -499,6 +510,10 @@ ret
 ;; DRAW_SPECIAL_ROOM_ASM
 ;;===============================================================================
 draw_special_room_asm::
+    ld hl , #dirty_groups
+    bit 0 , (hl)
+    ret z
+    res 0 , (hl)
     call _sr_draw_room_spikes
     ld hl , #sr_mode
     ld a  , (hl)
@@ -842,4 +857,45 @@ _spk_chk_done:
     pop hl
     pop de
     pop bc
+ret
+
+;;===============================================================================
+;; MARK_SPECIAL_DIRTY_IF_OVERLAP_ASM
+;; Input: HL = TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL.
+;;===============================================================================
+mark_special_dirty_if_overlap_asm::
+    push af
+    ld a  , (dirty_groups)
+    bit 0 , a
+    jr nz , _msd_ret
+    ld a  , (sr_mode)
+    or a
+    jr nz , _msd_chk
+    ld a  , (room_spikes_count)
+    or a
+    jr z  , _msd_ret
+_msd_chk:
+    push hl
+    push bc
+    inc hl
+    inc hl
+    inc hl
+    inc hl                  ;; HL = &h
+    ld b  , (hl)            ;; B = h
+    inc hl                  ;; HL = &ly
+    ld a  , (hl)            ;; A = ly
+    cp #124
+    jr nc , _msd_done       ;; ly >= 124 -> below special room zone
+    add b                   ;; A = ly + h
+    jr c  , _msd_hit
+    cp #53
+    jr c  , _msd_done       ;; ly + h <= 52 -> above special room zone
+_msd_hit:
+    ld hl , #dirty_groups
+    set 0 , (hl)
+_msd_done:
+    pop bc
+    pop hl
+_msd_ret:
+    pop af
 ret
