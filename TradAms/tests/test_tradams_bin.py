@@ -733,3 +733,73 @@ def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
     vm2.write_u8(vram_w, 0xAA)
     vm2.call("clear_main_menu_sentences")
     assert vm2.read_u8(vram_w) == 0
+
+
+def test_boss_room_alternates_jumper_and_burrower_by_level(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("set_boss_room_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # ENEMY_JUMPER
+
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("set_boss_room_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 4  # ENEMY_BURROWER
+    assert vm.read_u8(vm.addr("all_enemy_position") + 1) == 12
+    assert vm.read_u8(vm.addr("all_enemy_position") + 4) == 48
+
+
+def test_burrower_dives_hides_and_ignores_bullets_underground(vm: TradAmsVM) -> None:
+    vm.call("set_burrower_boss_asm")
+    # Tick through INTRO (20) + DIVE (12)
+    for _ in range(32):
+        vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_hidden")) == 1
+    assert vm.read_u8(vm.addr("burrower_phase")) == 2  # UNDERGROUND
+
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life
+    assert vm.read_u8(vm.addr("all_attacks") + 2) == 5  # bullet passes over
+
+
+def test_burrower_emerge_miss_stuns_and_allows_damage(vm: TradAmsVM) -> None:
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16)  # far away
+    vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 4  # EMERGE
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+
+    # Armored before stun
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life
+
+    # Tick through EMERGE (10) -> STUN
+    for _ in range(10):
+        vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 1
+
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life - 4
+
+
+def test_burrower_emerge_hit_damages_player_without_stun(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)  # overlaps boss at (34, 60)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+
+    vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+
+    assert vm.read_u8(vm.addr("player_life")) < life_before
+    assert vm.read_u8(vm.addr("burrower_phase")) == 1  # DIVE directly, no stun
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 0

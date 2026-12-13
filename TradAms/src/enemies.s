@@ -61,15 +61,20 @@ TURRET_HEIGHT = #16
 .globl cpct_getRandom_xsp40_u8_asm
 .globl jumper_state_machine
 .globl jumper_tired
+.globl burrower_state_machine
+.globl burrower_hidden
+.globl burrower_stunned
 .globl dirty_groups
 .globl JUMPER_SPRITE_NORMAL
+.globl BURROWER_SPRITE_NORMAL
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
 ENEMY_BOMBER = #0
 ENEMY_ROBOT  = #1
-ENEMY_TURRET = #2
-ENEMY_JUMPER = #3
+ENEMY_TURRET   = #2
+ENEMY_JUMPER   = #3
+ENEMY_BURROWER = #4
 
 ROBOT_DOWN_STATE = #0
 ROBOT_LEFT_STATE = #1
@@ -161,6 +166,11 @@ ENEMY_ARCHETYPES::
 	.db #0x0D , #0
 	.dw JUMPER_SPRITE_NORMAL
 
+	.db #12 , #48
+	.dw burrower_state_machine
+	.db #0x0D , #0
+	.dw BURROWER_SPRITE_NORMAL
+
 room_env_variant::   .db #0
 enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 
@@ -198,10 +208,14 @@ set_enemies_room_asm::
 _ser_lvl_check:
 	ld hl , #actual_level
 	ld a , (hl)
+	or a
+	jr nz , _ser_lvl_nz
+	ld a , #1
+_ser_lvl_nz:
 	cp #max_enemies_by_room
 	jp p , _max_enemies_by_p
 _enemies_by_level:
-	ld b , (hl)							;; B = Actual Level
+	ld b , a							;; B = Actual Level
 	jr _set_enemies_init
 _max_enemies_by_p:
 	ld  b , #max_enemies_by_room		;;  B = Number of enemies
@@ -384,7 +398,8 @@ ret
 _e_nudge_found:
 	pop de
 	pop bc
-ret
+	ret
+
 
 ;; Input: IY = candidate enemy TEntity. Output: A != 0 (NZ) if obstacle or active enemy overlap.
 _check_enemy_spawn_conflict:
@@ -602,6 +617,13 @@ _dae_collect:
 	ld a  , 0(ix)
 	or a
 	jr z  , _dae_col_next
+	ld a  , 3(ix)
+	cp #ENEMY_BURROWER
+	jr nz , _dae_vis
+	ld a  , (burrower_hidden)
+	or a
+	jr nz , _dae_col_next
+_dae_vis:
 	ld a  , (_dae_draw_mask)
 	and (hl)
 	jr z  , _dae_col_next
@@ -813,23 +835,16 @@ _loop_enemies_bullet_collision:
 	ld a , (hl)							;; A = Active Enemy
 	or a 								;; Active Flags
 	jp z , _next_enemy_to_evaluate
+	call _is_enemy_hidden
+	jp nz , _next_enemy_to_evaluate
 	call bullet_enemy_check_collision   ;; A = Collision && IY = Bullet Pointer
 	jp z , _next_enemy_to_evaluate
 	pop hl 								;; Recover HL -----------------------(1A)
 	pop bc 								;; Recover BC Values ----------------(0A)
 	push bc 							;; Save BC Values -------------------(2)
 	push hl 							;; Save HL Values -------------------(3)
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a , (hl)
-	pop hl
-	cp #ENEMY_JUMPER
-	jr nz , _bec_damage
-	ld a , (jumper_tired)
-	or a
-	jr z , _next_enemy_to_evaluate	;; Jumper is armored unless tired: bullet absorbed
+	call _is_boss_armored
+	jr nz , _next_enemy_to_evaluate		;; Armored boss absorbs bullet
 _bec_damage:
 	call get_enemy_skills
 	push hl 							;; Save HL Values -------------------(4)
@@ -1168,6 +1183,9 @@ ret
 ;; FUNCTION RESET_ENEMIES_ROOM
 ;;===============================================================================
 reset_enemies_room_asm::
+	xor a
+	ld (burrower_hidden) , a
+	ld (burrower_stunned) , a
 	ld hl , #all_defined_enemies		;; HL = Pointer to All defined enemies
 	ld  b , #max_enemies_by_room		;;  B = Max enemies by room Pointer
 	ld  c , #0							;;  C = Array Position
@@ -1372,6 +1390,8 @@ _loop_player_enemies_collision:
 	ld a , (hl) 						;; A = Active Enemy
 	or a 								;; Active Flags
 	jp z , _next_PE_collision
+	call _is_enemy_hidden
+	jp nz , _next_PE_collision
 	push hl
 	inc hl
 	inc hl
@@ -1800,7 +1820,8 @@ _other_enemy_done:
 	pop hl
 	pop de
 	pop bc
-ret
+	ret
+
 
 ;;===============================================================================
 ;; FUNCTION MINE_CHECK_ENEMY_CONTACT_ASM
@@ -1901,17 +1922,10 @@ _loop_mine_dmg:
 	ld a  , (hl)
 	or a
 	jr z , _next_mine_dmg
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	pop hl
-	cp #ENEMY_JUMPER
-	jr nz , _mine_chk_dist
-	ld a  , (jumper_tired)
-	or a
-	jr z , _next_mine_dmg
+	call _is_enemy_hidden
+	jr nz , _next_mine_dmg
+	call _is_boss_armored
+	jr nz , _next_mine_dmg
 _mine_chk_dist:
 	call get_enemy_position
 	ld a  , (hl)            ;; X
@@ -2107,4 +2121,42 @@ _aev_dmg:
 	inc 4(iy)
 _aev_done:
 	pop bc
+	ret
+
+_is_enemy_hidden:
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	pop hl
+	cp #ENEMY_BURROWER
+	jr z  , _ieh_chk
+	xor a
+ret
+_ieh_chk:
+	ld a  , (burrower_hidden)
+	or a
+ret
+
+_is_boss_armored:
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	pop hl
+	cp #ENEMY_JUMPER
+	jr z  , _iba_jumper
+	cp #ENEMY_BURROWER
+	jr z  , _iba_burrower
+	xor a
+ret
+_iba_jumper:
+	ld a  , (jumper_tired)
+	xor #1
+ret
+_iba_burrower:
+	ld a  , (burrower_stunned)
+	xor #1
 ret

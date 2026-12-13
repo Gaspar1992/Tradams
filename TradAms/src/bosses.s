@@ -3,6 +3,8 @@
 .globl all_defined_enemies
 .globl JUMPER_SPRITE_NORMAL
 .globl jumper_reset_asm
+.globl BURROWER_SPRITE_NORMAL
+.globl burrower_reset_asm
 .globl get_enemy_position
 .globl get_enemy_skills
 .globl actual_level
@@ -12,10 +14,11 @@
 .globl enemy_dirty_mask
 .globl cpct_getRandom_lcg_u8_asm
 
-ENEMY_JUMPER  = #3
-JUMPER_WIDTH  = #12                   ;; 3x player width (4)
-JUMPER_HEIGHT = #48                   ;; 3x player height (16)
-states_filter = #0x03
+ENEMY_JUMPER    = #3
+ENEMY_BURROWER  = #4
+JUMPER_WIDTH    = #12                   ;; 3x player width (4)
+JUMPER_HEIGHT   = #48                   ;; 3x player height (16)
+states_filter   = #0x03
 
 .area _CODE
 
@@ -23,17 +26,37 @@ states_filter = #0x03
 ;; FUNCTION SET_BOSS_ROOM_ASM
 ;;===============================================================================
 set_boss_room_asm::
+	ld a  , (actual_level)
+	cp #2
+	jr c  , set_jumper_boss_asm
+	and #1
+	jr z  , set_burrower_boss_asm
+
+set_jumper_boss_asm::
+	ld hl , #JUMPER_SPRITE_NORMAL
+	ld a  , #ENEMY_JUMPER
+	call _setup_boss_common
+	jp jumper_reset_asm
+
+set_burrower_boss_asm::
+	ld hl , #BURROWER_SPRITE_NORMAL
+	ld a  , #ENEMY_BURROWER
+	call _setup_boss_common
+	jp burrower_reset_asm
+
+;; Input: HL = sprite ptr, A = boss enemy type
+_setup_boss_common:
+	ex de , hl							;; DE = sprite ptr
 	ld hl , #all_defined_enemies
 	ld (hl) , #1						;; Active Boss
 	inc hl
-	ld (hl) , #>JUMPER_SPRITE_NORMAL
+	ld (hl) , d
 	inc hl
-	ld (hl) , #<JUMPER_SPRITE_NORMAL
+	ld (hl) , e
 	inc hl
-	ld (hl) , #ENEMY_JUMPER
+	ld (hl) , a
 	inc hl
 	ld (hl) , #0
-	call jumper_reset_asm
 
 	ld c , #0
 	call get_enemy_position
