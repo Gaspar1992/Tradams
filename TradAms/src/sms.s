@@ -107,7 +107,7 @@ CharSet::
     KEY_S:       .db 19 , 99
     KEY_D:       .db 4  , 99
     KEY_SPACE:   .db 19 , 16 , 1 , 3 , 5 , 99
-    KEY_M:       .db 13 , 99
+    KEY_E:       .db 5  , 99
     KEY_ESC:     .db 5  , 19 , 3 , 99
     LBL_MOVE:    .db 13 , 15 , 22 , 5 , 99
     LBL_SHOOT:   .db 19 , 8  , 15 , 15 , 20 , 99
@@ -455,11 +455,11 @@ draw_main_senteces_menu::
     ld 2(ix) , #0
     ld hl , #LBL_SHOOT
     call draw_sentence
-    ;; M + MINE, ESC + PAUSE
+    ;; E + MINE, ESC + PAUSE
     ld c  , #50
     ld b  , #120
     ld e  , #1
-    ld hl , #KEY_M
+    ld hl , #KEY_E
     call draw_keycap_asm
     ld ix , #Sentences_values
     ld 0(ix) , #54

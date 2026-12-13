@@ -343,7 +343,16 @@ hud_clear_msg_asm::
 	call cpct_getScreenPtr_asm
 	ex de , hl
 	xor a
-	ld c  , #76
+	ld c  , #38
+	ld b  , #6
+	call cpct_drawSolidBox_asm
+	ld c  , #40
+	ld b  , #12
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	xor a
+	ld c  , #38
 	ld b  , #6
 	call cpct_drawSolidBox_asm
 ret

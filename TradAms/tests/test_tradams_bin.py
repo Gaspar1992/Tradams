@@ -803,3 +803,18 @@ def test_burrower_emerge_hit_damages_player_without_stun(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("player_life")) < life_before
     assert vm.read_u8(vm.addr("burrower_phase")) == 1  # DIVE directly, no stun
     assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+
+
+def test_hud_clear_msg_clears_full_banner_safely(vm: TradAmsVM) -> None:
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(12 << 8) | 2)
+    vram_left = vm.cpu.hl
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(17 << 8) | 77)
+    vram_right = vm.cpu.hl
+    vm.write_u8(vram_left, 0xAA)
+    vm.write_u8(vram_right, 0xAA)
+    vm.write_u8(vm.addr("hud_msg_timer"), 50)
+
+    vm.call("hud_clear_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_u8(vram_left) == 0
+    assert vm.read_u8(vram_right) == 0
