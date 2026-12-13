@@ -5,6 +5,9 @@
 .globl jumper_reset_asm
 .globl BURROWER_SPRITE_NORMAL
 .globl burrower_reset_asm
+.globl cpct_zx7b_decrunch_s_asm
+.globl JUMPER_PACK_ZX7B_END
+.globl BURROWER_PACK_ZX7B_END
 .globl get_enemy_position
 .globl get_enemy_skills
 .globl actual_level
@@ -33,12 +36,18 @@ set_boss_room_asm::
 	jr z  , set_burrower_boss_asm
 
 set_jumper_boss_asm::
+	ld hl , #JUMPER_PACK_ZX7B_END
+	ld de , #0x847F
+	call cpct_zx7b_decrunch_s_asm
 	ld hl , #JUMPER_SPRITE_NORMAL
 	ld a  , #ENEMY_JUMPER
 	call _setup_boss_common
 	jp jumper_reset_asm
 
 set_burrower_boss_asm::
+	ld hl , #BURROWER_PACK_ZX7B_END
+	ld de , #0x86BF
+	call cpct_zx7b_decrunch_s_asm
 	ld hl , #BURROWER_SPRITE_NORMAL
 	ld a  , #ENEMY_BURROWER
 	call _setup_boss_common

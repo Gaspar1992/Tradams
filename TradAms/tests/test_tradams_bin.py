@@ -846,3 +846,19 @@ def test_burrower_telegraph_is_visible_but_harmless_until_emerge(vm: TradAmsVM) 
     # Contact during TELEGRAPH must be harmless
     vm.call("player_enemies_collision_asm")
     assert vm.read_u8(vm.addr("player_life")) == life_before
+
+
+def test_zx7b_boss_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
+    vm.call("set_jumper_boss_asm")
+    j_norm = vm.read_bytes(0x8000, 576)
+    j_tired = vm.read_bytes(0x8240, 576)
+    assert any(j_norm) and any(j_tired)
+    assert j_norm != j_tired
+
+    vm.call("set_burrower_boss_asm")
+    b_norm = vm.read_bytes(0x8000, 576)
+    b_dig = vm.read_bytes(0x8240, 576)
+    b_stun = vm.read_bytes(0x8480, 576)
+    assert any(b_norm) and any(b_dig) and any(b_stun)
+    assert b_norm != b_dig and b_norm != b_stun and b_dig != b_stun
+    assert b_norm != j_norm

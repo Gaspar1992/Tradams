@@ -65,12 +65,19 @@ class TradAmsVM:
         for name, val in regs.items():
             setattr(self.cpu, name, val)
         self.cpu.set_breakpoint(SENTINEL_RET)
-        self.cpu.ticks_to_stop = max_ticks
-        self.cpu.run()
+        elapsed = 0
+        while self.cpu.pc != SENTINEL_RET and elapsed < max_ticks:
+            budget = max_ticks - elapsed
+            self.cpu.ticks_to_stop = budget
+            self.cpu.run()
+            step_ticks = budget - self.cpu.ticks_to_stop
+            if step_ticks <= 0:
+                break
+            elapsed += step_ticks
         assert self.cpu.pc == SENTINEL_RET, (
             f"{symbol} did not return within {max_ticks} ticks (PC=0x{self.cpu.pc:04X})"
         )
         assert self.cpu.sp == STACK_TOP, (
             f"{symbol} left stack unbalanced: SP=0x{self.cpu.sp:04X} (expected 0x{STACK_TOP:04X})"
         )
-        return max_ticks - self.cpu.ticks_to_stop
+        return elapsed
