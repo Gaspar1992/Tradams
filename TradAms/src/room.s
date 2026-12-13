@@ -1380,6 +1380,9 @@ ret
 ;;===============================================================================
 ;; FUNCTION CHECK_ROOM_CLEAR_ASM
 ;;===============================================================================
+ROOM_CLEAR_DROP_TABLE:
+	.db #1 , #2 , #3 , #4 , #5 , #2 , #3 , #4
+
 check_room_clear_asm::
 	ld hl , #actual_room
 	inc hl
@@ -1409,6 +1412,13 @@ _crc_skip_fin:
 	push af
 	call cpct_waitVSYNC_asm
 	call draw_connection_room
+	call cpct_getRandom_xsp40_u8_asm
+	and #7
+	ld hl , #ROOM_CLEAR_DROP_TABLE
+	call get_indexed_ptr_asm
+	ld d  , (hl)
+	ld bc , #0x6026
+	call set_object_screen_asm
 	pop af
 	cp #BOSSES_ROOM
 	ret nz

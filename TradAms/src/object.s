@@ -534,8 +534,8 @@ _loop_hide_objects:
     call cpct_getScreenPtr_asm
     ex de , hl
     xor a
-    ld c  , #2
-    ld b  , #6
+    ld c  , #4
+    ld b  , #8
     call cpct_drawSolidBox_asm
 _skip_hide_price:
     pop bc
@@ -750,8 +750,8 @@ _col_obj_buy:
     call cpct_getScreenPtr_asm
     ex de , hl
     xor a
-    ld c  , #2
-    ld b  , #6
+    ld c  , #4
+    ld b  , #8
     call cpct_drawSolidBox_asm
 _col_obj_free:
     pop de
@@ -805,9 +805,21 @@ _mod_loop:
     call get_object_position_by_array_pos
     push hl
     pop iy                      ;; IY = object TEntity
-    ;; Check X overlap: lx < ox+ow && ox < lx+w
+    ;; Check X overlap: lx < ox+ow && ox < lx+w (use at least 4 bytes wide if priced)
+    ld e  , 1(iy)
+    ld a  , c
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    or a
+    jr z  , _mod_x_chk
+    ld a  , e
+    cp #4
+    jr nc , _mod_x_chk
+    ld e  , #4
+_mod_x_chk:
     ld a  , 0(iy)
-    add 1(iy)
+    add e
     dec a
     cp 2(ix)
     jr c  , _mod_no_hit

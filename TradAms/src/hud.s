@@ -126,7 +126,7 @@ TradamsSPD:
 	.db #0x00, #0x44
 
 HUD_LBL_LV:    .db #12, #22, #99       ;; "LV"
-hud_msg_timer: .db #0
+hud_msg_timer:: .db #0
 hud_tmp_val:   .db #0
 
 rate_size = damage_size
@@ -288,13 +288,29 @@ _hud_draw_2dig:
 ret
 
 ;;===============================================================================
-;; ROW 2 EVENT MESSAGE BANNER (X=2, Y=12)
+;; ROW 2 EVENT MESSAGE BANNER (centered at Y=12)
 ;;===============================================================================
 hud_show_msg_asm::
 	push hl
 	call hud_clear_msg_asm
+	pop hl
+	push hl
+	ld c  , #0
+_hsm_len_loop:
+	ld a  , (hl)
+	cp #99
+	jr z  , _hsm_len_done
+	inc hl
+	inc c
+	ld a  , c
+	cp #76
+	jr c  , _hsm_len_loop
+_hsm_len_done:
+	ld a  , #80
+	sub c
+	srl a
 	ld ix , #Sentences_values
-	ld 0(ix) , #2
+	ld 0(ix) , a
 	ld 1(ix) , #12
 	ld 2(ix) , #0
 	pop hl
@@ -303,10 +319,18 @@ hud_show_msg_asm::
 	ld (hl) , #50
 ret
 
+hud_show_sticky_msg_asm::
+	call hud_show_msg_asm
+	ld hl , #hud_msg_timer
+	ld (hl) , #0xFF
+ret
+
 hud_update_msg_asm::
 	ld hl , #hud_msg_timer
 	ld a  , (hl)
 	or a
+	ret z
+	cp #0xFF
 	ret z
 	dec (hl)
 	ret nz
@@ -319,7 +343,7 @@ hud_clear_msg_asm::
 	call cpct_getScreenPtr_asm
 	ex de , hl
 	xor a
-	ld c  , #48
+	ld c  , #76
 	ld b  , #6
 	call cpct_drawSolidBox_asm
 ret

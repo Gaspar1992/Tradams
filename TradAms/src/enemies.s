@@ -900,15 +900,11 @@ disable_enemy:
 
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
 	and #7
-	ld hl , #ENEMY_DROP_TABLE
-	call simple_loop_inc_hl
-	ld a , (hl)
-	or a
-	jr z , _check_next_enemy
-	ld d , a							;; D = Random ID Object
+	jr nz , _check_next_enemy		;; Low chance (1/8) to drop a Bit
+	ld d , #3							;; D = Bit ID
 	ld b , 3(ix)						;; B = Enemy Y Position
-    ld c , 0(ix)						;; C = Enemy X Position
-    call set_object_screen_asm			;; Set Object
+	ld c , 0(ix)						;; C = Enemy X Position
+	call set_object_screen_asm			;; Set Object
 
 	jr _check_next_enemy
 ;;===============================================================================

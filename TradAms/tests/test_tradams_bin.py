@@ -471,9 +471,9 @@ def test_dirty_groups_re_marks_when_clean_overlaps_store_item_or_banner(vm: Trad
     vm.call("setup_store_room_asm")
 
     scratch = 0x9000
-    # Overlaps "SHOP BITS" banner (Y=56)
+    # Overlaps store counter bar at (30, 74)
     vm.write_u8(vm.addr("dirty_groups"), 0)
-    vm.write_entity(scratch, x=36, w=4, y=56, h=16)
+    vm.write_entity(scratch, x=30, w=4, y=68, h=12)
     vm.call("clean_last_position_entity", hl=scratch)
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0
 
@@ -564,3 +564,33 @@ def test_jumper_draw_and_update_tstate_budget(vm: TradAmsVM) -> None:
     t_ai = vm.call("jumper_state_machine")
     assert t_draw < 52_000
     assert t_ai < 2_000
+
+
+def test_hud_sticky_msg_persists_until_cleared(vm: TradAmsVM) -> None:
+    # Write a short #99-terminated message ("SHOP BITS" = 9 chars) in scratch RAM
+    msg_addr = 0x9000
+    vm.write_bytes(msg_addr, [19, 8, 15, 16, 0, 2, 9, 20, 19, 99])
+    vm.call("hud_show_sticky_msg_asm", hl=msg_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    x_pos = vm.read_u8(vm.addr("Sentences_values"))
+    assert 20 < x_pos < 50
+
+    for _ in range(100):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+
+    vm.call("hud_clear_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+
+def test_room_clear_spawns_one_reward_object(vm: TradAmsVM) -> None:
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+
+    objs = vm.read_bytes(vm.addr("all_objects"), 10)
+    rooms = vm.read_bytes(vm.addr("all_objects") + 10, 10)
+    in_room = [objs[i] for i in range(10) if objs[i] != 0 and rooms[i] == 1]
+    assert len(in_room) == 1

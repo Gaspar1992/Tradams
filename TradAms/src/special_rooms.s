@@ -88,6 +88,8 @@ SAFE_SPIKE_SLOTS:
 .globl check_obstacle_collision_asm
 .globl get_indexed_ptr_asm
 .globl hud_show_msg_asm
+.globl hud_show_sticky_msg_asm
+.globl hud_clear_msg_asm
 .globl count_active_enemies_asm
 .globl spawn_puzzle_wave_asm
 .globl player_skills
@@ -116,6 +118,7 @@ _rsr_chk_pad:
     jr _rsr_zero
 _rsr_erase_shop:
     call _sr_erase_store_banner
+    call hud_clear_msg_asm
 _rsr_zero:
     xor a
     ld hl , #sr_mode
@@ -202,6 +205,8 @@ enter_store_banner_asm::
     ld (hl) , #4
     ld hl , #dirty_groups
     set 0 , (hl)
+    ld hl , #SR_LBL_SHOP
+    call hud_show_sticky_msg_asm
 ret
 
 ;;===============================================================================
@@ -538,10 +543,6 @@ _draw_bet:
     call _sr_draw_label
 ret
 _draw_store:
-    ld c  , #35
-    ld b  , #56
-    ld hl , #SR_LBL_SHOP
-    call _sr_draw_label
     ld c  , #20
     ld b  , #74
     ld e  , #40
@@ -722,12 +723,6 @@ _loop_erase_puz:
 ret
 
 _sr_erase_store_banner:
-    ld c  , #35
-    ld b  , #56
-    ld e  , #9
-    ld d  , #6
-    xor a
-    call _sr_draw_box
     ld c  , #20
     ld b  , #74
     ld e  , #40
