@@ -8,6 +8,8 @@
 .globl actual_level
 .globl room_combat_locked
 .globl frame_redraw_dirty
+.globl dirty_groups
+.globl enemy_dirty_mask
 .globl cpct_getRandom_lcg_u8_asm
 
 ENEMY_JUMPER  = #3
@@ -76,5 +78,9 @@ _boss_hp_ready:
 	ld (hl) , #1
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
+	ld hl , #enemy_dirty_mask
+	set 0 , (hl)
+	ld hl , #dirty_groups
+	set 2 , (hl)
 ret
 

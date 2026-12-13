@@ -17,6 +17,7 @@ actual_level:: .db #0		;; Actual Level
 init_game_instructions: .db #1 ;; Initial Room
 
 interruption:   .db interruption_value      ;; Wait interruptions
+raster_zone::   .db #0                      ;; 0..5 across 300Hz frame interrupts
 
 interruption_value = #6
 
@@ -81,6 +82,13 @@ palette_MAUVE::
 interruption_function::
 	call sfx_update_asm
 	call music_update_asm
+	ld hl , #raster_zone
+	inc (hl)
+	ld a  , (hl)
+	cp #6
+	jr c  , _rz_ok
+	ld (hl) , #0
+_rz_ok:
 	ld hl , #interruption 			;; Asign Interruption Value
 	dec (hl)						;; Decement (HL)
 	ld a , (hl)						;; A = Updated Interruption Value

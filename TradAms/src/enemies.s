@@ -61,6 +61,7 @@ TURRET_HEIGHT = #16
 .globl cpct_getRandom_xsp40_u8_asm
 .globl jumper_state_machine
 .globl jumper_tired
+.globl dirty_groups
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
@@ -114,6 +115,9 @@ enemy_hit_flash:   .db #0 , #0 , #0 , #0
 enemy_ai_timer:    .db #0 , #0 , #0 , #0
 enemy_stun_timer:  .db #0 , #0 , #0 , #0
 enemy_attack_timer:.db #0 , #0 , #0 , #0
+enemy_dirty_mask:: .db #0xFF
+ENEMY_BIT_MASKS:   .db #0x01 , #0x02 , #0x04 , #0x08
+_dae_draw_mask:    .db #0
 ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
 
@@ -135,6 +139,10 @@ DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE 
 ;; FUNCTION SET_ENEMIES_ROOM @TODO
 ;;===============================================================================
 set_enemies_room_asm::
+	ld a  , #0xFF
+	ld (enemy_dirty_mask) , a
+	ld hl , #dirty_groups
+	set 2 , (hl)
 	ld hl , #breached_room_hard
 	ld a  , (hl)
 	or a
@@ -519,6 +527,7 @@ _loop_clean_moved_e:
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	pop hl
+	call _mark_enemy_c_dirty
 	push hl
 	call clean_last_position_entity
 	pop hl
@@ -535,19 +544,14 @@ ret
 ;; FUNCTION DRAW_ALL_ENEMIES_ASM (Y-SORTED BACK-TO-FRONT + TRANSPARENT MASK)
 ;;===============================================================================
 draw_all_enemies_asm::
-	ld hl , #frame_redraw_dirty
+	ld hl , #dirty_groups
+	bit 2 , (hl)
+	ret z
+	res 2 , (hl)
+	ld hl , #enemy_dirty_mask
 	ld a  , (hl)
-	or a
-	jr nz , _dae_do_draw
-	ld hl , #enemy_hit_flash
-	ld b  , #max_enemies_by_room
-_dae_chk_flash:
-	ld a  , (hl)
-	or a
-	jr nz , _dae_do_draw
-	inc hl
-	djnz _dae_chk_flash
-	ret
+	ld (hl) , #0
+	ld (_dae_draw_mask) , a
 _dae_do_draw:
 	ld hl , #enemy_draw_order
 	ld (hl) , #0
@@ -580,6 +584,15 @@ _draw_sorted_enemies:
 	pop ix
 	ld a  , 0(ix)
 	or a
+	jr z , _next_sorted_draw_e
+	push hl
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+	ld hl , #_dae_draw_mask
+	and (hl)
+	pop hl
 	jr z , _next_sorted_draw_e
 	ld a  , c
 	ld hl , #enemy_hit_flash
@@ -826,6 +839,7 @@ _loop_enemies_update:
 	or a
 	jr z , _no_flash_dec
 	dec (hl)
+	call _mark_enemy_c_dirty
 _no_flash_dec:
 	pop bc
 	call get_enemy_skills
@@ -1128,6 +1142,10 @@ _PUZ_WAVE_OFFSETS:
 spawn_puzzle_wave_asm::
 	push bc						;; Save (B=base_y, C=base_x)
 	call reset_enemies_room_asm
+	ld a  , #0xFF
+	ld (enemy_dirty_mask) , a
+	ld hl , #dirty_groups
+	set 2 , (hl)
 	ld hl , #actual_level
 	ld a  , (hl)
 	or a
@@ -1852,4 +1870,89 @@ _next_mine_dmg:
 	inc c
 	dec b
 	jp nz , _loop_mine_dmg
+ret
+
+;;===============================================================================
+;; _MARK_ENEMY_C_DIRTY
+;; Input: C = enemy index (0..3). Preserves AF, BC, DE, HL, IX, IY.
+;;===============================================================================
+_mark_enemy_c_dirty:
+	push af
+	push bc
+	push hl
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+	ld hl , #enemy_dirty_mask
+	or (hl)
+	ld (hl) , a
+	ld hl , #dirty_groups
+	set 2 , (hl)
+	pop hl
+	pop bc
+	pop af
+ret
+
+;;===============================================================================
+;; MARK_ENEMIES_DIRTY_IF_OVERLAP_ASM
+;; Input: HL = cleaned TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
+;;===============================================================================
+mark_enemies_dirty_if_overlap_asm::
+	push af
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	push hl
+	pop ix                      ;; IX = cleaned TEntity
+	ld hl , #all_defined_enemies
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_med_loop:
+	push bc
+	push hl
+	ld a  , (hl)
+	or a
+	jr z  , _med_next
+	call get_enemy_position
+	push hl
+	pop iy                      ;; IY = enemy TEntity
+	;; X overlap: lx < ex+ew && ex < lx+w
+	ld a  , 0(iy)
+	add 1(iy)
+	dec a
+	cp 2(ix)
+	jr c  , _med_next
+	ld a  , 2(ix)
+	add 1(ix)
+	dec a
+	cp 0(iy)
+	jr c  , _med_next
+	;; Y overlap: ly < ey+eh && ey < ly+h
+	ld a  , 3(iy)
+	add 4(iy)
+	dec a
+	cp 5(ix)
+	jr c  , _med_next
+	ld a  , 5(ix)
+	add 4(ix)
+	dec a
+	cp 3(iy)
+	jr c  , _med_next
+	call _mark_enemy_c_dirty
+_med_next:
+	pop hl
+	ld de , #defined_enemy_params
+	add hl , de
+	pop bc
+	inc c
+	djnz _med_loop
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+	pop af
 ret

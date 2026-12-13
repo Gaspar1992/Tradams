@@ -21,6 +21,8 @@
 .globl unset_stairs_asm
 .globl actual_level
 .globl dirty_groups
+.globl enemy_dirty_mask
+.globl raster_zone
 ;; MAIN MENU
 .globl draw_main_menu
 .globl clear_main_menu
@@ -114,13 +116,19 @@ ret
 main_menu::
     call music_stop_asm
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call draw_main_menu
 menu_bucle:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jp z , menu_bucle
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call clear_main_menu
     call initialize_player_asm
 ret
@@ -153,7 +161,11 @@ game_bucle:
 _change_actual_room:
     ld hl , #dirty_groups
     ld (hl) , #0xFF
+    ld hl , #enemy_dirty_mask
+    ld (hl) , #0xFF
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call draw_room_asm
     call draw_special_room_asm
     call draw_objects_asm
@@ -201,6 +213,8 @@ continue_game_bucle:
     jr nz , _change_actual_room
     ;; Wait VSYNC
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     ;; PASS 1: Clean moved entities
     call clean_moved_enemies_asm
     call clean_moved_player_asm
@@ -229,6 +243,8 @@ _game_over:
     ld (hl) , #0
     ;; Wait VSYNC
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call reset_objects_asm
     call reset_enemies_room_asm
     call reset_enemy_hazards_asm
@@ -249,63 +265,91 @@ ret
 
 level_transition_screen:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call clear_screen_asm
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call draw_level_screen
     ld b , #60
 _level_wait_loop:
     push bc
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     pop bc
     djnz _level_wait_loop
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call clear_screen_asm
 ret
 
 pause_bucle:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call draw_pause_screen
 _pause_wait_rel1:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     ld hl , #actual_action
     ld a  , (hl)
     bit 5 , a
     jr nz , _pause_wait_rel1
 _pause_wait_press:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     ld hl , #actual_action
     ld a  , (hl)
     bit 5 , a
     jr z , _pause_wait_press
 _pause_wait_rel2:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     ld hl , #actual_action
     ld a  , (hl)
     bit 5 , a
     jr nz , _pause_wait_rel2
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call clear_pause_screen
 ret
 
 game_over_bucle:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call draw_game_over_screen
 _go_wait_release1:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jr nz , _go_wait_release1
 _go_wait_press:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jr z , _go_wait_press
 _go_wait_release2:
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jr nz , _go_wait_release2
     call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
     call clear_screen_asm
 ret
 

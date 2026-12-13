@@ -14,6 +14,8 @@ frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
 dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: enemies
+MODE1_MASK_LUT_HI = #0x7F       ;; 256-byte aligned mask LUT at 0x7F00..0x7FFF
+mask_lut_ready:: .db #0
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -24,6 +26,7 @@ dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: 
 .globl clear_entity_position
 .globl mark_special_dirty_if_overlap_asm
 .globl mark_objects_dirty_if_overlap_asm
+.globl mark_enemies_dirty_if_overlap_asm
 
 .area _CODE 
 
@@ -128,6 +131,7 @@ clean_last_position_entity::
     call mark_floor_heal
     call mark_special_dirty_if_overlap_asm
     call mark_objects_dirty_if_overlap_asm
+    call mark_enemies_dirty_if_overlap_asm
     inc hl              ;; Next Position Width
     ld c , (hl)         ;; C = Entity Width
     inc hl              ;; Next Position Last X Pos
@@ -648,26 +652,17 @@ _dmb_next_row:
 ret
 
 ;;===============================================================================
-;; FUNCTION DRAW_SPRITE_MASKED_AT_ASM (Mode 1 transparent-black sprite blit)
-;; Input: C = x, B = y, E = width (bytes), D = height (lines), HL = sprite ptr
-;; Preserves: IX, IY
+;; FUNCTION INIT_MASK_LUT_ASM
+;; Builds 256-byte Mode-1 transparent-black mask LUT at 0x7F00..0x7FFF.
+;; Preserves: AF, BC, DE, HL, IX, IY
 ;;===============================================================================
-draw_sprite_masked_at_asm::
-    push de
-    push hl
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    pop de
-    pop bc
-_dsm_row_loop:
+init_mask_lut_asm::
+    push af
     push bc
     push hl
-    ld b  , c
-_dsm_col_loop:
-    ld a  , (de)
-    inc de
-    or a
-    jr z  , _dsm_skip_byte
+    ld hl , #0x7F00
+_iml_loop:
+    ld a  , l
     ld c  , a
     rrca
     rrca
@@ -675,22 +670,135 @@ _dsm_col_loop:
     rrca
     or c
     cpl
+    ld (hl) , a
+    inc l
+    jr nz , _iml_loop
+    ld a  , #1
+    ld (mask_lut_ready) , a
+    pop hl
+    pop bc
+    pop af
+ret
+
+;;===============================================================================
+;; FUNCTION DRAW_SPRITE_MASKED_AT_ASM (Mode 1 transparent-black sprite blit)
+;; Input: C = x, B = y, E = width (bytes), D = height (lines), HL = sprite ptr
+;; Preserves: IX, IY
+;;===============================================================================
+draw_sprite_masked_at_asm::
+    ld a  , (mask_lut_ready)
+    or a
+    call z , init_mask_lut_asm
+    push de
+    push hl
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    pop de
+    pop bc
+    ld a  , c
+    and #3
+    jr nz , _dsm_row_generic
+_dsm_row_4:
+    push bc
+    push hl
+    ld a  , c
+    rrca
+    rrca
+    ld b  , #MODE1_MASK_LUT_HI
+_dsm4_grp:
+    push af
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsm4_0
+    ld c  , a
+    ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsm_skip_byte:
+_dsm4_0:
     inc hl
-    djnz _dsm_col_loop
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsm4_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsm4_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsm4_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsm4_2:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsm4_3
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsm4_3:
+    inc hl
+    pop af
+    dec a
+    jr nz , _dsm4_grp
     pop hl
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dsm_next_row
+    jr nc , _dsm4_next
     push de
     ld de , #0xC050
     add hl , de
     pop de
-_dsm_next_row:
+_dsm4_next:
     pop bc
-    djnz _dsm_row_loop
+    djnz _dsm_row_4
+ret
+
+_dsm_row_generic:
+    push bc
+    push hl
+    ld a  , c
+    ld b  , #MODE1_MASK_LUT_HI
+_dsmg_col:
+    push af
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsmg_skip
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsmg_skip:
+    inc hl
+    pop af
+    dec a
+    jr nz , _dsmg_col
+    pop hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsmg_next
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_dsmg_next:
+    pop bc
+    djnz _dsm_row_generic
 ret

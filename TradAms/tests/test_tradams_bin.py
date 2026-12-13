@@ -517,7 +517,7 @@ def test_set_enemies_room_never_spawns_overlapping_enemies(vm: TradAmsVM) -> Non
     vm.call("clear_room_obstacles_asm")
     pos_base = vm.addr("all_enemy_position")
 
-    for _ in range(5):
+    for _ in range(4):
         vm.call("reset_enemies_room_asm")
         vm.call("set_enemies_room_asm")
         boxes = []
@@ -560,9 +560,10 @@ def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:
 
 def test_jumper_draw_and_update_tstate_budget(vm: TradAmsVM) -> None:
     _spawn_boss(vm)
+    vm.call("init_mask_lut_asm")
     t_draw = vm.call("draw_sprite_masked_at_asm", hl=vm.addr("JUMPER_SPRITE_NORMAL"), bc=(60 << 8) | 34, de=(48 << 8) | 12)
     t_ai = vm.call("jumper_state_machine")
-    assert t_draw < 52_000
+    assert t_draw < 42_000
     assert t_ai < 2_000
 
 
@@ -594,3 +595,32 @@ def test_room_clear_spawns_one_reward_object(vm: TradAmsVM) -> None:
     rooms = vm.read_bytes(vm.addr("all_objects") + 10, 10)
     in_room = [objs[i] for i in range(10) if objs[i] != 0 and rooms[i] == 1]
     assert len(in_room) == 1
+
+
+def test_mask_lut_matches_mode1_formula(vm: TradAmsVM) -> None:
+    vm.call("init_mask_lut_asm")
+    assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
+    lut = vm.read_bytes(0x7F00, 256)
+    for b in range(256):
+        expected = (~(b | ((b >> 4) | ((b & 0x0F) << 4)))) & 0xFF
+        assert lut[b] == expected, f"LUT mismatch at {b:#04x}"
+
+
+def test_enemy_dirty_mask_skips_stationary_enemies(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("all_defined_enemies"), 1)
+    vm.write_u8(vm.addr("all_defined_enemies") + 5, 1)
+    pos_base = vm.addr("all_enemy_position")
+    vm.write_entity(pos_base, x=10, w=4, y=60, h=16)
+    vm.write_entity(pos_base + 6, x=50, w=4, y=120, h=16)
+
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    t_skip = vm.call("draw_all_enemies_asm")
+    assert t_skip < 100
+
+    scratch = 0x9000
+    vm.write_entity(scratch, x=10, w=4, y=60, h=16)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0

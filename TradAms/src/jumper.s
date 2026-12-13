@@ -8,6 +8,8 @@
 .globl JUMPER_SPRITE_TIRED
 .globl clean_last_position_entity
 .globl frame_redraw_dirty
+.globl dirty_groups
+.globl enemy_dirty_mask
 
 ;;===============================================================================
 ;; JUMPER BOSS (type 3): 12x48, three times the player in each axis.
@@ -162,6 +164,10 @@ _js_set_sprite:
     call clean_last_position_entity
     ld hl , #frame_redraw_dirty
     ld (hl) , #1
+    ld hl , #enemy_dirty_mask
+    set 0 , (hl)
+    ld hl , #dirty_groups
+    set 2 , (hl)
 ret
 
 ;; Input: A = target, D = current, E = max step. Output: A = signed step (0 = reached)
