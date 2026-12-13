@@ -436,3 +436,131 @@ def test_dirty_groups_skip_special_and_objects_when_clean(vm: TradAmsVM) -> None
     vm.write_entity(player_pos, x=10, w=4, y=40, h=12, lx=10, ly=40)
     vm.call("clean_last_position_entity", hl=player_pos)
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0
+
+
+def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
+    ay_state = {"data": 0, "reg": 0, "reg7": []}
+
+    def on_out(port: int, val: int) -> None:
+        hi = (port >> 8) & 0xFF
+        if hi == 0xF4:
+            ay_state["data"] = val & 0xFF
+        elif hi == 0xF6:
+            if val == 0xC0:
+                ay_state["reg"] = ay_state["data"]
+            elif val == 0x80 and ay_state["reg"] == 7:
+                ay_state["reg7"].append(ay_state["data"])
+
+    vm.cpu.set_output_callback(on_out)
+
+    vm.call("sfx_play_shot_asm")
+    for _ in range(20):
+        vm.call("sfx_update_asm")
+
+    vm.call("sfx_play_explosion_asm")
+    for _ in range(30):
+        vm.call("sfx_update_asm")
+
+    assert len(ay_state["reg7"]) > 0
+    assert all((v & 0x06) == 0 for v in ay_state["reg7"]), ay_state["reg7"]
+
+
+def test_dirty_groups_re_marks_when_clean_overlaps_store_item_or_banner(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+
+    scratch = 0x9000
+    # Overlaps "SHOP BITS" banner (Y=56)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_entity(scratch, x=36, w=4, y=56, h=16)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0
+
+    # Overlaps store item 1 at (22, 92)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_entity(scratch, x=22, w=4, y=92, h=16)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+    # Overlaps price tag under item 1 at (22, 110)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_entity(scratch, x=22, w=4, y=110, h=8)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+
+def test_store_purchase_checks_bits_and_marks_objects_dirty(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+
+    # Insufficient bits (1 < 2)
+    vm.write_u8(vm.addr("player_bag"), 1)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects")) != 0
+    assert vm.read_u8(vm.addr("player_bag")) == 1
+
+    # Enough bits (5 >= 2)
+    vm.write_u8(vm.addr("player_bag"), 5)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 3
+    assert vm.read_u8(vm.addr("all_objects")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+
+def test_set_enemies_room_never_spawns_overlapping_enemies(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("clear_room_obstacles_asm")
+    pos_base = vm.addr("all_enemy_position")
+
+    for _ in range(5):
+        vm.call("reset_enemies_room_asm")
+        vm.call("set_enemies_room_asm")
+        boxes = []
+        for i in range(3):
+            if vm.read_u8(vm.addr("all_defined_enemies") + i * 5) == 0:
+                continue
+            x = vm.read_u8(pos_base + i * 6)
+            w = vm.read_u8(pos_base + i * 6 + 1)
+            y = vm.read_u8(pos_base + i * 6 + 3)
+            h = vm.read_u8(pos_base + i * 6 + 4)
+            assert 4 <= x and x + w <= 76
+            assert 40 <= y and y + h <= 183
+            boxes.append((x, x + w, y, y + h))
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                ax0, ax1, ay0, ay1 = boxes[i]
+                bx0, bx1, by0, by1 = boxes[j]
+                overlap = (ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1)
+                assert not overlap, f"spawned enemies overlap: {boxes}"
+
+
+def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x0F)
+    vm.write_u8(vm.addr("EXISTING_DOORS"), 1)  # left door open (non-negative)
+    lx = vm.read_u8(vm.addr("left_door_position"))
+    ly = vm.read_u8(vm.addr("left_door_position") + 3)
+    vm.write_entity(vm.addr("player_position"), x=lx, w=4, y=ly, h=16)
+
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.write_u8(vm.addr("change_room"), 0)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("change_room")) == 0
+
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("change_room")) != 0
+
+
+def test_jumper_draw_and_update_tstate_budget(vm: TradAmsVM) -> None:
+    _spawn_boss(vm)
+    t_draw = vm.call("draw_sprite_masked_at_asm", hl=vm.addr("JUMPER_SPRITE_NORMAL"), bc=(60 << 8) | 34, de=(48 << 8) | 12)
+    t_ai = vm.call("jumper_state_machine")
+    assert t_draw < 52_000
+    assert t_ai < 2_000
