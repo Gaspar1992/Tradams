@@ -773,6 +773,9 @@ redraw_room_floor_art_asm::
 	ret z
 	ld (hl) , #0
 	ld (floor_heal_cur) , a
+	ld hl , #dirty_groups
+	set 0 , (hl)
+	set 1 , (hl)
 	bit 0 , a
 	call nz , _fa_corner_tl_top
 	ld a  , (floor_heal_cur)
@@ -1272,6 +1275,7 @@ ret
 .globl get_indexed_ptr_asm
 .globl spawn_puzzle_wave_asm
 .globl music_room_theme_asm
+.globl dirty_groups
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings

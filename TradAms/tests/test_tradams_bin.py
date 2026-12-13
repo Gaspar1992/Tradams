@@ -818,3 +818,31 @@ def test_hud_clear_msg_clears_full_banner_safely(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
     assert vm.read_u8(vram_left) == 0
     assert vm.read_u8(vram_right) == 0
+
+
+def test_floor_heal_re_marks_objects_dirty(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)  # center CPU chip
+    vm.call("redraw_room_floor_art_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0x03
+
+
+def test_burrower_telegraph_is_visible_but_harmless_until_emerge(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+
+    # Transition UNDERGROUND -> TELEGRAPH: verify 30-tick warning window
+    vm.write_u8(vm.addr("burrower_phase"), 2)
+    vm.write_u8(vm.addr("burrower_hidden"), 1)
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 3
+    assert vm.read_u8(vm.addr("burrower_hidden")) == 0
+    assert vm.read_u8(vm.addr("burrower_timer")) == 30
+
+    # Contact during TELEGRAPH must be harmless
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before

@@ -62,6 +62,7 @@ TURRET_HEIGHT = #16
 .globl jumper_state_machine
 .globl jumper_tired
 .globl burrower_state_machine
+.globl burrower_phase
 .globl burrower_hidden
 .globl burrower_stunned
 .globl dirty_groups
@@ -430,7 +431,9 @@ _loop_spawn_ovl:
 _spawn_ovl_diff:
 	push hl
 	pop ix
+	push iy
 	call collision_entities_asm
+	pop iy
 	or a
 	jr nz , _spawn_ovl_hit
 _spawn_ovl_next:
@@ -835,7 +838,7 @@ _loop_enemies_bullet_collision:
 	ld a , (hl)							;; A = Active Enemy
 	or a 								;; Active Flags
 	jp z , _next_enemy_to_evaluate
-	call _is_enemy_hidden
+	call _is_burrower_intangible
 	jp nz , _next_enemy_to_evaluate
 	call bullet_enemy_check_collision   ;; A = Collision && IY = Bullet Pointer
 	jp z , _next_enemy_to_evaluate
@@ -1390,7 +1393,7 @@ _loop_player_enemies_collision:
 	ld a , (hl) 						;; A = Active Enemy
 	or a 								;; Active Flags
 	jp z , _next_PE_collision
-	call _is_enemy_hidden
+	call _is_burrower_intangible
 	jp nz , _next_PE_collision
 	push hl
 	inc hl
@@ -1922,7 +1925,7 @@ _loop_mine_dmg:
 	ld a  , (hl)
 	or a
 	jr z , _next_mine_dmg
-	call _is_enemy_hidden
+	call _is_burrower_intangible
 	jr nz , _next_mine_dmg
 	call _is_boss_armored
 	jr nz , _next_mine_dmg
@@ -2136,6 +2139,34 @@ _is_enemy_hidden:
 ret
 _ieh_chk:
 	ld a  , (burrower_hidden)
+	or a
+ret
+
+;; Returns A != 0 (NZ) when Burrower is underground (hidden), diving (1), or telegraphing (3).
+_is_burrower_intangible:
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	pop hl
+	cp #ENEMY_BURROWER
+	jr z  , _ibi_chk
+	xor a
+ret
+_ibi_chk:
+	ld a  , (burrower_hidden)
+	or a
+	ret nz
+	ld a  , (burrower_phase)
+	cp #1
+	jr z  , _ibi_yes
+	cp #3
+	jr z  , _ibi_yes
+	xor a
+ret
+_ibi_yes:
+	ld a  , #1
 	or a
 ret
 
