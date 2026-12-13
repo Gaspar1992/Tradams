@@ -862,3 +862,17 @@ def test_zx7b_boss_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
     assert any(b_norm) and any(b_dig) and any(b_stun)
     assert b_norm != b_dig and b_norm != b_stun and b_dig != b_stun
     assert b_norm != j_norm
+
+
+def test_boss_room_clear_drop_does_not_overlap_stairs(vm: TradAmsVM) -> None:
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 0])  # BOSSES_ROOM
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    assert vm.read_u8(vm.addr("all_objects")) != 0
+    obj_x = vm.read_u8(vm.addr("all_position_objects"))
+    stairs_x = vm.read_u8(vm.addr("exit_position"))
+    assert obj_x != stairs_x

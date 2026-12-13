@@ -695,9 +695,6 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
-	ld a  , (sr_mode)
-	or a
-	jr nz , _use_masked_e
 	call check_floor_decor_overlap_asm
 	jr nz , _use_masked_e
 	push ix
@@ -1224,6 +1221,7 @@ ret
 ;;===============================================================================
 count_active_enemies_asm::
 	ld hl , #all_defined_enemies
+	ld de , #defined_enemy_params
 	ld b  , #max_enemies_by_room
 	ld c  , #0
 _loop_count_active_enemies:
@@ -1232,10 +1230,7 @@ _loop_count_active_enemies:
 	jr z , _next_count_active_enemy
 	inc c
 _next_count_active_enemy:
-	push bc
-	ld a  , #defined_enemy_params
-	call simple_loop_inc_hl
-	pop bc
+	add hl , de
 	djnz _loop_count_active_enemies
 	ld a  , c
 	or a

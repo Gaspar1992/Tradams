@@ -215,17 +215,20 @@ continue_game_bucle:
     call cpct_waitVSYNC_asm
     xor a
     ld (raster_zone) , a
-    ;; PASS 1: Clean moved entities
-    call clean_moved_enemies_asm
+    ;; PASS 1: Clean & draw player immediately after VSYNC (zero player flicker)
     call clean_moved_player_asm
     call redraw_room_floor_art_asm
-    ;; PASS 2: Painter's algorithm (back-to-front with transparent masking)
+    call draw_player_early_asm
+    ;; PASS 2: Static / floor layers (skipped in <30T when clean)
     call draw_stairs_asm
     call draw_special_room_asm
     call draw_objects_asm
     call draw_enemy_hazards_asm
     call draw_player_mines_asm
-    call draw_player_early_asm
+    ;; PASS 3: Clean & immediately redraw enemies (tight erase->draw gap)
+    call clean_moved_enemies_asm
+    call redraw_room_floor_art_asm
+    call draw_objects_asm
     call draw_all_enemies_asm
     call draw_front_mines_asm
     call draw_attack_asm

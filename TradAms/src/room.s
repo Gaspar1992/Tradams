@@ -1421,7 +1421,13 @@ _crc_skip_fin:
 	ld hl , #ROOM_CLEAR_DROP_TABLE
 	call get_indexed_ptr_asm
 	ld d  , (hl)
+	pop af
+	push af
+	cp #BOSSES_ROOM
 	ld bc , #0x6026
+	jr nz , _crc_drop_pos_ok
+	ld bc , #0x6018
+_crc_drop_pos_ok:
 	call set_object_screen_asm
 	pop af
 	cp #BOSSES_ROOM
