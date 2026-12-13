@@ -9,6 +9,7 @@
 .globl cpct_isAnyKeyPressed_asm
 .globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
+.globl music_stop_asm
 .globl cpct_waitVSYNC_asm
 ;; GENERAL
 .globl interruption_function
@@ -109,6 +110,7 @@ ret
 
 
 main_menu::
+    call music_stop_asm
     call cpct_waitVSYNC_asm
     call draw_main_menu
 menu_bucle:
@@ -217,6 +219,7 @@ continue_game_bucle:
 .endif
     jp _loop_game_bucle
 _game_over:
+    call music_stop_asm
     ld hl , #actual_level
     ld (hl) , #0
     ;; Wait VSYNC

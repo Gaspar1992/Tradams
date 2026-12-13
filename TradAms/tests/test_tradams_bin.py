@@ -203,3 +203,37 @@ def test_redraw_player_only_when_enemy_overlaps(vm):
     vm.write_u8(flag, 1)
     near = vm.call("redraw_player_if_enemy_overlap_asm")
     assert near > far + 1000, "player must be repainted when an enemy overlaps it"
+
+
+def test_music_set_theme_loads_track_once(vm: TradAmsVM) -> None:
+    vm.call("music_set_theme_asm", a=2)
+    assert vm.read_u8(vm.addr("music_theme")) == 2
+    assert vm.read_u8(vm.addr("music_on")) == 3  # start requested
+    assert vm.read_u8(vm.addr("music_step_len")) == 5  # boss tempo
+
+    # Same theme again must not restart the track
+    vm.write_u8(vm.addr("music_on"), 1)
+    vm.call("music_set_theme_asm", a=2)
+    assert vm.read_u8(vm.addr("music_on")) == 1
+
+
+def test_music_update_plays_first_step_and_decays(vm: TradAmsVM) -> None:
+    vm.call("music_set_theme_asm", a=2)
+    start = vm.read_u8(vm.addr("music_start")) | (vm.read_u8(vm.addr("music_start") + 1) << 8)
+    vm.call("music_update_asm")
+    ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
+    assert ptr == start + 2  # one step = bass + lead bytes
+    assert vm.read_u8(vm.addr("music_on")) == 1
+    assert vm.read_u8(vm.addr("music_vol_b")) == 12  # 13 on trigger, -1 decay
+    assert vm.read_u8(vm.addr("music_vol_c")) == 10  # 11 on trigger, -1 decay
+
+
+def test_music_stop_requests_silence(vm: TradAmsVM) -> None:
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("music_update_asm")
+    vm.call("music_stop_asm")
+    assert vm.read_u8(vm.addr("music_theme")) == 0xFF
+    vm.call("music_update_asm")
+    assert vm.read_u8(vm.addr("music_on")) == 0
+    assert vm.read_u8(vm.addr("music_vol_b")) == 0
+    assert vm.read_u8(vm.addr("music_vol_c")) == 0

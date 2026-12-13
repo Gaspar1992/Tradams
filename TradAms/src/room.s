@@ -1271,6 +1271,7 @@ ret
 .globl clean_last_position_entity
 .globl get_indexed_ptr_asm
 .globl spawn_puzzle_wave_asm
+.globl music_room_theme_asm
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings
@@ -1278,6 +1279,7 @@ ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_r
 					.dw initial_room_settings
 
 set_specific_setting_room::
+	call music_room_theme_asm
 	call unset_stairs_asm
 	call reset_enemies_room_asm
 	call setup_room_obstacles

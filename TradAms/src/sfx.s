@@ -85,7 +85,7 @@ _sfx_upd_shot:
     ld e  , a
     ld a  , #1                  ;; Reg 1 = Channel A Tone Coarse
     call ay_write_reg
-    ld e  , #0x3E               ;; Reg 7 = Tone A ON, Noise OFF
+    ld e  , #0x38               ;; Reg 7 = Tone A ON, Noise OFF (tone B+C stay on for music)
     ld a  , #7
     call ay_write_reg
     jr _sfx_apply_vol
@@ -101,7 +101,7 @@ _sfx_upd_exp:
     ld e  , #0x1B               ;; Reg 6 = Noise period (deep rumble)
     ld a  , #6
     call ay_write_reg
-    ld e  , #0x36               ;; Reg 7 = Tone A + Noise A ON
+    ld e  , #0x30               ;; Reg 7 = Tone A + Noise A ON (tone B+C stay on for music)
     ld a  , #7
     call ay_write_reg
 _sfx_apply_vol:
@@ -122,13 +122,13 @@ _sfx_stop:
     ld e  , #0
     ld a  , #8                  ;; Channel A Volume = 0
     call ay_write_reg
-    ld e  , #0x3F               ;; All channels muted
+    ld e  , #0x39               ;; Only tone B+C on (music mixer); channel A volume is 0
     ld a  , #7
     call ay_write_reg
 ret
 
 ;; Input: A = AY register (0..13), E = value
-ay_write_reg:
+ay_write_reg::
     ld b  , #0xF4
     out (c) , a
     ld b  , #0xF6

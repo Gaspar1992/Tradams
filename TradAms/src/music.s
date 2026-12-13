@@ -1,0 +1,396 @@
+;;===============================================================================
+;; MUSIC (AY-3-8912 channels B + C, channel A is reserved for SFX)
+;; Generated note data. Steps are 2 bytes: note on channel B (bass), note on
+;; channel C (lead). Note 0 = rest, 1..49 = C2..C6. Track ends with 0xFF.
+;;===============================================================================
+
+.area _DATA
+
+MUSIC_THEME_NORMAL  = #0
+MUSIC_THEME_SPECIAL = #1
+MUSIC_THEME_BOSS    = #2
+
+music_periods:
+    .dw #0                      ;; note 0 = rest
+    .dw #956                  ;;  1 C2
+    .dw #902                  ;;  2 Cs2
+    .dw #851                  ;;  3 D2
+    .dw #804                  ;;  4 Ds2
+    .dw #758                  ;;  5 E2
+    .dw #716                  ;;  6 F2
+    .dw #676                  ;;  7 Fs2
+    .dw #638                  ;;  8 G2
+    .dw #602                  ;;  9 Gs2
+    .dw #568                  ;; 10 A2
+    .dw #536                  ;; 11 As2
+    .dw #506                  ;; 12 B2
+    .dw #478                  ;; 13 C3
+    .dw #451                  ;; 14 Cs3
+    .dw #426                  ;; 15 D3
+    .dw #402                  ;; 16 Ds3
+    .dw #379                  ;; 17 E3
+    .dw #358                  ;; 18 F3
+    .dw #338                  ;; 19 Fs3
+    .dw #319                  ;; 20 G3
+    .dw #301                  ;; 21 Gs3
+    .dw #284                  ;; 22 A3
+    .dw #268                  ;; 23 As3
+    .dw #253                  ;; 24 B3
+    .dw #239                  ;; 25 C4
+    .dw #225                  ;; 26 Cs4
+    .dw #213                  ;; 27 D4
+    .dw #201                  ;; 28 Ds4
+    .dw #190                  ;; 29 E4
+    .dw #179                  ;; 30 F4
+    .dw #169                  ;; 31 Fs4
+    .dw #159                  ;; 32 G4
+    .dw #150                  ;; 33 Gs4
+    .dw #142                  ;; 34 A4
+    .dw #134                  ;; 35 As4
+    .dw #127                  ;; 36 B4
+    .dw #119                  ;; 37 C5
+    .dw #113                  ;; 38 Cs5
+    .dw #106                  ;; 39 D5
+    .dw #100                  ;; 40 Ds5
+    .dw #95                  ;; 41 E5
+    .dw #89                  ;; 42 F5
+    .dw #84                  ;; 43 Fs5
+    .dw #80                  ;; 44 G5
+    .dw #75                  ;; 45 Gs5
+    .dw #71                  ;; 46 A5
+    .dw #67                  ;; 47 As5
+    .dw #63                  ;; 48 B5
+    .dw #60                  ;; 49 C6
+
+music_themes:
+    .dw music_track_normal , music_track_special , music_track_boss
+
+music_track_normal:
+    .db #7                      ;; frames per step
+    .db #10 , #34
+    .db #0 , #37
+    .db #10 , #41
+    .db #0 , #37
+    .db #10 , #34
+    .db #0 , #37
+    .db #17 , #41
+    .db #0 , #46
+    .db #6 , #30
+    .db #0 , #34
+    .db #6 , #37
+    .db #0 , #34
+    .db #6 , #30
+    .db #0 , #34
+    .db #13 , #37
+    .db #0 , #42
+    .db #1 , #25
+    .db #0 , #29
+    .db #1 , #32
+    .db #0 , #29
+    .db #1 , #25
+    .db #0 , #29
+    .db #8 , #32
+    .db #0 , #37
+    .db #8 , #32
+    .db #0 , #36
+    .db #8 , #39
+    .db #0 , #36
+    .db #8 , #32
+    .db #0 , #36
+    .db #15 , #39
+    .db #0 , #44
+    .db #0xFF
+
+music_track_special:
+    .db #14                      ;; frames per step
+    .db #3 , #27
+    .db #0 , #0
+    .db #0 , #30
+    .db #0 , #0
+    .db #3 , #34
+    .db #0 , #0
+    .db #0 , #30
+    .db #0 , #0
+    .db #11 , #27
+    .db #0 , #0
+    .db #0 , #30
+    .db #0 , #0
+    .db #11 , #35
+    .db #0 , #0
+    .db #0 , #30
+    .db #0 , #0
+    .db #8 , #27
+    .db #0 , #0
+    .db #0 , #32
+    .db #0 , #0
+    .db #8 , #35
+    .db #0 , #0
+    .db #0 , #32
+    .db #0 , #0
+    .db #10 , #26
+    .db #0 , #0
+    .db #0 , #29
+    .db #0 , #0
+    .db #10 , #34
+    .db #0 , #0
+    .db #0 , #29
+    .db #0 , #26
+    .db #0xFF
+
+music_track_boss:
+    .db #5                      ;; frames per step
+    .db #5 , #29
+    .db #5 , #32
+    .db #17 , #36
+    .db #5 , #32
+    .db #5 , #41
+    .db #5 , #36
+    .db #17 , #32
+    .db #5 , #36
+    .db #1 , #25
+    .db #1 , #29
+    .db #13 , #32
+    .db #1 , #29
+    .db #1 , #37
+    .db #1 , #32
+    .db #13 , #29
+    .db #1 , #32
+    .db #10 , #22
+    .db #10 , #25
+    .db #22 , #29
+    .db #10 , #25
+    .db #10 , #34
+    .db #10 , #29
+    .db #22 , #25
+    .db #10 , #29
+    .db #12 , #24
+    .db #12 , #28
+    .db #24 , #31
+    .db #12 , #28
+    .db #12 , #36
+    .db #12 , #31
+    .db #24 , #28
+    .db #12 , #34
+    .db #0xFF
+
+music_theme::     .db #0xFF      ;; Current theme (0xFF = none)
+music_on::        .db #0         ;; 0 = off, 1 = playing, 2 = silence request, 3 = start request
+music_div:       .db #6         ;; 300Hz interrupt -> 50Hz divider
+music_step_cnt:  .db #1
+music_step_len::  .db #8
+music_ptr::       .dw #0
+music_start::     .dw #0
+music_vol_b::     .db #0
+music_vol_c::     .db #0
+
+MUSIC_VOL_BASS   = #13
+MUSIC_VOL_LEAD   = #11
+MUSIC_VOL_FLOOR  = #5           ;; Volume decays to this level while a note is held
+MUSIC_MIXER      = #0x39        ;; Tone B + C on, tone A + all noise off (SFX owns A)
+
+.globl ay_write_reg
+.globl actual_room
+
+.area _CODE
+
+;;===============================================================================
+;; MUSIC_ROOM_THEME_ASM
+;;  Picks the theme from the current room ID and starts it (no-op if unchanged).
+;;===============================================================================
+music_room_theme_asm::
+    ld hl , #actual_room
+    inc hl
+    inc hl                      ;; HL = Room ID
+    ld a  , (hl)
+    cp #9                       ;; BOSSES_ROOM
+    jr z  , _mrt_boss
+    cp #1                       ;; CONNECTOR_ROOM
+    jr z  , _mrt_normal
+    cp #4                       ;; SURVIVE_ROOM
+    jr z  , _mrt_normal
+    cp #10                      ;; INITIAL_ROOM
+    jr z  , _mrt_normal
+    ld a  , #1                  ;; Any other room is special
+    jr music_set_theme_asm
+_mrt_boss:
+    ld a  , #2
+    jr music_set_theme_asm
+_mrt_normal:
+    xor a
+
+;;===============================================================================
+;; MUSIC_SET_THEME_ASM
+;;  Input: A = theme (0 normal, 1 special, 2 boss). Restarts only if it changes.
+;;===============================================================================
+music_set_theme_asm::
+    ld hl , #music_theme
+    cp (hl)
+    ret z
+    ld (hl) , a
+    add a , a
+    ld e  , a
+    ld d  , #0
+    ld hl , #music_themes
+    add hl , de
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)                ;; DE = track pointer
+    ld a  , (de)                ;; A = frames per step
+    inc de                      ;; DE = first step
+    di                          ;; Interrupt reads this state at 300Hz
+    ld hl , #music_step_len
+    ld (hl) , a
+    ld hl , #music_ptr
+    ld (hl) , e
+    inc hl
+    ld (hl) , d
+    ld hl , #music_start
+    ld (hl) , e
+    inc hl
+    ld (hl) , d
+    ld hl , #music_step_cnt
+    ld (hl) , #1
+    ld hl , #music_div
+    ld (hl) , #1
+    ld hl , #music_vol_b
+    ld (hl) , #0
+    ld hl , #music_vol_c
+    ld (hl) , #0
+    ld hl , #music_on
+    ld (hl) , #3
+    ei
+ret
+
+;;===============================================================================
+;; MUSIC_STOP_ASM
+;;  Silences channels B + C and forgets the current theme.
+;;===============================================================================
+music_stop_asm::
+    di
+    ld hl , #music_theme
+    ld (hl) , #0xFF
+    ld hl , #music_on
+    ld a  , (hl)
+    or a
+    jr z  , _ms_done
+    ld (hl) , #2
+_ms_done:
+    ei
+ret
+
+;;===============================================================================
+;; MUSIC_UPDATE_ASM (Called at 300Hz from interruption_function)
+;;===============================================================================
+music_update_asm::
+    ld hl , #music_on
+    ld a  , (hl)
+    or a
+    ret z
+    cp #2
+    jr z  , _mu_silence
+    cp #3
+    jr nz , _mu_run
+    ld (hl) , #1                ;; Start request: set the mixer once
+    ld e  , #MUSIC_MIXER
+    ld a  , #7
+    call ay_write_reg
+_mu_run:
+    ld hl , #music_div
+    dec (hl)
+    ret nz
+    ld (hl) , #6                ;; 50Hz tick
+    ld hl , #music_step_cnt
+    dec (hl)
+    jr nz , _mu_decay
+    ld hl , #music_step_len
+    ld a  , (hl)
+    ld hl , #music_step_cnt
+    ld (hl) , a
+    ld hl , #music_ptr
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)                ;; DE = step pointer
+    ld a  , (de)
+    cp #0xFF
+    jr nz , _mu_have_step
+    ld hl , #music_start        ;; End of track: loop
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    ld a  , (de)
+_mu_have_step:
+    inc de
+    ld hl , #music_vol_b
+    ld b  , #MUSIC_VOL_BASS
+    push de
+    ld d  , #2                  ;; Channel B tone fine register
+    call _mu_note
+    pop de
+    ld a  , (de)                ;; A = lead note
+    inc de
+    ld hl , #music_ptr
+    ld (hl) , e
+    inc hl
+    ld (hl) , d
+    ld hl , #music_vol_c
+    ld b  , #MUSIC_VOL_LEAD
+    ld d  , #4                  ;; Channel C tone fine register
+    call _mu_note
+_mu_decay:
+    ld hl , #music_vol_b
+    call _mu_vol_step
+    ld e  , a
+    ld a  , #9                  ;; Channel B volume
+    call ay_write_reg
+    ld hl , #music_vol_c
+    call _mu_vol_step
+    ld e  , a
+    ld a  , #10                 ;; Channel C volume
+    call ay_write_reg
+ret
+_mu_silence:
+    ld (hl) , #0
+    ld hl , #music_vol_b
+    ld (hl) , #0
+    ld hl , #music_vol_c
+    ld (hl) , #0
+    ld e  , #0
+    ld a  , #9
+    call ay_write_reg
+    ld e  , #0
+    ld a  , #10
+    call ay_write_reg
+ret
+
+;; Input: A = note (0 = rest), D = tone fine register, HL = volume var, B = start volume
+_mu_note:
+    or a
+    jr nz , _mn_play
+    ld (hl) , a                 ;; Rest: silence the channel
+ret
+_mn_play:
+    ld (hl) , b
+    ld l  , a
+    ld h  , #0
+    add hl , hl
+    ld bc , #music_periods
+    add hl , bc
+    ld e  , (hl)
+    inc hl
+    ld c  , (hl)                ;; C = coarse (ay_write_reg keeps C)
+    ld a  , d
+    call ay_write_reg
+    ld a  , d
+    inc a
+    ld e  , c
+    call ay_write_reg
+ret
+
+;; Input: HL = volume var. Output: A = volume to write (decays to MUSIC_VOL_FLOOR)
+_mu_vol_step:
+    ld a  , (hl)
+    cp #MUSIC_VOL_FLOOR + 1
+    ret c
+    dec a
+    ld (hl) , a
+ret
