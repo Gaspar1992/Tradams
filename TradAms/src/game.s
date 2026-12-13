@@ -10,6 +10,7 @@
 .globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
 .globl music_stop_asm
+.globl music_room_theme_asm
 .globl cpct_waitVSYNC_asm
 ;; GENERAL
 .globl interruption_function
@@ -147,6 +148,7 @@ game_bucle:
     call reset_player_position_asm
     call initialize_player_hud_asm
     call generate_new_level_asm
+    call music_room_theme_asm
 _change_actual_room:
     call cpct_waitVSYNC_asm
     call draw_room_asm

@@ -1693,6 +1693,8 @@ _loop_solid_chk:
 	pop hl
 	cp #ENEMY_ROBOT
 	jr z , _next_solid_chk
+	cp #ENEMY_JUMPER
+	jr z , _next_solid_chk
 	call get_enemy_position
 	push hl
 	pop ix
@@ -1730,24 +1732,49 @@ _loop_mine_dmg:
 	ld a  , (hl)
 	or a
 	jr z , _next_mine_dmg
-	call get_enemy_position
+	push hl
+	inc hl
+	inc hl
+	inc hl
 	ld a  , (hl)
+	pop hl
+	cp #ENEMY_JUMPER
+	jr nz , _mine_chk_dist
+	ld a  , (jumper_tired)
+	or a
+	jr z , _next_mine_dmg
+_mine_chk_dist:
+	call get_enemy_position
+	ld a  , (hl)            ;; X
+	inc hl
+	ld e  , (hl)            ;; W
+	srl e                   ;; W/2
+	add e                   ;; center X
 	sub 0(iy)
 	jr nc , _mx_pos
 	neg
 _mx_pos:
-	cp #11
+	sub e
+	jr c  , _mx_hit
+	cp #9
 	jr nc , _next_mine_dmg
-	inc hl
-	inc hl
-	inc hl
+_mx_hit:
+	inc hl                  ;; lastX
+	inc hl                  ;; Y
 	ld a  , (hl)
+	inc hl                  ;; H
+	ld e  , (hl)
+	srl e                   ;; H/2
+	add e                   ;; center Y
 	sub 3(iy)
 	jr nc , _my_pos
 	neg
 _my_pos:
-	cp #29
+	sub e
+	jr c  , _my_hit
+	cp #21
 	jr nc , _next_mine_dmg
+_my_hit:
 	pop hl
 	pop bc
 	push bc

@@ -294,3 +294,89 @@ def test_jumper_only_takes_damage_while_tired(vm: TradAmsVM) -> None:
     _fire_bullet_at_boss(vm)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life - 4
+
+
+def test_music_room_theme_selects_normal_special_and_boss(vm: TradAmsVM) -> None:
+    room_id_addr = vm.addr("actual_room") + 2
+    for room_id, expected_theme in [(10, 0), (1, 0), (4, 0), (6, 1), (2, 1), (9, 2)]:
+        vm.write_u8(room_id_addr, room_id)
+        vm.call("music_room_theme_asm")
+        assert vm.read_u8(vm.addr("music_theme")) == expected_theme
+
+
+def test_music_update_loops_at_track_end(vm: TradAmsVM) -> None:
+    vm.call("music_set_theme_asm", a=2)  # boss: 32 steps (64 bytes) followed by 0xFF
+    start = vm.read_u8(vm.addr("music_start")) | (vm.read_u8(vm.addr("music_start") + 1) << 8)
+    end_marker = start + 64
+    assert vm.read_u8(end_marker) == 0xFF
+
+    # Point music_ptr at the 0xFF end marker and trigger one step
+    vm.write_u8(vm.addr("music_ptr"), end_marker & 0xFF)
+    vm.write_u8(vm.addr("music_ptr") + 1, (end_marker >> 8) & 0xFF)
+    vm.write_u8(vm.addr("music_on") + 1, 1)  # music_div = 1
+    vm.write_u8(vm.addr("music_on") + 2, 1)  # music_step_cnt = 1
+    vm.call("music_update_asm")
+
+    ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
+    assert ptr == start + 2
+    assert vm.read_u8(vm.addr("music_on")) == 1
+
+
+def test_jumper_is_not_solid_and_deals_contact_damage(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.call("initialize_player_asm")
+    boss_x = vm.read_u8(pos)
+    boss_y = vm.read_u8(pos + 3)
+    vm.write_entity(vm.addr("player_position"), x=boss_x + 4, w=4, y=boss_y + 16, h=16)
+
+    vm.call("check_solid_enemy_collision_asm", iy=vm.addr("player_position"))
+    assert vm.cpu.a == 0
+
+    life_before = vm.read_u8(vm.addr("player_life"))
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) < life_before
+    assert vm.read_u8(pos) == boss_x
+    assert vm.read_u8(pos + 3) == boss_y
+
+
+def test_jumper_recovers_from_tired_without_corrupting_last_y(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.write_entity(pos, x=34, w=12, y=40, h=48, lx=34, ly=40)
+    vm.write_u8(vm.addr("jumper_phase"), 3)
+    vm.write_u8(vm.addr("jumper_tired"), 1)
+    vm.write_u8(vm.addr("jumper_timer"), 1)
+    vm.call("jumper_state_machine")
+
+    assert vm.read_u8(vm.addr("jumper_tired")) == 0
+    assert vm.read_u8(pos + 5) == 40
+    spr_hi = vm.read_u8(vm.addr("all_defined_enemies") + 1)
+    spr_lo = vm.read_u8(vm.addr("all_defined_enemies") + 2)
+    assert ((spr_hi << 8) | spr_lo) == vm.addr("JUMPER_SPRITE_NORMAL")
+
+
+def test_jumper_mine_respects_armor_and_hits_full_body(vm: TradAmsVM) -> None:
+    _spawn_boss(vm)
+    mine_addr = 0x9000
+    vm.write_entity(mine_addr, x=44, w=2, y=100, h=4)  # bottom-right corner of 12x48 boss at (34, 60)
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+
+    vm.write_u8(vm.addr("jumper_tired"), 0)
+    vm.call("mine_explode_damage_asm", iy=mine_addr)
+    assert vm.read_u8(life_addr) == start_life
+
+    vm.write_u8(vm.addr("jumper_tired"), 1)
+    vm.call("mine_explode_damage_asm", iy=mine_addr)
+    assert vm.read_u8(life_addr) < start_life
+
+
+def test_jumper_death_clears_boss_room_and_spawns_stairs(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    _spawn_boss(vm)
+    vm.write_u8(vm.addr("all_enemy_skills") + 2, 0)
+    vm.call("enemies_update_asm")
+    vm.call("check_room_clear_asm")
+
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 0
+    assert vm.read_u8(vm.addr("set_stairs")) == 1

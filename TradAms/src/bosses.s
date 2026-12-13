@@ -7,6 +7,7 @@
 .globl get_enemy_skills
 .globl actual_level
 .globl room_combat_locked
+.globl frame_redraw_dirty
 .globl cpct_getRandom_lcg_u8_asm
 
 ENEMY_JUMPER  = #3
@@ -41,7 +42,7 @@ set_boss_room_asm::
 	ld 2(iy) , #34						;; Last X
 	ld 3(iy) , #60						;; Y Pos
 	ld 4(iy) , #JUMPER_HEIGHT			;; Height
-	ld 5(iy) , #59						;; Last Y (differs: forces first draw)
+	ld 5(iy) , #60						;; Last Y
 
 	ld c , #0
 	call get_enemy_skills
@@ -72,6 +73,8 @@ _boss_hp_ready:
 	ld 7(iy) , #0						;; Bullet Range
 
 	ld hl , #room_combat_locked
+	ld (hl) , #1
+	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 ret
 

@@ -6,6 +6,8 @@
 .globl all_defined_enemies
 .globl JUMPER_SPRITE_NORMAL
 .globl JUMPER_SPRITE_TIRED
+.globl clean_last_position_entity
+.globl frame_redraw_dirty
 
 ;;===============================================================================
 ;; JUMPER BOSS (type 3): 12x48, three times the player in each axis.
@@ -30,7 +32,7 @@ JUMPER_PHASE_LAND   = #2
 JUMPER_PHASE_TIRED  = #3
 
 jumper_phase:: .db #0
-jumper_timer:  .db #0
+jumper_timer:: .db #0
 jumper_count:: .db #0
 jumper_tired:: .db #0               ;; 1 while the boss can be damaged
 jumper_tx:     .db #0
@@ -155,9 +157,11 @@ _js_set_sprite:
     ld (all_defined_enemies + 1) , a
     ld a  , l
     ld (all_defined_enemies + 2) , a
-    ld a  , 3(iy)
-    dec a
-    ld 5(iy) , a                    ;; last Y != Y -> clean_moved_enemies redraws
+    push iy
+    pop hl
+    call clean_last_position_entity
+    ld hl , #frame_redraw_dirty
+    ld (hl) , #1
 ret
 
 ;; Input: A = target, D = current, E = max step. Output: A = signed step (0 = reached)
