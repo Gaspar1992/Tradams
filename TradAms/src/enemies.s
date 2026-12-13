@@ -62,6 +62,7 @@ TURRET_HEIGHT = #16
 .globl jumper_state_machine
 .globl jumper_tired
 .globl dirty_groups
+.globl JUMPER_SPRITE_NORMAL
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
@@ -126,6 +127,42 @@ ENEMY_BIT_MASKS:   .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #
 _dae_draw_mask:    .db #0
 ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
+
+EFLAG_CONTACT_DMG   = #0x01
+EFLAG_SOLID         = #0x02
+EFLAG_NO_KNOCKBACK  = #0x04
+EFLAG_ARMORED_TIRED = #0x08
+
+EVAR_OVERCLOCK = #0x01
+EVAR_ARMORED   = #0x02
+EVAR_OVERDRIVE = #0x04
+EVAR_BREACHED  = #0x06
+
+;; Flyweight enemy archetype contract (8 bytes per type: 0..3)
+;; [0] width, [1] height, [2..3] ai_fn_ptr, [4] flags, [5] stagger_kind, [6..7] sprite_ptr
+ENEMY_ARCHETYPES::
+	.db #MINER_WIDTH  , #MINER_HEIGHT
+	.dw miner_state_machine
+	.db #EFLAG_SOLID , #1
+	.dw ENEMY_BOMBER_SPRITE
+
+	.db #ROBOT_WIDTH  , #ROBOT_HEIGHT
+	.dw robot_state_machine
+	.db #EFLAG_CONTACT_DMG , #0
+	.dw ENEMY_ROBOT_SPRITE
+
+	.db #TURRET_WIDTH , #TURRET_HEIGHT
+	.dw turret_state_machine
+	.db #EFLAG_SOLID , #0
+	.dw ENEMY_TURRET_SPRITE
+
+	.db #12 , #48
+	.dw jumper_state_machine
+	.db #0x0D , #0
+	.dw JUMPER_SPRITE_NORMAL
+
+room_env_variant::   .db #0
+enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 
 .globl draw_sprite_masked_at_asm
 .globl draw_sprite_at_asm
@@ -262,25 +299,18 @@ _next_enemy_setting:
 	push bc 							;; Save BC Values -------------------(4)
 	push ix 							;; Save HL Values -------------------(5)
 	call set_enemy_skills
-	ld hl , #breached_room_hard
-	ld a  , (hl)
+	ld hl , #enemy_variant_mask
+	ld b  , #0
+	add hl , bc
+	ld (hl) , #0
+	ld a  , (breached_room_hard)
 	or a
-	jr z  , _no_breach_buff
-	pop hl
-	push hl
-	ld a  , c
-	push bc
-	push hl
-	pop ix
-	call get_enemy_skills
-	push hl
-	pop iy
-	ld a  , 2(iy)
-	add #4
-	ld 2(iy) , a
-	ld 3(iy) , a
-	inc 4(iy)
-	pop bc
+	ld a  , (room_env_variant)
+	jr z  , _ser_var_chk
+	or #EVAR_BREACHED
+_ser_var_chk:
+	or a
+	call nz , apply_enemy_variant_asm
 _no_breach_buff:
 	pop hl 								;; Recover HL Values ----------------(5)
 	ld a,  #defined_enemy_params		;; A = Defined Enemy Params
@@ -919,33 +949,27 @@ _check_next_enemy_state:
 	push bc 							;; Save BC Values -------------------(A)
 	push ix 							;; Save HL Values -------------------(3)
 	ld a , 3(ix)
-	cp #ENEMY_BOMBER
-	jr z , _call_miner_sm
-	ld  e , a
+	call get_enemy_archetype_asm
+	push hl
+	pop iy								;; IY = archetype descriptor
+	ld a , 5(iy)						;; stagger_kind: 1 = miner, 0 = normal
+	or a
+	jr nz , _call_miner_sm
 	ld  a , (enemy_ai_tick)
-	add c								;; Offset by enemy index: half the enemies think each frame
+	add c
 	ld hl , #_ai_stagger_mask
 	and (hl)
 	jr nz , _check_next_enemy
-	ld  a , e
-	cp #ENEMY_TURRET
-	jr z , _call_turret_sm
-	cp #ENEMY_JUMPER
-	jr z , _call_jumper_sm
-	call robot_state_machine
-	jr _check_next_enemy
-_call_jumper_sm:
-	call jumper_state_machine
-	jr _check_next_enemy
+	jr _call_archetype_ai
 _call_miner_sm:
 	ld hl , #miner_ai_tick
 	ld a  , (hl)
 	or a
 	jr nz , _check_next_enemy
-	call miner_state_machine
-	jr _check_next_enemy
-_call_turret_sm:
-	call turret_state_machine
+_call_archetype_ai:
+	ld e , 2(iy)
+	ld d , 3(iy)
+	call _call_de
 _check_next_enemy:
 	ld a , #defined_enemy_params		;; Defined enemy params
 	pop  hl 							;; Recover HL Values ----------------(B - 3)
@@ -1354,10 +1378,13 @@ _loop_player_enemies_collision:
 	inc hl
 	ld a , (hl)
 	pop hl
-	cp #ENEMY_ROBOT
-	jr z , _pe_type_ok
-	cp #ENEMY_JUMPER
-	jp nz , _next_PE_collision
+	call get_enemy_archetype_asm
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	bit 0 , (hl)						;; EFLAG_CONTACT_DMG
+	jp z , _next_PE_collision
 _pe_type_ok:
 	call get_enemy_position 			;; HL = Position Enemy Pointer
 	push hl 							;; Save HL Values
@@ -1389,8 +1416,13 @@ _pe_type_ok:
 	inc hl
 	ld a , (hl)
 	pop hl
-	cp #ENEMY_JUMPER
-	jp z , _next_PE_collision	;; The jumper boss is never knocked back
+	call get_enemy_archetype_asm
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	bit 2 , (hl)						;; EFLAG_NO_KNOCKBACK
+	jp nz , _next_PE_collision
 	call get_enemy_position
 	push hl
 	pop ix
@@ -1825,9 +1857,12 @@ _loop_solid_chk:
 	inc hl
 	ld a  , (hl)
 	pop hl
-	cp #ENEMY_ROBOT
-	jr z , _next_solid_chk
-	cp #ENEMY_JUMPER
+	call get_enemy_archetype_asm
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	bit 1 , (hl)						;; EFLAG_SOLID
 	jr z , _next_solid_chk
 	call get_enemy_position
 	push hl
@@ -2020,4 +2055,56 @@ _med_next:
 	pop de
 	pop bc
 	pop af
+ret
+
+_call_de:
+	push de
+ret
+
+;;===============================================================================
+;; GET_ENEMY_ARCHETYPE_ASM
+;; Input: A = enemy type (0..3). Output: HL = &ENEMY_ARCHETYPES[A].
+;; Preserves: BC, DE, IX, IY
+;;===============================================================================
+get_enemy_archetype_asm::
+	add a
+	add a
+	add a
+	ld hl , #ENEMY_ARCHETYPES
+	jp get_indexed_ptr_asm
+
+;;===============================================================================
+;; APPLY_ENEMY_VARIANT_ASM
+;; Input: C = enemy slot (0..7), A = variant bitmask. Preserves: BC, IX
+;;===============================================================================
+apply_enemy_variant_asm::
+	push bc
+	ld b  , #0
+	ld hl , #enemy_variant_mask
+	add hl , bc
+	ld (hl) , a
+	push af
+	call get_enemy_skills
+	push hl
+	pop iy
+	pop af
+	bit 0 , a                   ;; EVAR_OVERCLOCK: +1 X/Y speed
+	jr z  , _aev_armor
+	inc 0(iy)
+	inc 1(iy)
+_aev_armor:
+	bit 1 , a                   ;; EVAR_ARMORED: +4 HP / MaxHP
+	jr z  , _aev_dmg
+	push af
+	ld a  , 2(iy)
+	add #4
+	ld 2(iy) , a
+	ld 3(iy) , a
+	pop af
+_aev_dmg:
+	bit 2 , a                   ;; EVAR_OVERDRIVE: +1 contact damage
+	jr z  , _aev_done
+	inc 4(iy)
+_aev_done:
+	pop bc
 ret

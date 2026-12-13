@@ -102,6 +102,17 @@ CharSet::
     Menu_Ctrl_1: .db 23, 1, 19, 4, 0, 13, 15, 22, 5, 0, 0, 19, 16, 1, 3, 5, 0, 19, 8, 15, 15, 20, 99
                 ;;   M   _  M   I  N   E  _  _  E  S   C  _  P   A  U   S   E   FN
     Menu_Ctrl_2: .db 13, 0, 13, 9, 14, 5, 0, 0, 5, 19, 3, 0, 16, 1, 21, 19, 5, 99
+    KEY_W:       .db 23 , 99
+    KEY_A:       .db 1  , 99
+    KEY_S:       .db 19 , 99
+    KEY_D:       .db 4  , 99
+    KEY_SPACE:   .db 19 , 16 , 1 , 3 , 5 , 99
+    KEY_M:       .db 13 , 99
+    KEY_ESC:     .db 5  , 19 , 3 , 99
+    LBL_MOVE:    .db 13 , 15 , 22 , 5 , 99
+    LBL_SHOOT:   .db 19 , 8  , 15 , 15 , 20 , 99
+    LBL_MINE:    .db 13 , 9  , 14 , 5 , 99
+    LBL_PAUSE:   .db 16 , 1  , 21 , 19 , 5 , 99
                 ;;   G   A   M    E   _   O    V    E   R    FN
     Game_Over:   .db 7 , 1 , 13 , 5 , 0 , 15 , 22 , 5 , 18 , 99
                 ;;   L    E   V    E   L    _   FN
@@ -313,24 +324,86 @@ clear_main_menu_sentences::
     ld (hl) , #0
     ld hl , #Press_any
     call clear_sentence
-    ld hl , #Sentences_values
-    ld (hl) , #29
-    inc hl
-    ld (hl) , #120
-    inc hl
-    ld (hl) , #0
-    ld hl , #Menu_Ctrl_1
-    call clear_sentence
-    ld hl , #Sentences_values
-    ld (hl) , #31
-    inc hl
-    ld (hl) , #132
-    inc hl
-    ld (hl) , #0
-    ld hl , #Menu_Ctrl_2
-    call clear_sentence
+    ld c  , #8
+    ld b  , #114
+    ld de , #pvideomem
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    xor a
+    ld c  , #58
+    ld b  , #42
+    call cpct_drawSolidBox_asm
     call reset_values
 ret
+
+;;======================================================
+;;  DRAW_KEYCAP_ASM
+;;  Input: C = x (bytes), B = y (lines), E = inner_w (bytes), HL = label ptr
+;;======================================================
+draw_keycap_asm::
+    push hl
+    push bc
+    push de
+    ;; Outer beveled keycap border (pen 3 = 0xFF): (C-1, B-2, E+2, 10)
+    dec c
+    dec b
+    dec b
+    ld de , #pvideomem
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc                      ;; C = inner_w
+    push bc
+    ld a  , c
+    add #2
+    ld c  , a
+    ld b  , #10
+    ld a  , #0xFF
+    call cpct_drawSolidBox_asm
+    ;; Bottom 3D shadow edge (pen 1 = 0xF0): (C-1, B+8, E+2, 2)
+    pop de
+    pop bc
+    push bc
+    push de
+    dec c
+    ld a  , b
+    add #8
+    ld b  , a
+    ld de , #pvideomem
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc
+    push bc
+    ld a  , c
+    add #2
+    ld c  , a
+    ld b  , #2
+    ld a  , #0xF0
+    call cpct_drawSolidBox_asm
+    ;; Inner dark key face (pen 0 = 0x00): (C, B-1, E, 8)
+    pop de
+    pop bc
+    push bc
+    push de
+    dec b
+    ld de , #pvideomem
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc                      ;; C = inner_w
+    ld b  , #8
+    xor a
+    call cpct_drawSolidBox_asm
+    ;; Key label centered at (C, B)
+    pop bc
+    ld hl , #Sentences_values
+    ld (hl) , c
+    inc hl
+    ld (hl) , b
+    inc hl
+    ld (hl) , #0
+    pop hl
+    call draw_sentence
+ret
+
 ;;======================================================
 ;;  MAIN MENU
 ;;======================================================
@@ -343,21 +416,67 @@ draw_main_senteces_menu::
     ld (hl) , #0
     ld hl , #Press_any
     call draw_sentence          ;; Draw Sentences
-    ld hl , #Sentences_values
-    ld (hl) , #29
-    inc hl
-    ld (hl) , #120
-    inc hl
-    ld (hl) , #0
-    ld hl , #Menu_Ctrl_1
+    ;; WASD inverted-T cluster + MOVE
+    ld c  , #14
+    ld b  , #118
+    ld e  , #1
+    ld hl , #KEY_W
+    call draw_keycap_asm
+    ld c  , #10
+    ld b  , #132
+    ld e  , #1
+    ld hl , #KEY_A
+    call draw_keycap_asm
+    ld c  , #14
+    ld b  , #132
+    ld e  , #1
+    ld hl , #KEY_S
+    call draw_keycap_asm
+    ld c  , #18
+    ld b  , #132
+    ld e  , #1
+    ld hl , #KEY_D
+    call draw_keycap_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #13
+    ld 1(ix) , #146
+    ld 2(ix) , #0
+    ld hl , #LBL_MOVE
     call draw_sentence
-    ld hl , #Sentences_values
-    ld (hl) , #31
-    inc hl
-    ld (hl) , #132
-    inc hl
-    ld (hl) , #0
-    ld hl , #Menu_Ctrl_2
+    ;; SPACE + SHOOT
+    ld c  , #31
+    ld b  , #132
+    ld e  , #5
+    ld hl , #KEY_SPACE
+    call draw_keycap_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #31
+    ld 1(ix) , #146
+    ld 2(ix) , #0
+    ld hl , #LBL_SHOOT
+    call draw_sentence
+    ;; M + MINE, ESC + PAUSE
+    ld c  , #50
+    ld b  , #120
+    ld e  , #1
+    ld hl , #KEY_M
+    call draw_keycap_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #54
+    ld 1(ix) , #120
+    ld 2(ix) , #0
+    ld hl , #LBL_MINE
+    call draw_sentence
+    ld c  , #50
+    ld b  , #136
+    ld e  , #3
+    ld hl , #KEY_ESC
+    call draw_keycap_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #56
+    ld 1(ix) , #136
+    ld 2(ix) , #0
+    ld hl , #LBL_PAUSE
     call draw_sentence
 ret
 

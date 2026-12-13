@@ -678,3 +678,58 @@ def test_get_enemy_skills_o1_all_eight_slots(vm: TradAmsVM) -> None:
         t = vm.call("get_enemy_skills", c=c)
         assert vm.cpu.hl == base + c * 8
         assert t < 100
+
+
+def test_enemy_flyweight_archetypes_and_variants(vm: TradAmsVM) -> None:
+    expected = [
+        (0, 2, 8, 0x02),   # ENEMY_BOMBER: solid
+        (1, 4, 16, 0x01),  # ENEMY_ROBOT: contact dmg
+        (2, 4, 16, 0x02),  # ENEMY_TURRET: solid
+        (3, 12, 48, 0x0D), # ENEMY_JUMPER: contact + no_knockback + armored_tired
+    ]
+    for etype, w, h, flags in expected:
+        vm.call("get_enemy_archetype_asm", a=etype)
+        row = vm.read_bytes(vm.cpu.hl, 8)
+        assert row[0] == w and row[1] == h and row[4] == flags
+
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(vm.addr("all_enemy_skills"), [1, 1, 8, 8, 1, 0, 0, 0])
+    vm.call("apply_enemy_variant_asm", c=0, a=0x07)  # OVERCLOCK | ARMORED | OVERDRIVE
+    skills = vm.read_bytes(vm.addr("all_enemy_skills"), 8)
+    assert skills[0] == 2 and skills[1] == 2   # speed +1
+    assert skills[2] == 12 and skills[3] == 12 # HP/MaxHP +4
+    assert skills[4] == 2                      # damage +1
+    assert vm.read_u8(vm.addr("enemy_variant_mask")) == 0x07
+
+
+def test_object_variants_discount_and_double_effect(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.write_u8(vm.addr("object_room_variant"), 0x02)  # OVAR_STORE_DISCOUNT
+    vm.call("set_priced_object_screen_asm", d=6, bc=(92 << 8) | 22, a=5)
+    assert vm.read_u8(vm.addr("all_objects_price")) == 4
+
+    # Price 1 must never discount to 0 (free)
+    vm.call("set_priced_object_screen_asm", d=2, bc=(92 << 8) | 38, a=1)
+    assert vm.read_u8(vm.addr("all_objects_price") + 1) == 1
+
+    # OVAR_DOUBLE_EFFECT doubles positive stat upgrade (ID 7 = +1 damage -> +2 damage)
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", d=7, bc=(92 << 8) | 22)
+    dmg_before = vm.read_u8(vm.addr("player_skills") + 4)
+    vm.write_u8(vm.addr("object_room_variant"), 0x01)  # OVAR_DOUBLE_EFFECT
+    vm.call("use_object_asm", d=7, c=0, hl=vm.addr("all_position_objects"))
+    assert vm.read_u8(vm.addr("player_skills") + 4) == dmg_before + 2
+
+
+def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
+    vm.call("draw_main_senteces_menu")
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(118 << 8) | 14)
+    vram_w = vm.cpu.hl
+    assert vm.read_u8(vram_w) != 0
+
+    vm2 = TradAmsVM()
+    vm2.write_u8(vram_w, 0xAA)
+    vm2.call("clear_main_menu_sentences")
+    assert vm2.read_u8(vram_w) == 0

@@ -181,6 +181,9 @@ defineObjectValues j , 10   ;; 10
 all_objects_room: .db #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF
 all_objects_price:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 last_obj_slot: .db #0xFF
+OVAR_DOUBLE_EFFECT  = #0x01
+OVAR_STORE_DISCOUNT = #0x02
+object_room_variant:: .db #0
 
 
 ;;==============================================================================================
@@ -408,6 +411,15 @@ ret
 ;;=============================================================
 set_priced_object_screen_asm::
     push af
+    ld hl , #object_room_variant
+    bit 1 , (hl)
+    jr z  , _spos_no_disc
+    cp #2
+    jr c  , _spos_no_disc
+    dec a
+    pop hl                      ;; discard original A
+    push af                     ;; save discounted A
+_spos_no_disc:
     call set_object_screen_asm
     pop af
     ld de , #last_obj_slot
@@ -565,10 +577,17 @@ use_object_asm::
     call get_object_by_id           ;; Get Object By ID
     push hl                         ;; Save HL
     pop ix                          ;; Recover HL into IX
+    ld e , 7(ix)                    ;; E = Value 
+    ld hl , #object_room_variant
+    bit 0 , (hl)
+    jr z  , _uo_no_dbl
+    bit 7 , e
+    jr nz , _uo_no_dbl              ;; Never double negative values (e.g. fire_rate -3)
+    sla e
+_uo_no_dbl:
     ld a , 5(ix)                    ;; Player Part Objective
     or a                            ;; Active Flags
-    ld a , 6(ix)                    ;; A = Object Increment
-    ld e , 7(ix)                    ;; E = Value 
+    ld a , 6(ix)                    ;; A = Object Increment (preserves Z flag)
     jr nz  , _player_bag
     call z , player_add_skills_values_asm
     ret
