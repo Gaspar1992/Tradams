@@ -68,14 +68,21 @@ TURRET_HEIGHT = #16
 .globl dirty_groups
 .globl JUMPER_SPRITE_NORMAL
 .globl BURROWER_SPRITE_NORMAL
+.globl snake_head_state_machine
+.globl snake_body_state_machine
+.globl snake_damage_tail_asm
+.globl SNAKE_SPRITE_HEAD
+.globl SNAKE_SPRITE_BODY
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
-ENEMY_BOMBER = #0
-ENEMY_ROBOT  = #1
-ENEMY_TURRET   = #2
-ENEMY_JUMPER   = #3
-ENEMY_BURROWER = #4
+ENEMY_BOMBER     = #0
+ENEMY_ROBOT      = #1
+ENEMY_TURRET     = #2
+ENEMY_JUMPER     = #3
+ENEMY_BURROWER   = #4
+ENEMY_SNAKE_HEAD = #5
+ENEMY_SNAKE_BODY = #6
 
 ROBOT_DOWN_STATE = #0
 ROBOT_LEFT_STATE = #1
@@ -117,6 +124,9 @@ defineEnemy h
 
 max_enemies_by_room = #8
 
+active_enemy_count:: .db #0
+active_enemy_list::  .ds 8
+
 enemy_movement_turn: .db #0
 enemy_ai_tick:       .db #0
 miner_ai_tick:       .db #0
@@ -124,12 +134,12 @@ enemy_draw_order:    .db #0 , #1 , #2 , #3 , #4 , #5 , #6 , #7
 _dae_draw_count:     .db #0
 _ai_stagger_mask:    .db #1
 room_combat_locked:: .db #0
-enemy_hit_flash:   .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
+enemy_hit_flash::  .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_ai_timer:    .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_stun_timer:  .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_attack_timer:.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_dirty_mask:: .db #0xFF
-ENEMY_BIT_MASKS:   .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
+ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask:    .db #0
 ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
@@ -171,6 +181,16 @@ ENEMY_ARCHETYPES::
 	.dw burrower_state_machine
 	.db #0x0D , #0
 	.dw BURROWER_SPRITE_NORMAL
+
+	.db #6 , #16
+	.dw snake_head_state_machine
+	.db #0x0D , #0
+	.dw SNAKE_SPRITE_HEAD
+
+	.db #4 , #16
+	.dw snake_body_state_machine
+	.db #0x05 , #0
+	.dw SNAKE_SPRITE_BODY
 
 room_env_variant::   .db #0
 enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
@@ -338,7 +358,8 @@ _no_breach_buff:
 	ld (hl) , #0
 	ld hl , #room_combat_locked
 	ld (hl) , #1
-ret
+	jp rebuild_active_enemies_asm
+;;(ret via rebuild_active_enemies_asm)
 
 _ENEMY_NUDGE_OFFSETS:
 	.db #0, #20, #0, #-20, #10, #0, #-10, #0
@@ -583,11 +604,51 @@ _loop_clean_moved_e:
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	pop hl
-	call _mark_enemy_c_dirty
 	push hl
 	call clean_last_position_entity
 	pop hl
 	call update_entity_position
+	;; If Burrower is hidden underground, do not draw or mark dirty
+	ld  a , 3(ix)
+	cp #ENEMY_BURROWER
+	jr nz , _cme_chk_flash
+	ld  a , (burrower_hidden)
+	or a
+	jr nz , _next_clean_moved_e
+_cme_chk_flash:
+	ld  a , c
+	ld hl , #enemy_hit_flash
+	call get_indexed_ptr_asm
+	ld  a , (hl)
+	or a
+	jr nz , _cme_defer_dirty
+	call get_enemy_position
+	push hl
+	pop iy
+	call check_floor_decor_overlap_asm
+	jr nz , _cme_defer_dirty
+	push ix
+	push iy
+	ld ix , #player_position
+	call collision_entities_asm
+	pop iy
+	pop ix
+	or a
+	jr nz , _cme_defer_dirty
+	call check_other_enemy_collision_asm
+	or a
+	jr nz , _cme_defer_dirty
+	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
+	ld c  , 0(iy)
+	ld b  , 3(iy)
+	ld e  , 1(iy)
+	ld d  , 4(iy)
+	ld h  , 1(ix)
+	ld l  , 2(ix)
+	call draw_sprite_at_asm
+	jr _next_clean_moved_e
+_cme_defer_dirty:
+	call _mark_enemy_c_dirty
 _next_clean_moved_e:
 	ld de , #defined_enemy_params
 	add ix , de
@@ -826,6 +887,8 @@ ret
 ;; FUNCTION ENEMIES_BULLET_COLLISION_ASM
 ;;===============================================================================
 enemies_bullet_collision_asm::
+	call rebuild_active_enemies_asm
+	ret z
 	ld hl , #all_defined_enemies		;; HL = Pointer to All defined enemies
 	ld  b , #max_enemies_by_room		;;  B = Max enemies by room Pointer
 	ld  c , #0							;;  C = Array Position
@@ -845,6 +908,17 @@ _loop_enemies_bullet_collision:
 	push hl 							;; Save HL Values -------------------(3)
 	call _is_boss_armored
 	jr nz , _next_enemy_to_evaluate		;; Armored boss absorbs bullet
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	pop hl
+	cp #ENEMY_SNAKE_BODY
+	jr nz , _bec_damage
+	ld a  , 4(iy)
+	call snake_damage_tail_asm
+	jr _next_enemy_to_evaluate
 _bec_damage:
 	call get_enemy_skills
 	push hl 							;; Save HL Values -------------------(4)
@@ -861,12 +935,13 @@ _bec_damage:
 	call simple_loop_inc_hl
 	ld (hl) , #10
 _next_enemy_to_evaluate:
-	ld a , #defined_enemy_params		;; Defined enemy params
+	ld de , #defined_enemy_params		;; Defined enemy params
 	pop hl 								;; Recover HL Values ----------------(1B - 3)
-	call simple_loop_inc_hl				;; Next HL Value
+	add hl , de							;; Next HL Value
 	pop bc 								;; Recover BC Values ----------------(0B - 2)
 	inc c 								;; Increment C Value
-	djnz _loop_enemies_bullet_collision
+	dec b
+	jp nz , _loop_enemies_bullet_collision
 ret
 ;;===============================================================================
 ;; FUNCTION BULLET_ENEMY_CHECK_COLLISION
@@ -915,6 +990,8 @@ ret
 ;; FUNCTION ENEMIES_UPDATE_ASM
 ;;===============================================================================
 enemies_update_asm::
+	call rebuild_active_enemies_asm
+	ret z
 	ld hl , #enemy_ai_tick
 	inc (hl)
 	ld hl , #miner_ai_tick
@@ -924,45 +1001,45 @@ enemies_update_asm::
 	jr c , _ticks_ready
 	ld (hl) , #0
 _ticks_ready:
-	call count_active_enemies_asm
+	ld a  , (active_enemy_count)
 	cp #5
 	ld a  , #1
 	jr c  , _eu_mask_ok
 	ld a  , #3
 _eu_mask_ok:
 	ld (_ai_stagger_mask) , a
-	ld hl , #all_defined_enemies		;; HL = Pointer to All defined enemies
-	ld  b , #max_enemies_by_room		;;  B = Max enemies by room Pointer
-	ld  c , #0							;;  C = Array Position
+	ld hl , #active_enemy_list
+	ld a  , (active_enemy_count)
+	ld b  , a
 _loop_enemies_update:
-	push bc 							;; Save BC Values -------------------(0)
-	push hl 							;; Save HL Values -------------------(1)
-	ld a , (hl)							;; A = Enemy Active
-	or a 								;; Active Flags
-	jr z , _check_next_enemy
-	push bc
+	ld c  , (hl)						;; C = active slot index
+	push bc 							;; Save (B=rem, C=slot) -----------(0)
+	push hl 							;; Save active_enemy_list ptr ------(1)
 	ld a  , c
 	ld hl , #enemy_hit_flash
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld a  , (hl)
 	or a
 	jr z , _no_flash_dec
 	dec (hl)
 	call _mark_enemy_c_dirty
 _no_flash_dec:
-	pop bc
 	call get_enemy_skills
-	push hl 							;; Save HL Values -------------------(2)
-	pop ix 								;; Recover HL Values into IX --------(2)
+	push hl
+	pop ix
 	ld a , 2(ix)						;; A = Enemy Life
-	or a 								;; Active Flags
+	or a
 	jr z , disable_enemy
 	jp m , disable_enemy
 _check_next_enemy_state:
-	pop ix 								;; Recover IX Values ----------------(1)
-	pop  bc 							;; Recover BC Values ----------------(0)
-	push bc 							;; Save BC Values -------------------(A)
-	push ix 							;; Save HL Values -------------------(3)
+	ld a  , c
+	add a
+	add a
+	add c
+	ld hl , #all_defined_enemies
+	call get_indexed_ptr_asm
+	push hl
+	pop ix								;; IX = all_defined_enemies[c]
 	ld a , 3(ix)
 	call get_enemy_archetype_asm
 	push hl
@@ -986,24 +1063,24 @@ _call_archetype_ai:
 	ld d , 3(iy)
 	call _call_de
 _check_next_enemy:
-	ld a , #defined_enemy_params		;; Defined enemy params
-	pop  hl 							;; Recover HL Values ----------------(B - 3)
-	call simple_loop_inc_hl
-	pop bc 								;; Recover BC Values ----------------(4)
-	inc c 								;; Incremente Array Position
-	djnz _loop_enemies_update
-ret
+	pop hl								;; Recover active_enemy_list ptr ---(1)
+	inc hl
+	pop bc								;; Recover (B=rem, C=slot) ---------(0)
+	dec b
+	jp nz , _loop_enemies_update
+	jp rebuild_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION DISABLE_ENEMY
-;; Input Parameters: 	HL = Defined Enemy Pointer
-;; 						 C = Array Pointer
+;; Input Parameters: C = slot index (stack has list_ptr, BC)
 ;;===============================================================================
 disable_enemy:
-	pop  hl 							;; Recover HL Values ----------------(1A)
-	pop bc 								;; Recover BC Values ----------------(0A)
-	push bc 							;; Save BC Values -------------------(3)
-	push hl 							;; Save HL Values -------------------(4)
-	ld (hl) , #0						;; HL = 0
+	ld a  , c
+	add a
+	add a
+	add c
+	ld hl , #all_defined_enemies
+	call get_indexed_ptr_asm
+	ld (hl) , #0						;; active = 0
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	call get_enemy_position				;; HL = Get Enemy Position
@@ -1213,6 +1290,44 @@ _loop_reset_flash:
 	ld (hl) , #0
 	inc hl
 	djnz _loop_reset_flash
+	xor a
+	ld (active_enemy_count) , a
+ret
+
+;;===============================================================================
+;; FUNCTION REBUILD_ACTIVE_ENEMIES_ASM
+;; Scans all_defined_enemies once and populates active_enemy_list & active_enemy_count.
+;; Output: A = active_enemy_count (Z flag set if 0). Preserves IX, IY.
+;;===============================================================================
+rebuild_active_enemies_asm::
+	push bc
+	push de
+	push hl
+	ld hl , #all_defined_enemies
+	ld de , #active_enemy_list
+	ld b  , #max_enemies_by_room
+	ld c  , #0							;; C = active count
+_loop_rae:
+	ld a  , (hl)
+	or a
+	jr z  , _next_rae
+	ld a  , #max_enemies_by_room
+	sub b								;; A = slot index (0..7)
+	ld (de) , a
+	inc de
+	inc c
+_next_rae:
+	push de
+	ld de , #defined_enemy_params
+	add hl , de
+	pop de
+	djnz _loop_rae
+	ld a  , c
+	ld (active_enemy_count) , a
+	or a
+	pop hl
+	pop de
+	pop bc
 ret
 
 ;;===============================================================================
@@ -1370,7 +1485,7 @@ _spw_y_ok:
 	ld (hl) , #1
 	call cpct_waitVSYNC_asm
 	call draw_connection_room
-ret
+	jp rebuild_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION PLAYER_ENEMIES_COLLISION_ASM
 ;;===============================================================================
@@ -1960,6 +2075,18 @@ _my_hit:
 	pop bc
 	push bc
 	push hl
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	pop hl
+	cp #ENEMY_SNAKE_BODY
+	jr nz , _mine_normal_dmg
+	ld a  , #8
+	call snake_damage_tail_asm
+	jr _next_mine_dmg
+_mine_normal_dmg:
 	call get_enemy_skills
 	push hl
 	pop ix
@@ -2176,7 +2303,13 @@ _is_boss_armored:
 	jr z  , _iba_jumper
 	cp #ENEMY_BURROWER
 	jr z  , _iba_burrower
+	cp #ENEMY_SNAKE_HEAD
+	jr z  , _iba_always
 	xor a
+ret
+_iba_always:
+	ld a  , #1
+	or a
 ret
 _iba_jumper:
 	ld a  , (jumper_tired)

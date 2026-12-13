@@ -1,0 +1,144 @@
+import pytest
+from z80_harness import TradAmsVM
+
+
+@pytest.fixture()
+def vm() -> TradAmsVM:
+    return TradAmsVM()
+
+
+def _enemy_pos_addr(vm: TradAmsVM, slot: int) -> int:
+    vm.call("get_enemy_position", bc=slot)
+    return vm.cpu.hl
+
+
+def _enemy_skills_addr(vm: TradAmsVM, slot: int) -> int:
+    vm.call("get_enemy_skills", bc=slot)
+    return vm.cpu.hl
+
+
+def _spawn_player_bullet_at(vm: TradAmsVM, x: int, y: int, dmg: int = 10) -> None:
+    vm.call("reset_attacks_asm")
+    atk = vm.addr("all_attacks")
+    # active=1, speed=2, life=10, dir=0, damage=dmg
+    vm.write_bytes(atk, [1, 2, 10, 0, dmg])
+    vm.call("get_attack_position", bc=0)
+    pos = vm.cpu.hl
+    vm.write_entity(pos, x=x, w=2, y=y, h=4)
+
+
+def test_boss_rotation_three_way(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("set_boss_room_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # Jumper
+
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("set_boss_room_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 4  # Burrower
+
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_boss_room_asm")
+    base = vm.addr("all_defined_enemies")
+    assert vm.read_u8(base + 3) == 5  # Snake Head
+    for slot in range(1, 6):
+        assert vm.read_u8(base + slot * 5) == 1
+        assert vm.read_u8(base + slot * 5 + 3) == 6  # Snake Body
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 6
+
+
+def test_snake_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
+    vm.call("set_snake_boss_asm")
+    head = vm.read_bytes(0x8000, 96)
+    body = vm.read_bytes(0x8060, 64)
+    tail = vm.read_bytes(0x80A0, 64)
+    assert any(head) and any(body) and any(tail)
+    assert body != tail and head[:64] != body
+
+
+def test_snake_head_is_immune_to_bullets(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    head_skills = _enemy_skills_addr(vm, 0)
+    head_hp_before = vm.read_u8(head_skills + 2)
+    tail_hp_before = vm.read_u8(_enemy_skills_addr(vm, 5) + 2)
+
+    _spawn_player_bullet_at(vm, x=36, y=92, dmg=20)
+    vm.call("enemies_bullet_collision_asm")
+
+    assert vm.read_u8(head_skills + 2) == head_hp_before
+    assert vm.read_u8(_enemy_skills_addr(vm, 5) + 2) == tail_hp_before
+    assert vm.read_u8(vm.addr("all_attacks") + 2) == 0  # bullet absorbed
+
+
+def test_snake_body_destroys_from_tail_inward(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    base = vm.addr("all_defined_enemies")
+    # Repeatedly shoot slot 1 (right behind the head at X=30, Y=92);
+    # damage must always route to the farthest active tail (5 -> 4 -> 3 -> 2 -> 1).
+    for expected_tail in (5, 4, 3, 2, 1):
+        assert vm.read_u8(vm.addr("snake_tail_slot")) == expected_tail
+        _spawn_player_bullet_at(vm, x=30, y=92, dmg=50)
+        vm.call("enemies_bullet_collision_asm")
+
+        assert vm.read_u8(base + expected_tail * 5) == 0  # tail destroyed
+        if expected_tail > 1:
+            new_tail = expected_tail - 1
+            assert vm.read_u8(vm.addr("snake_tail_slot")) == new_tail
+            assert vm.read_u8(base + new_tail * 5) == 1
+            # Sprite pointer (big-endian in all_defined_enemies: +1 hi, +2 lo) == SNAKE_SPRITE_TAIL (0x80A0)
+            spr_hi = vm.read_u8(base + new_tail * 5 + 1)
+            spr_lo = vm.read_u8(base + new_tail * 5 + 2)
+            assert (spr_hi << 8) | spr_lo == 0x80A0
+
+    # When slot 1 dies, Head (slot 0) must die too
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 0
+    assert vm.read_u8(base) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+
+
+def test_snake_movement_keeps_bounds_and_drags_body(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    head_pos = _enemy_pos_addr(vm, 0)
+    start_x = vm.read_u8(head_pos)
+    start_y = vm.read_u8(head_pos + 3)
+
+    for _ in range(20):
+        vm.call("snake_head_state_machine")
+
+    end_x = vm.read_u8(head_pos)
+    end_y = vm.read_u8(head_pos + 3)
+    assert (end_x, end_y) != (start_x, start_y)
+
+    for slot in range(6):
+        pos = _enemy_pos_addr(vm, slot)
+        x = vm.read_u8(pos)
+        y = vm.read_u8(pos + 3)
+        assert 6 <= x <= 66
+        assert 44 <= y <= 160
+
+
+def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 6
+
+    vm.write_u8(vm.addr("all_defined_enemies") + 5 * 5, 0)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 5
