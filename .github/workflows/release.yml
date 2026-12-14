@@ -19,7 +19,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install CPCtelera build dependencies
         run: |
@@ -30,7 +30,7 @@ jobs:
 
       - name: Cache CPCtelera toolchain
         id: cache-cpct
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/cpctelera
           key: cpctelera-dev-u2204-v5-${{ runner.os }}
@@ -55,7 +55,7 @@ jobs:
           make -C TradAms
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
