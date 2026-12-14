@@ -1,0 +1,201 @@
+from collections import deque
+from z80_harness import TradAmsVM
+
+CONN_DIRS = (
+    (128, 8, 0),    # DOWN
+    (64, -8, 1),    # UP
+    (32, 1, 2),     # RIGHT
+    (16, -1, 3),    # LEFT
+)
+
+BOSS_BY_LEVEL_MOD3 = {1: 3, 2: 4, 0: 5}  # 1=Jumper, 2=Burrower, 0=Snake Head
+
+
+def _step_room_frames(vm: TradAmsVM, frames: int = 2) -> None:
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    vm.call("draw_room_asm", max_ticks=500_000)
+    vm.call("draw_special_room_asm", max_ticks=500_000)
+    vm.call("draw_objects_asm", max_ticks=500_000)
+    vm.call("draw_all_enemies_asm", max_ticks=500_000)
+    vm.call("draw_player_asm", max_ticks=500_000)
+    for _ in range(frames):
+        vm.call("update_attacks_asm", max_ticks=300_000)
+        vm.call("update_enemy_hazards_asm", max_ticks=300_000)
+        vm.call("enemies_update_asm", max_ticks=300_000)
+        vm.call("update_special_room_asm", max_ticks=300_000)
+
+
+def _enter_and_exit_glitch_room(vm: TradAmsVM, origin_room: int) -> None:
+    sw_dir = vm.read_u8(vm.addr("secret_wall_dir"))
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("draw_connection_room")
+
+    dp_addr = vm.addr("DOORS_POSITIONS") + sw_dir * 2
+    wall_x = vm.read_u8(dp_addr)
+    wall_y = vm.read_u8(dp_addr + 1)
+    mine_ent = 0x7000
+    vm.write_entity(mine_ent, x=wall_x, w=4, y=wall_y, h=12)
+    vm.call("try_blast_locked_doors_asm", iy=mine_ent)
+    assert vm.read_u8(vm.addr("secret_wall_opened")) == 1
+
+    ed_ptr_addr = vm.addr("entity_doors_asm") + (3 - sw_dir) * 2
+    door_ent = vm.read_u8(ed_ptr_addr) | (vm.read_u8(ed_ptr_addr + 1) << 8)
+    dx = vm.read_u8(door_ent)
+    dy = vm.read_u8(door_ent + 3)
+
+    vm.write_entity(vm.addr("player_position"), x=dx, w=4, y=dy, h=16)
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("change_room"), 0)
+    vm.write_u8(vm.addr("actual_action"), 1 << sw_dir)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("change_room")) == 0x7F
+
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("glitch_room_active")) == 1
+    assert vm.read_u8(vm.addr("actual_room") + 2) == 5
+    assert vm.read_u8(vm.addr("player_shot_flags")) != 0
+    _step_room_frames(vm, frames=1)
+
+    vm.write_u8(vm.addr("change_room"), 0x7F)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("glitch_room_active")) == 0
+    assert vm.read_u8(vm.addr("actual_room")) == origin_room
+
+
+def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
+    vm.write_u8(vm.addr("actual_level"), level)
+    vm.write_u8(vm.addr("change_level"), 0)
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("reset_blast_fx_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("room_walls_drawn"), 0)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.call("reset_player_position_asm")
+    vm.call("generate_new_level_asm")
+
+    n_rooms = vm.read_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"))
+    raw = vm.read_bytes(vm.addr("generated_rooms"), n_rooms * 4)
+    rooms = {
+        raw[i * 4]: (raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3])
+        for i in range(n_rooms)
+    }
+    assert 0 in rooms and rooms[0][1] == 10  # INITIAL_ROOM
+    assert any(rtype == 9 for _, rtype, _ in rooms.values())  # BOSSES_ROOM
+
+    # Build shortest-path parent map on the floor graph so we can walk real doors
+    parent: dict[int, tuple[int, int] | None] = {0: None}
+    q = deque([0])
+    while q:
+        cur = q.popleft()
+        conn = rooms[cur][0]
+        for bit, delta, _ in CONN_DIRS:
+            if conn & bit:
+                nxt = (cur + delta) & 0xFF
+                assert nxt in rooms, f"Dangling door from {cur} via {delta} -> {nxt}"
+                if nxt not in parent:
+                    parent[nxt] = (cur, delta)
+                    q.append(nxt)
+    assert set(parent.keys()) == set(rooms.keys())
+
+    # Start in room 0
+    conn0, rtype0, fin0 = rooms[0]
+    vm.write_bytes(vm.addr("actual_room"), [0, conn0, rtype0, fin0])
+    vm.call("set_specific_setting_room", max_ticks=500_000)
+    _step_room_frames(vm, frames=1)
+
+    def walk_to(src: int, dst: int) -> int:
+        if src == dst:
+            return dst
+        # Path from src -> 0 -> dst using parent pointers
+        path_up = []
+        u = src
+        while parent[u] is not None:
+            p, d = parent[u]  # type: ignore[misc]
+            path_up.append(-d)
+            u = p
+        path_down = []
+        v = dst
+        while parent[v] is not None:
+            p, d = parent[v]  # type: ignore[misc]
+            path_down.append(d)
+            v = p
+        for delta in path_up + list(reversed(path_down)):
+            vm.write_u8(vm.addr("change_room"), delta & 0xFF)
+            vm.call("change_room_asm", max_ticks=500_000)
+            assert vm.cpu.a == 1
+        return dst
+
+    cur = 0
+    boss_room_idx = None
+    sw_room = vm.read_u8(vm.addr("secret_wall_room"))
+
+    for target in rooms:
+        if target == 0:
+            continue
+        cur = walk_to(cur, target)
+        _step_room_frames(vm, frames=2)
+
+        if cur == sw_room and vm.read_u8(vm.addr("secret_wall_opened")) == 0:
+            _enter_and_exit_glitch_room(vm, cur)
+
+        if rooms[cur][1] == 9:
+            boss_room_idx = cur
+            expected_boss = BOSS_BY_LEVEL_MOD3[level % 3]
+            assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == expected_boss
+
+    assert boss_room_idx is not None
+    cur = walk_to(cur, boss_room_idx)
+    # Defeat boss, verify relic + stairs, and step onto stairs
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    all_objs = vm.read_bytes(vm.addr("all_objects"), 10)
+    assert any(25 <= oid <= 32 for oid in all_objs), f"No boss relic in {list(all_objs)}"
+
+    ex = vm.read_u8(vm.addr("exit_position"))
+    ey = vm.read_u8(vm.addr("exit_position") + 3)
+    vm.write_entity(vm.addr("player_position"), x=ex, w=4, y=ey, h=16)
+    vm.call("stairs_collision_asm")
+    assert vm.read_u8(vm.addr("change_level")) == 1
+    assert vm.read_bytes(0x7F00, 256) == mask_snapshot
+
+
+def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
+    vm.call("init_mask_lut_asm")
+    vm.call("init_doors_sprites_asm")
+    vm.call("init_extra_objects_sprites_asm")
+    mask_snapshot = vm.read_bytes(0x7F00, 256)
+
+    # Run 1 (Tier 0 -> cap = 2): complete Lv 1 & Lv 2 -> unlocks Tier 1
+    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+    vm.call("initialize_player_asm")
+
+    _play_floor(vm, 1, mask_snapshot)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 0
+
+    _play_floor(vm, 2, mask_snapshot)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+
+    # Run 2 (Tier 1 -> cap = 4): new run resets shot_flags, preserves Tier 1, fights all 3 bosses
+    vm.call("initialize_player_asm")
+    assert vm.read_u8(vm.addr("player_shot_flags")) == 0
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+
+    for lvl in (1, 2, 3):
+        _play_floor(vm, lvl, mask_snapshot)
+        vm.call("check_level_milestone_asm")
+        assert vm.cpu.a == 0
+
+    assert vm.read_bytes(0x7F00, 256) == mask_snapshot
