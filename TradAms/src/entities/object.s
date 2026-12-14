@@ -207,6 +207,7 @@ object_room_variant:: .db #0
 ;;Player
 .globl player_add_skills_values_asm
 .globl player_add_shot_flag_asm
+.globl run_items_collected
 .globl player_add_consumables_values_asm
 .globl player_bag
 .globl player_skills
@@ -540,6 +541,12 @@ use_object_asm::
     ld hl , #all_objects            ;; HL = All Objects Pointer
     call simple_loop_inc_hl         ;; HL Loop
     ld (hl) , #0                    ;; HL = 0
+    ld a  , (run_items_collected)
+    cp #99
+    jr nc , _uo_ic_ok
+    inc a
+    ld (run_items_collected) , a
+_uo_ic_ok:
     call get_object_by_id           ;; Get Object By ID
     push hl                         ;; Save HL
     pop ix                          ;; Recover HL into IX

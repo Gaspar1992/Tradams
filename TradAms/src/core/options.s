@@ -14,6 +14,9 @@ change_level:: .db #0		;; Change Level Flag
 
 actual_level:: .db #0		;; Actual Level
 
+run_rooms_cleared::   .db #0
+run_items_collected:: .db #0
+
 init_game_instructions: .db #1 ;; Initial Room
 
 interruption:   .db interruption_value      ;; Wait interruptions
@@ -72,6 +75,24 @@ palette_MAUVE::
 	.db #0x44	;; BLUE
 	.db #0x5D	;; Mauve
 	.db #0x40	;; GREY
+
+palette_BIOME_CYAN::
+	.db #0x54	;; BLACK
+	.db #0x44	;; BLUE
+	.db #0x53	;; BRIGHT CYAN
+	.db #0x40	;; GREY
+
+palette_BIOME_MAGENTA::
+	.db #0x54	;; BLACK
+	.db #0x44	;; BLUE
+	.db #0x4D	;; BRIGHT MAGENTA
+	.db #0x40	;; GREY
+
+palette_BIOME_CRIMSON::
+	.db #0x54	;; BLACK
+	.db #0x44	;; BLUE
+	.db #0x4E	;; ORANGE
+	.db #0x4B	;; WHITE
 
 .area _CODE 
 

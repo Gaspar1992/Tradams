@@ -58,6 +58,10 @@
 .globl update_special_room_asm
 .globl draw_special_room_asm
 .globl hud_update_msg_asm
+.globl hud_draw_boss_bar_asm
+.globl hud_reset_boss_bar_asm
+.globl run_rooms_cleared
+.globl run_items_collected
 .globl hud_clear_msg_asm
 .globl room_walls_drawn
 .globl breached_room_hard
@@ -439,6 +443,14 @@ ret
     
 game_bucle:
     ld hl , #actual_level
+    ld a  , (hl)
+    or a
+    jr nz , _gb_next_lvl
+    xor a
+    ld (run_rooms_cleared) , a
+    ld (run_items_collected) , a
+    call hud_reset_boss_bar_asm
+_gb_next_lvl:
     inc (hl)
     ld hl , #change_level
     ld (hl) , #0
@@ -450,6 +462,7 @@ game_bucle:
     call reset_blast_fx_asm
     call clear_room_obstacles_asm
     call reset_special_room_asm
+    call hud_reset_boss_bar_asm
     call hud_clear_msg_asm
     xor a
     ld hl , #room_walls_drawn
@@ -487,7 +500,7 @@ _loop_game_bucle:
     call clear_player_asm
     call unset_stairs_asm
     call check_level_milestone_asm
-    jr z , game_bucle
+    jp z , game_bucle
     jp _run_victory
 continue_game_bucle:
     ld hl , #actual_action
@@ -540,6 +553,7 @@ continue_game_bucle:
     call redraw_player_if_enemy_overlap_asm
     call hud_update_msg_asm
     call draw_player_hud_asm
+    call hud_draw_boss_bar_asm
     call update_wall_hardware_asm
 .ifne DEBUG_BUILD
     call debug_draw_hud_asm
@@ -566,6 +580,7 @@ _end_run_common:
     call reset_blast_fx_asm
     call clear_room_obstacles_asm
     call reset_special_room_asm
+    call hud_reset_boss_bar_asm
     call hud_clear_msg_asm
     xor a
     ld hl , #room_walls_drawn

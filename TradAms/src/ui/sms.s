@@ -25,9 +25,9 @@ game_instruction_text_pos_y = #120
 pause_text_pos_x     = #34
 pause_text_pos_y     = #92
 gameover_text_pos_x  = #35
-gameover_text_pos_y  = #88
+gameover_text_pos_y  = #72
 gameover_sub_pos_x   = #33
-gameover_sub_pos_y   = #104
+gameover_sub_pos_y   = #110
 level_text_pos_x     = #36
 level_text_pos_y     = #92
 
@@ -151,7 +151,11 @@ Music:
 .globl cpct_drawSolidBox_asm
 .globl int_to_string_asm
 .globl actual_level
+.globl run_rooms_cleared
+.globl run_items_collected
 .globl actual_level
+.globl run_rooms_cleared
+.globl run_items_collected
 
 ;;===============================================================================
 ;; CODE SECTION
@@ -630,6 +634,8 @@ draw_game_over_screen::
     ld 2(ix) , #0
     ld hl , #Game_Over
     call draw_sentence
+    ld a  , #90
+    call _draw_run_stats_row
     ld ix , #Sentences_values
     ld 0(ix) , #gameover_sub_pos_x
     ld 1(ix) , #gameover_sub_pos_y
@@ -642,7 +648,7 @@ ret
 draw_victory_screen::
     ld ix , #Sentences_values
     ld 0(ix) , #28
-    ld 1(ix) , #84
+    ld 1(ix) , #78
     ld 2(ix) , #0
     ld a  , (actual_level)
     cp #16
@@ -653,17 +659,68 @@ _dvs_title:
     call draw_sentence
     ld ix , #Sentences_values
     ld 0(ix) , #27
-    ld 1(ix) , #98
+    ld 1(ix) , #92
     ld 2(ix) , #0
     ld hl , #Tier_Unlocked
     call draw_sentence
+    ld a  , #106
+    call _draw_run_stats_row
     ld ix , #Sentences_values
     ld 0(ix) , #27
-    ld 1(ix) , #114
+    ld 1(ix) , #122
     ld 2(ix) , #0
     ld hl , #Press_any
     call draw_sentence
     call reset_values
+ret
+
+_SMS_LBL_LV: .db #12, #22, #99       ;; "LV"
+_SMS_LBL_RM: .db #18, #13, #99       ;; "RM"
+_SMS_LBL_IT: .db #9,  #20, #99       ;; "IT"
+
+;; Input: A = Y coordinate | Draws "LV xx RM xx IT xx" centered (X=22..56)
+_draw_run_stats_row:
+    ld b  , a
+    push bc
+    ld c  , #22
+    ld hl , #_SMS_LBL_LV
+    call _drs_lbl
+    ld c  , #27
+    ld hl , #actual_level
+    call _drs_num
+    pop bc
+    push bc
+    ld c  , #34
+    ld hl , #_SMS_LBL_RM
+    call _drs_lbl
+    ld c  , #39
+    ld hl , #run_rooms_cleared
+    call _drs_num
+    pop bc
+    ld c  , #46
+    ld hl , #_SMS_LBL_IT
+    call _drs_lbl
+    ld c  , #51
+    ld hl , #run_items_collected
+_drs_num:
+    push bc
+    push hl
+    pop hl
+    call int_to_string_asm
+    pop bc
+    ld ix , #Sentences_values
+    ld 0(ix) , c
+    ld 1(ix) , b
+    ld 2(ix) , #0
+    jp draw_sentence
+_drs_lbl:
+    push bc
+    ld ix , #Sentences_values
+    ld 0(ix) , c
+    ld 1(ix) , b
+    ld 2(ix) , #0
+    call draw_sentence
+    pop bc
 ret
 
 draw_level_screen::

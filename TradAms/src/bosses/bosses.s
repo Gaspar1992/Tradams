@@ -35,6 +35,9 @@
 .globl frame_redraw_dirty
 .globl dirty_groups
 .globl enemy_dirty_mask
+.globl boss_bar_max_hp
+.globl boss_bar_last_fill
+.globl boss_bar_last_enrage
 .globl cpct_getRandom_lcg_u8_asm
 
 ENEMY_JUMPER     = #3
@@ -339,6 +342,21 @@ _ssb_spr_ok:
 	inc c
 	djnz _ssb_seg_loop
 
+	ld a  , d
+	ld b  , #5
+	xor a
+_ssb_max_sum:
+	add d
+	jr nc , _ssb_ms_next
+	ld a  , #255
+	jr _ssb_ms_done
+_ssb_ms_next:
+	djnz _ssb_max_sum
+_ssb_ms_done:
+	ld (boss_bar_max_hp) , a
+	ld a  , #0xFF
+	ld (boss_bar_last_fill) , a
+	ld (boss_bar_last_enrage) , a
 	ld hl , #room_combat_locked
 	ld (hl) , #1
 	ld hl , #frame_redraw_dirty
@@ -392,6 +410,10 @@ _setup_boss_common:
 	call _boss_calc_scaled_hp
 	ld 2(iy) , a						;; Life
 	ld 3(iy) , a						;; Max Life
+	ld (boss_bar_max_hp) , a
+	ld a  , #0xFF
+	ld (boss_bar_last_fill) , a
+	ld (boss_bar_last_enrage) , a
 	call _boss_calc_scaled_dmg
 	ld 4(iy) , a						;; Damage
 	ld 0(iy) , #2						;; X Speed

@@ -126,6 +126,11 @@ TradamsSPD:
 	.db #0x00, #0x44
 
 HUD_LBL_LV:    .db #12, #22, #99       ;; "LV"
+HUD_LBL_BOSS:  .db #2, #15, #19, #19, #99   ;; "BOSS"
+HUD_LBL_RAGE:  .db #18, #1, #7, #5, #99     ;; "RAGE"
+boss_bar_max_hp::     .db #0
+boss_bar_last_fill::   .db #0xFF
+boss_bar_last_enrage:: .db #0xFF
 hud_msg_timer:: .db #0
 hud_tmp_val:   .db #0
 
@@ -164,6 +169,11 @@ skills_position: .db #damage_position , #rate_position
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
 .globl actual_level
+.globl actual_room
+.globl room_combat_locked
+.globl all_defined_enemies
+.globl get_enemy_skills
+.globl overlord_enraged
 
 .globl player_skills
 .globl player_bag
@@ -354,6 +364,208 @@ hud_clear_msg_asm::
 	xor a
 	ld c  , #38
 	ld b  , #6
+	call cpct_drawSolidBox_asm
+ret
+
+;;===============================================================================
+;; BOSS 3x1 HP BAR & ENRAGE INDICATOR (Row 2 at Y=12..16)
+;;===============================================================================
+hud_reset_boss_bar_asm::
+	xor a
+	ld (boss_bar_max_hp) , a
+	ld a  , #0xFF
+	ld (boss_bar_last_fill) , a
+	ld (boss_bar_last_enrage) , a
+ret
+
+hud_draw_boss_bar_asm::
+	ld a  , (actual_room + 2)
+	cp #9                           ;; BOSSES_ROOM
+	jr nz , _hdb_inactive
+	ld a  , (room_combat_locked)
+	or a
+	jr z  , _hdb_inactive
+	ld a  , (boss_bar_max_hp)
+	or a
+	jr nz , _hdb_active
+_hdb_inactive:
+	ld a  , (boss_bar_last_fill)
+	cp #0xFF
+	ret z
+	call hud_clear_msg_asm
+	ld a  , #0xFF
+	ld (boss_bar_last_fill) , a
+	ld (boss_bar_last_enrage) , a
+	ret
+_hdb_active:
+	;; Check slot 0 enemy type (offset +3 in all_defined_enemies)
+	ld a  , (all_defined_enemies + 3)
+	cp #5                           ;; ENEMY_SNAKE_HEAD
+	jr nz , _hdb_single_boss
+	;; Sum HP across Snake body slots 1..5
+	ld d  , #0
+	ld b  , #5
+	ld c  , #1
+_hdb_snake_loop:
+	push bc
+	push de
+	ld a  , c
+	add a
+	add a
+	add c                           ;; A = c * 5
+	ld hl , #all_defined_enemies
+	ld e  , a
+	ld d  , #0
+	add hl , de
+	ld a  , (hl)                    ;; active?
+	or a
+	jr z  , _hdb_snake_next
+	call get_enemy_skills
+	inc hl
+	inc hl                          ;; +2 = HP
+	ld a  , (hl)
+	pop de
+	add d
+	jr nc , _hdb_sn_nocap
+	ld a  , #255
+_hdb_sn_nocap:
+	ld d  , a
+	push de
+_hdb_snake_next:
+	pop de
+	pop bc
+	inc c
+	djnz _hdb_snake_loop
+	ld a  , d
+	xor a
+	ld e  , #0                      ;; Snake never enrages
+	ld a  , d
+	jr _hdb_have_hp
+
+_hdb_single_boss:
+	push af
+	ld c  , #0
+	call get_enemy_skills
+	inc hl
+	inc hl
+	ld a  , (hl)                    ;; cur_hp
+	pop bc                          ;; B = boss type
+	ld e  , #0
+	ld c  , a                       ;; save cur_hp
+	ld a  , b
+	cp #7                           ;; ENEMY_OVERLORD
+	jr nz , _hdb_no_enr
+	ld a  , (overlord_enraged)
+	or a
+	jr z  , _hdb_no_enr
+	ld e  , #1
+_hdb_no_enr:
+	ld a  , c
+
+_hdb_have_hp:
+	;; A = cur_hp, E = enrage (0/1). Clamp cur_hp <= max_hp
+	ld hl , #boss_bar_max_hp
+	ld b  , (hl)                    ;; B = max_hp (> 0)
+	cp b
+	jr c  , _hdb_calc_fill
+	ld a  , b
+_hdb_calc_fill:
+	or a
+	jr z  , _hdb_fill_zero
+	;; HL = cur_hp * 32
+	ld l  , a
+	ld h  , #0
+	add hl , hl
+	add hl , hl
+	add hl , hl
+	add hl , hl
+	add hl , hl
+	push de                         ;; save E = enrage
+	ld e  , b                       ;; E = max_hp
+	ld d  , #0                      ;; DE = max_hp (constant divisor)
+	ld b  , #0                      ;; B = quotient
+_hdb_div_loop:
+	or a
+	sbc hl , de
+	jr c  , _hdb_div_done
+	inc b
+	jr _hdb_div_loop
+_hdb_div_done:
+	ld a  , b
+	pop de                          ;; restore E = enrage
+	or a
+	jr nz , _hdb_clamp32
+	ld a  , #1                      ;; minimum 1-byte sliver while cur_hp > 0
+_hdb_clamp32:
+	cp #33
+	jr c  , _hdb_dirty_chk
+	ld a  , #32
+	jr _hdb_dirty_chk
+_hdb_fill_zero:
+	xor a
+
+_hdb_dirty_chk:
+	;; A = fill (0..32), E = enrage (0/1)
+	ld hl , #boss_bar_last_fill
+	cp (hl)
+	jr nz , _hdb_redraw
+	ld hl , #boss_bar_last_enrage
+	ld d  , a
+	ld a  , e
+	cp (hl)
+	ret z
+	ld a  , d
+_hdb_redraw:
+	ld (boss_bar_last_fill) , a
+	ld d  , a                       ;; D = fill
+	ld a  , e
+	ld (boss_bar_last_enrage) , a
+	push de                         ;; D = fill, E = enrage
+	;; Draw label ("BOSS" or "RAGE") at (18, 12)
+	ld ix , #Sentences_values
+	ld 0(ix) , #18
+	ld 1(ix) , #12
+	ld 2(ix) , #0
+	ld hl , #HUD_LBL_BOSS
+	ld a  , e
+	or a
+	jr z  , _hdb_lbl_ok
+	ld hl , #HUD_LBL_RAGE
+_hdb_lbl_ok:
+	call draw_sentence
+	pop de
+	ld a  , d
+	or a
+	jr z  , _hdb_draw_track
+	push de
+	ld c  , #24
+	ld b  , #13
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	pop bc                          ;; B = fill (was D)
+	push bc
+	ld c  , b                       ;; C = width = fill
+	ld b  , #4                      ;; B = height = 4
+	ld a  , #0xFF                   ;; bright pen 3
+	call cpct_drawSolidBox_asm
+	pop de                          ;; D = fill
+_hdb_draw_track:
+	ld a  , #32
+	sub d                           ;; A = 32 - fill
+	ret z
+	ld c  , a                       ;; C = remaining width
+	push bc
+	ld a  , #24
+	add d                           ;; A = 24 + fill
+	ld c  , a
+	ld b  , #13
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	pop bc                          ;; C = remaining width
+	ld b  , #4                      ;; B = height = 4
+	ld a  , #0x0F                   ;; dark track pen 1
 	call cpct_drawSolidBox_asm
 ret
 ;;===============================================================================

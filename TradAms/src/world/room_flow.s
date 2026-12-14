@@ -50,6 +50,9 @@ down_initial_pos:   .db #0x24 , #0xA0
 .globl cpct_getRandom_xsp40_u8_asm
 .globl cpct_waitVSYNC_asm
 .globl palette_GREEN
+.globl palette_BIOME_CYAN
+.globl palette_BIOME_MAGENTA
+.globl palette_BIOME_CRIMSON
 .globl palette_MAUVE
 .globl palette_WHITE
 .globl palette_BLUEP
@@ -80,6 +83,7 @@ change_room_asm::
     ld a , (hl)         			;; A = Flag Value
     or a 							;; Active CPU Flags
     ret z 							;; RETURN if A == 0
+	call hud_reset_boss_bar_asm
 	call hide_room_objects_asm
 	call reset_enemy_hazards_asm
 	call reset_player_mines_asm
@@ -240,7 +244,53 @@ ALL_PALETTES:	.dw palette_GREEN  , palette_MAUVE , palette_WHITE , palette_BLUEP
 				.dw palette_BLACK  , palette_ORANGE, palette_GREEN , palette_YELLOW
 				.dw palette_RED	   , palette_GREEN
 
+BIOME_TIER_PALETTES::
+	.dw palette_GREEN
+	.dw palette_BIOME_CYAN
+	.dw palette_BIOME_MAGENTA
+	.dw palette_BIOME_CRIMSON
+
+;; Output: HL = biome palette ptr for (actual_level), A = tier (0..3)
+get_biome_palette_hl::
+	ld a  , (actual_level)
+	cp #5
+	jr c  , _gbp_t0
+	cp #9
+	jr c  , _gbp_t1
+	cp #13
+	jr c  , _gbp_t2
+	ld a  , #3
+	jr _gbp_lookup
+_gbp_t0:
+	xor a
+	jr _gbp_lookup
+_gbp_t1:
+	ld a  , #1
+	jr _gbp_lookup
+_gbp_t2:
+	ld a  , #2
+_gbp_lookup:
+	push af
+	add a
+	ld hl , #BIOME_TIER_PALETTES
+	call get_indexed_ptr_asm
+	ld e  , (hl)
+	inc hl
+	ld d  , (hl)
+	ex de , hl
+	pop af
+ret
+
 select_palette_colour::
+	ld a  , 2(ix)
+	cp #CONNECTOR_ROOM
+	jr z  , _spc_biome
+	cp #INITIAL_ROOM
+	jr nz , _spc_table
+_spc_biome:
+	call get_biome_palette_hl
+	jr _set_palette
+_spc_table:
 	ld hl , #ALL_ID_ROOMS
 	ld iy , #ALL_PALETTES
 	dec iy 
@@ -297,7 +347,10 @@ ret
 .globl GLITCH_ROOM_BANNER
 .globl player_add_shot_flag_asm
 .globl hud_show_sticky_msg_asm
+.globl hud_reset_boss_bar_asm
+.globl hud_draw_boss_bar_asm
 .globl hud_clear_msg_asm
+.globl run_rooms_cleared
 .globl pick_unlocked_item_id_asm
 .globl pick_boss_item_id_asm
 
@@ -469,6 +522,12 @@ check_room_clear_asm::
 	ld (hl) , #1
 	dec hl
 _crc_skip_fin:
+	ld a  , (run_rooms_cleared)
+	cp #99
+	jr nc , _crc_rc_ok
+	inc a
+	ld (run_rooms_cleared) , a
+_crc_rc_ok:
 	ld a  , (hl)
 	push af
 	call cpct_waitVSYNC_asm
@@ -492,6 +551,8 @@ _crc_drop_pos_ok:
 	pop af
 	cp #BOSSES_ROOM
 	ret nz
+	call hud_reset_boss_bar_asm
+	call hud_clear_msg_asm
 	call set_stairs_asm
 	xor a							;; MUSIC_THEME_NORMAL = 0
 	call music_fade_to_theme_asm
