@@ -333,6 +333,13 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 
 .globl draw_door_room
 .globl simple_loop_inc_hl
+.globl select_palette_colour
+.globl glitch_room_active
+.globl frame_redraw_dirty
+.globl floor_heal_needed
+.globl dirty_groups
+.globl draw_secret_wall_crack_asm
+INITIAL_ROOM = #10
 .globl reset_objects_asm
 .globl hide_room_objects_asm
 .globl reset_enemy_hazards_asm
@@ -352,7 +359,6 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl palette_MAUVE
 .globl cpct_setPalette_asm
 
-.globl select_room_asm
 .globl set_object_screen_asm
 
 .globl reset_enemies_room_asm
@@ -465,7 +471,6 @@ ret
 ;;===============================================================================
 room_id_generator:
 	ld (hl) , b						;; HL = Type Room
-	call select_room_asm
 ret
 ;;===============================================================================
 ;; FUNCTION CONNECTION_ROOM:
@@ -1129,186 +1134,6 @@ STORE_ROOM          = #6       ;; ID 6
 BET_ROOM            = #7       ;; ID 7
 OBJECT_ROOM         = #8       ;; ID 8
 BOSSES_ROOM         = #9       ;; ID 9 
-INITIAL_ROOM        = #10      ;; ID 10
-
-change_room_asm::
-	ld hl , #change_room			;; HL = Change Room Flag Pointer
-    ld a , (hl)         			;; A = Flag Value
-    or a 							;; Active CPU Flags
-    ret z 							;; RETURN if A == 0
-	call hide_room_objects_asm
-	call reset_enemy_hazards_asm
-	call reset_player_mines_asm
-	call reset_attacks_asm
-	call reset_blast_fx_asm
-	call clear_room_obstacles_asm
-	ld a  , (change_room)
-	cp #CHANGE_ROOM_GLITCH
-	jp z  , _handle_glitch_transition
-	ld ix , #actual_room			;; Pointer to Actual Room
-	ld  a , 0(ix)					;; A = Index Room
-	call find_room_by_id
-	push hl 						;; Save HL Values
-	pop iy 							;; Recover HL into IY
-	ld a , 1(ix)					;; Connection Value
-	ld 1(iy) , a 					;; HL = New Connection Value
-	ld 3(iy) , #1					;; Finished Room
-	ld a , 0(ix)					;; A = ID Room
-	ld hl , #change_room			;; HL = Change Room 
-	add (hl)						;;  A = ID Room + Change Room
-	call find_room_by_id			;; Find New Room
-update_actual_room::
-	push hl 						;; Save HL Values
-	pop iy 							;; Recover HL Values into IY
-	ld a , 0(iy)					;; A = New Room Value (Index)
-	ld 0(ix) , a 					;; Actual Room New Value
-	ld a , 1(iy)					;; A = New Room Value (Connection)
-	ld 1(ix) , a 					;; Actual Room New Value
-	ld a , 2(iy)					;; A = New Room Value (Type Room)
-	ld 2(ix) , a 					;; Actual Room New Value
-	ld a , 3(iy)					;; A = New Room Value (Finished Room)
-	ld 3(ix) , a 					;; Actual Room New Value
-	call select_palette_colour
-	call set_next_initial_pos
-	call set_specific_setting_room
-	ld a , #1
-	or a 
-ret
-
-_handle_glitch_transition:
-	ld ix , #actual_room
-	ld a  , (glitch_room_active)
-	or a
-	jr nz , _exit_glitch_room
-	;; Enter hidden glitch room
-	ld hl , #actual_room
-	ld de , #glitch_return_room
-	ld bc , #4
-	ldir
-	ld a  , (secret_wall_dir)
-	ld (glitch_return_dir) , a
-	ld b  , a
-	ld a  , #1
-	ld (glitch_room_active) , a
-	ld a  , b
-	xor #1							;; opposite direction = return exit door
-	ld c  , a
-	ld hl , #CONNECTION_VALUES
-	call get_indexed_ptr_asm
-	ld d  , (hl)
-	ld a  , c
-	ld hl , #CONNECTIONS_OPENED
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	or d							;; open connection + open door state
-	ld 1(ix) , a
-	ld 0(ix) , #0xFE
-	ld 2(ix) , #HIDDEN_ROOM
-	ld a  , (glitch_room_cleared)
-	ld 3(ix) , a
-	ld a  , b
-	ld hl , #CONNECTS_COMPARATOR
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld (change_room) , a
-	call select_palette_colour
-	call set_next_initial_pos
-	call set_specific_setting_room
-	ld a  , #1
-	or a
-ret
-
-_exit_glitch_room:
-	xor a
-	ld (glitch_room_active) , a
-	ld hl , #glitch_return_room
-	ld de , #actual_room
-	ld bc , #4
-	ldir
-	ld a  , (glitch_return_dir)
-	xor #1
-	ld hl , #CONNECTS_COMPARATOR
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld (change_room) , a
-	call hud_clear_msg_asm
-	call select_palette_colour
-	call set_next_initial_pos
-	call set_specific_setting_room
-	ld a  , #1
-	or a
-ret
-;;===============================================================================
-;; FUNCTION SET_NEXT_INITIAL_POS
-;;===============================================================================
-set_next_initial_pos:
-	ld hl , #change_room			;; HL = Change Room
-	ld a , (hl)						;; A = (HL)
-	cp #CONNECT_DOWN
-	jr z , up_initial_pos_update
-	cp #CONNECT_UP
-	jr z , down_initial_pos_update
-	cp #CONNECT_LEFT
-	jr z , right_initial_pos_update
-	ld iy , #left_initial_pos
-	jr set_new_initial_pos
-right_initial_pos_update:
-	ld iy , #right_initial_pos
-	jr set_new_initial_pos
-up_initial_pos_update:
-	ld iy , #up_initial_pos
-	jr set_new_initial_pos
-down_initial_pos_update:
-	ld iy , #down_initial_pos
-set_new_initial_pos:
-	ld (hl) ,#0						;; Reset Flag
-	push iy
-	ld hl , #player_position
-	call clean_last_position_entity
-	pop iy
-	ld ix , #player_position 
-	ld a , 0(iy)
-	ld 0(ix) , a
-	ld 2(ix) , a
-	ld a , 1(iy)
-	ld 3(ix) , a
-	ld 5(ix) , a
-	xor a
-	ld hl , #actual_action
-	ld (hl) , a
-	ld hl , #door_entry_cd
-	ld (hl) , #15
-ret
-;;===============================================================================
-;; FUNCTION SELECT_PALETTE_COLOUR
-;;===============================================================================
-ALL_ID_ROOMS: 	.db CONNECTOR_ROOM , PUZZLE_ROOM , TEMPLE_ROOM , SURVIVE_ROOM
-				.db HIDDEN_ROOM	   , STORE_ROOM  , BET_ROOM  , OBJECT_ROOM
-				.db BOSSES_ROOM    , INITIAL_ROOM
-
-ALL_PALETTES:	.dw palette_GREEN  , palette_MAUVE , palette_WHITE , palette_BLUEP
-				.dw palette_BLACK  , palette_ORANGE, palette_GREEN , palette_YELLOW
-				.dw palette_RED	   , palette_GREEN
-
-select_palette_colour:
-	ld hl , #ALL_ID_ROOMS
-	ld iy , #ALL_PALETTES
-	dec iy 
-	dec iy 
-	ld a , 2(ix)					;; A = Type Room
-_loop_palette_colour:
-	inc iy 
-	inc iy 
-	cp (hl)							;; COMPARE
-	inc hl 							;; Increment HL Pos
-	jr nz , _loop_palette_colour
-	ld h , 1(iy)					;; Set First Pointer Part
-	ld l , 0(iy)					;; Set Second Pointer Part
-_set_palette:
-	ld de , #palette_size			;; DE = Palette Size
-	call cpct_setPalette_asm		;; Set Palette
-ret
-;;===============================================================================
 ;; FUNCTION RESET_GENERATED_ROOMS_ASM
 ;;===============================================================================
 reset_generated_rooms_asm::
@@ -1335,7 +1160,7 @@ ret
 ;;	Input Parameters:		A = ID ROOM
 ;;	Output Parameters:		HL = Pointer to Room
 ;;===============================================================================
-find_room_by_id:
+find_room_by_id::
 	ld hl , #NUMBER_OF_GENERATED_ROOMS		;; Number of Generated Rooms
 	ld  b , (hl)
 	ld hl , #generated_rooms				;; Generated Room Pointer
@@ -1350,232 +1175,3 @@ _loop_find_by_id:
 	ld a , c 								;; A = C
 	djnz _loop_find_by_id
 ret
-;;===============================================================================
-;; FUNCTION set_specific_setting_room
-;;===============================================================================
-
-
-.globl reset_special_room_asm
-.globl setup_store_room_asm
-.globl setup_puzzle_room_asm
-.globl setup_temple_room_asm
-.globl setup_bet_room_asm
-.globl enter_store_banner_asm
-.globl setup_room_spikes_asm
-.globl frame_redraw_dirty
-.globl floor_heal_needed
-.globl door_entry_cd
-.globl actual_action
-.globl clean_last_position_entity
-.globl get_indexed_ptr_asm
-.globl spawn_puzzle_wave_asm
-.globl music_room_theme_asm
-.globl dirty_groups
-.globl CHANGE_ROOM_GLITCH
-.globl glitch_room_active
-.globl glitch_room_cleared
-.globl glitch_return_room
-.globl glitch_return_dir
-.globl secret_wall_dir
-.globl draw_secret_wall_crack_asm
-.globl GLITCH_ROOM_BANNER
-.globl player_add_shot_flag_asm
-.globl hud_show_sticky_msg_asm
-.globl hud_clear_msg_asm
-.globl pick_unlocked_item_id_asm
-.globl pick_boss_item_id_asm
-
-ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
-					.dw survive_room_settings   , hidden_room_settings , store_room_settings
-					.dw bet_room_settings		, object_room_settings , bosses_room_settings
-					.dw initial_room_settings
-
-set_specific_setting_room::
-	call music_room_theme_asm
-	call unset_stairs_asm
-	call reset_enemies_room_asm
-	call setup_room_obstacles
-	call reset_special_room_asm
-	call setup_room_spikes_asm
-	ld b  , #INITIAL_ROOM
-	ld hl , #actual_room			;; Actual Room
-	inc hl							;; Next Pointer Position(Connect Values)
-	inc hl							;; Next Pointer Position(ID ROOM)
-	inc hl 							;; Next Pointer Position(FINISHED ROOM)
-	ld a , (hl)						;; A = FINISHED ROOM
-	or a 							;; Active Flags
-	jr z , _room_not_finished
-	dec hl
-	ld a , (hl)
-	cp #BOSSES_ROOM
-	jr nz , _chk_fin_store
-	call set_stairs_asm
-	ret
-_chk_fin_store:
-	cp #STORE_ROOM
-	jr nz , _chk_fin_breach
-	call enter_store_banner_asm
-_chk_fin_breach:
-	ld hl , #breached_room_hard
-	ld a  , (hl)
-	or a
-	ret z
-	ld (hl) , #0
-	ld bc , #0x6426
-	call spawn_puzzle_wave_asm
-	ret
-_room_not_finished:
-	dec hl 							;; Previous Pointer Position(ID ROOM)
-	ld a , (hl)						;; A = ID ROOM
-	ld hl , #ALL_ID_ROOMS			;; HL = ALL ID ROOMS Pointer
-	ld ix , #ALL_ROOM_SETTINGS
-_loop_set_setting:
-	cp (hl)							;; COMPARE
-	jr z , set_function_setting
-	inc ix							;; Next Pointer Position
-	inc ix							;; Next Pointer Position
-	inc hl							;; Next Pointer Position
-	djnz _loop_set_setting
-ret
-
-set_function_setting::	
-	ld e , 0(ix)		;; First Part of Function Array Pointer
-	ld d , 1(ix)		;; Secong Part of Function Array Pointer
-	push de 			;; PUSH DE
-	ret					;; RET DE
-connector_room_settings::
-	call set_enemies_room_asm
-ret
-puzzle_room_settings::
-	call setup_puzzle_room_asm
-ret
-temple_room_settings::
-	call setup_temple_room_asm
-	jp _chk_fin_breach
-survive_room_settings::
-	call set_enemies_room_asm
-	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
-	and #15								;; AND #7 Number of Random Objects
-	add #1								;; Exclude the first three objects
-	ld d , a							;; D = Random ID Object
-    ld bc , #0x4828						;; Object Position
-    call set_object_screen_asm			;; Set Object
-ret
-hidden_room_settings::
-	ld a  , (glitch_room_active)
-	or a
-	jr z  , _hrs_normal
-	ld a  , (glitch_room_cleared)
-	or a
-	jr nz , _hrs_banner
-	ld a  , #1
-	ld (glitch_room_cleared) , a
-	ld a  , (actual_level)
-_hrs_mod3:
-	cp #3
-	jr c  , _hrs_flag_sel
-	sub #3
-	jr _hrs_mod3
-_hrs_flag_sel:
-	ld b  , #1						;; SHOT_PIERCE
-	or a
-	jr z  , _hrs_grant_flag
-	ld b  , #2						;; SHOT_PARABOLIC
-	dec a
-	jr z  , _hrs_grant_flag
-	ld b  , #4						;; SHOT_BOUNCE
-_hrs_grant_flag:
-	ld a  , b
-	call player_add_shot_flag_asm
-	call cpct_getRandom_xsp40_u8_asm
-	and #7
-	add #3
-	ld d  , a
-	ld bc , #0x4828
-	call set_object_screen_asm
-_hrs_banner:
-	ld hl , #GLITCH_ROOM_BANNER
-	call hud_show_sticky_msg_asm
-	jp _chk_fin_breach
-_hrs_normal:
-	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
-	and #7								;; AND #7 Number of Random Objects
-	add #3								;; Exclude the first three objects
-	ld d , a							;; D = Random ID Object
-    ld bc , #0x4828						;; Object Position
-    call set_object_screen_asm			;; Set Object
-	jp _chk_fin_breach
-store_room_settings::
-	call setup_store_room_asm
-	jp _chk_fin_breach
-bet_room_settings::
-	call setup_bet_room_asm
-	jp _chk_fin_breach
-object_room_settings::
-	call pick_unlocked_item_id_asm
-    ld bc , #0x4828						;; Object Position
-    call set_object_screen_asm			;; Set Object
-	jp _chk_fin_breach
-bosses_room_settings::
-	call set_boss_room_asm
-ret
-initial_room_settings::
-ret
-
-;;===============================================================================
-;; FUNCTION CHECK_ROOM_CLEAR_ASM
-;;===============================================================================
-ROOM_CLEAR_DROP_TABLE:
-	.db #1 , #2 , #3 , #4 , #5 , #2 , #3 , #4
-
-check_room_clear_asm::
-	ld hl , #actual_room
-	inc hl
-	inc hl
-	ld a  , (hl)
-	cp #PUZZLE_ROOM
-	ret z
-	ld hl , #room_combat_locked
-	ld a  , (hl)
-	or a
-	ret z
-	call count_active_enemies_asm
-	ret nz
-	ld hl , #room_combat_locked
-	ld (hl) , #0
-	ld hl , #actual_room
-	inc hl
-	inc hl
-	ld a  , (hl)
-	cp #PUZZLE_ROOM
-	jr z  , _crc_skip_fin
-	inc hl
-	ld (hl) , #1
-	dec hl
-_crc_skip_fin:
-	ld a  , (hl)
-	push af
-	call cpct_waitVSYNC_asm
-	call draw_connection_room
-	pop af
-	push af
-	cp #BOSSES_ROOM
-	jr nz , _crc_normal_drop
-	call pick_boss_item_id_asm
-	ld bc , #0x6018
-	jr _crc_drop_pos_ok
-_crc_normal_drop:
-	call cpct_getRandom_xsp40_u8_asm
-	and #7
-	ld hl , #ROOM_CLEAR_DROP_TABLE
-	call get_indexed_ptr_asm
-	ld d  , (hl)
-	ld bc , #0x6026
-_crc_drop_pos_ok:
-	call set_object_screen_asm
-	pop af
-	cp #BOSSES_ROOM
-	ret nz
-	call set_stairs_asm
-ret
-
