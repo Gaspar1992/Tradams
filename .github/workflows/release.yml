@@ -1,0 +1,72 @@
+name: Build & Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install CPCtelera build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison flex libboost-dev libfreeimage-dev \
+            libtinyxml2-dev zlib1g-dev libncurses5-dev git ca-certificates
+
+      - name: Cache CPCtelera toolchain
+        id: cache-cpct
+        uses: actions/cache@v4
+        with:
+          path: ~/cpctelera
+          key: cpctelera-v1.4.2-v2-${{ runner.os }}
+
+      - name: Install CPCtelera (on cache miss)
+        if: steps.cache-cpct.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/lronaldo/cpctelera.git ~/cpctelera
+          cd ~/cpctelera && yes "" | ./setup.sh -dme
+
+      - name: Build TradAms (Release DEBUG=0)
+        run: |
+          export CPCT_PATH="$HOME/cpctelera/cpctelera"
+          export PATH="$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
+          make -C TradAms clean
+          make -C TradAms
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Z80 test suite (release gate)
+        working-directory: TradAms
+        run: |
+          pip install -r tests/requirements.txt
+          pytest -q tests
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            TradAms/TradAms.dsk \
+            TradAms/TradAms.cdt \
+            TradAms/obj/TradAms.bin \
+            --title "TradAms $TAG" \
+            --generate-release-notes

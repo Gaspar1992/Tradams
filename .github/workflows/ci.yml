@@ -27,17 +27,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/cpctelera
-          key: cpctelera-v1.4.2-${{ runner.os }}
+          key: cpctelera-v1.4.2-v2-${{ runner.os }}
 
       - name: Install CPCtelera (on cache miss)
         if: steps.cache-cpct.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 https://github.com/lronaldo/cpctelera.git ~/cpctelera
-          cd ~/cpctelera && ./setup.sh --no-pause || true
+          cd ~/cpctelera && yes "" | ./setup.sh -dme
 
       - name: Build TradAms (Release DEBUG=0)
-        env:
-          CPCT_PATH: ${{ github.workspace }}/../../cpctelera/cpctelera
         run: |
           export CPCT_PATH="$HOME/cpctelera/cpctelera"
           export PATH="$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
