@@ -237,10 +237,23 @@ _life_damage:
 	add e
 	jr _life_store
 _non_life_skill:
+	bit 7 , e							;; Negative delta (e.g. fire_rate reduction)?
+	jr z  , _nls_pos
+	ld a  , (ix)
+	add e
+	jr nc , _nls_neg_floor				;; Carry=0 means unsigned borrow (underflow)
+	cp #2
+	jr nc , _nls_store
+_nls_neg_floor:
+	ld a  , #2
+	jr _nls_store
+_nls_pos:
 	ld a , (ix)							;; A = IX
 	add e 								;; A = A + E
+	jr c  , _limit_skill_exceeded
 	cp (iy)								;; Compare With Limit Skills
-	jp p , _limit_skill_exceeded
+	jr nc , _limit_skill_exceeded
+_nls_store:
 	ld (ix) , a 						;; IX = New Skill Value
 	ld hl , #hud_changes + 4
 	inc (hl)
