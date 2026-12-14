@@ -90,6 +90,8 @@
 .ifne DEBUG_BUILD
 .globl debug_update_asm
 .globl debug_draw_hud_asm
+.globl debug_menu_draw_asm
+.globl debug_menu_input_asm
 .endif
 ;;===============================================================================
 ;; CODE SECTION
@@ -163,11 +165,19 @@ main_menu::
     xor a
     ld (raster_zone) , a
     call draw_main_menu
+.ifne DEBUG_BUILD
+    call debug_menu_draw_asm
+.endif
 menu_bucle:
     call cpct_waitVSYNC_asm
     xor a
     ld (raster_zone) , a
     call cpct_scanKeyboard_asm
+.ifne DEBUG_BUILD
+    call debug_menu_input_asm
+    or a
+    jp nz , menu_bucle
+.endif
     call cpct_isAnyKeyPressed_asm
     jp z , menu_bucle
     call cpct_waitVSYNC_asm
