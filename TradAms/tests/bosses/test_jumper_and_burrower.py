@@ -266,3 +266,55 @@ def test_boss_room_clear_drop_does_not_overlap_stairs(vm: TradAmsVM) -> None:
     stairs_x = vm.read_u8(vm.addr("exit_position"))
     assert obj_x != stairs_x
 
+
+def test_boss_catalog_asymmetric_level_scaling(vm: TradAmsVM) -> None:
+    # Jumper: Lv 1 vs Lv 10
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("set_jumper_boss_asm")
+    j_hp_1 = vm.read_u8(vm.addr("all_enemy_skills") + 2)
+    j_dmg_1 = vm.read_u8(vm.addr("all_enemy_skills") + 4)
+    j_jumps_1 = vm.read_u8(vm.addr("jumper_max_jumps"))
+    j_sx_1 = vm.read_u8(vm.addr("jumper_step_x"))
+
+    vm.write_u8(vm.addr("actual_level"), 10)
+    vm.call("set_jumper_boss_asm")
+    j_hp_10 = vm.read_u8(vm.addr("all_enemy_skills") + 2)
+    j_dmg_10 = vm.read_u8(vm.addr("all_enemy_skills") + 4)
+    j_jumps_10 = vm.read_u8(vm.addr("jumper_max_jumps"))
+    j_sx_10 = vm.read_u8(vm.addr("jumper_step_x"))
+    assert j_hp_10 > j_hp_1
+    assert j_dmg_10 > j_dmg_1
+    assert j_jumps_10 > j_jumps_1
+    assert j_sx_10 > j_sx_1
+
+    # Burrower: Lv 1 vs Lv 10
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("set_burrower_boss_asm")
+    b_hp_1 = vm.read_u8(vm.addr("all_enemy_skills") + 2)
+    b_tel_1 = vm.read_u8(vm.addr("burrower_telegraph_len"))
+    b_stun_1 = vm.read_u8(vm.addr("burrower_stun_len"))
+
+    vm.write_u8(vm.addr("actual_level"), 10)
+    vm.call("set_burrower_boss_asm")
+    b_hp_10 = vm.read_u8(vm.addr("all_enemy_skills") + 2)
+    b_tel_10 = vm.read_u8(vm.addr("burrower_telegraph_len"))
+    b_stun_10 = vm.read_u8(vm.addr("burrower_stun_len"))
+    assert b_hp_10 > b_hp_1
+    assert b_tel_10 < b_tel_1
+    assert b_stun_10 < b_stun_1
+
+    # Snake: Lv 3 vs Lv 12
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    vm.call("get_enemy_skills", bc=5)
+    s_hp_3 = vm.read_u8(vm.cpu.hl + 2)
+    s_tb_3 = vm.read_u8(vm.addr("snake_turn_base"))
+
+    vm.write_u8(vm.addr("actual_level"), 12)
+    vm.call("set_snake_boss_asm")
+    vm.call("get_enemy_skills", bc=5)
+    s_hp_12 = vm.read_u8(vm.cpu.hl + 2)
+    s_tb_12 = vm.read_u8(vm.addr("snake_turn_base"))
+    assert s_hp_12 > s_hp_3
+    assert s_tb_12 < s_tb_3
+

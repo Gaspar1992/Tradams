@@ -3,12 +3,20 @@
 .globl all_defined_enemies
 .globl JUMPER_SPRITE_NORMAL
 .globl jumper_reset_asm
+.globl jumper_max_jumps
+.globl jumper_step_x
+.globl jumper_step_y
 .globl BURROWER_SPRITE_NORMAL
 .globl burrower_reset_asm
+.globl burrower_telegraph_len
+.globl burrower_stun_len
+.globl burrower_under_len
+.globl burrower_dmg
 .globl SNAKE_SPRITE_HEAD
 .globl SNAKE_SPRITE_BODY
 .globl SNAKE_SPRITE_TAIL
 .globl snake_reset_asm
+.globl snake_turn_base
 .globl cpct_zx7b_decrunch_s_asm
 .globl JUMPER_PACK_ZX7B_END
 .globl BURROWER_PACK_ZX7B_END
@@ -32,6 +40,15 @@ JUMPER_WIDTH     = #12                   ;; 3x player width (4)
 JUMPER_HEIGHT    = #48                   ;; 3x player height (16)
 states_filter    = #0x03
 
+;; Asymmetric Boss Catalog (8 bytes per boss: Jumper=0, Burrower=1, Snake=2)
+;; +0 base_hp, +1 hp_per_lvl, +2 max_hp, +3 base_dmg, +4 dmg_lvl_div,
+;; +5 trait_a, +6 trait_b, +7 trait_c
+BOSS_CAT_STRIDE = #8
+BOSS_CATALOG::
+	.db #14 , #4 , #110 , #2 , #4 , #3  , #2  , #8   ;; 0: Jumper (jumps=3, step_x=2, step_y=8)
+	.db #16 , #5 , #120 , #2 , #4 , #30 , #60 , #25  ;; 1: Burrower (telegraph=30, stun=60, under=25)
+	.db #5  , #2 , #35  , #2 , #5 , #12 , #2  , #4   ;; 2: Snake (seg_hp=5+2*lvl, turn_base=12, spd 2x4)
+
 .area _CODE
 
 ;;===============================================================================
@@ -51,7 +68,7 @@ _sbr_mod_done:
 	jr z  , set_jumper_boss_asm
 	cp #2
 	jr z  , set_burrower_boss_asm
-	jr set_snake_boss_asm
+	jp set_snake_boss_asm
 
 set_jumper_boss_asm::
 	ld hl , #JUMPER_PACK_ZX7B_END
@@ -59,8 +76,38 @@ set_jumper_boss_asm::
 	call cpct_zx7b_decrunch_s_asm
 	ld hl , #JUMPER_SPRITE_NORMAL
 	ld a  , #ENEMY_JUMPER
+	ld b  , #0                      ;; catalog index 0 = Jumper
 	call _setup_boss_common
-	jp jumper_reset_asm
+	call jumper_reset_asm
+	;; Jumper asymmetric level scaling: jumps (3..6), step_x (2..4), step_y (8..12)
+	ld a  , (actual_level)
+	ld b  , #3
+	call _boss_div_u8
+	add #3
+	cp #7
+	jr c  , _sjb_mj_ok
+	ld a  , #6
+_sjb_mj_ok:
+	ld (jumper_max_jumps) , a
+	ld a  , (actual_level)
+	ld b  , #5
+	call _boss_div_u8
+	add #2
+	cp #5
+	jr c  , _sjb_sx_ok
+	ld a  , #4
+_sjb_sx_ok:
+	ld (jumper_step_x) , a
+	ld a  , (actual_level)
+	srl a
+	srl a                           ;; level / 4
+	add #8
+	cp #13
+	jr c  , _sjb_sy_ok
+	ld a  , #12
+_sjb_sy_ok:
+	ld (jumper_step_y) , a
+ret
 
 set_burrower_boss_asm::
 	ld hl , #BURROWER_PACK_ZX7B_END
@@ -68,8 +115,48 @@ set_burrower_boss_asm::
 	call cpct_zx7b_decrunch_s_asm
 	ld hl , #BURROWER_SPRITE_NORMAL
 	ld a  , #ENEMY_BURROWER
+	ld b  , #1                      ;; catalog index 1 = Burrower
 	call _setup_boss_common
-	jp burrower_reset_asm
+	call burrower_reset_asm
+	;; Burrower asymmetric scaling: faster telegraph (30..18), shorter stun (60..36), faster dig (25..14)
+	ld ix , #BOSS_CATALOG + BOSS_CAT_STRIDE
+	call _boss_calc_scaled_dmg
+	ld (burrower_dmg) , a
+	ld a  , (actual_level)
+	ld b  , a
+	ld a  , #30
+	sub b
+	jr c  , _sbb_tel_min
+	cp #18
+	jr nc , _sbb_tel_ok
+_sbb_tel_min:
+	ld a  , #18
+_sbb_tel_ok:
+	ld (burrower_telegraph_len) , a
+	ld a  , (actual_level)
+	add a                           ;; level * 2
+	ld b  , a
+	ld a  , #60
+	sub b
+	jr c  , _sbb_stun_min
+	cp #36
+	jr nc , _sbb_stun_ok
+_sbb_stun_min:
+	ld a  , #36
+_sbb_stun_ok:
+	ld (burrower_stun_len) , a
+	ld a  , (actual_level)
+	ld b  , a
+	ld a  , #25
+	sub b
+	jr c  , _sbb_und_min
+	cp #14
+	jr nc , _sbb_und_ok
+_sbb_und_min:
+	ld a  , #14
+_sbb_und_ok:
+	ld (burrower_under_len) , a
+ret
 
 set_snake_boss_asm::
 	ld hl , #SNAKE_PACK_ZX7B_END
@@ -100,6 +187,9 @@ set_snake_boss_asm::
 	ld 4(iy) , #16
 	ld 5(iy) , #92
 
+	ld ix , #BOSS_CATALOG + (BOSS_CAT_STRIDE * 2)
+	call _boss_calc_scaled_dmg
+	ld e  , a                       ;; E = Snake contact damage
 	ld c  , #0
 	call get_enemy_skills
 	push hl
@@ -108,19 +198,27 @@ set_snake_boss_asm::
 	ld 1(iy) , #4
 	ld 2(iy) , #99
 	ld 3(iy) , #99
-	ld 4(iy) , #2
+	ld 4(iy) , e
 	ld 5(iy) , #0
 	ld 6(iy) , #0
 	ld 7(iy) , #0
 
-	;; Segment HP = min(25, 4 + actual_level)
-	ld a  , (actual_level)
-	add #4
-	cp #26
-	jr c  , _ssb_hp_ok
-	ld a  , #25
-_ssb_hp_ok:
+	;; Segment HP from catalog (5 + level * 2, max 35)
+	ld ix , #BOSS_CATALOG + (BOSS_CAT_STRIDE * 2)
+	call _boss_calc_scaled_hp
 	ld d  , a                       ;; D = per-segment HP
+	;; Snake turn_base = max(5, 12 - level / 3)
+	ld a  , (actual_level)
+	ld b  , #3
+	call _boss_div_u8
+	ld b  , a
+	ld a  , #12
+	sub b
+	cp #5
+	jr nc , _ssb_tb_ok
+	ld a  , #5
+_ssb_tb_ok:
+	ld (snake_turn_base) , a
 
 	;; Slots 1..5: Body segments (4x16), slot 5 uses SNAKE_SPRITE_TAIL
 	ld b  , #5
@@ -196,8 +294,9 @@ _ssb_spr_ok:
 	call snake_reset_asm
 	jp rebuild_active_enemies_asm
 
-;; Input: HL = sprite ptr, A = boss enemy type
+;; Input: HL = sprite ptr, A = boss enemy type, B = catalog index (0..2)
 _setup_boss_common:
+	push bc
 	ex de , hl							;; DE = sprite ptr
 	ld hl , #all_defined_enemies
 	ld (hl) , #1						;; Active Boss
@@ -225,26 +324,22 @@ _setup_boss_common:
 	call get_enemy_skills
 	push hl
 	pop iy
-	ld 0(iy) , #2						;; X Speed
-	ld 1(iy) , #3						;; Y Speed
-	ld hl , #actual_level
-	ld b  , (hl)
-	ld a  , #12
-	inc b
-	dec b
-	jr z , _boss_hp_ready
-_boss_hp_loop:
-	add #4
-	cp #100
-	jr c , _boss_hp_next
-	ld a , #100
-	jr _boss_hp_ready
-_boss_hp_next:
-	djnz _boss_hp_loop
-_boss_hp_ready:
+	pop bc
+	ld a  , b
+	add a
+	add a
+	add a                               ;; A = B * 8
+	ld hl , #BOSS_CATALOG
+	call get_indexed_ptr_asm
+	push hl
+	pop ix
+	call _boss_calc_scaled_hp
 	ld 2(iy) , a						;; Life
 	ld 3(iy) , a						;; Max Life
-	ld 4(iy) , #2						;; Damage
+	call _boss_calc_scaled_dmg
+	ld 4(iy) , a						;; Damage
+	ld 0(iy) , #2						;; X Speed
+	ld 1(iy) , #3						;; Y Speed
 	ld 5(iy) , #0						;; Fire Rate
 	ld 6(iy) , #0						;; Bullet Speed
 	ld 7(iy) , #0						;; Bullet Range
@@ -258,5 +353,53 @@ _boss_hp_ready:
 	ld hl , #dirty_groups
 	set 2 , (hl)
 	jp rebuild_active_enemies_asm
+
+;; Input: IX = BOSS_CATALOG entry | Output: A = min(max_hp, base_hp + level * hp_per_lvl)
+_boss_calc_scaled_hp:
+	ld a  , (actual_level)
+	ld b  , a
+	ld a  , 0(ix)
+	inc b
+	dec b
+	jr z  , _bcsh_clamp
+_bcsh_loop:
+	add 1(ix)
+	jr c  , _bcsh_cap
+	cp 2(ix)
+	jr c  , _bcsh_next
+_bcsh_cap:
+	ld a  , 2(ix)
+	ret
+_bcsh_next:
+	djnz _bcsh_loop
+_bcsh_clamp:
+	cp 2(ix)
+	ret c
+	ld a  , 2(ix)
+ret
+
+;; Input: IX = BOSS_CATALOG entry | Output: A = min(6, base_dmg + level / dmg_lvl_div)
+_boss_calc_scaled_dmg:
+	ld a  , (actual_level)
+	ld b  , 4(ix)
+	call _boss_div_u8
+	add 3(ix)
+	cp #7
+	ret c
+	ld a  , #6
+ret
+
+;; Input: A = dividend, B = divisor (>0) | Output: A = quotient
+_boss_div_u8:
+	ld c  , #0
+_bdu_loop:
+	cp b
+	jr c  , _bdu_done
+	sub b
+	inc c
+	jr _bdu_loop
+_bdu_done:
+	ld a  , c
+ret
 ;;(ret via rebuild_active_enemies_asm)
 

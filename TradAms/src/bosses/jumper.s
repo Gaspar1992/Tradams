@@ -33,12 +33,15 @@ JUMPER_PHASE_JUMP   = #1
 JUMPER_PHASE_LAND   = #2
 JUMPER_PHASE_TIRED  = #3
 
-jumper_phase:: .db #0
-jumper_timer:: .db #0
-jumper_count:: .db #0
-jumper_tired:: .db #0               ;; 1 while the boss can be damaged
-jumper_tx:     .db #0
-jumper_ty:     .db #0
+jumper_phase::     .db #0
+jumper_timer::     .db #0
+jumper_count::     .db #0
+jumper_tired::     .db #0               ;; 1 while the boss can be damaged
+jumper_max_jumps:: .db #JUMPER_JUMPS_BEFORE_TIRED
+jumper_step_x::    .db #JUMPER_STEP_X
+jumper_step_y::    .db #JUMPER_STEP_Y
+jumper_tx:         .db #0
+jumper_ty:         .db #0
 
 .area _CODE
 
@@ -68,7 +71,7 @@ jumper_state_machine::
     cp #JUMPER_PHASE_LAND
     jr z  , _js_land
     cp #JUMPER_PHASE_TIRED
-    jr z  , _js_tired
+    jp z  , _js_tired
 
 _js_crouch:
     ld hl , #jumper_timer
@@ -95,12 +98,14 @@ ret
 _js_jump:
     ld a  , (jumper_tx)
     ld d  , 0(iy)
-    ld e  , #JUMPER_STEP_X
+    ld hl , #jumper_step_x
+    ld e  , (hl)
     call _js_axis_step
     ld b  , a
     ld a  , (jumper_ty)
     ld d  , 3(iy)
-    ld e  , #JUMPER_STEP_Y
+    ld hl , #jumper_step_y
+    ld e  , (hl)
     call _js_axis_step
     ld c  , a
     or b
@@ -124,8 +129,9 @@ _js_land:
     ld hl , #jumper_timer
     dec (hl)
     ret nz
+    ld hl , #jumper_max_jumps
     ld a  , (jumper_count)
-    cp #JUMPER_JUMPS_BEFORE_TIRED
+    cp (hl)
     jr c  , _js_to_crouch
     xor a                           ;; Exhausted: vulnerable window
     ld (jumper_count) , a

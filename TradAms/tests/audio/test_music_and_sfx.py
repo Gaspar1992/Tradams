@@ -108,3 +108,41 @@ def test_sfx_shot_triggers_and_decays_to_idle(vm: TradAmsVM) -> None:
         vm.call("sfx_update_asm")
     assert len(ay["vol_a"]) > 1
     assert ay["vol_a"][-1] == 0
+
+
+def test_music_fade_to_theme_crossfades_out_and_in(vm: TradAmsVM) -> None:
+    vm.call("music_set_theme_asm", a=2)
+    vm.call("music_update_asm")  # music_on transitions 3 -> 1 (active)
+    assert vm.read_u8(vm.addr("music_on")) == 1
+
+    vm.call("music_fade_to_theme_asm", a=0)
+    assert vm.read_u8(vm.addr("music_fade_state")) == 1
+    assert vm.read_u8(vm.addr("music_pending_theme")) == 0
+
+    saw_peak_attenuation = False
+    for _ in range(700):
+        vm.call("music_update_asm")
+        if vm.read_u8(vm.addr("music_fade_vol")) == 15:
+            saw_peak_attenuation = True
+        if vm.read_u8(vm.addr("music_fade_state")) == 0:
+            break
+
+    assert saw_peak_attenuation
+    assert vm.read_u8(vm.addr("music_theme")) == 0
+    assert vm.read_u8(vm.addr("music_fade_vol")) == 0
+    assert vm.read_u8(vm.addr("music_fade_state")) == 0
+
+
+def test_boss_clear_triggers_music_fade_to_normal(vm: TradAmsVM) -> None:
+    vm.call("music_set_theme_asm", a=2)
+    vm.call("music_update_asm")
+    assert vm.read_u8(vm.addr("music_on")) == 1
+
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 0])  # BOSSES_ROOM
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+
+    assert vm.read_u8(vm.addr("music_fade_state")) == 1
+    assert vm.read_u8(vm.addr("music_pending_theme")) == 0

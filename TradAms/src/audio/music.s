@@ -182,11 +182,16 @@ music_ptr::       .dw #0
 music_start::     .dw #0
 music_vol_b::     .db #0
 music_vol_c::     .db #0
+music_fade_state::   .db #0     ;; 0 = idle, 1 = fading out, 2 = fading in
+music_fade_vol::     .db #0     ;; 0 = full volume .. 15 = silent
+music_fade_tick:     .db #0
+music_pending_theme:: .db #0xFF
 
 MUSIC_VOL_BASS   = #13
 MUSIC_VOL_LEAD   = #11
 MUSIC_VOL_FLOOR  = #5           ;; Volume decays to this level while a note is held
 MUSIC_MIXER      = #0x39        ;; Tone B + C on, tone A + all noise off (SFX owns A)
+MUSIC_FADE_SPEED = #3           ;; 50Hz ticks per fade step (~0.9s out + ~0.9s in)
 
 .globl ay_write_reg
 .globl actual_room
@@ -203,7 +208,7 @@ music_room_theme_asm::
     inc hl                      ;; HL = Room ID
     ld a  , (hl)
     cp #9                       ;; BOSSES_ROOM
-    jr z  , _mrt_boss
+    jr z  , _mrt_check_boss
     cp #1                       ;; CONNECTOR_ROOM
     jr z  , _mrt_normal
     cp #4                       ;; SURVIVE_ROOM
@@ -211,12 +216,54 @@ music_room_theme_asm::
     cp #10                      ;; INITIAL_ROOM
     jr z  , _mrt_normal
     ld a  , #1                  ;; Any other room is special
-    jr music_set_theme_asm
-_mrt_boss:
+    jr music_fade_to_theme_asm
+_mrt_check_boss:
+    inc hl                      ;; HL = actual_room + 3 (finished flag)
+    ld a  , (hl)
+    or a
+    jr nz , _mrt_normal         ;; Boss already defeated -> normal theme
     ld a  , #2
-    jr music_set_theme_asm
+    jr music_fade_to_theme_asm
 _mrt_normal:
     xor a
+
+;;===============================================================================
+;; MUSIC_FADE_TO_THEME_ASM
+;;  Input: A = target theme (0 normal, 1 special, 2 boss).
+;;  Smoothly fades out current theme, switches track, and fades in.
+;;  Falls back to instant load if music is not actively playing (music_on != 1).
+;;===============================================================================
+music_fade_to_theme_asm::
+    ld b  , a
+    ld a  , (music_fade_state)
+    or a
+    jr nz , _mft_chk_pending
+    ld a  , (music_theme)
+    cp b
+    ret z
+    jr _mft_chk_active
+_mft_chk_pending:
+    cp #1
+    jr nz , _mft_chk_active
+    ld a  , (music_pending_theme)
+    cp b
+    ret z
+_mft_chk_active:
+    ld a  , (music_on)
+    cp #1
+    jr z  , _mft_start_fade
+    ld a  , b
+    jr music_set_theme_asm
+_mft_start_fade:
+    di
+    ld a  , b
+    ld (music_pending_theme) , a
+    ld a  , #1
+    ld (music_fade_state) , a
+    ld a  , #MUSIC_FADE_SPEED
+    ld (music_fade_tick) , a
+    ei
+ret
 
 ;;===============================================================================
 ;; MUSIC_SET_THEME_ASM
@@ -226,7 +273,19 @@ music_set_theme_asm::
     ld hl , #music_theme
     cp (hl)
     ret z
-    ld (hl) , a
+    di                          ;; Interrupt reads this state at 300Hz
+    call _music_load_track_di
+    xor a
+    ld (music_fade_state) , a
+    ld (music_fade_vol) , a
+    dec a
+    ld (music_pending_theme) , a
+    ei
+ret
+
+;; Internal: loads track A with interrupts disabled.
+_music_load_track_di:
+    ld (music_theme) , a
     add a , a
     ld e  , a
     ld d  , #0
@@ -237,7 +296,6 @@ music_set_theme_asm::
     ld d  , (hl)                ;; DE = track pointer
     ld a  , (de)                ;; A = frames per step
     inc de                      ;; DE = first step
-    di                          ;; Interrupt reads this state at 300Hz
     ld hl , #music_step_len
     ld (hl) , a
     ld hl , #music_ptr
@@ -258,7 +316,6 @@ music_set_theme_asm::
     ld (hl) , #0
     ld hl , #music_on
     ld (hl) , #3
-    ei
 ret
 
 ;;===============================================================================
@@ -267,6 +324,11 @@ ret
 ;;===============================================================================
 music_stop_asm::
     di
+    xor a
+    ld (music_fade_state) , a
+    ld (music_fade_vol) , a
+    dec a
+    ld (music_pending_theme) , a
     ld hl , #music_theme
     ld (hl) , #0xFF
     ld hl , #music_on
@@ -287,7 +349,7 @@ music_update_asm::
     or a
     ret z
     cp #2
-    jr z  , _mu_silence
+    jp z  , _mu_silence
     cp #3
     jr nz , _mu_run
     ld (hl) , #1                ;; Start request: set the mixer once
@@ -299,6 +361,7 @@ _mu_run:
     dec (hl)
     ret nz
     ld (hl) , #6                ;; 50Hz tick
+    call _mu_fade_step
     ld hl , #music_step_cnt
     dec (hl)
     jr nz , _mu_decay
@@ -339,14 +402,62 @@ _mu_have_step:
 _mu_decay:
     ld hl , #music_vol_b
     call _mu_vol_step
+    ld hl , #music_fade_vol
+    sub (hl)
+    jr nc , _mu_vb_ok
+    xor a
+_mu_vb_ok:
     ld e  , a
     ld a  , #9                  ;; Channel B volume
     call ay_write_reg
     ld hl , #music_vol_c
     call _mu_vol_step
+    ld hl , #music_fade_vol
+    sub (hl)
+    jr nc , _mu_vc_ok
+    xor a
+_mu_vc_ok:
     ld e  , a
     ld a  , #10                 ;; Channel C volume
     call ay_write_reg
+ret
+
+_mu_fade_step:
+    ld a  , (music_fade_state)
+    or a
+    ret z
+    ld hl , #music_fade_tick
+    dec (hl)
+    ret nz
+    ld (hl) , #MUSIC_FADE_SPEED
+    cp #1
+    jr nz , _mfs_in
+    ;; Fade out: increment music_fade_vol up to 15, then swap track
+    ld hl , #music_fade_vol
+    inc (hl)
+    ld a  , (hl)
+    cp #15
+    ret c
+    ld (hl) , #15
+    ld a  , (music_pending_theme)
+    cp #0xFF
+    jr z  , _mfs_done
+    call _music_load_track_di
+    ld a  , #2
+    ld (music_fade_state) , a
+    ld a  , #0xFF
+    ld (music_pending_theme) , a
+ret
+_mfs_in:
+    ld hl , #music_fade_vol
+    ld a  , (hl)
+    or a
+    jr z  , _mfs_done
+    dec (hl)
+    ret nz
+_mfs_done:
+    xor a
+    ld (music_fade_state) , a
 ret
 _mu_silence:
     ld (hl) , #0

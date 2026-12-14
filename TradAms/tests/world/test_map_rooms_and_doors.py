@@ -220,3 +220,16 @@ def test_select_palette_and_change_room_guard_invalid_room(vm: TradAmsVM) -> Non
     vm.write_bytes(vm.addr("actual_room"), [0, 0, 0, 0])
     ticks = vm.call("select_palette_colour", ix=vm.addr("actual_room"))
     assert ticks < 5000
+
+
+def test_floor_heal_skips_center_emblem_when_stairs_active(vm: TradAmsVM) -> None:
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 1])  # BOSSES_ROOM
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)  # bit 6 = center emblem
+    # Clear VRAM at (X=38, Y=100): CPC VRAM line 100 -> bank 4 (0x2000) + 12*80 (0x03C0) + 38 = 0xE3E6
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(100 << 8) | 38)
+    vram_ptr = vm.cpu.hl
+    vm.write_bytes(vram_ptr, [0] * 4)
+
+    vm.call("redraw_room_floor_art_asm")
+    assert vm.read_bytes(vram_ptr, 4) == b"\x00\x00\x00\x00"

@@ -15,6 +15,7 @@
 .globl SNAKE_SPRITE_HEAD
 .globl SNAKE_SPRITE_BODY
 .globl SNAKE_SPRITE_TAIL
+.globl hud_show_msg_asm
 
 ;;===============================================================================
 ;; SNAKE BOSS (Head = type 5, Body/Tail = type 6)
@@ -34,12 +35,20 @@ SNAKE_DIR_UP    = #1
 SNAKE_DIR_RIGHT = #2
 SNAKE_DIR_LEFT  = #3
 
-snake_tail_slot::  .db #SNAKE_INIT_SEGMENTS
-snake_dir::        .db #SNAKE_DIR_RIGHT
-snake_turn_timer:: .db #14
-snake_trail_head:: .db #16
-snake_trail_x::    .ds 32
-snake_trail_y::    .ds 32
+snake_tail_slot::         .db #SNAKE_INIT_SEGMENTS
+snake_dir::               .db #SNAKE_DIR_RIGHT
+snake_turn_timer::        .db #14
+snake_turn_base::         .db #12
+snake_self_eat_triggered:: .db #0
+snake_prev_x:             .db #0
+snake_prev_y:             .db #0
+snake_cand_p1:            .db #0
+snake_cand_p2:            .db #0
+snake_trail_head::        .db #16
+snake_trail_x::           .ds 32
+snake_trail_y::           .ds 32
+
+MSG_SNAKE_SELF_EAT: .asciz "SNAKE SELF EAT"
 
 .area _CODE
 
@@ -51,8 +60,11 @@ snake_reset_asm::
 	ld (snake_tail_slot) , a
 	ld a  , #SNAKE_DIR_RIGHT
 	ld (snake_dir) , a
-	ld a  , #14
+	ld a  , (snake_turn_base)
+	add #2
 	ld (snake_turn_timer) , a
+	xor a
+	ld (snake_self_eat_triggered) , a
 	ld a  , #16
 	ld (snake_trail_head) , a
 
@@ -87,10 +99,19 @@ snake_head_state_machine::
 	jr z  , _shs_choose_dir
 	dec a
 	ld (snake_turn_timer) , a
-	jr nz , _shs_move
+	jr nz , _shs_chk_wall_pre
 _shs_choose_dir:
 	call _snake_pick_direction
+	jr _shs_move
+_shs_chk_wall_pre:
+	ld a  , (snake_dir)
+	call _is_dir_wall_blocked
+	call z , _snake_pick_direction
 _shs_move:
+	ld a  , 0(iy)
+	ld (snake_prev_x) , a
+	ld a  , 3(iy)
+	ld (snake_prev_y) , a
 	ld d  , #0                      ;; D = 1 if clamped at wall
 	ld a  , (snake_dir)
 	cp #SNAKE_DIR_UP
@@ -137,8 +158,16 @@ _shs_set_x:
 _shs_after_move:
 	ld a  , d
 	or a
-	jr z  , _shs_record_trail
+	jr z  , _shs_chk_moved
 	call _snake_pick_direction
+_shs_chk_moved:
+	;; Never push duplicate (X, Y) into trail if cornered
+	ld a  , (snake_prev_x)
+	cp 0(iy)
+	jr nz , _shs_record_trail
+	ld a  , (snake_prev_y)
+	cp 3(iy)
+	ret z
 _shs_record_trail:
 	ld a  , (snake_trail_head)
 	ld e  , a
@@ -202,13 +231,23 @@ _shs_body_loop:
 	pop bc
 	inc c
 	djnz _shs_body_loop
-ret
+	ld c  , #0
+	call get_enemy_position
+	push hl
+	pop iy                          ;; restore IY = head position
+	jp _snake_check_self_eat
 
-;; Picks a new direction toward player_position without 180-degree reversal.
+;; Picks a new direction toward player_position without 180-degree reversal
+;; or wall-blocked directions, preferring paths free of body segments.
 ;; Preserves IY (head position).
 _snake_pick_direction:
+	ld hl , #snake_turn_base
 	ld a  , (snake_tail_slot)
-	add #8
+	add (hl)
+	cp #4
+	jr nc , _spd_tmr_ok
+	ld a  , #4
+_spd_tmr_ok:
 	ld (snake_turn_timer) , a
 
 	;; Compute preferred horizontal (C) and vertical (B) directions
@@ -231,30 +270,190 @@ _spd_go_up:
 	ld b  , #SNAKE_DIR_UP
 	neg
 _spd_compare:
-	;; Choose axis with larger delta, unless it is the exact opposite of snake_dir
 	srl a                           ;; scale Y delta (1 byte ~ 1 px vs X 1 byte = 4 px)
 	cp d
-	jr c  , _spd_try_horiz
+	jr c  , _spd_horiz_first
 	ld a  , b
-	call _is_opposite_dir
-	jr nz , _spd_commit
+	ld (snake_cand_p1) , a
 	ld a  , c
-	call _is_opposite_dir
-	jr nz , _spd_commit
-	jr _spd_fallback_perp
-_spd_try_horiz:
+	ld (snake_cand_p2) , a
+	jr _spd_search_safe
+_spd_horiz_first:
 	ld a  , c
-	call _is_opposite_dir
-	jr nz , _spd_commit
+	ld (snake_cand_p1) , a
 	ld a  , b
-	call _is_opposite_dir
+	ld (snake_cand_p2) , a
+
+_spd_search_safe:
+	;; Pass 1: valid (non-opposite, non-wall) AND body-free
+	ld a  , (snake_cand_p1)
+	call _is_dir_safe_and_free
 	jr nz , _spd_commit
-_spd_fallback_perp:
+	ld a  , (snake_cand_p2)
+	call _is_dir_safe_and_free
+	jr nz , _spd_commit
+	ld b  , #4
+	ld c  , #0
+_spd_safe_loop:
+	ld a  , c
+	call _is_dir_safe_and_free
+	jr nz , _spd_commit
+	inc c
+	djnz _spd_safe_loop
+
+	;; Pass 2: valid (non-opposite, non-wall) even if body is ahead
+	ld a  , (snake_cand_p1)
+	call _is_dir_valid
+	jr nz , _spd_commit
+	ld a  , (snake_cand_p2)
+	call _is_dir_valid
+	jr nz , _spd_commit
+	ld b  , #4
+	ld c  , #0
+_spd_valid_loop:
+	ld a  , c
+	call _is_dir_valid
+	jr nz , _spd_commit
+	inc c
+	djnz _spd_valid_loop
+
 	ld a  , (snake_dir)
-	xor #2                          ;; switch horiz<->vert without reversing
+	xor #2
 	and #3
 _spd_commit:
 	ld (snake_dir) , a
+ret
+
+;; Input: A = candidate dir | Output: Z if blocked by wall, NZ if clear
+_is_dir_wall_blocked:
+	cp #SNAKE_DIR_UP
+	jr z  , _idwb_up
+	cp #SNAKE_DIR_RIGHT
+	jr z  , _idwb_right
+	cp #SNAKE_DIR_LEFT
+	jr z  , _idwb_left
+_idwb_down:
+	ld a  , 3(iy)
+	cp #SNAKE_Y_MAX
+	jr c  , _idwb_ok
+	xor a
+ret
+_idwb_up:
+	ld a  , 3(iy)
+	cp #SNAKE_Y_MIN + 1
+	jr nc , _idwb_ok
+	xor a
+ret
+_idwb_right:
+	ld a  , 0(iy)
+	cp #SNAKE_X_MAX
+	jr c  , _idwb_ok
+	xor a
+ret
+_idwb_left:
+	ld a  , 0(iy)
+	cp #SNAKE_X_MIN + 1
+	jr nc , _idwb_ok
+	xor a
+ret
+_idwb_ok:
+	ld d  , #1
+	inc d                           ;; NZ without clobbering candidate dir
+	ld a  , e                       ;; restore candidate dir (flags unchanged)
+ret
+
+;; Input: A = candidate dir | Output: Z if opposite or wall-blocked, NZ if valid (A preserved)
+_is_dir_valid:
+	ld e  , a
+	call _is_opposite_dir
+	ret z
+	ld a  , e
+	jr _is_dir_wall_blocked
+
+;; Input: A = candidate dir | Output: NZ if valid AND next step does not hit body (A preserved)
+_is_dir_safe_and_free:
+	ld e  , a
+	call _is_dir_valid
+	ret z
+	push bc
+	push de
+	ld a  , e
+	call _is_next_step_body_free
+	pop de
+	pop bc
+	ret z
+	ld d  , #1
+	inc d                           ;; NZ without clobbering candidate dir
+	ld a  , e
+ret
+
+;; Input: A = dir, IY = head pos | Output: Z if next step hits body (2..tail), NZ if free
+_is_next_step_body_free:
+	ld d  , 0(iy)
+	ld e  , 3(iy)
+	cp #SNAKE_DIR_UP
+	jr z  , _ins_up
+	cp #SNAKE_DIR_RIGHT
+	jr z  , _ins_right
+	cp #SNAKE_DIR_LEFT
+	jr z  , _ins_left
+	ld a  , e
+	add #4
+	ld e  , a
+	jr _ins_chk
+_ins_up:
+	ld a  , e
+	sub #4
+	ld e  , a
+	jr _ins_chk
+_ins_right:
+	ld a  , d
+	add #2
+	ld d  , a
+	jr _ins_chk
+_ins_left:
+	ld a  , d
+	sub #2
+	ld d  , a
+_ins_chk:
+	ld a  , (snake_tail_slot)
+	cp #2
+	jr c  , _ins_free
+	dec a                           ;; count = tail - 1 (slots 2..tail)
+	ld b  , a
+	ld c  , #2
+_ins_loop:
+	push bc
+	push de
+	call get_enemy_position
+	pop de
+	ld a  , (hl)
+	sub d
+	jr nc , _ins_dx_ok
+	neg
+_ins_dx_ok:
+	cp #4
+	jr nc , _ins_next
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	sub e
+	jr nc , _ins_dy_ok
+	neg
+_ins_dy_ok:
+	cp #12
+	jr nc , _ins_next
+	pop bc
+	xor a                           ;; Z = hits body
+ret
+_ins_next:
+	pop bc
+	inc c
+	djnz _ins_loop
+_ins_free:
+	ld a  , #1
+	or a                            ;; NZ = free
 ret
 
 ;; Input: A = candidate dir | Output: Z if opposite to snake_dir, NZ if allowed
@@ -263,6 +462,79 @@ _is_opposite_dir:
 	xor (hl)
 	cp #1
 ret
+
+;;===============================================================================
+;; _SNAKE_CHECK_SELF_EAT
+;; Easter egg: if the player baits Snake into colliding with its own body
+;; (slots 2..snake_tail_slot), trigger instant kill.
+;;===============================================================================
+_snake_check_self_eat:
+	ld a  , (snake_tail_slot)
+	cp #2
+	ret c
+	dec a
+	ld b  , a
+	ld c  , #2
+_scse_loop:
+	push bc
+	call get_enemy_position
+	ld a  , (hl)
+	sub 0(iy)
+	jr nc , _scse_dx_ok
+	neg
+_scse_dx_ok:
+	cp #4
+	jr nc , _scse_next
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	sub 3(iy)
+	jr nc , _scse_dy_ok
+	neg
+_scse_dy_ok:
+	cp #12
+	jr nc , _scse_next
+	pop bc
+	jr _snake_self_eat_instakill
+_scse_next:
+	pop bc
+	inc c
+	djnz _scse_loop
+ret
+
+_snake_self_eat_instakill:
+	ld a  , #1
+	ld (snake_self_eat_triggered) , a
+	ld a  , (snake_tail_slot)
+	or a
+	jr z  , _sse_kill_head
+	ld b  , a
+	ld c  , #1
+_sse_seg_loop:
+	push bc
+	ld a  , c
+	add a
+	add a
+	add c
+	ld hl , #all_defined_enemies
+	call get_indexed_ptr_asm
+	ld (hl) , #0
+	call get_enemy_skills
+	inc hl
+	inc hl
+	ld (hl) , #0
+	call get_enemy_position
+	call clean_last_position_entity
+	pop bc
+	inc c
+	djnz _sse_seg_loop
+	xor a
+	ld (snake_tail_slot) , a
+_sse_kill_head:
+	ld hl , #MSG_SNAKE_SELF_EAT
+	call hud_show_msg_asm
+	jp _sdt_kill_head
 
 ;;===============================================================================
 ;; SNAKE_BODY_STATE_MACHINE (driven by snake_head_state_machine)

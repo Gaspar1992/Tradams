@@ -36,10 +36,14 @@ BURROWER_PHASE_TELEGRAPH = #3
 BURROWER_PHASE_EMERGE    = #4
 BURROWER_PHASE_STUN      = #5
 
-burrower_phase::   .db #0
-burrower_timer::   .db #0
-burrower_hidden::  .db #0           ;; 1 while underground (invisible & invulnerable)
-burrower_stunned:: .db #0           ;; 1 while stunned & vulnerable
+burrower_phase::         .db #0
+burrower_timer::         .db #0
+burrower_hidden::        .db #0           ;; 1 while underground (invisible & invulnerable)
+burrower_stunned::       .db #0           ;; 1 while stunned & vulnerable
+burrower_telegraph_len:: .db #BURROWER_TELEGRAPH_TICKS
+burrower_stun_len::      .db #BURROWER_STUN_TICKS
+burrower_under_len::     .db #BURROWER_UNDER_TICKS
+burrower_dmg::           .db #2
 
 .area _CODE
 
@@ -92,7 +96,7 @@ _bs_dive:
     ld (burrower_hidden) , a
     ld a  , #BURROWER_PHASE_UNDER
     ld (burrower_phase)  , a
-    ld a  , #BURROWER_UNDER_TICKS
+    ld a  , (burrower_under_len)
     ld (burrower_timer)  , a
 ret
 
@@ -135,7 +139,7 @@ _bu_y_ok:
     ld (burrower_hidden) , a
     ld a  , #BURROWER_PHASE_TELEGRAPH
     ld (burrower_phase)  , a
-    ld a  , #BURROWER_TELEGRAPH_TICKS
+    ld a  , (burrower_telegraph_len)
     ld (burrower_timer)  , a
     ld hl , #BURROWER_SPRITE_DIG
     jp _bs_set_sprite
@@ -157,8 +161,10 @@ _bs_telegraph:
     ld a  , (player_damage_cooldown)
     or a
     jr nz , _bs_enter_dive
+    ld a  , (burrower_dmg)
+    neg
+    ld e  , a
     ld a  , #2
-    ld e  , #-2
     call player_add_skills_values_asm
     call set_damage_cooldown
 _bs_enter_dive:
@@ -184,7 +190,7 @@ _bs_emerge:
     ld (burrower_stunned) , a
     ld a  , #BURROWER_PHASE_STUN
     ld (burrower_phase)   , a
-    ld a  , #BURROWER_STUN_TICKS
+    ld a  , (burrower_stun_len)
     ld (burrower_timer)   , a
     ld hl , #BURROWER_SPRITE_STUN
     jr _bs_set_sprite

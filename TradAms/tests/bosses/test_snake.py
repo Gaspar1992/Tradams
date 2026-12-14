@@ -141,11 +141,63 @@ def test_mine_explode_damage_on_snake_head_and_body(vm: TradAmsVM) -> None:
     vm.call("get_enemy_skills", bc=0)
     assert vm.read_u8(vm.cpu.hl + 2) == head_hp_before
 
-    # Mine at Body tail (6, 92) must route 8 dmg to snake_tail_slot (slot 5)
+    # Mine at Body tail (6, 92) overlaps tail segments -> routes 8 dmg per hit to snake_tail_slot
     vm.write_entity(mine_ent, x=6, w=4, y=92, h=12)
     vm.call("mine_explode_damage_asm", iy=mine_ent)
-    # Tail HP at Lv 3 is 4+3=7, so 8 dmg destroys at least slot 5 while Head stays alive
-    assert tail_hp_before == 7
+    assert tail_hp_before == 11
     assert vm.read_u8(vm.addr("snake_tail_slot")) < 5
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
+
+
+def test_snake_never_piles_up_on_wall(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    # Bait Snake into left wall: head near X=6 moving LEFT, player pinned at X=6
+    head_pos = _enemy_pos_addr(vm, 0)
+    vm.write_entity(head_pos, x=8, w=6, y=92, h=16, lx=8, ly=92)
+    vm.write_u8(vm.addr("snake_dir"), 3)  # LEFT
+    vm.write_entity(vm.addr("player_position"), x=6, w=4, y=92, h=16)
+
+    for _ in range(40):
+        vm.call("snake_head_state_machine")
+
+    positions = set()
+    for slot in range(6):
+        pos = _enemy_pos_addr(vm, slot)
+        x = vm.read_u8(pos)
+        y = vm.read_u8(pos + 3)
+        assert 6 <= x <= 66
+        assert 44 <= y <= 160
+        positions.add((x, y))
+
+    # Segments must stay spread out (never collapsed onto one coordinate)
+    assert len(positions) >= 4
+
+
+def test_snake_self_eat_easter_egg_instakills(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    # Arrange trail so slot 3 sits at (38, 92) and head steps right from (36, 92) into (38, 92)
+    trail_head = vm.read_u8(vm.addr("snake_trail_head"))
+    slot3_idx = (trail_head - 1 - 9) & 0x1F  # slot 3 uses trail_head - 1 - 3*3
+    # In snake_head_state_machine, trail_head increments by 1 before reading slot 3,
+    # so write (38, 92) at (trail_head - 9) & 0x1F.
+    target_idx = (trail_head - 9) & 0x1F
+    vm.write_u8(vm.addr("snake_trail_x") + target_idx, 38)
+    vm.write_u8(vm.addr("snake_trail_y") + target_idx, 92)
+    vm.write_u8(vm.addr("snake_dir"), 2)  # RIGHT
+    vm.write_u8(vm.addr("snake_turn_timer"), 10)
+
+    vm.call("snake_head_state_machine")
+
+    assert vm.read_u8(vm.addr("snake_self_eat_triggered")) == 1
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
 

@@ -285,6 +285,7 @@ ret
 .globl get_indexed_ptr_asm
 .globl spawn_puzzle_wave_asm
 .globl music_room_theme_asm
+.globl music_fade_to_theme_asm
 .globl dirty_groups
 .globl CHANGE_ROOM_GLITCH
 .globl glitch_room_active
@@ -492,5 +493,7 @@ _crc_drop_pos_ok:
 	cp #BOSSES_ROOM
 	ret nz
 	call set_stairs_asm
+	xor a							;; MUSIC_THEME_NORMAL = 0
+	call music_fade_to_theme_asm
 ret
 

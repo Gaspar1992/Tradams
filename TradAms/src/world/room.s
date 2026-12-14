@@ -919,7 +919,12 @@ _fa_traces_v:
 	ld a  , #0x80
 	call _dr_box
 ret
+.globl set_stairs
+
 _fa_emblem:
+	ld a  , (set_stairs)
+	or a
+	ret nz
 	ld hl , #actual_room + 2
 	ld a  , (hl)
 	cp #OBJECT_ROOM
