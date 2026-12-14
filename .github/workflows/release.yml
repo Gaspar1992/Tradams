@@ -33,13 +33,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/cpctelera
-          key: cpctelera-v1.4.2-u2204-v4-${{ runner.os }}
+          key: cpctelera-dev-u2204-v5-${{ runner.os }}
 
       - name: Install CPCtelera (on cache miss)
         if: steps.cache-cpct.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
-          git clone --depth 1 https://github.com/lronaldo/cpctelera.git ~/cpctelera
+          git clone --depth 1 --branch development https://github.com/lronaldo/cpctelera.git ~/cpctelera
           cd ~/cpctelera
           if ! ./setup.sh -dme </dev/null; then
             tail -n 80 ~/cpctelera/cpctelera/logs/tool_building.log || true
@@ -50,7 +50,7 @@ jobs:
       - name: Build TradAms (Release DEBUG=0)
         run: |
           export CPCT_PATH="$HOME/cpctelera/cpctelera"
-          export PATH="$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
+          export PATH="$CPCT_PATH/tools/scripts:$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
           make -C TradAms clean
           make -C TradAms
 
