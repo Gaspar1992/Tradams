@@ -207,6 +207,7 @@ enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 .globl cpct_waitVSYNC_asm
 .globl actual_room
 .globl breached_room_hard
+.globl active_room_enemy_cap
 
 .area _CODE 
 
@@ -235,6 +236,15 @@ _ser_lvl_check:
 	jr nz , _ser_lvl_nz
 	ld a , #1
 _ser_lvl_nz:
+	ld hl , #active_room_enemy_cap
+	ld b  , (hl)
+	inc b
+	dec b
+	jr z  , _ser_no_cap
+	cp b
+	jr c  , _ser_no_cap
+	ld a  , b
+_ser_no_cap:
 	cp #max_enemies_by_room
 	jp p , _max_enemies_by_p
 _enemies_by_level:

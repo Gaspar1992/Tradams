@@ -78,6 +78,7 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 .globl generate_new_connector_room
 .globl set_initial_room
 .globl actual_level
+.globl init_secret_wall_asm
 
 .area _CODE 
 
@@ -109,6 +110,7 @@ _bucle_generate_new_level_asm:
     jr nz , _bucle_generate_new_level_asm                       ;; IF A != 0 THEN JUMP
     ;; STEP 9
     call finalize_matrix_construct
+    call init_secret_wall_asm
 ret
 TIER_ROOMS_L1_2:  .db 1 , 0 , 0 , 0 , 1 , 0 , 1 , 1
 TIER_ROOMS_L3_4:  .db 1 , 1 , 0 , 1 , 1 , 0 , 1 , 1

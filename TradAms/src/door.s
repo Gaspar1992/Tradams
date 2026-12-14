@@ -123,12 +123,24 @@ door_draw_idx:  .db #0
 door_entry_cd:: .db #0
 DOOR_DIR_MASK:  .db #0x01, #0x02, #0x04, #0x08
 DOOR_MSG_BREACH:.db #4, #15, #15, #18, #0, #2, #18, #5, #1, #3, #8, #5, #4, #99 ;; "DOOR BREACHED"
+DOOR_MSG_GLITCH:.db #7, #12, #9, #20, #3, #8, #0, #2, #18, #5, #1, #3, #8, #99 ;; "GLITCH BREACH"
+GLITCH_ROOM_BANNER:: .db #7, #12, #9, #20, #3, #8, #0, #18, #15, #15, #13, #99 ;; "GLITCH ROOM"
+
+CHANGE_ROOM_GLITCH   == #0x7F
+secret_wall_room::    .db #0xFF
+secret_wall_dir::     .db #0
+secret_wall_opened::  .db #0
+glitch_room_active::  .db #0
+glitch_room_cleared:: .db #0
+glitch_return_room::  .ds 4
+glitch_return_dir::   .db #0
 
 
 ;; TOOLS
 .globl simple_loop_inc_hl
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
+.globl cpct_drawSolidBox_asm
 .globl cpct_zx7b_decrunch_s_asm
 .globl collision_entities_asm
 
@@ -150,6 +162,8 @@ DOOR_MSG_BREACH:.db #4, #15, #15, #18, #0, #2, #18, #5, #1, #3, #8, #5, #4, #99 
 .globl get_indexed_ptr_asm
 .globl hud_show_msg_asm
 .globl breached_room_hard
+.globl generated_rooms
+.globl NUMBER_OF_GENERATED_ROOMS
 
 .area _CODE 
 ;;================================================================
@@ -220,6 +234,33 @@ ret
 prepare_change:
 	push hl 						;; Save HL
 	push ix 						;; Save IX
+	ld a  , (glitch_room_active)
+	or a
+	jr z  , _pc_chk_secret
+	ld a  , #CHANGE_ROOM_GLITCH
+	ld (change_room) , a
+	pop ix
+	pop hl
+	ret
+_pc_chk_secret:
+	ld a  , (secret_wall_opened)
+	or a
+	jr z  , _pc_normal
+	ld a  , (actual_room)
+	ld hl , #secret_wall_room
+	cp (hl)
+	jr nz , _pc_normal
+	ld a  , b
+	dec a							;; A = door dir (0..3)
+	ld hl , #secret_wall_dir
+	cp (hl)
+	jr nz , _pc_normal
+	ld a  , #CHANGE_ROOM_GLITCH
+	ld (change_room) , a
+	pop ix
+	pop hl
+	ret
+_pc_normal:
 	ld ix , #change_room			;; Change Room Flag
 	ld hl ,#CONNECTS_COMPARATOR		;; HL = Pointer to Connects Comparator
 	ld a , b 						;; A = B
@@ -511,6 +552,150 @@ _bd_no_hit:
 _next_blast_door:
 	inc ix
 	djnz _loop_blast_door
+
+	;; Also check destructible secret wall if still unopened in secret_wall_room
+	ld a  , (glitch_room_active)
+	or a
+	ret nz
+	ld a  , (secret_wall_opened)
+	or a
+	ret nz
+	ld a  , (actual_room)
+	ld hl , #secret_wall_room
+	cp (hl)
+	ret nz
+	ld a  , (secret_wall_dir)
+	ld b  , a
+	add a
+	ld hl , #DOORS_POSITIONS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	inc hl
+	ld h  , (hl)					;; A = wall_x, H = wall_y
+	sub 0(iy)
+	jr nc , _sw_dx_ok
+	neg
+_sw_dx_ok:
+	cp #14
+	ret nc
+	ld a  , h
+	sub 3(iy)
+	jr nc , _sw_dy_ok
+	neg
+_sw_dy_ok:
+	cp #26
+	ret nc
+	;; Blast open secret wall!
+	ld a  , #1
+	ld (secret_wall_opened) , a
+	ld a  , #3
+	sub b							;; A = 3 - dir (EXISTING_DOORS index)
+	ld hl , #EXISTING_DOORS
+	call get_indexed_ptr_asm
+	ld (hl) , #1
+	ld c  , #1
+	call draw_door_room				;; B = secret_wall_dir, C = 1
+	ld hl , #DOOR_MSG_GLITCH
+	call hud_show_msg_asm
 ret
+
+;;===============================================================================
+;; INIT_SECRET_WALL_ASM
+;; Picks a CONNECTOR_ROOM wall with no door to act as the destructible glitch wall.
+;;===============================================================================
+init_secret_wall_asm::
+	xor a
+	ld (secret_wall_opened) , a
+	ld (glitch_room_active) , a
+	ld (glitch_room_cleared) , a
+	ld a  , #0xFF
+	ld (secret_wall_room) , a
+
+	ld a  , (NUMBER_OF_GENERATED_ROOMS)
+	or a
+	ret z
+	ld b  , a
+	ld hl , #generated_rooms
+_isw_room_loop:
+	push bc
+	push hl
+	inc hl
+	inc hl
+	ld a  , (hl)					;; room[2] = type
+	cp #1							;; CONNECTOR_ROOM
+	jr nz , _isw_next_room
+	pop hl
+	push hl
+	inc hl
+	ld d  , (hl)					;; D = connections bitmask
+	ld c  , #0						;; C = dir 0..3
+	ld b  , #4
+_isw_dir_loop:
+	ld a  , c
+	ld hl , #CONNECTION_VALUES
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	and d
+	jr z  , _isw_found
+	inc c
+	djnz _isw_dir_loop
+_isw_next_room:
+	pop hl
+	ld de , #4
+	add hl , de
+	pop bc
+	djnz _isw_room_loop
+ret
+_isw_found:
+	pop hl
+	ld a  , (hl)					;; room[0] = room index
+	ld (secret_wall_room) , a
+	ld a  , c
+	ld (secret_wall_dir) , a
+	pop bc
+ret
+
+;;===============================================================================
+;; DRAW_SECRET_WALL_CRACK_ASM
+;; Draws a subtle glitched crack on the secret wall (or open door if breached).
+;;===============================================================================
+draw_secret_wall_crack_asm::
+	ld a  , (glitch_room_active)
+	or a
+	ret nz
+	ld a  , (actual_room)
+	ld hl , #secret_wall_room
+	cp (hl)
+	ret nz
+	ld a  , (secret_wall_opened)
+	or a
+	jr z  , _dswc_crack
+	ld a  , (secret_wall_dir)
+	ld b  , a
+	ld a  , #3
+	sub b
+	ld hl , #EXISTING_DOORS
+	call get_indexed_ptr_asm
+	ld (hl) , #1
+	ld c  , #1
+	jp draw_door_room
+_dswc_crack:
+	ld a  , (secret_wall_dir)
+	add a
+	ld hl , #DOORS_POSITIONS
+	call get_indexed_ptr_asm
+	ld c  , (hl)
+	inc hl
+	ld b  , (hl)
+	inc c
+	inc b
+	inc b
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	ld a  , #0xAA
+	ld c  , #2
+	ld b  , #8
+	jp cpct_drawSolidBox_asm
 
 

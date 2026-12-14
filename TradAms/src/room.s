@@ -286,7 +286,7 @@ definedRoom actual
 definedRoom initValues
 
 MAX_NUMBER_GENERATED_ROOMS  = #25
-NUMBER_OF_GENERATED_ROOMS: .db #0
+NUMBER_OF_GENERATED_ROOMS:: .db #0
 room_walls_drawn::   .db #0
 breached_room_hard:: .db #0
 
@@ -655,9 +655,36 @@ _dr_doors_obs:
 	call draw_connection_room
 	call draw_room_floor_art
 	call draw_room_obstacles_asm
+	ld a  , (glitch_room_active)
+	or a
+	jr z  , _dr_done
+	;; Glitch room artifact bars (zero extra sprite bytes)
+	ld bc , #0x340A
+	ld a  , #0x5A
+	call _dr_glitch_bar
+	ld bc , #0x3442
+	ld a  , #0xA5
+	call _dr_glitch_bar
+	ld bc , #0xA80A
+	ld a  , #0xA5
+	call _dr_glitch_bar
+	ld bc , #0xA842
+	ld a  , #0x5A
+	call _dr_glitch_bar
+_dr_done:
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 ret
+
+_dr_glitch_bar:
+	push af
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	pop af
+	ld c  , #4
+	ld b  , #6
+	jp cpct_drawSolidBox_asm
 
 ;;===============================================================================
 ;; MOTHERBOARD 2.5D FLOOR ART (DROP-SHADOWS, PCB TRACES & ROOM EMBLEMS)
@@ -1023,6 +1050,7 @@ _next_draw_connection_room_iterator:
 	inc ix 											;; Next Door
 	dec hl 											;; Decrement Pointer to Connection Values
 	djnz _loop_draw_connection_room
+	call draw_secret_wall_crack_asm
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_ROOM_CONSTRUCTION:
@@ -1114,6 +1142,9 @@ change_room_asm::
 	call reset_attacks_asm
 	call reset_blast_fx_asm
 	call clear_room_obstacles_asm
+	ld a  , (change_room)
+	cp #CHANGE_ROOM_GLITCH
+	jp z  , _handle_glitch_transition
 	ld ix , #actual_room			;; Pointer to Actual Room
 	ld  a , 0(ix)					;; A = Index Room
 	call find_room_by_id
@@ -1142,6 +1173,70 @@ update_actual_room::
 	call set_specific_setting_room
 	ld a , #1
 	or a 
+ret
+
+_handle_glitch_transition:
+	ld ix , #actual_room
+	ld a  , (glitch_room_active)
+	or a
+	jr nz , _exit_glitch_room
+	;; Enter hidden glitch room
+	ld hl , #actual_room
+	ld de , #glitch_return_room
+	ld bc , #4
+	ldir
+	ld a  , (secret_wall_dir)
+	ld (glitch_return_dir) , a
+	ld b  , a
+	ld a  , #1
+	ld (glitch_room_active) , a
+	ld a  , b
+	xor #1							;; opposite direction = return exit door
+	ld c  , a
+	ld hl , #CONNECTION_VALUES
+	call get_indexed_ptr_asm
+	ld d  , (hl)
+	ld a  , c
+	ld hl , #CONNECTIONS_OPENED
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or d							;; open connection + open door state
+	ld 1(ix) , a
+	ld 0(ix) , #0xFE
+	ld 2(ix) , #HIDDEN_ROOM
+	ld a  , (glitch_room_cleared)
+	ld 3(ix) , a
+	ld a  , b
+	ld hl , #CONNECTS_COMPARATOR
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld (change_room) , a
+	call select_palette_colour
+	call set_next_initial_pos
+	call set_specific_setting_room
+	ld a  , #1
+	or a
+ret
+
+_exit_glitch_room:
+	xor a
+	ld (glitch_room_active) , a
+	ld hl , #glitch_return_room
+	ld de , #actual_room
+	ld bc , #4
+	ldir
+	ld a  , (glitch_return_dir)
+	xor #1
+	ld hl , #CONNECTS_COMPARATOR
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld (change_room) , a
+	call hud_clear_msg_asm
+	call select_palette_colour
+	call set_next_initial_pos
+	call set_specific_setting_room
+	ld a  , #1
+	or a
 ret
 ;;===============================================================================
 ;; FUNCTION SET_NEXT_INITIAL_POS
@@ -1276,6 +1371,17 @@ ret
 .globl spawn_puzzle_wave_asm
 .globl music_room_theme_asm
 .globl dirty_groups
+.globl CHANGE_ROOM_GLITCH
+.globl glitch_room_active
+.globl glitch_room_cleared
+.globl glitch_return_room
+.globl glitch_return_dir
+.globl secret_wall_dir
+.globl draw_secret_wall_crack_asm
+.globl GLITCH_ROOM_BANNER
+.globl player_add_shot_flag_asm
+.globl hud_show_sticky_msg_asm
+.globl hud_clear_msg_asm
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings
@@ -1343,7 +1449,7 @@ puzzle_room_settings::
 ret
 temple_room_settings::
 	call setup_temple_room_asm
-	jr _chk_fin_breach
+	jp _chk_fin_breach
 survive_room_settings::
 	call set_enemies_room_asm
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
@@ -1354,19 +1460,55 @@ survive_room_settings::
     call set_object_screen_asm			;; Set Object
 ret
 hidden_room_settings::
+	ld a  , (glitch_room_active)
+	or a
+	jr z  , _hrs_normal
+	ld a  , (glitch_room_cleared)
+	or a
+	jr nz , _hrs_banner
+	ld a  , #1
+	ld (glitch_room_cleared) , a
+	ld a  , (actual_level)
+_hrs_mod3:
+	cp #3
+	jr c  , _hrs_flag_sel
+	sub #3
+	jr _hrs_mod3
+_hrs_flag_sel:
+	ld b  , #1						;; SHOT_PIERCE
+	or a
+	jr z  , _hrs_grant_flag
+	ld b  , #2						;; SHOT_PARABOLIC
+	dec a
+	jr z  , _hrs_grant_flag
+	ld b  , #4						;; SHOT_BOUNCE
+_hrs_grant_flag:
+	ld a  , b
+	call player_add_shot_flag_asm
+	call cpct_getRandom_xsp40_u8_asm
+	and #7
+	add #3
+	ld d  , a
+	ld bc , #0x4828
+	call set_object_screen_asm
+_hrs_banner:
+	ld hl , #GLITCH_ROOM_BANNER
+	call hud_show_sticky_msg_asm
+	jp _chk_fin_breach
+_hrs_normal:
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
 	and #7								;; AND #7 Number of Random Objects
 	add #3								;; Exclude the first three objects
 	ld d , a							;; D = Random ID Object
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object
-	jr _chk_fin_breach
+	jp _chk_fin_breach
 store_room_settings::
 	call setup_store_room_asm
-	jr _chk_fin_breach
+	jp _chk_fin_breach
 bet_room_settings::
 	call setup_bet_room_asm
-	jr _chk_fin_breach
+	jp _chk_fin_breach
 object_room_settings::
 	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
 	and #15								;; AND #7 Number of Random Objects
@@ -1374,7 +1516,7 @@ object_room_settings::
 	ld d , a							;; D = Random ID Object
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object
-	jr _chk_fin_breach
+	jp _chk_fin_breach
 bosses_room_settings::
 	call set_boss_room_asm
 ret

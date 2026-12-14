@@ -14,6 +14,9 @@ BOSSES_ROOM    = #9
 MAX_ROOM_OBSTACLES = 4
 room_obstacles_count:: .db #0
 room_obstacles:: .ds 24
+active_room_tier::      .db #0
+active_room_template::  .db #0
+active_room_enemy_cap:: .db #0
 
 SAFE_OBSTACLE_SLOTS:
 	.db 18 , 58
@@ -24,14 +27,34 @@ SAFE_OBSTACLE_SLOTS:
 	.db 54 , 98
 	.db 38 , 64
 	.db 38 , 132
+	.db 28 , 72
+	.db 48 , 72
+	.db 28 , 124
+	.db 48 , 124
 
-PAT_CORNERS:  .db 4 , 0 , 1 , 2 , 3
-PAT_SIDES:    .db 2 , 4 , 5
-PAT_DIAG_A:   .db 2 , 0 , 3
-PAT_VERTICAL: .db 2 , 6 , 7
-PAT_DIAG_B:   .db 2 , 1 , 2
-OBSTACLE_PATTERNS:
-	.dw PAT_CORNERS , PAT_SIDES , PAT_DIAG_A , PAT_VERTICAL , PAT_DIAG_B
+;; 16 precalculated tactical room templates x 6 bytes:
+;; [obs_count, slot0, slot1, slot2, slot3, enemy_cap]
+TACTICAL_ROOM_TEMPLATES::
+	;; Tier 0 (levels 1-2): 2 obstacles, 2 enemies
+	.db 2 , 4 , 5 , 0 , 0 , 2
+	.db 2 , 6 , 7 , 0 , 0 , 2
+	.db 2 , 0 , 3 , 0 , 0 , 2
+	.db 2 , 1 , 2 , 0 , 0 , 2
+	;; Tier 1 (levels 3-4): 3 obstacles, 3 enemies
+	.db 3 , 0 , 1 , 7 , 0 , 3
+	.db 3 , 2 , 3 , 6 , 0 , 3
+	.db 3 , 4 , 6 , 11 , 0 , 3
+	.db 3 , 5 , 7 , 8 , 0 , 3
+	;; Tier 2 (levels 5-8): 4 obstacles, 3 enemies
+	.db 4 , 0 , 1 , 2 , 3 , 3
+	.db 4 , 4 , 5 , 6 , 7 , 3
+	.db 4 , 8 , 9 , 10 , 11 , 3
+	.db 4 , 0 , 3 , 9 , 10 , 3
+	;; Tier 3 (levels 9-16): 4 obstacles, 4 enemies
+	.db 4 , 0 , 1 , 10 , 11 , 4
+	.db 4 , 2 , 3 , 8 , 9 , 4
+	.db 4 , 4 , 5 , 8 , 11 , 4
+	.db 4 , 4 , 5 , 9 , 10 , 4
 
 Tradams_Obstacle_Tile:
 	.db #0xFF, #0xFF, #0xFF, #0xFF
@@ -76,9 +99,14 @@ Tradams_Obstacle_Chip:
 ;;===============================================================================
 ;; ROOM OBSTACLES (PATTERNS + DETERMINISTIC SAFE MIX)
 ;;===============================================================================
-;; Input: A = slot index (0..7), IY = destination TEntity in room_obstacles
+;; Input: A = slot index (0..11), IY = destination TEntity in room_obstacles
 add_obstacle_slot:
-	and #7
+_aos_mod:
+	cp #12
+	jr c , _aos_ok
+	sub #12
+	jr _aos_mod
+_aos_ok:
 	add a
 	ld hl , #SAFE_OBSTACLE_SLOTS
 	call simple_loop_inc_hl
@@ -94,8 +122,9 @@ add_obstacle_slot:
 ret
 
 setup_room_obstacles::
-	ld hl , #room_obstacles_count
-	ld (hl) , #0
+	xor a
+	ld (room_obstacles_count) , a
+	ld (active_room_enemy_cap) , a
 	ld hl , #actual_room
 	inc hl
 	inc hl
@@ -105,28 +134,49 @@ setup_room_obstacles::
 	cp #SURVIVE_ROOM
 	ret nz
 _obs_room_allowed:
+	ld a  , (actual_level)
+	cp #3
+	jr c  , _obs_t0
+	cp #5
+	jr c  , _obs_t1
+	cp #9
+	jr c  , _obs_t2
+	ld b  , #3
+	jr _obs_tier_ok
+_obs_t0:
+	ld b  , #0
+	jr _obs_tier_ok
+_obs_t1:
+	ld b  , #1
+	jr _obs_tier_ok
+_obs_t2:
+	ld b  , #2
+_obs_tier_ok:
+	ld a  , b
+	ld (active_room_tier) , a
+	add a
+	add a
+	ld b  , a                       ;; B = tier * 4
 	ld hl , #actual_room
 	ld a  , (hl)
 	ld hl , #actual_level
 	add (hl)
-	and #7
-	or a
-	ret z
-	cp #6
-	jr nc , _obs_random_mix
-	dec a
+	and #3
+	or b                            ;; A = template_idx (0..15)
+	ld (active_room_template) , a
+	ld b  , a
 	add a
-	ld hl , #OBSTACLE_PATTERNS
+	add b
+	add a                           ;; A = template_idx * 6
+	ld hl , #TACTICAL_ROOM_TEMPLATES
 	call simple_loop_inc_hl
-	ld e , (hl)
+	push hl                         ;; Save template base ptr
+	ld b  , (hl)                    ;; B = obs_count
 	inc hl
-	ld d , (hl)
-	ex de , hl
-	ld b  , (hl)
-	inc hl
-	ld de , #room_obstacles_count
 	ld a  , b
-	ld (de) , a
+	ld (room_obstacles_count) , a
+	or a
+	jr z , _obs_cap_only
 	ld iy , #room_obstacles
 _obs_pat_loop:
 	push bc
@@ -139,30 +189,12 @@ _obs_pat_loop:
 	inc hl
 	pop bc
 	djnz _obs_pat_loop
-ret
-
-_obs_random_mix:
-	ld hl , #actual_room
+_obs_cap_only:
+	pop hl
+	ld de , #5
+	add hl , de
 	ld a  , (hl)
-	ld hl , #actual_level
-	add (hl)
-	ld c  , a
-	ld b  , #3
-	ld de , #room_obstacles_count
-	ld a  , b
-	ld (de) , a
-	ld iy , #room_obstacles
-_obs_rand_loop:
-	push bc
-	ld a  , c
-	add b
-	add b
-	add b
-	call add_obstacle_slot
-	ld de , #6
-	add iy , de
-	pop bc
-	djnz _obs_rand_loop
+	ld (active_room_enemy_cap) , a
 ret
 
 clear_room_obstacles_asm::
