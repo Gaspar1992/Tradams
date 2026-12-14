@@ -1,0 +1,288 @@
+import pytest
+from z80_harness import TradAmsVM
+
+
+@pytest.fixture()
+def vm() -> TradAmsVM:
+    return TradAmsVM()
+
+
+def _spawn_boss(vm: TradAmsVM) -> int:
+    vm.call("set_boss_room_asm")
+    return vm.addr("all_enemy_position")
+
+
+
+
+def _fire_bullet_at_boss(vm: TradAmsVM) -> None:
+    bullet = vm.addr("all_attacks")
+    vm.write_bytes(bullet, [1, 0, 5, 0, 4])  # active, speed, life, dir, damage
+    boss_x = vm.read_u8(vm.addr("all_enemy_position"))
+    boss_y = vm.read_u8(vm.addr("all_enemy_position") + 3)
+    vm.write_entity(vm.addr("all_attack_position"), x=boss_x + 2, w=1, y=boss_y + 10, h=2)
+
+
+
+
+def test_generate_new_level_has_boss_and_special_rooms(vm: TradAmsVM) -> None:
+    vm.call("generate_new_level_asm")
+    rooms_raw = vm.read_bytes(vm.addr("generated_rooms"), 25 * 4)
+    room_ids = [rooms_raw[i * 4 + 2] for i in range(25) if rooms_raw[i * 4] != 0 or rooms_raw[i * 4 + 2] != 0]
+    assert 10 in room_ids  # INITIAL_ROOM
+    assert 9 in room_ids   # BOSSES_ROOM
+    assert 6 in room_ids   # STORE_ROOM
+    assert 2 in room_ids   # PUZZLE_ROOM
+
+
+def test_boss_is_jumper_three_times_player_size(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # ENEMY_JUMPER
+    assert vm.read_u8(pos + 1) == 4 * 3    # width = 3x player (4 bytes)
+    assert vm.read_u8(pos + 4) == 16 * 3   # height = 3x player (16 lines)
+
+
+def test_jumper_tires_after_three_jumps(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=120, h=16)
+    jumps = 0
+    last_phase = 0
+    for _ in range(400):
+        vm.call("jumper_state_machine")
+        phase = vm.read_u8(vm.addr("jumper_phase"))
+        if phase == 1 and last_phase != 1:
+            jumps += 1
+        last_phase = phase
+        if vm.read_u8(vm.addr("jumper_tired")) == 1:
+            break
+    assert vm.read_u8(vm.addr("jumper_tired")) == 1
+    assert jumps == 3
+    assert vm.read_u8(vm.addr("jumper_count")) == 0
+    assert vm.read_u8(pos) > 34  # it jumped towards the player on the right
+
+
+def test_jumper_only_takes_damage_while_tired(vm: TradAmsVM) -> None:
+    _spawn_boss(vm)
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+
+    vm.write_u8(vm.addr("jumper_tired"), 0)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life          # armored
+    assert vm.read_u8(vm.addr("all_attacks") + 2) == 0  # bullet absorbed
+
+    vm.write_u8(vm.addr("jumper_tired"), 1)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life - 4
+
+
+def test_jumper_is_not_solid_and_deals_contact_damage(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.call("initialize_player_asm")
+    boss_x = vm.read_u8(pos)
+    boss_y = vm.read_u8(pos + 3)
+    vm.write_entity(vm.addr("player_position"), x=boss_x + 4, w=4, y=boss_y + 16, h=16)
+
+    vm.call("check_solid_enemy_collision_asm", iy=vm.addr("player_position"))
+    assert vm.cpu.a == 0
+
+    life_before = vm.read_u8(vm.addr("player_life"))
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) < life_before
+    assert vm.read_u8(pos) == boss_x
+    assert vm.read_u8(pos + 3) == boss_y
+
+
+def test_jumper_recovers_from_tired_without_corrupting_last_y(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.write_entity(pos, x=34, w=12, y=40, h=48, lx=34, ly=40)
+    vm.write_u8(vm.addr("jumper_phase"), 3)
+    vm.write_u8(vm.addr("jumper_tired"), 1)
+    vm.write_u8(vm.addr("jumper_timer"), 1)
+    vm.call("jumper_state_machine")
+
+    assert vm.read_u8(vm.addr("jumper_tired")) == 0
+    assert vm.read_u8(pos + 5) == 40
+    spr_hi = vm.read_u8(vm.addr("all_defined_enemies") + 1)
+    spr_lo = vm.read_u8(vm.addr("all_defined_enemies") + 2)
+    assert ((spr_hi << 8) | spr_lo) == vm.addr("JUMPER_SPRITE_NORMAL")
+
+
+def test_jumper_mine_respects_armor_and_hits_full_body(vm: TradAmsVM) -> None:
+    _spawn_boss(vm)
+    mine_addr = 0x9000
+    vm.write_entity(mine_addr, x=44, w=2, y=100, h=4)  # bottom-right corner of 12x48 boss at (34, 60)
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+
+    vm.write_u8(vm.addr("jumper_tired"), 0)
+    vm.call("mine_explode_damage_asm", iy=mine_addr)
+    assert vm.read_u8(life_addr) == start_life
+
+    vm.write_u8(vm.addr("jumper_tired"), 1)
+    vm.call("mine_explode_damage_asm", iy=mine_addr)
+    assert vm.read_u8(life_addr) < start_life
+
+
+def test_jumper_death_clears_boss_room_and_spawns_stairs(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    _spawn_boss(vm)
+    vm.write_u8(vm.addr("all_enemy_skills") + 2, 0)
+    vm.call("enemies_update_asm")
+    vm.call("check_room_clear_asm")
+
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 0
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+
+
+def test_boss_room_has_no_obstacles(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    for room_idx in range(8):
+        vm.write_u8(vm.addr("actual_room"), room_idx)
+        vm.call("setup_room_obstacles")
+        assert vm.read_u8(vm.addr("room_obstacles_count")) == 0
+
+
+def test_jumper_draw_and_update_tstate_budget(vm: TradAmsVM) -> None:
+    _spawn_boss(vm)
+    vm.call("init_mask_lut_asm")
+    t_draw = vm.call("draw_sprite_masked_at_asm", hl=vm.addr("JUMPER_SPRITE_NORMAL"), bc=(60 << 8) | 34, de=(48 << 8) | 12)
+    t_ai = vm.call("jumper_state_machine")
+    assert t_draw < 42_000
+    assert t_ai < 2_000
+
+
+def test_jumper_unmasked_fast_path_in_open_space(vm: TradAmsVM) -> None:
+    pos = _spawn_boss(vm)
+    vm.write_u8(vm.addr("sr_mode"), 0)
+    vm.write_entity(pos, x=20, w=12, y=60, h=48, lx=20, ly=60)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=140, h=16)
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    t_fast = vm.call("draw_all_enemies_asm")
+    assert t_fast < 18_000
+
+
+def test_boss_room_alternates_jumper_and_burrower_by_level(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("set_boss_room_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # ENEMY_JUMPER
+
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("set_boss_room_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 4  # ENEMY_BURROWER
+    assert vm.read_u8(vm.addr("all_enemy_position") + 1) == 12
+    assert vm.read_u8(vm.addr("all_enemy_position") + 4) == 48
+
+
+def test_burrower_dives_hides_and_ignores_bullets_underground(vm: TradAmsVM) -> None:
+    vm.call("set_burrower_boss_asm")
+    # Tick through INTRO (20) + DIVE (12)
+    for _ in range(32):
+        vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_hidden")) == 1
+    assert vm.read_u8(vm.addr("burrower_phase")) == 2  # UNDERGROUND
+
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life
+    assert vm.read_u8(vm.addr("all_attacks") + 2) == 5  # bullet passes over
+
+
+def test_burrower_emerge_miss_stuns_and_allows_damage(vm: TradAmsVM) -> None:
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16)  # far away
+    vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 4  # EMERGE
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+
+    # Armored before stun
+    life_addr = vm.addr("all_enemy_skills") + 2
+    start_life = vm.read_u8(life_addr)
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life
+
+    # Tick through EMERGE (10) -> STUN
+    for _ in range(10):
+        vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 1
+
+    _fire_bullet_at_boss(vm)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(life_addr) == start_life - 4
+
+
+def test_burrower_emerge_hit_damages_player_without_stun(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)  # overlaps boss at (34, 60)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+
+    vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+
+    assert vm.read_u8(vm.addr("player_life")) < life_before
+    assert vm.read_u8(vm.addr("burrower_phase")) == 1  # DIVE directly, no stun
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+
+
+def test_burrower_telegraph_is_visible_but_harmless_until_emerge(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+
+    # Transition UNDERGROUND -> TELEGRAPH: verify 30-tick warning window
+    vm.write_u8(vm.addr("burrower_phase"), 2)
+    vm.write_u8(vm.addr("burrower_hidden"), 1)
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 3
+    assert vm.read_u8(vm.addr("burrower_hidden")) == 0
+    assert vm.read_u8(vm.addr("burrower_timer")) == 30
+
+    # Contact during TELEGRAPH must be harmless
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+
+
+def test_zx7b_boss_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
+    vm.call("set_jumper_boss_asm")
+    j_norm = vm.read_bytes(0x8000, 576)
+    j_tired = vm.read_bytes(0x8240, 576)
+    assert any(j_norm) and any(j_tired)
+    assert j_norm != j_tired
+
+    vm.call("set_burrower_boss_asm")
+    b_norm = vm.read_bytes(0x8000, 576)
+    b_dig = vm.read_bytes(0x8240, 576)
+    b_stun = vm.read_bytes(0x8480, 576)
+    assert any(b_norm) and any(b_dig) and any(b_stun)
+    assert b_norm != b_dig and b_norm != b_stun and b_dig != b_stun
+    assert b_norm != j_norm
+
+
+def test_boss_room_clear_drop_does_not_overlap_stairs(vm: TradAmsVM) -> None:
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 0])  # BOSSES_ROOM
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    assert vm.read_u8(vm.addr("all_objects")) != 0
+    obj_x = vm.read_u8(vm.addr("all_position_objects"))
+    stairs_x = vm.read_u8(vm.addr("exit_position"))
+    assert obj_x != stairs_x
+
