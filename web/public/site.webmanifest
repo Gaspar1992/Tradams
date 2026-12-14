@@ -1,0 +1,25 @@
+{
+  "name": "TradAms — Amstrad CPC 6128 Roguelike",
+  "short_name": "TradAms",
+  "description": "Roguelike en ensamblador Z80 para Amstrad CPC 6128 con emulador RVMPlayer integrado y registro evolutivo técnico.",
+  "start_url": "/Tradams/",
+  "scope": "/Tradams/",
+  "display": "standalone",
+  "background_color": "#070b0f",
+  "theme_color": "#070b0f",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/Tradams/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/Tradams/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

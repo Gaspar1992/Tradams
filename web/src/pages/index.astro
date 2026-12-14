@@ -7,7 +7,10 @@ const allReleases = (await getCollection('releases')).sort((a, b) => b.data.orde
 const latest = allReleases[0];
 ---
 
-<BaseLayout title="TradAms — Amstrad CPC 6128 Roguelike">
+<BaseLayout
+  title="TradAms — Amstrad CPC 6128 Roguelike"
+  description="Juega a TradAms directamente en tu navegador con el emulador Amstrad CPC 6128 (RVMPlayer): roguelike en ensamblador Z80 con 40 objetos, 4 jefes 3×1, ZX7B y audio AY-3-8912."
+>
   <script slot="head" src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js" is:inline></script>
 
   <header class="hero">

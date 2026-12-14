@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://gaspar1992.github.io/Tradams/sitemap.xml
