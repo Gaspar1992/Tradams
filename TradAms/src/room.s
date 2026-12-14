@@ -1382,6 +1382,8 @@ ret
 .globl player_add_shot_flag_asm
 .globl hud_show_sticky_msg_asm
 .globl hud_clear_msg_asm
+.globl pick_unlocked_item_id_asm
+.globl pick_boss_item_id_asm
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings
@@ -1510,10 +1512,7 @@ bet_room_settings::
 	call setup_bet_room_asm
 	jp _chk_fin_breach
 object_room_settings::
-	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
-	and #15								;; AND #7 Number of Random Objects
-	add #1								;; Exclude the first three objects
-	ld d , a							;; D = Random ID Object
+	call pick_unlocked_item_id_asm
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object
 	jp _chk_fin_breach
@@ -1558,17 +1557,20 @@ _crc_skip_fin:
 	push af
 	call cpct_waitVSYNC_asm
 	call draw_connection_room
+	pop af
+	push af
+	cp #BOSSES_ROOM
+	jr nz , _crc_normal_drop
+	call pick_boss_item_id_asm
+	ld bc , #0x6018
+	jr _crc_drop_pos_ok
+_crc_normal_drop:
 	call cpct_getRandom_xsp40_u8_asm
 	and #7
 	ld hl , #ROOM_CLEAR_DROP_TABLE
 	call get_indexed_ptr_asm
 	ld d  , (hl)
-	pop af
-	push af
-	cp #BOSSES_ROOM
 	ld bc , #0x6026
-	jr nz , _crc_drop_pos_ok
-	ld bc , #0x6018
 _crc_drop_pos_ok:
 	call set_object_screen_asm
 	pop af

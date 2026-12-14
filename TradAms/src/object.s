@@ -231,9 +231,31 @@ defineObjectAction jostick_a  , 13 , #jostick       , #0x1004 , 0 , 1 , 2
 defineObjectAction jostick_b  , 14 , #jostick       , #0x1004 , 0 , 0 , 1
 defineObjectAction glitch   , 15 , #glitch        , #0x1004 , 1 , 1 , 10
 defineObjectAction symbol_a , 16 , #symbol_a      , #0x1004 , 0 , 6 , 2
+;; TIER-UNLOCKED ITEMS (17..24)
+defineObjectAction cpu_overclock , 17 , #SPR_CPU_OVERCLOCK , #0x1004 , 0 , 4 , 2
+defineObjectAction turbo_bus     , 18 , #SPR_TURBO_BUS     , #0x1004 , 0 , 5 , -4
+defineObjectAction cap_bank      , 19 , #SPR_CAP_BANK      , #0x1004 , 0 , 3 , 6
+defineObjectAction long_trace    , 20 , #SPR_LONG_TRACE    , #0x1004 , 0 , 7 , 4
+defineObjectAction q_keyring     , 21 , #SPR_Q_KEYRING     , #0x1004 , 1 , 1 , 5
+defineObjectAction mine_cluster  , 22 , #SPR_MINE_CLUSTER  , #0x1004 , 1 , 2 , 5
+defineObjectAction hyper_clock   , 23 , #SPR_HYPER_CLOCK   , #0x1004 , 0 , 6 , 2
+defineObjectAction bit_vault     , 24 , #SPR_BIT_VAULT     , #0x1004 , 1 , 0 , 8
+;; EXCLUSIVE BOSS RELICS (25..32)
+defineObjectAction railgun_core   , 25 , #SPR_RAILGUN_CORE   , #0x1004 , 2 , 0 , 1
+defineObjectAction mortar_arc     , 26 , #SPR_MORTAR_ARC     , #0x1004 , 2 , 0 , 2
+defineObjectAction ricochet_coil  , 27 , #SPR_RICOCHET_COIL  , #0x1004 , 2 , 0 , 4
+defineObjectAction titan_core     , 28 , #SPR_TITAN_CORE     , #0x1004 , 0 , 3 , 8
+defineObjectAction plasma_amp     , 29 , #SPR_PLASMA_AMP     , #0x1004 , 0 , 4 , 3
+defineObjectAction zerowait_bus   , 30 , #SPR_ZEROWAIT_BUS   , #0x1004 , 0 , 5 , -5
+defineObjectAction prism_lens     , 31 , #SPR_PRISM_LENS     , #0x1004 , 2 , 0 , 5
+defineObjectAction artillery_core , 32 , #SPR_ARTILLERY_CORE , #0x1004 , 2 , 0 , 3
 
-number_of_defined_objects_id = #16
+number_of_defined_objects_id = #32
 number_of_parameters = #8
+
+TIER_POOL_SIZES:  .db #11 , #13 , #15 , #17 , #19
+run_boss_pool::   .db #25 , #26 , #27 , #28 , #29 , #30 , #31 , #32
+run_boss_pool_idx:: .db #0
 
 
 .globl all_position_objects
@@ -254,6 +276,25 @@ number_of_parameters = #8
 .globl TradamsDMG
 .globl TradamsFireRate
 .globl hud_changes
+.globl init_extra_objects_sprites_asm
+.globl max_unlocked_tier
+.globl cpct_getRandom_lcg_u8_asm
+.globl SPR_CPU_OVERCLOCK
+.globl SPR_TURBO_BUS
+.globl SPR_CAP_BANK
+.globl SPR_LONG_TRACE
+.globl SPR_Q_KEYRING
+.globl SPR_MINE_CLUSTER
+.globl SPR_HYPER_CLOCK
+.globl SPR_BIT_VAULT
+.globl SPR_RAILGUN_CORE
+.globl SPR_MORTAR_ARC
+.globl SPR_RICOCHET_COIL
+.globl SPR_TITAN_CORE
+.globl SPR_PLASMA_AMP
+.globl SPR_ZEROWAIT_BUS
+.globl SPR_PRISM_LENS
+.globl SPR_ARTILLERY_CORE
 
 ;; Functions
 .globl collision_entities_asm
@@ -434,24 +475,119 @@ _spos_no_disc:
 ret
 
 ;;=============================================================
-;; FUNCTION GET OBJECT BY ID
-;; 
-;;  Input Parameters :  D = Id
+;; FUNCTION GET OBJECT BY ID (O(1) 8-byte stride lookup)
+;;  Input Parameters :  D = Id Object (1..32)
 ;; Output Parameters : HL = Action Object
+;; Preserves: BC, DE, IX, IY
 ;;=============================================================
-get_object_by_id:
-    ld hl , #defined_objects_id             ;; HL = Pointer to Defined Action Object
-    ld b , #number_of_defined_objects_id
-    ld c , #number_of_parameters            ;; C = Number of Parameters
-_getter_object_by_id_loop:
-    ld a , (hl)                             ;;  A = (HL)
-    cp d                                    ;; COMPARE WITH D
-    ret z                                   ;; IF A == 0 RETURN
-    ld a , c                                ;; A = C
-    push bc                                 ;; Save BC
-    call simple_loop_inc_hl
-    pop bc                                  ;; Recover BC
-    djnz _getter_object_by_id_loop
+get_object_by_id::
+    ld a  , d
+    or a
+    jr z  , _gobi_clamp1
+    cp #number_of_defined_objects_id + 1
+    jr c  , _gobi_ok
+_gobi_clamp1:
+    ld a  , #1
+_gobi_ok:
+    dec a
+    ld l  , a
+    ld h  , #0
+    add hl , hl
+    add hl , hl
+    add hl , hl
+    push de
+    ld de , #defined_objects_id
+    add hl , de
+    pop de
+ret
+
+;;=============================================================
+;; PICK_UNLOCKED_ITEM_ID_ASM
+;; Output: D = random unlocked item ID in [6 .. 5 + TIER_POOL_SIZES[tier]]
+;;=============================================================
+pick_unlocked_item_id_asm::
+    ld a  , (max_unlocked_tier)
+    cp #5
+    jr c  , _pui_tier_ok
+    ld a  , #4
+_pui_tier_ok:
+    ld hl , #TIER_POOL_SIZES
+    call get_indexed_ptr_asm
+    ld b  , (hl)
+    push bc
+    call cpct_getRandom_lcg_u8_asm
+    pop bc
+_pui_mod:
+    cp b
+    jr c  , _pui_done
+    sub b
+    jr _pui_mod
+_pui_done:
+    add #6
+    ld d  , a
+ret
+
+;;=============================================================
+;; INIT_RUN_BOSS_POOL_ASM
+;; Resets and Fisher-Yates shuffles exclusive boss drops (25..32).
+;;=============================================================
+init_run_boss_pool_asm::
+    xor a
+    ld (run_boss_pool_idx) , a
+    ld hl , #run_boss_pool
+    ld a  , #25
+    ld b  , #8
+_irbp_fill:
+    ld (hl) , a
+    inc hl
+    inc a
+    djnz _irbp_fill
+
+    ld b  , #7                      ;; i = 7 down to 1
+_irbp_shuffle:
+    push bc
+    call cpct_getRandom_lcg_u8_asm
+    pop bc
+    ld c  , b
+    inc c                           ;; C = i + 1
+_irbp_mod:
+    cp c
+    jr c  , _irbp_swap
+    sub c
+    jr _irbp_mod
+_irbp_swap:
+    ;; Swap run_boss_pool[b] with run_boss_pool[a]
+    ld c  , a
+    ld a  , b
+    ld hl , #run_boss_pool
+    call get_indexed_ptr_asm
+    ex de , hl                      ;; DE = &pool[i]
+    ld a  , c
+    ld hl , #run_boss_pool
+    call get_indexed_ptr_asm        ;; HL = &pool[j]
+    ld a  , (de)
+    ld c  , (hl)
+    ld (hl) , a
+    ld a  , c
+    ld (de) , a
+    djnz _irbp_shuffle
+ret
+
+;;=============================================================
+;; PICK_BOSS_ITEM_ID_ASM
+;; Output: D = next non-repeating boss item ID (25..32)
+;;=============================================================
+pick_boss_item_id_asm::
+    ld a  , (run_boss_pool_idx)
+    and #7
+    ld c  , a
+    ld hl , #run_boss_pool
+    call get_indexed_ptr_asm
+    ld d  , (hl)
+    ld a  , c
+    inc a
+    and #7
+    ld (run_boss_pool_idx) , a
 ret
 
 ;;=============================================================
@@ -610,6 +746,7 @@ draw_objects_asm::
     bit 1 , (hl)
     ret z
     res 1 , (hl)
+    call init_extra_objects_sprites_asm
     ld hl , #all_objects        ;; HL = Pointer to Array Objects
     ld  b , #number_of_objects  ;; B = Number of Objects
     ld  c , #0                  ;; Array Pos

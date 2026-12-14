@@ -123,6 +123,7 @@ SHOT_BOUNCE    = #0x04
 .globl update_entity_position
 .globl frame_redraw_dirty
 .globl player_dirty_after
+.globl init_run_boss_pool_asm
 
 ;; OTHERS
 .globl hud_changes
@@ -172,7 +173,7 @@ _third_init_loop:
 	ld (hl) , a
 	ld hl , #actual_action
 	ld (hl) , a
-ret
+	jp init_run_boss_pool_asm
 
 ;;===============================================================================
 ;; FUNCTION PLAYER_ADD_SHOT_FLAG_ASM
