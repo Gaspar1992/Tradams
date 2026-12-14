@@ -21,10 +21,11 @@ const latest = allReleases[0];
   </header>
 
   <div class="stage">
-    <div id="cpc-screen"></div>
+    <div id="cpc-screen" role="region" aria-label="Pantalla del emulador Amstrad CPC 6128"></div>
   </div>
+  <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
-  <div class="toolbar">
+  <div class="toolbar" role="group" aria-label="Controles del emulador y descargas">
     <button class="btn primary" id="btn-focus">Activar Audio &amp; Teclado</button>
     <button class="btn" id="btn-restart">Reiniciar CPC</button>
     <button class="btn" id="btn-fullscreen">Pantalla Completa</button>
@@ -147,13 +148,74 @@ const latest = allReleases[0];
     ul { margin: 0; padding-left: 18px; font-size: 0.85rem; line-height: 1.65; }
   </style>
 
-  <script define:vars={{ dskUrl: `${base}/TradAms.dsk` }}>
+  <script define:vars={{ dskUrl: `${base}/TradAms.dsk`, cdtUrl: `${base}/TradAms.cdt` }}>
     const screenEl = document.getElementById('cpc-screen');
+    const statusEl = document.getElementById('emu-status');
+
+    function announce(msg) {
+      if (statusEl) statusEl.textContent = msg;
+    }
+
+    function hasWebGL() {
+      try {
+        const c = document.createElement('canvas');
+        return Boolean(
+          window.WebGLRenderingContext &&
+            (c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl')),
+        );
+      } catch {
+        return false;
+      }
+    }
+
+    function patchEmulatorA11y(root) {
+      if (!root) return;
+      root.querySelectorAll('img:not([alt])').forEach((img) => {
+        img.setAttribute('alt', '');
+        img.setAttribute('aria-hidden', 'true');
+      });
+      root.querySelectorAll('input[type="range"]:not([aria-label])').forEach((input) => {
+        input.setAttribute('aria-label', 'Volumen del emulador Amstrad CPC');
+      });
+      root.querySelectorAll('a:not([href])').forEach((link) => {
+        link.setAttribute('href', '#cpc-screen');
+        link.setAttribute('role', 'button');
+        if (!link.textContent?.trim() && !link.getAttribute('aria-label')) {
+          link.setAttribute('aria-label', 'Control del emulador');
+        }
+        if (!link.dataset.a11yBound) {
+          link.dataset.a11yBound = '1';
+          link.addEventListener('click', (e) => e.preventDefault());
+        }
+      });
+    }
+
+    const observer = new MutationObserver(() => patchEmulatorA11y(screenEl));
+    if (screenEl) {
+      observer.observe(screenEl, { childList: true, subtree: true });
+    }
 
     function bootEmulator() {
+      if (!screenEl) return;
       screenEl.innerHTML = '';
+      if (!hasWebGL()) {
+        screenEl.innerHTML = `
+          <div style="padding:28px;color:#e2e8f0;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:12px;">
+            <strong style="color:#38e54d;font-size:1rem;">WebGL no disponible en este navegador</strong>
+            <p style="margin:0;color:#94a3b8;font-size:0.88rem;max-width:460px;">
+              RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Puedes habilitar WebGL o descargar la imagen de disco o cinta directamente.
+            </p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+              <a class="btn primary" href="${dskUrl}" download>Descargar .DSK</a>
+              <a class="btn" href="${cdtUrl}" download>Descargar .CDT</a>
+            </div>
+          </div>`;
+        announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
+        return;
+      }
       if (typeof rvmPlayer_cpc6128 !== 'function') {
         screenEl.innerHTML = '<p style="padding:24px;color:#f87171;">No se pudo cargar RVMPlayer desde cdn.rvmplayer.org.</p>';
+        announce('No se pudo cargar el emulador RVMPlayer.');
         return;
       }
       rvmPlayer_cpc6128(screenEl, {
@@ -164,21 +226,27 @@ const latest = allReleases[0];
         command: 'run"tradams\n',
         warpFrames: 50 * 8,
       });
+      patchEmulatorA11y(screenEl);
+      announce('Emulador Amstrad CPC 6128 iniciado.');
     }
 
     document.getElementById('btn-focus')?.addEventListener('click', () => {
-      const canvas = screenEl.querySelector('canvas');
+      const canvas = screenEl?.querySelector('canvas');
       if (canvas) {
         canvas.setAttribute('tabindex', '0');
         canvas.focus();
         canvas.click();
+        announce('Teclado y audio del emulador activados.');
       }
     });
 
-    document.getElementById('btn-restart')?.addEventListener('click', bootEmulator);
+    document.getElementById('btn-restart')?.addEventListener('click', () => {
+      bootEmulator();
+      announce('Emulador reiniciado.');
+    });
 
     document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
-      if (screenEl.requestFullscreen) {
+      if (screenEl?.requestFullscreen) {
         screenEl.requestFullscreen();
       }
     });

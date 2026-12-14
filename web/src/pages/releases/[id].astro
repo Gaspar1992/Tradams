@@ -24,9 +24,9 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
   description={`Devlog técnico de TradAms ${entry.data.version}: ${entry.data.title}. Binario ${entry.data.binBytes} B, ${entry.data.freeRamKb} KB de RAM libre y ${entry.data.testsCount} tests Z80.`}
   ogType="article"
 >
-  <div class="crumb">
+  <nav class="crumb" aria-label="Ruta de navegación">
     <a href={`${base}/releases`}>← Volver al evolutivo</a>
-  </div>
+  </nav>
 
   <article class="card post">
     <header class="post-head">
@@ -63,7 +63,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     </div>
   </article>
 
-  <nav class="pager">
+  <nav class="pager" aria-label="Navegación entre versiones">
     <div>
       {prev && <a class="btn" href={`${base}/releases/${prev.id}`}>← {prev.data.version}</a>}
     </div>
@@ -95,7 +95,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     .telemetry-grid strong { color: var(--text); font-size: 0.94rem; }
     .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
     .markdown-body { font-size: 0.9rem; line-height: 1.65; margin-bottom: 20px; }
-    .markdown-body :global(h3) { color: var(--cyan); margin-top: 20px; font-size: 1.02rem; }
+    .markdown-body :global(h2) { color: var(--cyan); margin-top: 20px; font-size: 1.02rem; }
     .markdown-body :global(ul) { padding-left: 20px; }
     .post-actions { display: flex; flex-wrap: wrap; gap: 10px; }
     .pager { display: flex; justify-content: space-between; margin-top: 18px; }

@@ -24,15 +24,16 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
   <section class="card table-wrap">
     <h2>TABLA COMPARATIVA DE RELEASES</h2>
     <table>
+      <caption class="sr-only">Tabla comparativa de tamaño binario, RAM libre y tests Z80 por versión de TradAms</caption>
       <thead>
         <tr>
-          <th>Release</th>
-          <th>Commit</th>
-          <th>Highest Addr</th>
-          <th>Binario (.bin)</th>
-          <th>CDT (.cdt)</th>
-          <th>RAM Libre</th>
-          <th>Tests Z80</th>
+          <th scope="col">Release</th>
+          <th scope="col">Commit</th>
+          <th scope="col">Highest Addr</th>
+          <th scope="col">Binario (.bin)</th>
+          <th scope="col">CDT (.cdt)</th>
+          <th scope="col">RAM Libre</th>
+          <th scope="col">Tests Z80</th>
         </tr>
       </thead>
       <tbody>
@@ -46,13 +47,13 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
               <td>{r.data.highestAddr}</td>
               <td>
                 <div>{r.data.binBytes.toLocaleString('es-ES')} B</div>
-                <div class="bar-bg"><div class="bar-fill" style={`width:${binPct}%`}></div></div>
+                <div class="bar-bg" aria-hidden="true"><div class="bar-fill" style={`width:${binPct}%`}></div></div>
               </td>
               <td>{r.data.cdtBytes.toLocaleString('es-ES')} B</td>
               <td>{r.data.freeRamKb} KB</td>
               <td>
                 <div>{r.data.testsCount}</div>
-                <div class="bar-bg"><div class="bar-fill cyan" style={`width:${tstPct}%`}></div></div>
+                <div class="bar-bg" aria-hidden="true"><div class="bar-fill cyan" style={`width:${tstPct}%`}></div></div>
               </td>
             </tr>
           );
