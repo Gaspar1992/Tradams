@@ -115,6 +115,12 @@ CharSet::
     LBL_PAUSE:   .db 16 , 1  , 21 , 19 , 5 , 99
                 ;;   G   A   M    E   _   O    V    E   R    FN
     Game_Over:   .db 7 , 1 , 13 , 5 , 0 , 15 , 22 , 5 , 18 , 99
+                ;;   R   U   N   _   C   O   M   P   L   E   T   E   FN
+    Run_Complete: .db 18 , 21 , 14 , 0 , 3 , 15 , 13 , 16 , 12 , 5 , 20 , 5 , 99
+                ;;   S   Y   S   T   E   M   _   F   R   E   E   FN
+    System_Free:  .db 19 , 25 , 19 , 20 , 5 , 13 , 0 , 6 , 18 , 5 , 5 , 99
+                ;;   T   I   E   R   _   U   N   L   O   C   K   E   D   FN
+    Tier_Unlocked: .db 20 , 9 , 5 , 18 , 0 , 21 , 14 , 12 , 15 , 3 , 11 , 5 , 4 , 99
                 ;;   L    E   V    E   L    _   FN
     Level_Text:  .db 12 , 5 , 22 , 5 , 12 , 0 , 99
 
@@ -138,6 +144,7 @@ Music:
 .globl Music_option
 .globl cpct_drawSolidBox_asm
 .globl int_to_string_asm
+.globl actual_level
 .globl actual_level
 
 ;;===============================================================================
@@ -556,6 +563,33 @@ draw_game_over_screen::
     ld ix , #Sentences_values
     ld 0(ix) , #gameover_sub_pos_x
     ld 1(ix) , #gameover_sub_pos_y
+    ld 2(ix) , #0
+    ld hl , #Press_any
+    call draw_sentence
+    call reset_values
+ret
+
+draw_victory_screen::
+    ld ix , #Sentences_values
+    ld 0(ix) , #28
+    ld 1(ix) , #84
+    ld 2(ix) , #0
+    ld a  , (actual_level)
+    cp #16
+    ld hl , #Run_Complete
+    jr c  , _dvs_title
+    ld hl , #System_Free
+_dvs_title:
+    call draw_sentence
+    ld ix , #Sentences_values
+    ld 0(ix) , #27
+    ld 1(ix) , #98
+    ld 2(ix) , #0
+    ld hl , #Tier_Unlocked
+    call draw_sentence
+    ld ix , #Sentences_values
+    ld 0(ix) , #27
+    ld 1(ix) , #114
     ld 2(ix) , #0
     ld hl , #Press_any
     call draw_sentence

@@ -73,6 +73,9 @@ TURRET_HEIGHT = #16
 .globl snake_damage_tail_asm
 .globl SNAKE_SPRITE_HEAD
 .globl SNAKE_SPRITE_BODY
+.globl overlord_state_machine
+.globl overlord_on_death_asm
+.globl OVERLORD_SPRITE_SHIELD
 .globl player_shot_flags
 .globl attack_pierce_cd
 ;;===============================================================================
@@ -85,6 +88,7 @@ ENEMY_JUMPER     = #3
 ENEMY_BURROWER   = #4
 ENEMY_SNAKE_HEAD = #5
 ENEMY_SNAKE_BODY = #6
+ENEMY_OVERLORD   = #7
 
 ROBOT_DOWN_STATE = #0
 ROBOT_LEFT_STATE = #1
@@ -193,6 +197,11 @@ ENEMY_ARCHETYPES::
 	.dw snake_body_state_machine
 	.db #0x05 , #0
 	.dw SNAKE_SPRITE_BODY
+
+	.db #12 , #48
+	.dw overlord_state_machine
+	.db #0x0D , #0
+	.dw OVERLORD_SPRITE_SHIELD
 
 room_env_variant::   .db #0
 enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
@@ -990,6 +999,16 @@ disable_enemy:
 	ld hl , #all_defined_enemies
 	call get_indexed_ptr_asm
 	ld (hl) , #0						;; active = 0
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)						;; A = enemy type
+	cp #ENEMY_OVERLORD
+	jr nz , _de_not_overlord
+	push bc
+	call overlord_on_death_asm
+	pop bc
+_de_not_overlord:
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	call get_enemy_position				;; HL = Get Enemy Position

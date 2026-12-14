@@ -159,7 +159,7 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
     vm.call("check_room_clear_asm")
     assert vm.read_u8(vm.addr("set_stairs")) == 1
     all_objs = vm.read_bytes(vm.addr("all_objects"), 10)
-    assert any(25 <= oid <= 32 for oid in all_objs), f"No boss relic in {list(all_objs)}"
+    assert any(25 <= oid <= 36 for oid in all_objs), f"No boss relic in {list(all_objs)}"
 
     ex = vm.read_u8(vm.addr("exit_position"))
     ey = vm.read_u8(vm.addr("exit_position") + 3)

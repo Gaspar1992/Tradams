@@ -48,12 +48,25 @@ defineObjectAction plasma_amp     , 29 , #SPR_PLASMA_AMP     , #0x1004 , 0 , 4 ,
 defineObjectAction zerowait_bus   , 30 , #SPR_ZEROWAIT_BUS   , #0x1004 , 0 , 5 , -5
 defineObjectAction prism_lens     , 31 , #SPR_PRISM_LENS     , #0x1004 , 2 , 0 , 5
 defineObjectAction artillery_core , 32 , #SPR_ARTILLERY_CORE , #0x1004 , 2 , 0 , 3
+;; EXCLUSIVE BOSS RELICS EXTENDED (33..36)
+defineObjectAction omega_cap      , 33 , #SPR_OMEGA_CAP      , #0x1004 , 0 , 3 , 10
+defineObjectAction nova_driver    , 34 , #SPR_NOVA_DRIVER    , #0x1004 , 0 , 4 , 4
+defineObjectAction quantum_bus    , 35 , #SPR_QUANTUM_BUS    , #0x1004 , 2 , 0 , 6
+defineObjectAction phantom_core   , 36 , #SPR_PHANTOM_CORE   , #0x1004 , 2 , 0 , 7
+;; TIER-UNLOCKED ITEMS EXTENDED (37..40)
+defineObjectAction sync_crystal   , 37 , #SPR_SYNC_CRYSTAL   , #0x1004 , 0 , 5 , -4
+defineObjectAction surge_cell     , 38 , #SPR_SURGE_CELL     , #0x1004 , 0 , 6 , 2
+defineObjectAction hex_cache      , 39 , #SPR_HEX_CACHE      , #0x1004 , 1 , 0 , 12
+defineObjectAction apex_shield    , 40 , #SPR_APEX_SHIELD    , #0x1004 , 0 , 2 , 20
 
-number_of_defined_objects_id = #32
+number_of_defined_objects_id = #40
 number_of_parameters = #8
 
-TIER_POOL_SIZES:  .db #11 , #13 , #15 , #17 , #19
-run_boss_pool::   .db #25 , #26 , #27 , #28 , #29 , #30 , #31 , #32
+TIER_POOL_SIZES:  .db #11 , #14 , #17 , #20 , #23
+UNLOCKED_ITEM_IDS:
+    .db #6 , #7 , #8 , #9 , #10 , #11 , #12 , #13 , #14 , #15 , #16
+    .db #17 , #18 , #19 , #20 , #21 , #22 , #23 , #24 , #37 , #38 , #39 , #40
+run_boss_pool::   .db #25 , #26 , #27 , #28 , #29 , #30 , #31 , #32 , #33 , #34 , #35 , #36
 run_boss_pool_idx:: .db #0
 
 
@@ -89,6 +102,14 @@ run_boss_pool_idx:: .db #0
 .globl SPR_ZEROWAIT_BUS
 .globl SPR_PRISM_LENS
 .globl SPR_ARTILLERY_CORE
+.globl SPR_OMEGA_CAP
+.globl SPR_NOVA_DRIVER
+.globl SPR_QUANTUM_BUS
+.globl SPR_PHANTOM_CORE
+.globl SPR_SYNC_CRYSTAL
+.globl SPR_SURGE_CELL
+.globl SPR_HEX_CACHE
+.globl SPR_APEX_SHIELD
 .globl max_unlocked_tier
 .globl get_indexed_ptr_asm
 .globl cpct_getRandom_lcg_u8_asm
@@ -143,27 +164,28 @@ _pui_mod:
     sub b
     jr _pui_mod
 _pui_done:
-    add #6
-    ld d  , a
+    ld hl , #UNLOCKED_ITEM_IDS
+    call get_indexed_ptr_asm
+    ld d  , (hl)
 ret
 
 ;;=============================================================
 ;; INIT_RUN_BOSS_POOL_ASM
-;; Resets and Fisher-Yates shuffles exclusive boss drops (25..32).
+;; Resets and Fisher-Yates shuffles exclusive boss drops (25..36).
 ;;=============================================================
 init_run_boss_pool_asm::
     xor a
     ld (run_boss_pool_idx) , a
     ld hl , #run_boss_pool
     ld a  , #25
-    ld b  , #8
+    ld b  , #12
 _irbp_fill:
     ld (hl) , a
     inc hl
     inc a
     djnz _irbp_fill
 
-    ld b  , #7                      ;; i = 7 down to 1
+    ld b  , #11                     ;; i = 11 down to 1
 _irbp_shuffle:
     push bc
     call cpct_getRandom_lcg_u8_asm
@@ -195,18 +217,24 @@ ret
 
 ;;=============================================================
 ;; PICK_BOSS_ITEM_ID_ASM
-;; Output: D = next non-repeating boss item ID (25..32)
+;; Output: D = next non-repeating boss item ID (25..36)
 ;;=============================================================
 pick_boss_item_id_asm::
     ld a  , (run_boss_pool_idx)
-    and #7
+    cp #12
+    jr c  , _pbi_idx_ok
+    xor a
+_pbi_idx_ok:
     ld c  , a
     ld hl , #run_boss_pool
     call get_indexed_ptr_asm
     ld d  , (hl)
     ld a  , c
     inc a
-    and #7
+    cp #12
+    jr c  , _pbi_wrap_ok
+    xor a
+_pbi_wrap_ok:
     ld (run_boss_pool_idx) , a
 ret
 

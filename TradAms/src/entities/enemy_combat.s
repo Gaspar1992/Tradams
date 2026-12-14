@@ -4,6 +4,7 @@ ENEMY_JUMPER     = #3
 ENEMY_BURROWER   = #4
 ENEMY_SNAKE_HEAD = #5
 ENEMY_SNAKE_BODY = #6
+ENEMY_OVERLORD   = #7
 max_enemies_by_room = #8
 defined_enemy_params = #5
 states_filter = #0x03
@@ -39,6 +40,7 @@ states_filter = #0x03
 .globl burrower_phase
 .globl burrower_stunned
 .globl snake_damage_tail_asm
+.globl overlord_vulnerable
 
 .area _CODE
 
@@ -511,6 +513,8 @@ _is_boss_armored:
 	jr z  , _iba_burrower
 	cp #ENEMY_SNAKE_HEAD
 	jr z  , _iba_always
+	cp #ENEMY_OVERLORD
+	jr z  , _iba_overlord
 	xor a
 ret
 _iba_always:
@@ -523,5 +527,9 @@ _iba_jumper:
 ret
 _iba_burrower:
 	ld a  , (burrower_stunned)
+	xor #1
+ret
+_iba_overlord:
+	ld a  , (overlord_vulnerable)
 	xor #1
 ret

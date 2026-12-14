@@ -30,6 +30,7 @@
 .globl draw_pause_screen
 .globl clear_pause_screen
 .globl draw_game_over_screen
+.globl draw_victory_screen
 .globl draw_level_screen
 ;; ATTACK
 .globl update_attacks_asm
@@ -101,6 +102,7 @@
 
 max_unlocked_tier:: .db #0           ;; 0..4, persists across runs in RAM
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
+victory_flag:       .db #0
 
 .area _CODE 
 
@@ -297,10 +299,14 @@ continue_game_bucle:
 .endif
     jp _loop_game_bucle
 _run_victory:
+    ld a  , #1
+    ld (victory_flag) , a
+    jr _end_run_common
 _game_over:
+    xor a
+    ld (victory_flag) , a
+_end_run_common:
     call music_stop_asm
-    ld hl , #actual_level
-    ld (hl) , #0
     ;; Wait VSYNC
     call cpct_waitVSYNC_asm
     xor a
@@ -321,6 +327,8 @@ _game_over:
     ld (hl) , a
     call clear_screen_asm
     call game_over_bucle
+    ld hl , #actual_level
+    ld (hl) , #0
 ret
 
 level_transition_screen:
@@ -385,7 +393,13 @@ game_over_bucle:
     call cpct_waitVSYNC_asm
     xor a
     ld (raster_zone) , a
+    ld a  , (victory_flag)
+    or a
+    jr nz , _gob_victory
     call draw_game_over_screen
+    jr _go_wait_release1
+_gob_victory:
+    call draw_victory_screen
 _go_wait_release1:
     call cpct_waitVSYNC_asm
     xor a

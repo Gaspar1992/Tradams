@@ -17,6 +17,11 @@
 .globl SNAKE_SPRITE_TAIL
 .globl snake_reset_asm
 .globl snake_turn_base
+.globl OVERLORD_SPRITE_SHIELD
+.globl OVERLORD_PACK_ZX7B_END
+.globl overlord_reset_asm
+.globl overlord_vuln_len
+.globl overlord_barrage_cd
 .globl cpct_zx7b_decrunch_s_asm
 .globl JUMPER_PACK_ZX7B_END
 .globl BURROWER_PACK_ZX7B_END
@@ -36,6 +41,7 @@ ENEMY_JUMPER     = #3
 ENEMY_BURROWER   = #4
 ENEMY_SNAKE_HEAD = #5
 ENEMY_SNAKE_BODY = #6
+ENEMY_OVERLORD   = #7
 JUMPER_WIDTH     = #12                   ;; 3x player width (4)
 JUMPER_HEIGHT    = #48                   ;; 3x player height (16)
 states_filter    = #0x03
@@ -48,6 +54,7 @@ BOSS_CATALOG::
 	.db #14 , #4 , #110 , #2 , #4 , #3  , #2  , #8   ;; 0: Jumper (jumps=3, step_x=2, step_y=8)
 	.db #16 , #5 , #120 , #2 , #4 , #30 , #60 , #25  ;; 1: Burrower (telegraph=30, stun=60, under=25)
 	.db #5  , #2 , #35  , #2 , #5 , #12 , #2  , #4   ;; 2: Snake (seg_hp=5+2*lvl, turn_base=12, spd 2x4)
+	.db #40 , #5 , #140 , #2 , #4 , #65 , #14 , #2   ;; 3: Overlord (HP=40+5*lvl, dmg=2+lvl/4)
 
 .area _CODE
 
@@ -58,6 +65,12 @@ set_boss_room_asm::
 	ld a  , (actual_level)
 	or a
 	jr z  , set_jumper_boss_asm
+	cp #8
+	jp z  , set_overlord_boss_asm
+	cp #12
+	jp z  , set_overlord_boss_asm
+	cp #16
+	jp z  , set_overlord_boss_asm
 _sbr_mod3:
 	cp #3
 	jr c  , _sbr_mod_done
@@ -156,6 +169,49 @@ _sbb_und_min:
 	ld a  , #14
 _sbb_und_ok:
 	ld (burrower_under_len) , a
+ret
+
+set_overlord_boss_asm::
+	ld hl , #OVERLORD_PACK_ZX7B_END
+	ld de , #0x847F
+	call cpct_zx7b_decrunch_s_asm
+	ld hl , #OVERLORD_SPRITE_SHIELD
+	ld a  , #ENEMY_OVERLORD
+	ld b  , #3                      ;; catalog index 3 = Overlord
+	call _setup_boss_common
+	ld c  , #0
+	call get_enemy_position
+	push hl
+	pop iy
+	ld 0(iy) , #34
+	ld 2(iy) , #34
+	ld 3(iy) , #52
+	ld 5(iy) , #52
+	call overlord_reset_asm
+	;; vuln_len = max(36, 75 - level * 2)
+	ld a  , (actual_level)
+	add a
+	ld b  , a
+	ld a  , #75
+	sub b
+	jr c  , _sob_vl_min
+	cp #36
+	jr nc , _sob_vl_ok
+_sob_vl_min:
+	ld a  , #36
+_sob_vl_ok:
+	ld (overlord_vuln_len) , a
+	;; barrage_cd = max(8, 18 - level / 2)
+	ld a  , (actual_level)
+	srl a
+	ld b  , a
+	ld a  , #18
+	sub b
+	cp #8
+	jr nc , _sob_bc_ok
+	ld a  , #8
+_sob_bc_ok:
+	ld (overlord_barrage_cd) , a
 ret
 
 set_snake_boss_asm::
