@@ -75,4 +75,4 @@ jobs:
             TradAms/TradAms.cdt \
             TradAms/obj/TradAms.bin \
             --title "TradAms $TAG" \
-            --generate-release-notes
+            --generate-notes
