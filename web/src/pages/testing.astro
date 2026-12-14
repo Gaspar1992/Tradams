@@ -1,0 +1,208 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import benchmarks from '../data/benchmarks.json';
+
+const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyMeanT));
+---
+
+<BaseLayout
+  title="TradAms — Testing Headless Z80 & Benchmarks CPC"
+  description={`Cómo se verifican los ${benchmarks.totalTests} tests headless Z80 de TradAms en 0,25 s y benchmarks reales de 1 a 8 enemigos, jefes 3×1 y Bullet Hell en Amstrad CPC 6128.`}
+>
+  <header class="page-head">
+    <h1>TESTING Z80 &amp; BENCHMARKS CPC</h1>
+    <p>
+      Explicación técnica de la suite de <strong>{benchmarks.totalTests} tests headless</strong> en Python
+      y mediciones reales en <em>T-states</em> sobre el Zilog Z80A (4 MHz) del Amstrad CPC 6128.
+    </p>
+  </header>
+
+  <section class="card block">
+    <h2>1. ¿Cómo funciona y para qué sirve el testing en Z80?</h2>
+    <p class="lead">
+      Depurar ensamblador Z80 solo mirando un emulador visual oculta bugs sutiles (registros corruptos,
+      colisiones asimétricas o regresiones de velocidad). TradAms ejecuta el binario real compilado por
+      CPCtelera dentro de una máquina virtual Z80 sin pantalla (<code>TradAmsVM</code>) controlada desde <code>pytest</code>.
+    </p>
+    <div class="steps-grid">
+      <div class="step-box">
+        <span class="badge">Paso 1</span>
+        <h3>Compilación Real</h3>
+        <p>CPCtelera ensambla <code>TradAms.bin</code> y exporta la tabla de símbolos <code>TradAms.noi</code>.</p>
+      </div>
+      <div class="step-box">
+        <span class="badge">Paso 2</span>
+        <h3>Inyección y Ciclo Z80</h3>
+        <p><code>TradAmsVM</code> carga el binario en RAM, prepara registros/entidades y ejecuta rutinas contando <em>T-states</em> exactos.</p>
+      </div>
+      <div class="step-box">
+        <span class="badge">Paso 3</span>
+        <h3>Puerta en CI (0,25 s)</h3>
+        <p>Cada <em>push</em> en GitHub Actions valida los {benchmarks.totalTests} tests antes de publicar la web o una release.</p>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Cobertura de los 6 dominios de testing headless Z80 y errores reales detectados</caption>
+        <thead>
+          <tr>
+            <th scope="col">Dominio</th>
+            <th scope="col">Ruta</th>
+            <th scope="col">Objetivo técnico</th>
+            <th scope="col">Bug real detectado / prevenido</th>
+          </tr>
+        </thead>
+        <tbody>
+          {benchmarks.domains.map((d) => (
+            <tr>
+              <td><strong>{d.name}</strong></td>
+              <td><code>{d.path}</code></td>
+              <td>{d.focus}</td>
+              <td>{d.realBugCaught}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card block">
+    <h2>2. Escalado de 1 a 8 enemigos simultáneos (Amstrad CPC 6128)</h2>
+    <p class="lead">
+      En PAL a 50 Hz, el Z80A dispone de <strong>{benchmarks.cpc50HzT.toLocaleString('es-ES')} T-states</strong> por cuadro
+      (<strong>{benchmarks.cpc25HzT.toLocaleString('es-ES')} T</strong> para 25 FPS). Esta prueba ejecuta el bucle real
+      completo (<em>update + colisiones + 3 pasadas de render + HUD + audio 50 Hz</em>) con 4 obstáculos y balas del jugador.
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Escalado de ciclos Z80 y FPS estimados de 1 a 8 enemigos simultáneos</caption>
+        <thead>
+          <tr>
+            <th scope="col">Enemigos</th>
+            <th scope="col">Media sostenida</th>
+            <th scope="col">Pico sostenido</th>
+            <th scope="col">% Frame 50 Hz</th>
+            <th scope="col">FPS est.</th>
+            <th scope="col">Desglose (Upd / Col / Ren)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {benchmarks.enemyScaling.map((row) => {
+            const pct = Math.round((row.steadyMeanT / maxScalingT) * 100);
+            return (
+              <tr>
+                <td><strong>{row.enemies}</strong></td>
+                <td>
+                  <div>{row.steadyMeanT.toLocaleString('es-ES')} T</div>
+                  <div class="bar-bg" aria-hidden="true"><div class="bar-fill" style={`width:${pct}%`}></div></div>
+                </td>
+                <td>{row.steadyPeakT.toLocaleString('es-ES')} T</td>
+                <td>{row.pct50Hz}%</td>
+                <td><span class="badge cyan">~{row.estFps} FPS</span></td>
+                <td><code>{row.updateT.toLocaleString('es-ES')} / {row.collisionsT.toLocaleString('es-ES')} / {row.renderT.toLocaleString('es-ES')}</code></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card block">
+    <h2>3. Escenarios más duros y Jefes 3×1</h2>
+    <p class="lead">
+      Validación de los casos de estrés máximo: jefe final en <em>Enrage</em>, <em>Snake</em> de 6 entidades,
+      <em>Bullet Hell</em> (6 balas enemigas + 3 minas + 4 enemigos + dash) y explosión simultánea de 4 obstáculos.
+    </p>
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Benchmarks de escenarios de estrés máximo y jefes 3x1 en TradAms</caption>
+        <thead>
+          <tr>
+            <th scope="col">Escenario extremo</th>
+            <th scope="col">Media sostenida</th>
+            <th scope="col">Pico sostenido</th>
+            <th scope="col">Pico entrada (F0)</th>
+            <th scope="col">FPS est.</th>
+          </tr>
+        </thead>
+        <tbody>
+          {benchmarks.hardScenarios.map((s) => (
+            <tr>
+              <td><strong>{s.name}</strong></td>
+              <td>{s.steadyMeanT.toLocaleString('es-ES')} T</td>
+              <td>{s.steadyPeakT.toLocaleString('es-ES')} T</td>
+              <td>{s.frame0PeakT.toLocaleString('es-ES')} T</td>
+              <td><span class="badge">~{s.estFps} FPS</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card block">
+    <h2>4. Impacto medido de las optimizaciones Z80</h2>
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Comparativa de ciclos ahorrados gracias a las optimizaciones Z80</caption>
+        <thead>
+          <tr>
+            <th scope="col">Optimización</th>
+            <th scope="col">Ruta rápida / optimizada</th>
+            <th scope="col">Ruta completa / sin saltar</th>
+            <th scope="col">Ganancia medida</th>
+          </tr>
+        </thead>
+        <tbody>
+          {benchmarks.microOptimizations.map((m) => (
+            <tr>
+              <td><strong>{m.name}</strong></td>
+              <td><code>{m.optimizedT.toLocaleString('es-ES')} T</code></td>
+              <td>{m.baselineT ? `${m.baselineT.toLocaleString('es-ES')} T` : 'Carga única al entrar'}</td>
+              <td><span class="badge cyan">{m.speedup}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <style>
+    .page-head { margin-bottom: 20px; }
+    .page-head h1 { margin: 0 0 6px; color: var(--accent); letter-spacing: 0.08em; }
+    .page-head p { margin: 0; color: var(--muted); font-size: 0.9rem; }
+    .block { margin-bottom: 20px; }
+    .block h2 { margin: 0 0 10px; font-size: 1rem; color: var(--cyan); letter-spacing: 0.04em; }
+    .lead { margin: 0 0 14px; font-size: 0.87rem; line-height: 1.6; color: var(--text); }
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .step-box {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .step-box h3 { margin: 8px 0 4px; font-size: 0.92rem; color: var(--accent); }
+    .step-box p { margin: 0; font-size: 0.82rem; line-height: 1.5; color: var(--muted); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .bar-bg {
+      margin-top: 4px;
+      width: 96px;
+      height: 5px;
+      background: #1a2430;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; background: var(--accent); }
+  </style>
+</BaseLayout>

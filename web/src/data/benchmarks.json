@@ -1,0 +1,255 @@
+{
+  "cpc50HzT": 79872,
+  "cpc25HzT": 159744,
+  "totalTests": 217,
+  "domains": [
+    {
+      "name": "Core & Performance",
+      "path": "tests/core/",
+      "focus": "Presupuestos de ciclos Z80 (50Hz/25Hz), escalado 1-8 enemigos, Bullet Hell, RNG, pausa y E2E multi-run.",
+      "realBugCaught": "Validacion de picos de frame 0 vs estado estacionario y presupuesto ISR de audio."
+    },
+    {
+      "name": "Entities & Collisions",
+      "path": "tests/entities/",
+      "focus": "Matriz de 37 colisiones (ejes X/Y, balas rebotadas, obstaculos), 40 objetos, sinergias de disparo y dash.",
+      "realBugCaught": "Bug real en hazards.s donde balas enemigas horizontales saltaban check_obstacle_collision_asm."
+    },
+    {
+      "name": "Bosses 3x1",
+      "path": "tests/bosses/",
+      "focus": "Maquinas de estado Jumper, Burrower, Snake (Nokia steering + instakill + Space Invaders) y Overlord Enraged.",
+      "realBugCaught": "Corrupcion de BC en PRNG sobre enemigos estaticos y bloqueos de Snake contra muros."
+    },
+    {
+      "name": "World & Rooms",
+      "path": "tests/world/",
+      "focus": "Generacion procedural por tiers, 16 salas tacticas, puertas, muro secreto / Glitch Room, minimapa y obstaculos destructibles.",
+      "realBugCaught": "Bloqueo de puertas en combate y superposicion de escalera sobre obstaculos."
+    },
+    {
+      "name": "UI & HUD",
+      "path": "tests/ui/",
+      "focus": "Paletas de bioma, barra de vida de jefe, resumen Game Over / Victoria, mensajes sticky de tienda y codigos T1R4..T416.",
+      "realBugCaught": "Bug de registro D compartido como contador y divisor DE en hud_draw_boss_bar_asm."
+    },
+    {
+      "name": "Audio AY-3-8912",
+      "path": "tests/audio/",
+      "focus": "Multiplexacion 300Hz->50Hz, 3 temas musicales, SFX canal A y transiciones fade-out/fade-in.",
+      "realBugCaught": "Estabilidad del presupuesto de interrupcion (< 3,7% de un frame PAL)."
+    }
+  ],
+  "enemyScaling": [
+    {
+      "steadyMeanT": 57145,
+      "steadyPeakT": 72853,
+      "frame0PeakT": 247203,
+      "estFps": 50.0,
+      "pct50Hz": 71.5,
+      "updateT": 11987,
+      "collisionsT": 6411,
+      "renderT": 29212,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 1
+    },
+    {
+      "steadyMeanT": 72244,
+      "steadyPeakT": 101749,
+      "frame0PeakT": 275404,
+      "estFps": 50.0,
+      "pct50Hz": 90.4,
+      "updateT": 12744,
+      "collisionsT": 9306,
+      "renderT": 30296,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 2
+    },
+    {
+      "steadyMeanT": 88834,
+      "steadyPeakT": 125502,
+      "frame0PeakT": 289384,
+      "estFps": 45.0,
+      "pct50Hz": 111.2,
+      "updateT": 16956,
+      "collisionsT": 11733,
+      "renderT": 36049,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 3
+    },
+    {
+      "steadyMeanT": 108458,
+      "steadyPeakT": 169296,
+      "frame0PeakT": 305288,
+      "estFps": 36.8,
+      "pct50Hz": 135.8,
+      "updateT": 18617,
+      "collisionsT": 14231,
+      "renderT": 42896,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 4
+    },
+    {
+      "steadyMeanT": 119132,
+      "steadyPeakT": 180215,
+      "frame0PeakT": 300998,
+      "estFps": 33.5,
+      "pct50Hz": 149.2,
+      "updateT": 26736,
+      "collisionsT": 16984,
+      "renderT": 65432,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 5
+    },
+    {
+      "steadyMeanT": 135789,
+      "steadyPeakT": 207109,
+      "frame0PeakT": 318044,
+      "estFps": 29.4,
+      "pct50Hz": 170.0,
+      "updateT": 31088,
+      "collisionsT": 19482,
+      "renderT": 73606,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 6
+    },
+    {
+      "steadyMeanT": 155900,
+      "steadyPeakT": 259045,
+      "frame0PeakT": 336696,
+      "estFps": 25.6,
+      "pct50Hz": 195.2,
+      "updateT": 34877,
+      "collisionsT": 21909,
+      "renderT": 67375,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 7
+    },
+    {
+      "steadyMeanT": 163867,
+      "steadyPeakT": 271870,
+      "frame0PeakT": 366965,
+      "estFps": 24.4,
+      "pct50Hz": 205.2,
+      "updateT": 35875,
+      "collisionsT": 24804,
+      "renderT": 69597,
+      "hudT": 1528,
+      "audioT": 126,
+      "enemies": 8
+    }
+  ],
+  "hardScenarios": [
+    {
+      "name": "Lv16 Mainframe Overlord Enraged (3x1 + RAGE)",
+      "steadyMeanT": 79835,
+      "steadyPeakT": 117084,
+      "frame0PeakT": 294705,
+      "estFps": 50.0,
+      "pct50Hz": 100.0,
+      "updateT": 9145,
+      "collisionsT": 6898,
+      "renderT": 88650,
+      "hudT": 2459,
+      "audioT": 126
+    },
+    {
+      "name": "Lv14 Burrower Boss (3x1 + balas + mina)",
+      "steadyMeanT": 83215,
+      "steadyPeakT": 87532,
+      "frame0PeakT": 296130,
+      "estFps": 48.0,
+      "pct50Hz": 104.2,
+      "updateT": 7274,
+      "collisionsT": 4704,
+      "renderT": 66682,
+      "hudT": 3356,
+      "audioT": 126
+    },
+    {
+      "name": "Lv16 Caos Tactico (4 obs + 4 enemigos + 3x shots + dash)",
+      "steadyMeanT": 83871,
+      "steadyPeakT": 112273,
+      "frame0PeakT": 331366,
+      "estFps": 47.6,
+      "pct50Hz": 105.0,
+      "updateT": 15775,
+      "collisionsT": 11879,
+      "renderT": 39531,
+      "hudT": 1528,
+      "audioT": 126
+    },
+    {
+      "name": "Lv15 Snake Boss (6 entidades + balas + barra HP)",
+      "steadyMeanT": 97921,
+      "steadyPeakT": 164840,
+      "frame0PeakT": 313000,
+      "estFps": 40.8,
+      "pct50Hz": 122.6,
+      "updateT": 12097,
+      "collisionsT": 16425,
+      "renderT": 49663,
+      "hudT": 4443,
+      "audioT": 126
+    },
+    {
+      "name": "Bullet Hell (6 balas enemigas + 3 minas + 4 enemigos + dash)",
+      "steadyMeanT": 154882,
+      "steadyPeakT": 219409,
+      "frame0PeakT": 378923,
+      "estFps": 25.8,
+      "pct50Hz": 193.9,
+      "updateT": 32679,
+      "collisionsT": 11879,
+      "renderT": 66652,
+      "hudT": 1528,
+      "audioT": 126
+    },
+    {
+      "name": "Spike Explosion (1 mina destruye 4 obstaculos a la vez)",
+      "steadyMeanT": 273966,
+      "steadyPeakT": 273966,
+      "frame0PeakT": 273966,
+      "estFps": 14.6,
+      "pct50Hz": 343.0,
+      "updateT": 54459,
+      "collisionsT": 1905,
+      "renderT": 172437,
+      "hudT": 44160,
+      "audioT": 1005
+    }
+  ],
+  "microOptimizations": [
+    {
+      "name": "Observer dirty_groups (objetos limpios vs dibujado)",
+      "optimizedT": 33,
+      "baselineT": 151637,
+      "speedup": "4595x"
+    },
+    {
+      "name": "Restauracion de suelo (floor_heal_needed = 0 vs 1)",
+      "optimizedT": 32,
+      "baselineT": 1759,
+      "speedup": "55x"
+    },
+    {
+      "name": "Barra de vida Jefe (dirty-check vs redibujado VRAM)",
+      "optimizedT": 1915,
+      "baselineT": 9379,
+      "speedup": "4.9x"
+    },
+    {
+      "name": "Descompresion ZX7B Jefe 3x1 (Jumper -> 0x847F)",
+      "optimizedT": 91950,
+      "baselineT": null,
+      "speedup": "1.15 frames al entrar"
+    }
+  ]
+}

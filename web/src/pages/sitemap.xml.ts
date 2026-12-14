@@ -9,6 +9,7 @@ export const GET: APIRoute = async ({ site }) => {
   const urls = [
     `${origin}${base}/`,
     `${origin}${base}/releases/`,
+    `${origin}${base}/testing/`,
     ...releases.map((entry) => `${origin}${base}/releases/${entry.id}/`),
   ];
 
