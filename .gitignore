@@ -8,3 +8,8 @@ TradAms/src/build_mode.inc
 *.rvm
 TradAms/tests/.venv/
 __pycache__/
+web/node_modules/
+web/dist/
+web/.astro/
+web/public/TradAms.dsk
+web/public/TradAms.cdt

@@ -1,0 +1,157 @@
+---
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description = 'TradAms — Roguelike Z80 para Amstrad CPC 6128' } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const currentPath = Astro.url.pathname;
+const isReleases = currentPath.includes('/releases');
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content={description} />
+    <title>{title}</title>
+    <slot name="head" />
+    <style is:global>
+      :root {
+        --bg: #070b0f;
+        --panel: #0f1720;
+        --panel-alt: #131f2b;
+        --border: #1e3a2f;
+        --accent: #38e54d;
+        --cyan: #38bdf8;
+        --amber: #facc15;
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at top, #0d1f17 0%, var(--bg) 60%);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 0 16px 48px;
+      }
+      a { color: var(--cyan); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      .nav {
+        width: 100%;
+        max-width: 960px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 24px;
+      }
+      .brand {
+        font-size: 1.25rem;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: var(--accent);
+        text-shadow: 0 0 10px rgba(56, 229, 77, 0.35);
+      }
+      .nav-links {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+        font-size: 0.9rem;
+      }
+      .nav-links a {
+        padding: 6px 12px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        color: var(--text);
+      }
+      .nav-links a.active,
+      .nav-links a:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+        text-decoration: none;
+        background: rgba(56, 229, 77, 0.08);
+      }
+      main {
+        width: 100%;
+        max-width: 960px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 16px 18px;
+      }
+      .badge {
+        display: inline-block;
+        background: #132a20;
+        border: 1px solid #245c40;
+        color: var(--accent);
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 0.76rem;
+      }
+      .badge.cyan {
+        background: #0f2537;
+        border-color: #1e4b6e;
+        color: var(--cyan);
+      }
+      .btn {
+        display: inline-block;
+        background: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 9px 14px;
+        font: inherit;
+        font-size: 0.85rem;
+        cursor: pointer;
+        text-decoration: none;
+        transition: border-color 0.15s, transform 0.1s;
+      }
+      .btn.primary {
+        background: #123524;
+        border-color: var(--accent);
+        color: var(--accent);
+        font-weight: 700;
+      }
+      .btn:hover {
+        border-color: var(--cyan);
+        transform: translateY(-1px);
+        text-decoration: none;
+      }
+      kbd {
+        background: #1e293b;
+        border: 1px solid #334155;
+        border-radius: 4px;
+        padding: 1px 6px;
+        color: var(--accent);
+        font-size: 0.82rem;
+      }
+      code { color: var(--accent); }
+    </style>
+  </head>
+  <body>
+    <nav class="nav">
+      <a href={`${base}/`} class="brand">TRADAMS</a>
+      <div class="nav-links">
+        <a href={`${base}/`} class={!isReleases ? 'active' : ''}>Jugar CPC 6128</a>
+        <a href={`${base}/releases`} class={isReleases ? 'active' : ''}>Evolutivo &amp; Devlog</a>
+        <a href="https://github.com/Gaspar1992/Tradams/releases" target="_blank" rel="noreferrer">GitHub Releases</a>
+      </div>
+    </nav>
+    <main>
+      <slot />
+    </main>
+  </body>
+</html>

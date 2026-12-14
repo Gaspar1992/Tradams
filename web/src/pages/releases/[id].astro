@@ -1,0 +1,99 @@
+---
+import { getCollection, render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+export async function getStaticPaths() {
+  const entries = (await getCollection('releases')).sort((a, b) => a.data.order - b.data.order);
+  return entries.map((entry, idx) => ({
+    params: { id: entry.id },
+    props: {
+      entry,
+      prev: idx > 0 ? entries[idx - 1] : null,
+      next: idx < entries.length - 1 ? entries[idx + 1] : null,
+    },
+  }));
+}
+
+const { entry, prev, next } = Astro.props;
+const { Content } = await render(entry);
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<BaseLayout title={`TradAms ${entry.data.version} — ${entry.data.title}`}>
+  <div class="crumb">
+    <a href={`${base}/releases`}>← Volver al evolutivo</a>
+  </div>
+
+  <article class="card post">
+    <header class="post-head">
+      <div class="meta">
+        <span class="badge">{entry.data.version}</span>
+        <span>{entry.data.date}</span>
+        <code>{entry.data.commit}</code>
+      </div>
+      <h1>{entry.data.title}</h1>
+    </header>
+
+    <div class="telemetry-grid">
+      <div><span>Binario (.bin)</span><strong>{entry.data.binBytes.toLocaleString('es-ES')} B</strong></div>
+      <div><span>Cinta (.cdt)</span><strong>{entry.data.cdtBytes.toLocaleString('es-ES')} B</strong></div>
+      <div><span>Disco (.dsk)</span><strong>{entry.data.dskBytes.toLocaleString('es-ES')} B</strong></div>
+      <div><span>Highest Addr</span><strong>{entry.data.highestAddr}</strong></div>
+      <div><span>RAM Libre</span><strong>{entry.data.freeRamKb} KB</strong></div>
+      <div><span>Tests Z80</span><strong>{entry.data.testsCount} passed</strong></div>
+    </div>
+
+    <div class="tags">
+      {entry.data.techStack.map((t) => <span class="badge cyan">{t}</span>)}
+    </div>
+
+    <div class="markdown-body">
+      <Content />
+    </div>
+
+    <div class="post-actions">
+      <a class="btn primary" href={entry.data.releaseUrl} target="_blank" rel="noreferrer">
+        Descargar binarios {entry.data.version} en GitHub
+      </a>
+      <a class="btn" href={`${base}/`}>Jugar última versión en navegador</a>
+    </div>
+  </article>
+
+  <nav class="pager">
+    <div>
+      {prev && <a class="btn" href={`${base}/releases/${prev.id}`}>← {prev.data.version}</a>}
+    </div>
+    <div>
+      {next && <a class="btn" href={`${base}/releases/${next.id}`}>{next.data.version} →</a>}
+    </div>
+  </nav>
+
+  <style>
+    .crumb { margin-bottom: 14px; font-size: 0.85rem; }
+    .meta { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.82rem; margin-bottom: 8px; }
+    .post-head h1 { margin: 0 0 16px; font-size: 1.45rem; color: var(--accent); }
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .telemetry-grid div {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .telemetry-grid span { color: var(--muted); font-size: 0.74rem; }
+    .telemetry-grid strong { color: var(--text); font-size: 0.94rem; }
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+    .markdown-body { font-size: 0.9rem; line-height: 1.65; margin-bottom: 20px; }
+    .markdown-body :global(h3) { color: var(--cyan); margin-top: 20px; font-size: 1.02rem; }
+    .markdown-body :global(ul) { padding-left: 20px; }
+    .post-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .pager { display: flex; justify-content: space-between; margin-top: 18px; }
+  </style>
+</BaseLayout>

@@ -1,0 +1,130 @@
+---
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const releases = (await getCollection('releases')).sort((a, b) => a.data.order - b.data.order);
+const newestFirst = [...releases].reverse();
+const maxBin = Math.max(...releases.map((r) => r.data.binBytes));
+const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
+---
+
+<BaseLayout title="TradAms — Evolutivo & Devlog Técnico">
+  <header class="page-head">
+    <h1>EVOLUTIVO &amp; DEVLOG</h1>
+    <p>
+      Seguimiento histórico de peso binario, memoria libre en Amstrad CPC 6128,
+      tecnologías Z80 aplicadas y cobertura de tests por cada release.
+    </p>
+  </header>
+
+  <section class="card table-wrap">
+    <h2>TABLA COMPARATIVA DE RELEASES</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Release</th>
+          <th>Commit</th>
+          <th>Highest Addr</th>
+          <th>Binario (.bin)</th>
+          <th>CDT (.cdt)</th>
+          <th>RAM Libre</th>
+          <th>Tests Z80</th>
+        </tr>
+      </thead>
+      <tbody>
+        {releases.map((r) => {
+          const binPct = Math.round((r.data.binBytes / maxBin) * 100);
+          const tstPct = Math.round((r.data.testsCount / maxTests) * 100);
+          return (
+            <tr>
+              <td><a href={`${base}/releases/${r.id}`}><strong>{r.data.version}</strong></a></td>
+              <td><code>{r.data.commit}</code></td>
+              <td>{r.data.highestAddr}</td>
+              <td>
+                <div>{r.data.binBytes.toLocaleString('es-ES')} B</div>
+                <div class="bar-bg"><div class="bar-fill" style={`width:${binPct}%`}></div></div>
+              </td>
+              <td>{r.data.cdtBytes.toLocaleString('es-ES')} B</td>
+              <td>{r.data.freeRamKb} KB</td>
+              <td>
+                <div>{r.data.testsCount}</div>
+                <div class="bar-bg"><div class="bar-fill cyan" style={`width:${tstPct}%`}></div></div>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="timeline">
+    {newestFirst.map((r) => (
+      <article class="card release-card">
+        <div class="rc-top">
+          <div>
+            <span class="badge">{r.data.version}</span>
+            <span class="date">{r.data.date} · <code>{r.data.commit}</code></span>
+          </div>
+          <div class="rc-metrics">
+            <span><strong>{r.data.binBytes.toLocaleString('es-ES')} B</strong> bin</span>
+            <span><strong>{r.data.freeRamKb} KB</strong> libres</span>
+            <span><strong>{r.data.testsCount}</strong> tests</span>
+          </div>
+        </div>
+
+        <h3><a href={`${base}/releases/${r.id}`}>{r.data.title}</a></h3>
+
+        <ul class="highlights">
+          {r.data.highlights.map((h) => <li>{h}</li>)}
+        </ul>
+
+        <div class="tags">
+          {r.data.techStack.map((t) => <span class="badge cyan">{t}</span>)}
+        </div>
+
+        <div class="rc-actions">
+          <a class="btn primary" href={`${base}/releases/${r.id}`}>Leer artículo completo</a>
+          <a class="btn" href={r.data.releaseUrl} target="_blank" rel="noreferrer">Descargar en GitHub</a>
+        </div>
+      </article>
+    ))}
+  </section>
+
+  <style>
+    .page-head { margin-bottom: 20px; }
+    .page-head h1 { margin: 0 0 6px; color: var(--accent); letter-spacing: 0.08em; }
+    .page-head p { margin: 0; color: var(--muted); font-size: 0.9rem; }
+    .table-wrap { overflow-x: auto; margin-bottom: 24px; }
+    .table-wrap h2 { margin: 0 0 12px; font-size: 0.95rem; color: var(--cyan); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .bar-bg {
+      margin-top: 4px;
+      width: 90px;
+      height: 5px;
+      background: #1a2430;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .bar-fill.cyan { background: var(--cyan); }
+    .timeline { display: flex; flex-direction: column; gap: 16px; }
+    .rc-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .date { margin-left: 8px; color: var(--muted); font-size: 0.8rem; }
+    .rc-metrics { display: flex; gap: 12px; font-size: 0.82rem; color: var(--muted); }
+    .rc-metrics strong { color: var(--text); }
+    .release-card h3 { margin: 4px 0 10px; font-size: 1.15rem; }
+    .highlights { margin: 0 0 12px; padding-left: 18px; font-size: 0.86rem; line-height: 1.55; }
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .rc-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  </style>
+</BaseLayout>

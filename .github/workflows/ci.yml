@@ -20,14 +20,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential bison flex libboost-dev libfreeimage-dev \
-            libtinyxml2-dev zlib1g-dev libncurses5-dev git ca-certificates
+            libtinyxml2-dev zlib1g-dev libncurses5-dev mono-runtime git ca-certificates
 
       - name: Cache CPCtelera toolchain
         id: cache-cpct
         uses: actions/cache@v4
         with:
           path: ~/cpctelera
-          key: cpctelera-v1.4.2-v2-${{ runner.os }}
+          key: cpctelera-v1.4.2-v3-${{ runner.os }}
 
       - name: Install CPCtelera (on cache miss)
         if: steps.cache-cpct.outputs.cache-hit != 'true'
