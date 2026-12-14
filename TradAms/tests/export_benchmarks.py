@@ -254,6 +254,44 @@ def main() -> None:
         },
     ]
 
+    before_after = [
+        {
+            "scenario": "Lv14 Burrower Boss (3x1 + balas + mina)",
+            "beforeT": 83215,
+            "afterT": hard_scenarios[1]["steadyMeanT"],
+            "beforeFps": 48.0,
+            "afterFps": hard_scenarios[1]["estFps"],
+        },
+        {
+            "scenario": "Lv16 Mainframe Overlord Enraged (3x1 + RAGE)",
+            "beforeT": 79835,
+            "afterT": hard_scenarios[0]["steadyMeanT"],
+            "beforeFps": 50.0,
+            "afterFps": hard_scenarios[0]["estFps"],
+        },
+        {
+            "scenario": "Escalado 6 enemigos + 4 obs + balas",
+            "beforeT": 135789,
+            "afterT": enemy_scaling[5]["steadyMeanT"],
+            "beforeFps": 29.4,
+            "afterFps": enemy_scaling[5]["estFps"],
+        },
+        {
+            "scenario": "Escalado 8 enemigos (tope motor)",
+            "beforeT": 163867,
+            "afterT": enemy_scaling[7]["steadyMeanT"],
+            "beforeFps": 24.4,
+            "afterFps": enemy_scaling[7]["estFps"],
+        },
+        {
+            "scenario": "Bullet Hell (6 balas + 3 minas + 4 enemigos + dash)",
+            "beforeT": 154882,
+            "afterT": hard_scenarios[4]["steadyMeanT"],
+            "beforeFps": 25.8,
+            "afterFps": hard_scenarios[4]["estFps"],
+        },
+    ]
+
     payload = {
         "cpc50HzT": CPC_50HZ_FRAME_T,
         "cpc25HzT": CPC_25HZ_FRAME_T,
@@ -262,6 +300,7 @@ def main() -> None:
         "enemyScaling": enemy_scaling,
         "hardScenarios": hard_scenarios,
         "microOptimizations": micro,
+        "beforeAfterOptimization": before_after,
     }
 
     out_path = ROOT_DIR / "web" / "src" / "data" / "benchmarks.json"

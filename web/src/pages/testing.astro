@@ -170,6 +170,41 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
     </div>
   </section>
 
+  <section class="card block">
+    <h2>5. Evolución de rendimiento: Antes vs. Después (High-RAM VRAM LUT + Early-Out)</h2>
+    <p class="lead">
+      Aprovechando 512 bytes de RAM alta libre (<code>0x9800–0x99FF</code>) para la tabla <code>VRAM_ROW_LUT</code>
+      (<code>fast_get_screen_ptr_asm</code> en <em>O</em>(1)) y corte temprano cuando no hay balas activas en
+      <code>enemies_bullet_collision_asm</code>:
+    </p>
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Comparativa de T-states y FPS antes y despues de optimizar con High-RAM LUT</caption>
+        <thead>
+          <tr>
+            <th scope="col">Escenario</th>
+            <th scope="col">Antes (T-states)</th>
+            <th scope="col">Después (T-states)</th>
+            <th scope="col">Ahorro / FPS</th>
+          </tr>
+        </thead>
+        <tbody>
+          {benchmarks.beforeAfterOptimization.map((row) => {
+            const saved = row.beforeT - row.afterT;
+            return (
+              <tr>
+                <td><strong>{row.scenario}</strong></td>
+                <td>{row.beforeT.toLocaleString('es-ES')} T ({row.beforeFps} FPS)</td>
+                <td><strong>{row.afterT.toLocaleString('es-ES')} T</strong> ({row.afterFps} FPS)</td>
+                <td><span class="badge">-{saved.toLocaleString('es-ES')} T</span></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
   <style>
     .page-head { margin-bottom: 20px; }
     .page-head h1 { margin: 0 0 6px; color: var(--accent); letter-spacing: 0.08em; }

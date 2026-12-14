@@ -15,6 +15,8 @@ player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
 dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: enemies
 MODE1_MASK_LUT_HI = #0x7F       ;; 256-byte aligned mask LUT at 0x7F00..0x7FFF
+VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
+VRAM_ROW_HI_HI    = #0x99       ;; High-RAM VRAM row high bytes (0x9900..0x99C7)
 mask_lut_ready:: .db #0
 
 .globl cpct_getScreenPtr_asm
@@ -418,10 +420,7 @@ position_entity:
     inc hl                          ;; Next Position HL (Y Pos || Y LPos)
 
     ld b , (hl)                     ;; B  = Y Pos || Y LPos
-    ld  de , #pvideomem             ;; Video Memory Position
-    call cpct_getScreenPtr_asm      ;; Get Screen Pointer
-    ;; Return value: HL = Screen Pointer to (X, Y) byte
-
+    call fast_get_screen_ptr_asm    ;; HL = Screen Pointer to (X, Y) byte
     ex  de , hl                     ;; Exchange Values DE <-> HL
     pop hl                          ;; Recover Entity Pointer
 
@@ -538,8 +537,7 @@ ret
 draw_sprite_at_asm::
     push de
     push hl
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
+    call fast_get_screen_ptr_asm
     ex de , hl
     pop hl
     pop bc
@@ -745,6 +743,7 @@ ret
 init_mask_lut_asm::
     push af
     push bc
+    push de
     push hl
     ld hl , #0x7F00
 _iml_loop:
@@ -759,12 +758,60 @@ _iml_loop:
     ld (hl) , a
     inc l
     jr nz , _iml_loop
+    ;; Build 200-entry High-RAM VRAM row LUT at 0x9800..0x98C7 (lo) & 0x9900..0x99C7 (hi)
+    ;; Direct CPC Mode-1 address stepping (~4,500T vs ~56,000T via cpct_getScreenPtr_asm)
+    ld hl , #0xC000
+    ld de , #VRAM_ROW_LO_HI * 256
+    ld c  , #200
+_ivl_loop:
+    ld a  , l
+    ld (de) , a
+    inc d
+    ld a  , h
+    ld (de) , a
+    dec d
+    inc e
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _ivl_next
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_ivl_next:
+    dec c
+    jr nz , _ivl_loop
     ld a  , #1
     ld (mask_lut_ready) , a
     pop hl
+    pop de
     pop bc
     pop af
 ret
+
+;;===============================================================================
+;; FAST_GET_SCREEN_PTR_ASM (O(1) High-RAM LUT lookup: ~58T vs ~230T)
+;; Input: B = Y (0..199), C = X (0..79) | Output: HL = VRAM ptr
+;; Preserves: DE, IX, IY
+;;===============================================================================
+fast_get_screen_ptr_asm::
+    ld a  , (mask_lut_ready)
+    or a
+    jr z  , _fgsp_fallback
+    ld h  , #VRAM_ROW_LO_HI
+    ld l  , b
+    ld a  , (hl)
+    inc h
+    ld h  , (hl)
+    add c
+    ld l  , a
+    ret nc
+    inc h
+ret
+_fgsp_fallback:
+    ld de , #0xC000
+    jp cpct_getScreenPtr_asm
 
 ;;===============================================================================
 ;; FUNCTION DRAW_SPRITE_MASKED_AT_ASM (Mode 1 transparent-black sprite blit)
@@ -777,8 +824,7 @@ draw_sprite_masked_at_asm::
     call z , init_mask_lut_asm
     push de
     push hl
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
+    call fast_get_screen_ptr_asm
     pop de
     pop bc
     ld a  , c

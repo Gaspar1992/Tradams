@@ -50,6 +50,22 @@ states_filter = #0x03
 enemies_bullet_collision_asm::
 	call rebuild_active_enemies_asm
 	ret z
+	;; Early-out: if 0 player bullets are active, skip the 8x10 collision matrix
+	ld a  , (max_attack_into_screen_asm)
+	ld b  , a
+	ld hl , #all_attacks
+	ld de , #entity_attack_param_asm
+	ld a  , (de)
+	ld e  , a
+	ld d  , #0
+_bec_chk_any_bullet:
+	ld a  , (hl)
+	or a
+	jr nz , _bec_has_bullets
+	add hl , de
+	djnz _bec_chk_any_bullet
+	ret
+_bec_has_bullets:
 	ld hl , #all_defined_enemies		;; HL = Pointer to All defined enemies
 	ld  b , #max_enemies_by_room		;;  B = Max enemies by room Pointer
 	ld  c , #0							;;  C = Array Position

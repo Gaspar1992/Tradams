@@ -133,6 +133,7 @@ SHOT_BOUNCE    = #0x04
 .globl set_attack_into_screen
 .globl spawn_player_mine_asm
 .globl check_obstacle_collision_asm
+.globl init_mask_lut_asm
 .globl check_solid_enemy_collision_asm
 .globl actual_action
 
@@ -146,6 +147,7 @@ SHOT_BOUNCE    = #0x04
 ;; FUNCTION INITIALIZE_PLAYER_ASM
 ;;===============================================================================
 initialize_player_asm::
+	call init_mask_lut_asm
 	ld ix , #player_ini_skills
 	ld iy , #player_skills
 	ld hl , #number_of_skill_parameters

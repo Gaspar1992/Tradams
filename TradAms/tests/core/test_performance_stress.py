@@ -383,3 +383,17 @@ def test_perf_micro_optimizations_impact(vm: TradAmsVM) -> None:
     assert t_obj_skip < 100
     assert t_bar_skip * 4 < t_bar_draw
     assert t_zx7b < 100_000
+
+
+def test_fast_get_screen_ptr_matches_cpct_across_all_rows(vm: TradAmsVM) -> None:
+    """Verify High-RAM VRAM_ROW_LUT (0x9800..0x99C7) matches cpct_getScreenPtr_asm on all 200 rows."""
+    t_init = vm.call("init_mask_lut_asm")
+    assert t_init < 35_000
+    for y in range(200):
+        for x in (0, 17, 40, 79):
+            bc = (y << 8) | x
+            vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=bc)
+            expected = vm.cpu.hl
+            t_fast = vm.call("fast_get_screen_ptr_asm", bc=bc)
+            assert vm.cpu.hl == expected
+            assert t_fast < 120
