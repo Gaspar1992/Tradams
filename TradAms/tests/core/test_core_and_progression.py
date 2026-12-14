@@ -1,0 +1,164 @@
+from z80_harness import TradAmsVM
+
+
+def test_get_indexed_ptr_handles_carry_and_preserves_bc(vm: TradAmsVM) -> None:
+    vm.call("get_indexed_ptr_asm", hl=0x80F0, a=0x20, bc=0x1234, de=0x5678)
+    assert vm.cpu.hl == 0x8110
+    assert vm.cpu.bc == 0x1234
+    assert vm.cpu.de == 0x5678
+
+
+def test_draw_sprite_masked_transparent_black(vm: TradAmsVM) -> None:
+    # Pre-fill screen at (X=10, Y=40) with 0xFF; draw a 1x1 sprite of [0x00] -> must stay 0xFF
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, c=10, b=40)
+    scr_addr = vm.cpu.hl
+    vm.write_u8(scr_addr, 0xAA)
+
+    spr_addr = 0x9100
+    vm.write_u8(spr_addr, 0x00)
+    vm.call("draw_sprite_masked_at_asm", c=10, b=40, e=1, d=1, hl=spr_addr)
+    assert vm.read_u8(scr_addr) == 0xAA
+
+    # Non-zero pixel 0 (0x08) overwrites only pixel 0 of 0xAA -> (0xAA & ~0x88) | 0x08 = 0x2A
+    vm.write_u8(spr_addr, 0x08)
+    vm.call("draw_sprite_masked_at_asm", c=10, b=40, e=1, d=1, hl=spr_addr)
+    assert vm.read_u8(scr_addr) == 0x2A
+
+
+def test_mask_lut_matches_mode1_formula(vm: TradAmsVM) -> None:
+    vm.call("init_mask_lut_asm")
+    assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
+    lut = vm.read_bytes(0x7F00, 256)
+    for b in range(256):
+        expected = (~(b | ((b >> 4) | ((b & 0x0F) << 4)))) & 0xFF
+        assert lut[b] == expected, f"LUT mismatch at {b:#04x}"
+
+
+def test_dirty_groups_skip_special_and_objects_when_clean(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+    vm.call("draw_special_room_asm")
+    vm.call("draw_objects_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0
+
+    t_sr = vm.call("draw_special_room_asm")
+    t_obj = vm.call("draw_objects_asm")
+    assert t_sr < 100
+    assert t_obj < 100
+
+    # Cleaning player at top of store room (Y=42, h=12 -> 42..53? Use Y=40, h=12 -> 40..51)
+    player_pos = vm.addr("player_position")
+    vm.write_entity(player_pos, x=10, w=4, y=40, h=12, lx=10, ly=40)
+    vm.call("clean_last_position_entity", hl=player_pos)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0
+
+
+def test_dirty_groups_re_marks_when_clean_overlaps_store_item_or_banner(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+
+    scratch = 0x9000
+    # Overlaps store counter bar at (30, 74)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_entity(scratch, x=30, w=4, y=68, h=12)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0
+
+    # Overlaps store item 1 at (22, 92)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_entity(scratch, x=22, w=4, y=92, h=16)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+    # Overlaps price tag under item 1 at (22, 110)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_entity(scratch, x=22, w=4, y=110, h=8)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+
+def test_collision_entities_hit_and_miss(vm: TradAmsVM) -> None:
+    ent_a = 0x9000
+    ent_b = 0x9010
+    # Overlapping boxes: (10, 50, 4x12) vs (12, 56, 4x12)
+    vm.write_entity(ent_a, x=10, w=4, y=50, h=12)
+    vm.write_entity(ent_b, x=12, w=4, y=56, h=12)
+    vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
+    assert vm.cpu.a != 0
+
+    # Non-overlapping boxes: (10, 50, 4x12) vs (20, 50, 4x12)
+    vm.write_entity(ent_b, x=20, w=4, y=50, h=12)
+    vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
+    assert vm.cpu.a == 0
+
+
+def test_draw_merged_box_preserves_map_pixels(vm: TradAmsVM) -> None:
+    # Mode 1 byte: pixel 0 occupied (0x88), pixels 1-3 black -> mask = 0x88 | 0x88 = 0x88
+    # Wait: ror4(0x88) = 0x88, so pixel 0 keeps 0x88 and pixels 1-3 (0x77) get FX (0xFF) -> 0xFF!
+    # With pixel 0 = pen 1 (0x08) + pixels 1-3 black: ror4(0x08)=0x80 -> mask=0x88;
+    # ~mask & 0xF2 = 0x77 & 0xF2 = 0x72 -> result = 0x08 | 0x72 = 0x7A (pen 1 untouched!)
+    vram = 0xC000
+    vm.write_u8(vram, 0x08)
+    vm.write_u8(vram + 1, 0x00)
+    vm.call("draw_merged_box_asm", de=vram, a=0xF2, c=2, b=1)
+    assert vm.read_u8(vram) == 0x7A
+    assert vm.read_u8(vram + 1) == 0xF2
+
+
+def test_progression_milestones_unlock_and_cap(vm: TradAmsVM) -> None:
+    expected_caps = [2, 4, 8, 12, 16]
+    for tier, cap in enumerate(expected_caps):
+        vm.write_u8(vm.addr("max_unlocked_tier"), tier)
+        vm.call("get_max_level_cap_asm")
+        assert vm.cpu.a == cap
+
+    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 0
+
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+
+    vm.write_u8(vm.addr("actual_level"), 4)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 2
+
+    vm.write_u8(vm.addr("max_unlocked_tier"), 4)
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 4  # capped at 4
+
+
+def test_run_victory_preserves_unlocked_tier_across_new_run(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+
+    vm.call("player_add_shot_flag_asm", a=0x07)
+    assert vm.read_u8(vm.addr("player_shot_flags")) == 0x07
+
+    # Start a new run: shot flags reset, unlocked tier persists
+    vm.call("initialize_player_asm")
+    assert vm.read_u8(vm.addr("player_shot_flags")) == 0
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+
+
+
+def test_int_to_string_formats_two_digits(vm: TradAmsVM) -> None:
+    in_addr = 0x7000
+    for val, expected in ((0, (27, 27)), (7, (27, 34)), (42, (31, 29)), (99, (36, 36))):
+        vm.write_u8(in_addr, val)
+        vm.call("int_to_string_asm", hl=in_addr)
+        out_ptr = vm.cpu.hl
+        assert (vm.read_u8(out_ptr), vm.read_u8(out_ptr + 1)) == expected

@@ -1,0 +1,198 @@
+from z80_harness import TradAmsVM
+
+
+def test_player_add_skills_clamps_life_and_sets_hud_dirty(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    max_life = vm.read_u8(vm.addr("player_skills") + 3)
+    # Damage by 1, then heal by 20 -> must clamp to max_life
+    vm.call("player_add_skills_values_asm", a=2, e=0xFF)
+    assert vm.read_u8(vm.addr("player_life")) == max_life - 1
+
+    vm.call("player_add_skills_values_asm", a=2, e=20)
+    assert vm.read_u8(vm.addr("player_life")) == max_life
+
+    # Increasing Attack Damage (skill 4) marks hud_changes + 4 dirty
+    vm.write_u8(vm.addr("hud_changes") + 4, 0)
+    vm.call("player_add_skills_values_asm", a=4, e=1)
+    assert vm.read_u8(vm.addr("hud_changes") + 4) > 0
+
+
+def test_player_invulnerability_is_three_seconds(vm: TradAmsVM) -> None:
+    vm.call("set_damage_cooldown")
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
+
+
+def test_player_walking_top_row_does_not_trigger_heal(vm):
+    """Regression for top-of-screen flicker: only touched pieces are repainted."""
+    ent = 0x9000
+    flag = vm.addr("floor_heal_needed")
+    vm.write_u8(flag, 0)
+    vm.write_entity(ent, x=20, w=4, y=48, h=16)
+    vm.call("clean_last_position_entity", hl=ent)
+    assert vm.read_u8(flag) == 0
+    # Touching only the top-left corner bracket sets only its bit
+    vm.write_entity(ent, x=7, w=4, y=48, h=16)
+    vm.call("clean_last_position_entity", hl=ent)
+    assert vm.read_u8(flag) == 0b0000001
+
+
+def test_redraw_player_only_when_enemy_overlaps(vm):
+    vm.call("initialize_player_asm")
+    flag = vm.addr("frame_redraw_dirty")
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("spawn_puzzle_wave_asm", bc=0x6426)
+    ppos = vm.addr("player_position")
+    vm.write_entity(ppos, x=12, w=4, y=50, h=16)
+    vm.write_u8(flag, 1)
+    far = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_u8(flag) == 0
+    epos = vm.addr("all_enemy_position")
+    vm.write_bytes(epos, vm.read_bytes(ppos, 6))
+    vm.write_u8(flag, 1)
+    near = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert near > far + 1000, "player must be repainted when an enemy overlaps it"
+
+
+def test_reset_attacks_stack_and_bounds(vm: TradAmsVM) -> None:
+    # Guard memory immediately after all_attacks against the old BC-clobber 256-loop bug
+    guard_addr = vm.addr("all_attacks") + 10 * 5 + 10  # past max_attack_into_screen + aux
+    vm.write_bytes(guard_addr, [0x5A] * 16)
+    vm.call("reset_attacks_asm")
+    assert vm.read_bytes(guard_addr, 16) == bytes([0x5A] * 16)
+
+
+def test_shot_pierce_keeps_bullet_alive_and_uses_cooldown(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Enable SHOT_PIERCE (0x01)
+    vm.call("player_add_shot_flag_asm", a=0x01)
+    assert vm.read_u8(vm.addr("player_shot_flags")) == 0x01
+
+    # Spawn a Robot enemy in slot 0 at (40, 80) with 20 HP
+    base = vm.addr("all_defined_enemies")
+    vm.write_bytes(base, [1, 0, 0, 1, 0])  # active=1, type=1 (ROBOT)
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_u8(vm.cpu.hl + 2, 20)
+
+    # Spawn piercing bullet overlapping enemy
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 10, 2, 5])  # life=10, dir=RIGHT, dmg=5
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
+    vm.write_u8(vm.addr("attack_pierce_cd"), 0)
+
+    # First hit: enemy takes 5 dmg, bullet stays alive (life == 10), cd == 4
+    vm.call("enemies_bullet_collision_asm")
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 15
+    assert vm.read_u8(atk + 2) == 10
+    assert vm.read_u8(vm.addr("attack_pierce_cd")) == 4
+
+    # Immediate second check while cd > 0: no double-hit on consecutive frame
+    vm.call("enemies_bullet_collision_asm")
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 15
+
+
+def test_shot_parabolic_flies_over_obstacles_and_curves_y(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    # Place an obstacle right in front of the bullet at (42, 80)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
+
+    vm.call("player_add_shot_flag_asm", a=0x02)  # SHOT_PARABOLIC
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 15, 2, 4])  # RIGHT, speed=2, life=15
+    vm.call("get_attack_position", bc=0)
+    pos = vm.cpu.hl
+    vm.write_entity(pos, x=40, w=2, y=82, h=6)
+    vm.write_u8(vm.addr("attack_arc_step"), 0)
+
+    vm.call("update_attacks_asm")
+    # Bullet must survive obstacle while airborne (step < 14) and curve Y upward
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(pos) == 42
+    assert vm.read_u8(pos + 3) < 82
+
+
+def test_shot_bounce_reverses_once_on_obstacle(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
+
+    vm.call("player_add_shot_flag_asm", a=0x04)  # SHOT_BOUNCE
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 15, 2, 4])  # RIGHT (dir=2, speed=2)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
+    vm.write_u8(vm.addr("attack_bounced"), 0)
+
+    vm.call("update_attacks_asm")
+    # First hit bounces: stays active, dir flips 2->3 (LEFT), speed negates 2->-2 (0xFE)
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 1) == 0xFE
+    assert vm.read_u8(atk + 3) == 3
+    assert vm.read_u8(vm.addr("attack_bounced")) == 1
+
+
+def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Enable SHOT_PIERCE | SHOT_PARABOLIC | SHOT_BOUNCE
+    vm.call("player_add_shot_flag_asm", a=0x07)
+    assert vm.read_u8(vm.addr("player_shot_flags")) == 0x07
+
+    # Obstacle in front + Robot enemy in parabolic arc path
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
+
+    base = vm.addr("all_defined_enemies")
+    vm.write_bytes(base, [1, 0, 0, 1, 0])  # ROBOT
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=42, w=4, y=72, h=16)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_u8(vm.cpu.hl + 2, 20)
+
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 15, 2, 5])  # RIGHT, speed=2, life=15, dmg=5
+    vm.call("get_attack_position", bc=0)
+    pos = vm.cpu.hl
+    vm.write_entity(pos, x=40, w=2, y=82, h=6)
+    vm.write_u8(vm.addr("attack_arc_step"), 0)
+    vm.write_u8(vm.addr("attack_pierce_cd"), 0)
+    vm.write_u8(vm.addr("attack_bounced"), 0)
+
+    # 1. Flies over obstacle and curves Y upward
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(pos + 3) < 82
+
+    # 2. Pierces enemy without dying
+    vm.call("enemies_bullet_collision_asm")
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 15
+    assert vm.read_u8(atk + 2) > 0
+    assert vm.read_u8(vm.addr("attack_pierce_cd")) == 4
+
+    # 3. Bounces once on right wall (move_entity_asm clamps at wall -> x == lx)
+    vm.write_entity(pos, x=76, w=2, y=82, h=6)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(vm.addr("attack_bounced")) == 1
+    assert vm.read_u8(atk + 1) == 0xFE
+    assert vm.read_u8(atk + 3) == 3
+

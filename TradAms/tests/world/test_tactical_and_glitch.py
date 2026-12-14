@@ -1,10 +1,4 @@
-import pytest
 from z80_harness import TradAmsVM
-
-
-@pytest.fixture()
-def vm() -> TradAmsVM:
-    return TradAmsVM()
 
 
 def test_tiered_tactical_rooms_scale_with_level(vm: TradAmsVM) -> None:
@@ -96,3 +90,33 @@ def test_blast_secret_wall_and_glitch_room_roundtrip(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("glitch_room_active")) == 0
     assert vm.read_u8(vm.addr("actual_room")) == sw_room
     assert vm.read_u8(vm.addr("actual_room") + 2) == 1
+
+
+def test_doors_collision_enters_glitch_room_via_secret_wall(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("generate_new_level_asm")
+
+    sw_room = vm.read_u8(vm.addr("secret_wall_room"))
+    sw_dir = vm.read_u8(vm.addr("secret_wall_dir"))
+    assert sw_room != 0xFF
+
+    vm.write_bytes(vm.addr("actual_room"), [sw_room, 0x0F, 1, 1])
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("change_room"), 0)
+    vm.write_u8(vm.addr("secret_wall_opened"), 1)
+    vm.call("draw_connection_room")
+
+    # entity_doors_asm order is [left(3), right(2), up(1), down(0)] -> index (3 - sw_dir)
+    ed_ptr_addr = vm.addr("entity_doors_asm") + (3 - sw_dir) * 2
+    door_ent = vm.read_u8(ed_ptr_addr) | (vm.read_u8(ed_ptr_addr + 1) << 8)
+    dx = vm.read_u8(door_ent)
+    dy = vm.read_u8(door_ent + 3)
+
+    vm.write_entity(vm.addr("player_position"), x=dx, w=4, y=dy, h=16)
+    vm.write_u8(vm.addr("actual_action"), 1 << sw_dir)
+    vm.call("doors_collision_asm")
+
+    assert vm.read_u8(vm.addr("change_room")) == 0x7F  # CHANGE_ROOM_GLITCH
+

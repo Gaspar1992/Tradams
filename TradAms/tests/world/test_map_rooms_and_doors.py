@@ -1,0 +1,189 @@
+from z80_harness import TradAmsVM
+
+
+FRAME_BUDGET = 79_000
+
+
+def test_generate_new_level_has_boss_and_special_rooms(vm: TradAmsVM) -> None:
+    vm.call("generate_new_level_asm")
+    rooms_raw = vm.read_bytes(vm.addr("generated_rooms"), 25 * 4)
+    room_ids = [rooms_raw[i * 4 + 2] for i in range(25) if rooms_raw[i * 4] != 0 or rooms_raw[i * 4 + 2] != 0]
+    assert 10 in room_ids  # INITIAL_ROOM
+    assert 9 in room_ids   # BOSSES_ROOM
+    assert 6 in room_ids   # STORE_ROOM
+    assert 2 in room_ids   # PUZZLE_ROOM
+
+
+def test_progressive_level_size_by_actual_level(vm: TradAmsVM) -> None:
+    for lvl, expected_special in ((1, 4), (3, 6), (5, 7), (9, 8)):
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        vm.call("generate_new_level_asm")
+        rooms_raw = vm.read_bytes(vm.addr("generated_rooms"), 25 * 4)
+        special_ids = [
+            rooms_raw[i * 4 + 2]
+            for i in range(25)
+            if (rooms_raw[i * 4] != 0 or rooms_raw[i * 4 + 2] != 0)
+            and 2 <= rooms_raw[i * 4 + 2] <= 9
+        ]
+        assert len(special_ids) == expected_special
+
+
+def test_door_sprites_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("doors_sprites_ready"), 0)
+    vm.write_bytes(0x8900, [0] * 32)
+    vm.call("init_doors_sprites_asm")
+    assert vm.read_u8(vm.addr("doors_sprites_ready")) == 1
+    assert any(vm.read_bytes(0x8900, 128))
+    assert any(vm.read_bytes(0x8E00, 128))
+
+
+def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x0F)
+    vm.write_u8(vm.addr("EXISTING_DOORS"), 1)  # left door open (non-negative)
+    lx = vm.read_u8(vm.addr("left_door_position"))
+    ly = vm.read_u8(vm.addr("left_door_position") + 3)
+    vm.write_entity(vm.addr("player_position"), x=lx, w=4, y=ly, h=16)
+
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.write_u8(vm.addr("change_room"), 0)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("change_room")) == 0
+
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("change_room")) != 0
+
+
+def test_set_stairs_avoids_obstacle(vm):
+    """set_stairs_asm picks a safe interior slot when center (38, 96) is blocked."""
+    obs_addr = vm.addr("room_obstacles")
+    vm.write_entity(obs_addr, x=38, w=4, y=96, h=16)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_u8(vm.addr("set_stairs"), 0)
+
+    vm.call("set_stairs_asm")
+
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    exit_addr = vm.addr("exit_position")
+    exit_pos = vm.read_bytes(exit_addr, 6)
+    x, y = exit_pos[0], exit_pos[3]
+    assert (x, y) != (38, 96)
+    assert 8 <= x <= 64
+    assert 48 <= y <= 159
+    vm.call("check_obstacle_collision_asm", iy=exit_addr)
+    assert vm.cpu.a == 0
+
+
+def test_perf_wall_hardware_budget(vm):
+    vm.write_u8(vm.addr("wall_anim_tick"), 0)
+    idle = vm.call("update_wall_hardware_asm")
+    assert idle < 100
+    vm.write_u8(vm.addr("wall_anim_tick"), 31)
+    active = vm.call("update_wall_hardware_asm")
+    print(f"wall LED update: {active} T-states")
+    assert active < FRAME_BUDGET * 0.08
+
+
+def test_perf_floor_heal_idle_is_free(vm):
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    ticks = vm.call("redraw_room_floor_art_asm")
+    assert ticks < 100, f"idle floor repaint costs {ticks} T-states"
+
+
+def test_perf_floor_heal_paint_budget(vm):
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    worst = vm.call("redraw_room_floor_art_asm")
+    print(f"floor heal ALL pieces: {worst} T-states")
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    vm.write_u8(vm.addr("floor_heal_needed"), 1)
+    one = vm.call("redraw_room_floor_art_asm")
+    print(f"floor heal one corner: {one} T-states")
+    assert one < 2_500, f"single piece repaint costs {one} T-states"
+    assert one * 3 < worst
+
+
+def test_clean_marks_floor_heal_only_near_decor(vm):
+    ent = 0x9000
+    flag = vm.addr("floor_heal_needed")
+    # Far from any decor (x=20, y=70) -> no heal
+    vm.write_u8(flag, 0)
+    vm.write_entity(ent, x=20, w=4, y=70, h=12)
+    vm.call("clean_last_position_entity", hl=ent)
+    assert vm.read_u8(flag) == 0
+    # Over the center emblem (x=38, y=100) -> heal
+    vm.write_entity(ent, x=38, w=4, y=100, h=12)
+    vm.call("clean_last_position_entity", hl=ent)
+    assert vm.read_u8(flag) == 0x40
+
+
+def test_floor_heal_re_marks_objects_dirty(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)  # center CPU chip
+    vm.call("redraw_room_floor_art_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0x03
+
+
+def test_store_purchase_checks_bits_and_marks_objects_dirty(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+
+    # Insufficient bits (1 < 2)
+    vm.write_u8(vm.addr("player_bag"), 1)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects")) != 0
+    assert vm.read_u8(vm.addr("player_bag")) == 1
+
+    # Enough bits (5 >= 2)
+    vm.write_u8(vm.addr("player_bag"), 5)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 3
+    assert vm.read_u8(vm.addr("all_objects")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+
+def test_room_clear_spawns_one_reward_object(vm: TradAmsVM) -> None:
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+
+    objs = vm.read_bytes(vm.addr("all_objects"), 10)
+    rooms = vm.read_bytes(vm.addr("all_objects") + 10, 10)
+    in_room = [objs[i] for i in range(10) if objs[i] != 0 and rooms[i] == 1]
+    assert len(in_room) == 1
+
+
+
+def test_stairs_collision_increments_change_level_only_when_active(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("change_level"), 0)
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    ex = vm.read_u8(vm.addr("exit_position"))
+    ey = vm.read_u8(vm.addr("exit_position") + 3)
+    vm.write_entity(vm.addr("player_position"), x=ex, w=4, y=ey, h=16)
+
+    vm.call("stairs_collision_asm")
+    assert vm.read_u8(vm.addr("change_level")) == 0
+
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.call("stairs_collision_asm")
+    assert vm.read_u8(vm.addr("change_level")) == 1
+
+
+def test_temple_and_bet_room_setup_modes(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("setup_temple_room_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 2
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0x01
+
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("setup_bet_room_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0x01

@@ -1,10 +1,4 @@
-import pytest
 from z80_harness import TradAmsVM
-
-
-@pytest.fixture()
-def vm() -> TradAmsVM:
-    return TradAmsVM()
 
 
 def _enemy_pos_addr(vm: TradAmsVM, slot: int) -> int:
@@ -20,7 +14,6 @@ def _enemy_skills_addr(vm: TradAmsVM, slot: int) -> int:
 def _spawn_player_bullet_at(vm: TradAmsVM, x: int, y: int, dmg: int = 10) -> None:
     vm.call("reset_attacks_asm")
     atk = vm.addr("all_attacks")
-    # active=1, speed=2, life=10, dir=0, damage=dmg
     vm.write_bytes(atk, [1, 2, 10, 0, dmg])
     vm.call("get_attack_position", bc=0)
     pos = vm.cpu.hl
@@ -131,14 +124,28 @@ def test_snake_movement_keeps_bounds_and_drags_body(vm: TradAmsVM) -> None:
         assert 44 <= y <= 160
 
 
-def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
+def test_mine_explode_damage_on_snake_head_and_body(vm: TradAmsVM) -> None:
     vm.call("reset_enemies_room_asm")
-    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
-
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.call("set_snake_boss_asm")
-    assert vm.read_u8(vm.addr("active_enemy_count")) == 6
 
-    vm.write_u8(vm.addr("all_defined_enemies") + 5 * 5, 0)
-    vm.call("rebuild_active_enemies_asm")
-    assert vm.read_u8(vm.addr("active_enemy_count")) == 5
+    vm.call("get_enemy_skills", bc=0)
+    head_hp_before = vm.read_u8(vm.cpu.hl + 2)
+    vm.call("get_enemy_skills", bc=5)
+    tail_hp_before = vm.read_u8(vm.cpu.hl + 2)
+
+    # Mine at Head (36, 92) must be absorbed (Head immune)
+    mine_ent = 0x7000
+    vm.write_entity(mine_ent, x=36, w=4, y=92, h=12)
+    vm.call("mine_explode_damage_asm", iy=mine_ent)
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == head_hp_before
+
+    # Mine at Body tail (6, 92) must route 8 dmg to snake_tail_slot (slot 5)
+    vm.write_entity(mine_ent, x=6, w=4, y=92, h=12)
+    vm.call("mine_explode_damage_asm", iy=mine_ent)
+    # Tail HP at Lv 3 is 4+3=7, so 8 dmg destroys at least slot 5 while Head stays alive
+    assert tail_hp_before == 7
+    assert vm.read_u8(vm.addr("snake_tail_slot")) < 5
+    assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
+

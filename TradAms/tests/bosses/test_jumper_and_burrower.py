@@ -1,37 +1,17 @@
-import pytest
 from z80_harness import TradAmsVM
-
-
-@pytest.fixture()
-def vm() -> TradAmsVM:
-    return TradAmsVM()
 
 
 def _spawn_boss(vm: TradAmsVM) -> int:
     vm.call("set_boss_room_asm")
-    return vm.addr("all_enemy_position")
-
-
+    vm.call("get_enemy_position", bc=0)
+    return vm.cpu.hl
 
 
 def _fire_bullet_at_boss(vm: TradAmsVM) -> None:
-    bullet = vm.addr("all_attacks")
-    vm.write_bytes(bullet, [1, 0, 5, 0, 4])  # active, speed, life, dir, damage
-    boss_x = vm.read_u8(vm.addr("all_enemy_position"))
-    boss_y = vm.read_u8(vm.addr("all_enemy_position") + 3)
-    vm.write_entity(vm.addr("all_attack_position"), x=boss_x + 2, w=1, y=boss_y + 10, h=2)
-
-
-
-
-def test_generate_new_level_has_boss_and_special_rooms(vm: TradAmsVM) -> None:
-    vm.call("generate_new_level_asm")
-    rooms_raw = vm.read_bytes(vm.addr("generated_rooms"), 25 * 4)
-    room_ids = [rooms_raw[i * 4 + 2] for i in range(25) if rooms_raw[i * 4] != 0 or rooms_raw[i * 4 + 2] != 0]
-    assert 10 in room_ids  # INITIAL_ROOM
-    assert 9 in room_ids   # BOSSES_ROOM
-    assert 6 in room_ids   # STORE_ROOM
-    assert 2 in room_ids   # PUZZLE_ROOM
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 1, 5, 2, 4])
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=36, w=2, y=70, h=6)
 
 
 def test_boss_is_jumper_three_times_player_size(vm: TradAmsVM) -> None:

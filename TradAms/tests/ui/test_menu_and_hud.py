@@ -1,0 +1,60 @@
+from z80_harness import TradAmsVM
+
+
+def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
+    vm.call("draw_main_senteces_menu")
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(118 << 8) | 14)
+    vram_w = vm.cpu.hl
+    assert vm.read_u8(vram_w) != 0
+
+    vm2 = TradAmsVM()
+    vm2.write_u8(vram_w, 0xAA)
+    vm2.call("clear_main_menu_sentences")
+    assert vm2.read_u8(vram_w) == 0
+
+
+def test_main_menu_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
+    vm.write_bytes(0x8000, [0] * 16)
+    vm.call("draw_main_menu")
+    assert any(vm.read_bytes(0x8000, 64))
+    assert any(vm.read_bytes(0x8400, 64))
+
+
+def test_hud_sticky_msg_persists_until_cleared(vm: TradAmsVM) -> None:
+    # Write a short #99-terminated message ("SHOP BITS" = 9 chars) in scratch RAM
+    msg_addr = 0x9000
+    vm.write_bytes(msg_addr, [19, 8, 15, 16, 0, 2, 9, 20, 19, 99])
+    vm.call("hud_show_sticky_msg_asm", hl=msg_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    x_pos = vm.read_u8(vm.addr("Sentences_values"))
+    assert 20 < x_pos < 50
+
+    for _ in range(100):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+
+    vm.call("hud_clear_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+
+def test_hud_clear_msg_clears_full_banner_safely(vm: TradAmsVM) -> None:
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(12 << 8) | 2)
+    vram_left = vm.cpu.hl
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(17 << 8) | 77)
+    vram_right = vm.cpu.hl
+    vm.write_u8(vram_left, 0xAA)
+    vm.write_u8(vram_right, 0xAA)
+    vm.write_u8(vm.addr("hud_msg_timer"), 50)
+
+    vm.call("hud_clear_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_u8(vram_left) == 0
+    assert vm.read_u8(vram_right) == 0
+
+
+
+def test_draw_player_hud_clears_dirty_flag(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("hud_changes"), 1)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_changes")) == 0

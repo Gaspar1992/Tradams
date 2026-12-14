@@ -1,10 +1,4 @@
-import pytest
 from z80_harness import TradAmsVM
-
-
-@pytest.fixture()
-def vm() -> TradAmsVM:
-    return TradAmsVM()
 
 
 def test_extra_object_sprites_decompress_all_16_distinct(vm: TradAmsVM) -> None:
@@ -78,3 +72,4 @@ def test_boss_room_clear_drops_exclusive_boss_relic(vm: TradAmsVM) -> None:
 
     dropped_id = vm.read_u8(vm.addr("all_objects"))
     assert 25 <= dropped_id <= 32
+

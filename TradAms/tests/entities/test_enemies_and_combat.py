@@ -1,71 +1,4 @@
-import pytest
 from z80_harness import TradAmsVM
-
-
-@pytest.fixture()
-def vm() -> TradAmsVM:
-    return TradAmsVM()
-
-
-FRAME_BUDGET = 79_000
-
-
-def test_collision_entities_hit_and_miss(vm: TradAmsVM) -> None:
-    ent_a = 0x9000
-    ent_b = 0x9010
-    # Overlapping boxes: (10, 50, 4x12) vs (12, 56, 4x12)
-    vm.write_entity(ent_a, x=10, w=4, y=50, h=12)
-    vm.write_entity(ent_b, x=12, w=4, y=56, h=12)
-    vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
-    assert vm.cpu.a != 0
-
-    # Non-overlapping boxes: (10, 50, 4x12) vs (20, 50, 4x12)
-    vm.write_entity(ent_b, x=20, w=4, y=50, h=12)
-    vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
-    assert vm.cpu.a == 0
-
-
-def test_draw_merged_box_preserves_map_pixels(vm: TradAmsVM) -> None:
-    # Mode 1 byte: pixel 0 occupied (0x88), pixels 1-3 black -> mask = 0x88 | 0x88 = 0x88
-    # Wait: ror4(0x88) = 0x88, so pixel 0 keeps 0x88 and pixels 1-3 (0x77) get FX (0xFF) -> 0xFF!
-    # With pixel 0 = pen 1 (0x08) + pixels 1-3 black: ror4(0x08)=0x80 -> mask=0x88;
-    # ~mask & 0xF2 = 0x77 & 0xF2 = 0x72 -> result = 0x08 | 0x72 = 0x7A (pen 1 untouched!)
-    vram = 0xC000
-    vm.write_u8(vram, 0x08)
-    vm.write_u8(vram + 1, 0x00)
-    vm.call("draw_merged_box_asm", de=vram, a=0xF2, c=2, b=1)
-    assert vm.read_u8(vram) == 0x7A
-    assert vm.read_u8(vram + 1) == 0xF2
-
-
-def test_set_stairs_avoids_obstacle(vm):
-    """set_stairs_asm picks a safe interior slot when center (38, 96) is blocked."""
-    obs_addr = vm.addr("room_obstacles")
-    vm.write_entity(obs_addr, x=38, w=4, y=96, h=16)
-    vm.write_u8(vm.addr("room_obstacles_count"), 1)
-    vm.write_u8(vm.addr("set_stairs"), 0)
-
-    vm.call("set_stairs_asm")
-
-    assert vm.read_u8(vm.addr("set_stairs")) == 1
-    exit_addr = vm.addr("exit_position")
-    exit_pos = vm.read_bytes(exit_addr, 6)
-    x, y = exit_pos[0], exit_pos[3]
-    assert (x, y) != (38, 96)
-    assert 8 <= x <= 64
-    assert 48 <= y <= 159
-    vm.call("check_obstacle_collision_asm", iy=exit_addr)
-    assert vm.cpu.a == 0
-
-
-def test_perf_wall_hardware_budget(vm):
-    vm.write_u8(vm.addr("wall_anim_tick"), 0)
-    idle = vm.call("update_wall_hardware_asm")
-    assert idle < 100
-    vm.write_u8(vm.addr("wall_anim_tick"), 31)
-    active = vm.call("update_wall_hardware_asm")
-    print(f"wall LED update: {active} T-states")
-    assert active < FRAME_BUDGET * 0.08
 
 
 def test_puzzle_wave_positions_every_enemy(vm):
@@ -79,11 +12,6 @@ def test_puzzle_wave_positions_every_enemy(vm):
         ent = vm.read_bytes(pos + i * 6, 6)
         assert ent[1] > 0 and ent[4] > 0, f"enemy {i} has empty box {ent.hex(' ')}"
         assert ent[0] == ent[2] and ent[3] == ent[5]
-
-
-def test_player_invulnerability_is_three_seconds(vm: TradAmsVM) -> None:
-    vm.call("set_damage_cooldown")
-    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
 
 
 def test_enemy_spawn_avoids_duplicate_positions(vm: TradAmsVM) -> None:
@@ -106,28 +34,6 @@ def test_enemy_spawn_avoids_duplicate_positions(vm: TradAmsVM) -> None:
             bx0, bx1, by0, by1 = boxes[j]
             overlap = (ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1)
             assert not overlap, f"enemies {i} and {j} overlap: {boxes}"
-
-
-def test_store_purchase_checks_bits_and_marks_objects_dirty(vm: TradAmsVM) -> None:
-    vm.call("initialize_player_asm")
-    vm.write_u8(vm.addr("actual_room"), 1)
-    vm.call("reset_objects_asm")
-    vm.call("setup_store_room_asm")
-    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
-
-    # Insufficient bits (1 < 2)
-    vm.write_u8(vm.addr("player_bag"), 1)
-    vm.call("objects_collision_asm")
-    assert vm.read_u8(vm.addr("all_objects")) != 0
-    assert vm.read_u8(vm.addr("player_bag")) == 1
-
-    # Enough bits (5 >= 2)
-    vm.write_u8(vm.addr("player_bag"), 5)
-    vm.write_u8(vm.addr("dirty_groups"), 0)
-    vm.call("objects_collision_asm")
-    assert vm.read_u8(vm.addr("player_bag")) == 3
-    assert vm.read_u8(vm.addr("all_objects")) == 0
-    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
 
 
 def test_set_enemies_room_never_spawns_overlapping_enemies() -> None:
@@ -157,38 +63,6 @@ def test_set_enemies_room_never_spawns_overlapping_enemies() -> None:
                 bx0, bx1, by0, by1 = boxes[j]
                 overlap = (ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1)
                 assert not overlap, f"spawned enemies overlap: {boxes}"
-
-
-def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:
-    vm.call("initialize_player_asm")
-    vm.write_u8(vm.addr("door_entry_cd"), 0)
-    vm.write_u8(vm.addr("actual_action"), 0x0F)
-    vm.write_u8(vm.addr("EXISTING_DOORS"), 1)  # left door open (non-negative)
-    lx = vm.read_u8(vm.addr("left_door_position"))
-    ly = vm.read_u8(vm.addr("left_door_position") + 3)
-    vm.write_entity(vm.addr("player_position"), x=lx, w=4, y=ly, h=16)
-
-    vm.write_u8(vm.addr("room_combat_locked"), 1)
-    vm.write_u8(vm.addr("change_room"), 0)
-    vm.call("doors_collision_asm")
-    assert vm.read_u8(vm.addr("change_room")) == 0
-
-    vm.write_u8(vm.addr("room_combat_locked"), 0)
-    vm.call("doors_collision_asm")
-    assert vm.read_u8(vm.addr("change_room")) != 0
-
-
-def test_room_clear_spawns_one_reward_object(vm: TradAmsVM) -> None:
-    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM
-    vm.call("reset_objects_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.write_u8(vm.addr("room_combat_locked"), 1)
-    vm.call("check_room_clear_asm")
-
-    objs = vm.read_bytes(vm.addr("all_objects"), 10)
-    rooms = vm.read_bytes(vm.addr("all_objects") + 10, 10)
-    in_room = [objs[i] for i in range(10) if objs[i] != 0 and rooms[i] == 1]
-    assert len(in_room) == 1
 
 
 def test_enemy_dirty_mask_skips_stationary_enemies(vm: TradAmsVM) -> None:
@@ -294,3 +168,41 @@ def test_object_variants_discount_and_double_effect(vm: TradAmsVM) -> None:
     vm.call("use_object_asm", d=7, c=0, hl=vm.addr("all_position_objects"))
     assert vm.read_u8(vm.addr("player_skills") + 4) == dmg_before + 2
 
+
+def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 6
+
+    vm.write_u8(vm.addr("all_defined_enemies") + 5 * 5, 0)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 5
+
+
+
+def test_enemy_hazard_bullet_spawns_hits_player_and_resets(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=96, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+
+    shooter = 0x7000
+    vm.write_entity(shooter, x=40, w=4, y=64, h=16)
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=0)  # DOWN toward player
+
+    for _ in range(10):
+        vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_life")) < life_before
+
+    # Reset hazards clears active projectiles so no further hits occur
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_after_reset = vm.read_u8(vm.addr("player_life"))
+    for _ in range(10):
+        vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_after_reset

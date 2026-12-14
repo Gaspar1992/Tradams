@@ -1,10 +1,4 @@
-import pytest
 from z80_harness import TradAmsVM
-
-
-@pytest.fixture()
-def vm() -> TradAmsVM:
-    return TradAmsVM()
 
 
 def test_music_set_theme_loads_track_once(vm: TradAmsVM) -> None:
@@ -93,3 +87,24 @@ def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
     assert len(ay_state["reg7"]) > 0
     assert all((v & 0x06) == 0 for v in ay_state["reg7"]), ay_state["reg7"]
 
+
+
+def test_sfx_shot_triggers_and_decays_to_idle(vm: TradAmsVM) -> None:
+    ay = {"data": 0, "reg": 0, "vol_a": []}
+
+    def on_out(port: int, val: int) -> None:
+        hi = (port >> 8) & 0xFF
+        if hi == 0xF4:
+            ay["data"] = val & 0xFF
+        elif hi == 0xF6:
+            if val == 0xC0:
+                ay["reg"] = ay["data"]
+            elif val == 0x80 and ay["reg"] == 8:
+                ay["vol_a"].append(ay["data"])
+
+    vm.cpu.set_output_callback(on_out)
+    vm.call("sfx_play_shot_asm")
+    for _ in range(32):
+        vm.call("sfx_update_asm")
+    assert len(ay["vol_a"]) > 1
+    assert ay["vol_a"][-1] == 0
