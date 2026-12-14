@@ -27,6 +27,7 @@ mask_lut_ready:: .db #0
 .globl mark_special_dirty_if_overlap_asm
 .globl mark_objects_dirty_if_overlap_asm
 .globl mark_enemies_dirty_if_overlap_asm
+.globl player_position
 
 .area _CODE 
 
@@ -132,6 +133,7 @@ clean_last_position_entity::
     call mark_special_dirty_if_overlap_asm
     call mark_objects_dirty_if_overlap_asm
     call mark_enemies_dirty_if_overlap_asm
+    call mark_player_dirty_if_overlap_asm
     inc hl              ;; Next Position Width
     ld c , (hl)         ;; C = Entity Width
     inc hl              ;; Next Position Last X Pos
@@ -143,6 +145,69 @@ clean_last_position_entity::
     ld b , (hl)         ;; B = Height Value
     ld a , #0x00        ;; A = Black Pixel
     call cpct_drawSolidBox_asm
+ret
+
+;;===============================================================================
+;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
+;; Input: HL => cleaned TEntity (x,w,lx,y,h,ly). Sets player_dirty_after=1 if
+;; the cleaned rect overlaps player_position (ignoring self-clean of player).
+;; Preserves: AF, BC, DE, HL, IX, IY.
+;;===============================================================================
+mark_player_dirty_if_overlap_asm:
+    push af
+    push bc
+    push de
+    push hl
+    ld de , #player_position
+    ld a  , h
+    cp d
+    jr nz , _mpd_chk
+    ld a  , l
+    cp e
+    jr z  , _mpd_done
+_mpd_chk:
+    inc hl
+    ld a  , (hl)                    ;; w
+    inc hl
+    ld d  , (hl)                    ;; D = lx
+    add d
+    ld e  , a                       ;; E = lx + w
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; h
+    inc hl
+    ld b  , (hl)                    ;; B = ly
+    add b
+    ld c  , a                       ;; C = ly + h
+
+    ld hl , #player_position
+    ld a  , (hl)                    ;; px
+    cp e
+    jr nc , _mpd_done
+    inc hl
+    add (hl)                        ;; px + pw
+    dec hl
+    cp d
+    jr c  , _mpd_done
+    jr z  , _mpd_done
+    inc hl
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; py
+    cp c
+    jr nc , _mpd_done
+    inc hl
+    add (hl)                        ;; py + ph
+    cp b
+    jr c  , _mpd_done
+    jr z  , _mpd_done
+    ld a  , #1
+    ld (player_dirty_after) , a
+_mpd_done:
+    pop hl
+    pop de
+    pop bc
+    pop af
 ret
 
 ;;===============================================================================

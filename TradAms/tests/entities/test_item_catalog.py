@@ -33,7 +33,7 @@ def test_pick_unlocked_item_id_respects_tier_caps(vm: TradAmsVM) -> None:
 
     vm.write_u8(vm.addr("max_unlocked_tier"), 4)
     seen_t4 = set()
-    for _ in range(120):
+    for _ in range(250):
         vm.call("pick_unlocked_item_id_asm")
         item_id = vm.cpu.d
         assert (6 <= item_id <= 24) or (37 <= item_id <= 40)

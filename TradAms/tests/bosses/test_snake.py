@@ -222,3 +222,19 @@ def test_snake_reset_and_partial_tail_damage_flashes(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("enemy_hit_flash") + 5) == 10
     assert vm.read_u8(vm.addr("snake_tail_slot")) == 5
 
+
+def test_snake_draw_fast_path_tstate_budget(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=150, h=16)
+
+    vm.call("snake_head_state_machine")
+    t_clean = vm.call("clean_moved_enemies_asm")
+    t_draw = vm.call("draw_all_enemies_asm")
+    assert t_draw < 65_000
+    assert t_clean < 50_000
+

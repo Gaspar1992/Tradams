@@ -113,6 +113,7 @@ run_boss_pool_idx:: .db #0
 .globl max_unlocked_tier
 .globl get_indexed_ptr_asm
 .globl cpct_getRandom_lcg_u8_asm
+.globl cpct_getRandom_xsp40_u8_asm
 
 .area _CODE
 
@@ -156,7 +157,7 @@ _pui_tier_ok:
     call get_indexed_ptr_asm
     ld b  , (hl)
     push bc
-    call cpct_getRandom_lcg_u8_asm
+    call cpct_getRandom_xsp40_u8_asm
     pop bc
 _pui_mod:
     cp b
@@ -188,7 +189,7 @@ _irbp_fill:
     ld b  , #11                     ;; i = 11 down to 1
 _irbp_shuffle:
     push bc
-    call cpct_getRandom_lcg_u8_asm
+    call cpct_getRandom_xsp40_u8_asm
     pop bc
     ld c  , b
     inc c                           ;; C = i + 1

@@ -247,3 +247,24 @@ def test_player_update_movement_attack_mine_and_render_helpers(vm: TradAmsVM) ->
     vm.call("draw_attack_asm")
     vm.call("clear_player_asm")
 
+
+def test_bouncing_bullet_clean_marks_player_dirty_and_redraws(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+
+    # Clean a bullet rect overlapping player_position -> must mark player_dirty_after = 1
+    bullet = 0x7000
+    vm.write_entity(bullet, x=36, w=2, y=96, h=6, lx=36, ly=96)
+    vm.call("clean_last_position_entity", hl=bullet)
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
+
+    # redraw_player_if_enemy_overlap_asm must repaint player and clear player_dirty_after
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(96 << 8) | 36)
+    vram_p = vm.cpu.hl
+    vm.write_bytes(vram_p, [0] * 4)
+    vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+    assert any(vm.read_bytes(vram_p, 4))
+

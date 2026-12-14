@@ -194,3 +194,25 @@ def test_tools_move_entity_safe_and_core_helpers(vm: TradAmsVM) -> None:
     vm.write_u8(vm.addr("raster_zone"), 0)
     vm.call("interruption_function")
     assert vm.read_u8(vm.addr("raster_zone")) == 1
+
+
+def test_secret_codes_unlock_tiers_and_reject_invalid(vm: TradAmsVM) -> None:
+    codes = [
+        ([20, 28, 18, 31], 1),  # T1R4
+        ([20, 29, 18, 35], 2),  # T2R8
+        ([20, 30, 28, 29], 3),  # T312
+        ([20, 31, 28, 33], 4),  # T416
+    ]
+    for buf, expected_tier in codes:
+        vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+        vm.write_bytes(vm.addr("code_input_buf"), buf)
+        vm.call("apply_secret_code_asm")
+        assert vm.cpu.a == 1
+        assert vm.read_u8(vm.addr("max_unlocked_tier")) == expected_tier
+
+    # Invalid code leaves tier unchanged and returns 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 1)
+    vm.write_bytes(vm.addr("code_input_buf"), [1, 1, 1, 1])  # AAAA
+    vm.call("apply_secret_code_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1

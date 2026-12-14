@@ -206,6 +206,17 @@ ENEMY_ARCHETYPES::
 room_env_variant::   .db #0
 enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 
+ENEMY_SPAWN_SLOTS:
+	.db #12 , #54
+	.db #60 , #54
+	.db #12 , #150
+	.db #60 , #150
+	.db #24 , #72
+	.db #50 , #72
+	.db #24 , #134
+	.db #50 , #134
+_ser_spawn_idx: .db #0
+
 .globl draw_sprite_masked_at_asm
 .globl draw_sprite_at_asm
 .globl check_floor_decor_overlap_asm
@@ -262,6 +273,9 @@ _enemies_by_level:
 _max_enemies_by_p:
 	ld  b , #max_enemies_by_room		;;  B = Number of enemies
 _set_enemies_init:
+	call cpct_getRandom_lcg_u8_asm
+	and #7
+	ld (_ser_spawn_idx) , a
 	ld hl , #all_defined_enemies		;; HL = ALL DEFINED ENEMIES POINTER
 	ld  c , #0							;;  C = Array Pos
 _loop_enemies_room:
@@ -349,7 +363,8 @@ _next_enemy_setting:
 	ld 4(iy) , a 						;; Enemy Height = A
 	pop ix 								;; Recover HL Values INTO IX --------(3)
 	push ix
-	call _ensure_enemy_clear_of_map
+	call _pick_precalc_spawn_slot
+	call nz , _ensure_enemy_clear_of_map
 	pop ix
 	pop bc 								;; Recover BC Values ----------------(0)
 	push bc 							;; Save BC Values -------------------(4)
@@ -385,6 +400,49 @@ _no_breach_buff:
 _ENEMY_NUDGE_OFFSETS:
 	.db #0, #20, #0, #-20, #10, #0, #-10, #0
 	.db #10, #20, #-10, #20, #10, #-20, #-10, #-20
+
+;; Input: IY = enemy position, C = slot index | Output: Z if slot placed, NZ if all 8 busy
+_pick_precalc_spawn_slot:
+	ld a  , (_ser_spawn_idx)
+	ld d  , a						;; D = current candidate slot (0..7)
+	ld b  , #8						;; try all 8 precalculated slots
+_ppss_loop:
+	ld a  , d
+	add a							;; A = slot * 2
+	ld hl , #ENEMY_SPAWN_SLOTS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld 0(iy) , a
+	ld 2(iy) , a
+	inc hl
+	ld a  , (hl)
+	ld 3(iy) , a
+	ld 5(iy) , a
+	dec 5(iy)
+	push bc
+	push de
+	push iy
+	call _check_enemy_spawn_conflict
+	pop iy
+	pop de
+	pop bc
+	or a
+	jr z  , _ppss_found
+	ld a  , d
+	inc a
+	and #7
+	ld d  , a
+	djnz _ppss_loop
+	ld a  , #1
+	or a
+ret
+_ppss_found:
+	ld a  , d
+	inc a
+	and #7
+	ld (_ser_spawn_idx) , a
+	xor a
+ret
 
 _ensure_enemy_clear_of_map:
 	call _check_enemy_spawn_conflict
@@ -571,6 +629,9 @@ get_enemy_position::
 ;; drawn afterwards, so repaint the player on top only if one of them overlaps it.
 ;;===============================================================================
 redraw_player_if_enemy_overlap_asm::
+	ld  a , (player_dirty_after)
+	or  a
+	jr  nz , _rpo_force_draw
 	ld  b , #max_enemies_by_room
 	ld  c , #0
 _rpo_loop:
@@ -595,11 +656,14 @@ _rpo_next:
 	pop bc
 	inc c
 	djnz _rpo_loop
-	ld  a , (player_dirty_after)
+	xor a
 	ld  (frame_redraw_dirty) , a
 ret
 _rpo_found:
 	pop bc
+_rpo_force_draw:
+	xor a
+	ld  (player_dirty_after) , a
 	ld  a , #1
 	ld  (frame_redraw_dirty) , a
 	jp  draw_player_asm
@@ -656,9 +720,13 @@ _cme_chk_flash:
 	pop ix
 	or a
 	jr nz , _cme_defer_dirty
+	ld a  , 3(ix)
+	cp #ENEMY_SNAKE_HEAD
+	jr nc , _cme_fast_draw
 	call check_other_enemy_collision_asm
 	or a
 	jr nz , _cme_defer_dirty
+_cme_fast_draw:
 	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
 	ld c  , 0(iy)
 	ld b  , 3(iy)
@@ -675,7 +743,8 @@ _next_clean_moved_e:
 	add ix , de
 	pop bc
 	inc c
-	djnz _loop_clean_moved_e
+	dec b
+	jp nz , _loop_clean_moved_e
 ret
 
 ;;===============================================================================
@@ -787,9 +856,13 @@ _draw_sorted_sprite_e:
 	pop ix
 	or a
 	jr nz , _use_masked_e
+	ld a  , 3(ix)
+	cp #ENEMY_SNAKE_HEAD
+	jr nc , _dse_fast_draw
 	call check_other_enemy_collision_asm
 	or a
 	jr nz , _use_masked_e
+_dse_fast_draw:
 	ld c  , 0(iy)
 	ld b  , 3(iy)
 	ld e  , 1(iy)
@@ -1121,6 +1194,10 @@ _ai_check_timer:
 	jr update_sprite_value
 _ai_unstuck_dir:
 	ld a , c
+	ld hl , #enemy_stun_timer
+	call get_indexed_ptr_asm
+	ld (hl) , #4				;; brief pause so colliding robots separate cleanly
+	ld a , c
 	ld hl , #enemy_ai_timer
 	call get_indexed_ptr_asm
 	push hl
@@ -1213,12 +1290,19 @@ _next_reset_enemies_iteration:
 	ld hl , #room_combat_locked
 	ld (hl) , #0
 	ld hl , #enemy_hit_flash
-	ld b  , #16
+	ld b  , #32
 _loop_reset_flash:
 	ld (hl) , #0
 	inc hl
 	djnz _loop_reset_flash
+	ld hl , #enemy_variant_mask
+	ld b  , #8
+_loop_reset_var:
+	ld (hl) , #0
+	inc hl
+	djnz _loop_reset_var
 	xor a
+	ld (enemy_dirty_mask) , a
 	ld (active_enemy_count) , a
 ret
 

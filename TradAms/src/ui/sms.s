@@ -113,6 +113,12 @@ CharSet::
     LBL_SHOOT:   .db 19 , 8  , 15 , 15 , 20 , 99
     LBL_MINE:    .db 13 , 9  , 14 , 5 , 99
     LBL_PAUSE:   .db 16 , 1  , 21 , 19 , 5 , 99
+    KEY_C:       .db 3  , 99
+    LBL_CODES:   .db 3  , 15 , 4  , 5  , 19 , 99
+    Enter_Code:  .db 5  , 14 , 20 , 5  , 18 , 0  , 3 , 15 , 4 , 5 , 99
+    Code_Help:   .db 18 , 5  , 20 , 0  , 15 , 11 , 0 , 0  , 5 , 19 , 3 , 0 , 2 , 1 , 3 , 11 , 99
+    Code_Valid:  .db 3  , 15 , 4  , 5  , 0  , 15 , 11 , 99
+    Code_Bad:    .db 9  , 14 , 22 , 1  , 12 , 9  , 4  , 99
                 ;;   G   A   M    E   _   O    V    E   R    FN
     Game_Over:   .db 7 , 1 , 13 , 5 , 0 , 15 , 22 , 5 , 18 , 99
                 ;;   R   U   N   _   C   O   M   P   L   E   T   E   FN
@@ -331,14 +337,14 @@ clear_main_menu_sentences::
     ld (hl) , #0
     ld hl , #Press_any
     call clear_sentence
-    ld c  , #8
-    ld b  , #114
+    ld c  , #10
+    ld b  , #112
     ld de , #pvideomem
     call cpct_getScreenPtr_asm
     ex de , hl
     xor a
-    ld c  , #58
-    ld b  , #42
+    ld c  , #62
+    ld b  , #56
     call cpct_drawSolidBox_asm
     call reset_values
 ret
@@ -423,68 +429,132 @@ draw_main_senteces_menu::
     ld (hl) , #0
     ld hl , #Press_any
     call draw_sentence          ;; Draw Sentences
-    ;; WASD inverted-T cluster + MOVE
-    ld c  , #14
-    ld b  , #118
+    ;; WASD inverted-T cluster + MOVE (centered X=13..68)
+    ld c  , #17
+    ld b  , #114
     ld e  , #1
     ld hl , #KEY_W
     call draw_keycap_asm
-    ld c  , #10
-    ld b  , #132
+    ld c  , #13
+    ld b  , #128
     ld e  , #1
     ld hl , #KEY_A
     call draw_keycap_asm
-    ld c  , #14
-    ld b  , #132
+    ld c  , #17
+    ld b  , #128
     ld e  , #1
     ld hl , #KEY_S
     call draw_keycap_asm
-    ld c  , #18
-    ld b  , #132
+    ld c  , #21
+    ld b  , #128
     ld e  , #1
     ld hl , #KEY_D
     call draw_keycap_asm
     ld ix , #Sentences_values
-    ld 0(ix) , #13
-    ld 1(ix) , #146
+    ld 0(ix) , #16
+    ld 1(ix) , #142
     ld 2(ix) , #0
     ld hl , #LBL_MOVE
     call draw_sentence
     ;; SPACE + SHOOT
-    ld c  , #31
-    ld b  , #132
+    ld c  , #34
+    ld b  , #128
     ld e  , #5
     ld hl , #KEY_SPACE
     call draw_keycap_asm
     ld ix , #Sentences_values
-    ld 0(ix) , #31
-    ld 1(ix) , #146
+    ld 0(ix) , #34
+    ld 1(ix) , #142
     ld 2(ix) , #0
     ld hl , #LBL_SHOOT
     call draw_sentence
     ;; E + MINE, ESC + PAUSE
-    ld c  , #50
-    ld b  , #120
+    ld c  , #53
+    ld b  , #116
     ld e  , #1
     ld hl , #KEY_E
     call draw_keycap_asm
     ld ix , #Sentences_values
-    ld 0(ix) , #54
-    ld 1(ix) , #120
+    ld 0(ix) , #57
+    ld 1(ix) , #116
     ld 2(ix) , #0
     ld hl , #LBL_MINE
     call draw_sentence
-    ld c  , #50
-    ld b  , #136
+    ld c  , #53
+    ld b  , #132
     ld e  , #3
     ld hl , #KEY_ESC
     call draw_keycap_asm
     ld ix , #Sentences_values
-    ld 0(ix) , #56
-    ld 1(ix) , #136
+    ld 0(ix) , #59
+    ld 1(ix) , #132
     ld 2(ix) , #0
     ld hl , #LBL_PAUSE
     call draw_sentence
+    ;; C + CODES (centered below)
+    ld c  , #34
+    ld b  , #156
+    ld e  , #1
+    ld hl , #KEY_C
+    call draw_keycap_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #38
+    ld 1(ix) , #156
+    ld 2(ix) , #0
+    ld hl , #LBL_CODES
+    call draw_sentence
+ret
+
+draw_codes_screen_asm::
+    ld ix , #Sentences_values
+    ld 0(ix) , #30
+    ld 1(ix) , #76
+    ld 2(ix) , #0
+    ld hl , #Enter_Code
+    call draw_sentence
+    ld ix , #Sentences_values
+    ld 0(ix) , #24
+    ld 1(ix) , #124
+    ld 2(ix) , #0
+    ld hl , #Code_Help
+    call draw_sentence
+    call reset_values
+ret
+
+;; Input: HL = code_input_buf (4 bytes + 99)
+draw_codes_input_asm::
+    push hl
+    ld c  , #34
+    ld b  , #96
+    ld de , #pvideomem
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    xor a
+    ld c  , #12
+    ld b  , #10
+    call cpct_drawSolidBox_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #36
+    ld 1(ix) , #98
+    ld 2(ix) , #0
+    pop hl
+    call draw_sentence
+    call reset_values
+ret
+
+;; Input: A = 1 valid, 0 invalid
+draw_codes_status_asm::
+    or a
+    ld hl , #Code_Bad
+    jr z  , _dcs_draw
+    ld hl , #Code_Valid
+_dcs_draw:
+    ld ix , #Sentences_values
+    ld 0(ix) , #33
+    ld 1(ix) , #110
+    ld 2(ix) , #0
+    call draw_sentence
+    call reset_values
 ret
 
 draw_real_main_senteces_menu::

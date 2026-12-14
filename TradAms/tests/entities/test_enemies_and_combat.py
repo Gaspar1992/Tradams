@@ -240,3 +240,38 @@ def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
     # clean_moved_enemies_asm executes cleanly
     ticks = vm.call("clean_moved_enemies_asm")
     assert ticks < 30_000
+
+
+def test_precalculated_enemy_spawns_never_overlap_each_other(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 4)
+    for seed in range(1, 11):
+        vm.write_u8(vm.addr("SEED"), seed)
+        vm.call("clear_room_obstacles_asm")
+        vm.call("reset_enemies_room_asm")
+        vm.call("set_enemies_room_asm")
+        n = vm.read_u8(vm.addr("active_enemy_count"))
+        assert n >= 2
+        rects = []
+        for slot in range(n):
+            vm.call("get_enemy_position", bc=slot)
+            p = vm.cpu.hl
+            rects.append((vm.read_u8(p), vm.read_u8(p + 1), vm.read_u8(p + 3), vm.read_u8(p + 4)))
+        for i in range(len(rects)):
+            for j in range(i + 1, len(rects)):
+                x1, w1, y1, h1 = rects[i]
+                x2, w2, y2, h2 = rects[j]
+                overlap = (x1 < x2 + w2) and (x1 + w1 > x2) and (y1 < y2 + h2) and (y1 + h1 > y2)
+                assert not overlap, f"Seed {seed} slots {i},{j} overlapped: {rects[i]} vs {rects[j]}"
+
+
+def test_reset_enemies_room_clears_all_8_slot_timers(vm: TradAmsVM) -> None:
+    for sym in ("enemy_hit_flash", "enemy_ai_timer", "enemy_stun_timer", "enemy_variant_mask"):
+        vm.write_bytes(vm.addr(sym), [0x55] * 8)
+    vm.write_bytes(vm.addr("enemy_stun_timer") + 8, [0x55] * 8)  # enemy_attack_timer
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    vm.call("reset_enemies_room_asm")
+    for sym in ("enemy_hit_flash", "enemy_ai_timer", "enemy_stun_timer", "enemy_variant_mask"):
+        assert vm.read_bytes(vm.addr(sym), 8) == b"\x00" * 8
+    assert vm.read_bytes(vm.addr("enemy_stun_timer") + 8, 8) == b"\x00" * 8
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0

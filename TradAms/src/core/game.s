@@ -7,6 +7,7 @@
 
 ;; CPCTELERA
 .globl cpct_isAnyKeyPressed_asm
+.globl cpct_isKeyPressed_asm
 .globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
 .globl music_stop_asm
@@ -31,6 +32,9 @@
 .globl clear_pause_screen
 .globl draw_game_over_screen
 .globl draw_victory_screen
+.globl draw_codes_screen_asm
+.globl draw_codes_input_asm
+.globl draw_codes_status_asm
 .globl draw_level_screen
 ;; ATTACK
 .globl update_attacks_asm
@@ -104,6 +108,92 @@ max_unlocked_tier:: .db #0           ;; 0..4, persists across runs in RAM
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
 victory_flag:       .db #0
 
+code_input_buf::    .db #0 , #0 , #0 , #0 , #99
+code_input_len::    .db #0
+
+;; 4 secret tier codes (CharSet indices: A=1..Z=26, 0=27..9=36)
+SECRET_CODES_TABLE:
+    .db #20 , #28 , #18 , #31 , #1      ;; T1R4 -> Tier 1
+    .db #20 , #29 , #18 , #35 , #2      ;; T2R8 -> Tier 2
+    .db #20 , #30 , #28 , #29 , #3      ;; T312 -> Tier 3
+    .db #20 , #31 , #28 , #33 , #4      ;; T416 -> Tier 4
+
+;; CPCtelera Key_* (dw) + CharSet index (db), terminated by .dw #0
+CODE_KEY_MAP:
+    .dw #0x2008
+    .db #1
+    .dw #0x4006
+    .db #2
+    .dw #0x4007
+    .db #3
+    .dw #0x2007
+    .db #4
+    .dw #0x0407
+    .db #5
+    .dw #0x2006
+    .db #6
+    .dw #0x1006
+    .db #7
+    .dw #0x1005
+    .db #8
+    .dw #0x0804
+    .db #9
+    .dw #0x2005
+    .db #10
+    .dw #0x2004
+    .db #11
+    .dw #0x1004
+    .db #12
+    .dw #0x4004
+    .db #13
+    .dw #0x4005
+    .db #14
+    .dw #0x0404
+    .db #15
+    .dw #0x0803
+    .db #16
+    .dw #0x0808
+    .db #17
+    .dw #0x0406
+    .db #18
+    .dw #0x1007
+    .db #19
+    .dw #0x0806
+    .db #20
+    .dw #0x0405
+    .db #21
+    .dw #0x8006
+    .db #22
+    .dw #0x0807
+    .db #23
+    .dw #0x8007
+    .db #24
+    .dw #0x0805
+    .db #25
+    .dw #0x8008
+    .db #26
+    .dw #0x0104
+    .db #27
+    .dw #0x0108
+    .db #28
+    .dw #0x0208
+    .db #29
+    .dw #0x0207
+    .db #30
+    .dw #0x0107
+    .db #31
+    .dw #0x0206
+    .db #32
+    .dw #0x0106
+    .db #33
+    .dw #0x0205
+    .db #34
+    .dw #0x0105
+    .db #35
+    .dw #0x0204
+    .db #36
+    .dw #0x0000
+
 .area _CODE 
 
 main_game_bucle::
@@ -175,6 +265,9 @@ menu_bucle:
     xor a
     ld (raster_zone) , a
     call cpct_scanKeyboard_asm
+    ld hl , #0x4007                 ;; Key_C -> enter secret codes screen
+    call cpct_isKeyPressed_asm
+    jr nz , _mm_open_codes
 .ifne DEBUG_BUILD
     call debug_menu_input_asm
     or a
@@ -187,6 +280,160 @@ menu_bucle:
     ld (raster_zone) , a
     call clear_main_menu
     call initialize_player_asm
+ret
+_mm_open_codes:
+    call codes_menu_bucle
+    jp main_menu
+
+;;===============================================================================
+;; APPLY_SECRET_CODE_ASM
+;; Checks 4-byte code_input_buf against SECRET_CODES_TABLE.
+;; Output: A = 1 (NZ) if valid and tier updated, 0 (Z) if invalid.
+;;===============================================================================
+apply_secret_code_asm::
+    ld hl , #SECRET_CODES_TABLE
+    ld b  , #4
+_asc_outer:
+    push bc
+    push hl
+    ld de , #code_input_buf
+    ld b  , #4
+_asc_cmp:
+    ld a  , (de)
+    cp (hl)
+    jr nz , _asc_next
+    inc hl
+    inc de
+    djnz _asc_cmp
+    ld a  , (hl)                    ;; A = tier (1..4)
+    ld hl , #max_unlocked_tier
+    cp (hl)
+    jr c  , _asc_ok
+    ld (hl) , a
+_asc_ok:
+    pop hl
+    pop bc
+    ld a  , #1
+    or a
+ret
+_asc_next:
+    pop hl
+    ld de , #5
+    add hl , de
+    pop bc
+    djnz _asc_outer
+    xor a
+ret
+
+codes_menu_bucle:
+    xor a
+    ld (code_input_len) , a
+    ld hl , #code_input_buf
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
+    call clear_screen_asm
+    call draw_codes_screen_asm
+    ld hl , #code_input_buf
+    call draw_codes_input_asm
+_cmb_wait_rel0:
+    call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr nz , _cmb_wait_rel0
+_cmb_loop:
+    call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
+    call cpct_scanKeyboard_asm
+    ld hl , #0x0408                 ;; Key_Esc
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_exit
+    ld hl , #0x0402                 ;; Key_Return
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_submit
+    ld hl , #0x8009                 ;; Key_Del
+    call cpct_isKeyPressed_asm
+    jr nz , _cmb_del
+    ;; Scan alphanumeric table
+    ld hl , #CODE_KEY_MAP
+_cmb_scan_alpha:
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    inc hl
+    ld a  , d
+    or e
+    jr z  , _cmb_loop
+    ld c  , (hl)                    ;; C = CharSet index
+    inc hl
+    push hl
+    push bc
+    ex de , hl
+    call cpct_isKeyPressed_asm
+    pop bc
+    pop hl
+    or a
+    jr z  , _cmb_scan_alpha
+    ld a  , (code_input_len)
+    cp #4
+    jr nc , _cmb_wait_rel
+    ld hl , #code_input_buf
+    ld e  , a
+    ld d  , #0
+    add hl , de
+    ld (hl) , c
+    inc a
+    ld (code_input_len) , a
+    ld hl , #code_input_buf
+    call draw_codes_input_asm
+    jr _cmb_wait_rel
+_cmb_del:
+    ld a  , (code_input_len)
+    or a
+    jr z  , _cmb_wait_rel
+    dec a
+    ld (code_input_len) , a
+    ld hl , #code_input_buf
+    ld e  , a
+    ld d  , #0
+    add hl , de
+    ld (hl) , #0
+    ld hl , #code_input_buf
+    call draw_codes_input_asm
+_cmb_wait_rel:
+    call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr nz , _cmb_wait_rel
+    jp _cmb_loop
+_cmb_submit:
+    call apply_secret_code_asm
+    call draw_codes_status_asm
+    ld b  , #45
+_cmb_wait_status:
+    push bc
+    call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
+    pop bc
+    djnz _cmb_wait_status
+_cmb_exit:
+    call cpct_waitVSYNC_asm
+    xor a
+    ld (raster_zone) , a
+    call clear_screen_asm
 ret
 
     

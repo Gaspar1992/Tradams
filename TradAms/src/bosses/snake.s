@@ -185,13 +185,8 @@ _shs_record_trail:
 	and #0x1F
 	ld (snake_trail_head) , a
 
-	;; Mark slot 0 dirty
-	ld hl , #enemy_dirty_mask
-	set 0 , (hl)
-	ld hl , #dirty_groups
-	set 2 , (hl)
-
-	;; Update body segments 1..snake_tail_slot
+	;; Drag body segments 1..snake_tail_slot (clean_moved_enemies_asm handles draw/dirty)
+	ld a  , (snake_tail_slot)
 	ld a  , (snake_tail_slot)
 	or a
 	ret z
@@ -220,14 +215,6 @@ _shs_body_loop:
 	pop iy
 	ld 0(iy) , b
 	ld 3(iy) , d
-	;; Mark slot C dirty
-	ld a  , c
-	ld hl , #ENEMY_BIT_MASKS
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld hl , #enemy_dirty_mask
-	or (hl)
-	ld (hl) , a
 	pop bc
 	inc c
 	djnz _shs_body_loop
