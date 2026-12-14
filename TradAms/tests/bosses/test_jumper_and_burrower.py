@@ -318,3 +318,21 @@ def test_boss_catalog_asymmetric_level_scaling(vm: TradAmsVM) -> None:
     assert s_hp_12 > s_hp_3
     assert s_tb_12 < s_tb_3
 
+
+def test_jumper_and_burrower_reset_restore_initial_state(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("jumper_phase"), 3)
+    vm.write_u8(vm.addr("jumper_count"), 2)
+    vm.write_u8(vm.addr("jumper_tired"), 1)
+    vm.call("jumper_reset_asm")
+    assert vm.read_u8(vm.addr("jumper_phase")) == 0
+    assert vm.read_u8(vm.addr("jumper_count")) == 0
+    assert vm.read_u8(vm.addr("jumper_tired")) == 0
+
+    vm.write_u8(vm.addr("burrower_phase"), 5)
+    vm.write_u8(vm.addr("burrower_hidden"), 1)
+    vm.write_u8(vm.addr("burrower_stunned"), 1)
+    vm.call("burrower_reset_asm")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 0
+    assert vm.read_u8(vm.addr("burrower_hidden")) == 0
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+

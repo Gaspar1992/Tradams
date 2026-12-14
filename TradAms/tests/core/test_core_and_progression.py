@@ -162,3 +162,35 @@ def test_int_to_string_formats_two_digits(vm: TradAmsVM) -> None:
         vm.call("int_to_string_asm", hl=in_addr)
         out_ptr = vm.cpu.hl
         assert (vm.read_u8(out_ptr), vm.read_u8(out_ptr + 1)) == expected
+
+
+def test_tools_move_entity_safe_and_core_helpers(vm: TradAmsVM) -> None:
+    vm.call("clear_room_obstacles_asm")
+    ent = 0x7000
+    vm.write_entity(ent, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("move_entity_safe_asm", hl=ent, bc=(2 << 8) | 0)
+    assert vm.read_u8(ent) == 38
+
+    # Blocked by obstacle -> reverts to lx=38
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=40, w=4, y=92, h=16)
+    vm.write_entity(ent, x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.call("move_entity_safe_asm", hl=ent, bc=(2 << 8) | 0)
+    assert vm.read_u8(ent) == 38
+
+    # simple_loop_inc_hl
+    vm.call("simple_loop_inc_hl", hl=0x7000, a=5)
+    assert vm.cpu.hl == 0x7005
+
+    # check_floor_decor_overlap_asm on center CPU chip
+    vm.write_entity(ent, x=38, w=4, y=100, h=12)
+    vm.call("check_floor_decor_overlap_asm", hl=ent)
+    assert vm.cpu.a != 0
+
+    # draw_entity_asm, draw_sprite_at_asm, clear_screen_asm, interruption_function
+    vm.call("draw_entity_asm", hl=ent, de=vm.addr("TradamsMina_0"))
+    vm.call("draw_sprite_at_asm", hl=vm.addr("TradamsMina_0"), bc=(60 << 8) | 20, de=(8 << 8) | 2)
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("raster_zone"), 0)
+    vm.call("interruption_function")
+    assert vm.read_u8(vm.addr("raster_zone")) == 1

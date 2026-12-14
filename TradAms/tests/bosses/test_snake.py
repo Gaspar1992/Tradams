@@ -201,3 +201,24 @@ def test_snake_self_eat_easter_egg_instakills(vm: TradAmsVM) -> None:
     vm.call("count_active_enemies_asm")
     assert vm.cpu.a == 0
 
+
+def test_snake_reset_and_partial_tail_damage_flashes(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    vm.write_u8(vm.addr("snake_tail_slot"), 2)
+    vm.write_u8(vm.addr("snake_self_eat_triggered"), 1)
+    vm.call("snake_reset_asm")
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 5
+    assert vm.read_u8(vm.addr("snake_self_eat_triggered")) == 0
+    assert vm.read_u8(vm.addr("snake_trail_head")) == 16
+
+    vm.call("snake_body_state_machine")  # no-op, must not crash
+    vm.call("get_enemy_skills", bc=5)
+    hp_before = vm.read_u8(vm.cpu.hl + 2)
+    vm.call("snake_damage_tail_asm", a=3)
+    vm.call("get_enemy_skills", bc=5)
+    assert vm.read_u8(vm.cpu.hl + 2) == hp_before - 3
+    assert vm.read_u8(vm.addr("enemy_hit_flash") + 5) == 10
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 5
+

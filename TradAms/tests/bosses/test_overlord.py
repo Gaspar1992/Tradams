@@ -92,3 +92,90 @@ def test_victory_screen_renders_without_crash(vm: TradAmsVM) -> None:
         vm.write_u8(vm.addr("actual_level"), lvl)
         ticks = vm.call("draw_victory_screen")
         assert ticks < 250_000
+
+
+def test_overlord_barrage_fires_2_bullets_normal_and_3_enraged(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+
+    # Trigger one normal barrage volley
+    vm.write_u8(vm.addr("overlord_shot_cd"), 1)
+    vm.call("overlord_state_machine")
+    hz_addr = vm.addr("enemy_hazards")
+    active_normal = sum(1 for i in range(6) if vm.read_u8(hz_addr + i * 10) == 1)
+    assert active_normal == 2
+
+    # Trigger one enraged 3-way volley
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_u8(vm.addr("overlord_enraged"), 1)
+    vm.write_u8(vm.addr("overlord_shot_cd"), 1)
+    vm.call("overlord_state_machine")
+    active_enraged = sum(1 for i in range(6) if vm.read_u8(hz_addr + i * 10) == 1)
+    assert active_enraged == 3
+
+
+def test_overlord_vulnerable_cycles_back_to_barrage(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+
+    for _ in range(57):
+        vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("overlord_phase")) == 2
+    assert vm.read_u8(vm.addr("overlord_vulnerable")) == 1
+    spr_hi = vm.read_u8(vm.addr("all_defined_enemies") + 1)
+    spr_lo = vm.read_u8(vm.addr("all_defined_enemies") + 2)
+    assert ((spr_hi << 8) | spr_lo) == vm.addr("OVERLORD_SPRITE_CORE")
+
+    vm.write_u8(vm.addr("overlord_timer"), 1)
+    vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("overlord_phase")) == 0
+    assert vm.read_u8(vm.addr("overlord_vulnerable")) == 0
+    assert vm.read_u8(vm.addr("overlord_cycles")) == 1
+    spr_hi = vm.read_u8(vm.addr("all_defined_enemies") + 1)
+    spr_lo = vm.read_u8(vm.addr("all_defined_enemies") + 2)
+    assert ((spr_hi << 8) | spr_lo) == vm.addr("OVERLORD_SPRITE_SHIELD")
+
+
+def test_overlord_asymmetric_scaling_lv8_lv12_lv16(vm: TradAmsVM) -> None:
+    expected = [
+        (8, 80, 4, 59, 14),
+        (12, 100, 5, 51, 12),
+        (16, 120, 6, 43, 10),
+    ]
+    for lvl, exp_hp, exp_dmg, exp_vuln, exp_cd in expected:
+        vm.call("reset_enemies_room_asm")
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        vm.call("set_overlord_boss_asm")
+        assert vm.read_u8(vm.addr("all_enemy_skills") + 2) == exp_hp
+        assert vm.read_u8(vm.addr("all_enemy_skills") + 4) == exp_dmg
+        assert vm.read_u8(vm.addr("overlord_vuln_len")) == exp_vuln
+        assert vm.read_u8(vm.addr("overlord_barrage_cd")) == exp_cd
+
+
+def test_overlord_contact_damage_and_reset(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+    vm.write_u8(vm.addr("overlord_phase"), 2)
+    vm.write_u8(vm.addr("overlord_vulnerable"), 1)
+    vm.write_u8(vm.addr("overlord_enraged"), 1)
+    vm.call("overlord_reset_asm")
+    assert vm.read_u8(vm.addr("overlord_phase")) == 0
+    assert vm.read_u8(vm.addr("overlord_vulnerable")) == 0
+    assert vm.read_u8(vm.addr("overlord_enraged")) == 0
+
+    vm.call("get_enemy_position", bc=0)
+    pos = vm.cpu.hl
+    bx, by = vm.read_u8(pos), vm.read_u8(pos + 3)
+    vm.write_entity(vm.addr("player_position"), x=bx + 2, w=4, y=by + 10, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) < life_before
+    assert vm.read_u8(pos) == bx and vm.read_u8(pos + 3) == by

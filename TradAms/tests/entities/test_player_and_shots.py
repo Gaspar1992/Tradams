@@ -196,3 +196,54 @@ def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> N
     assert vm.read_u8(atk + 1) == 0xFE
     assert vm.read_u8(atk + 3) == 3
 
+
+def test_player_consumables_add_and_clamp(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    bag = vm.addr("player_bag")
+    b0, k0, m0 = vm.read_u8(bag), vm.read_u8(bag + 1), vm.read_u8(bag + 2)
+
+    vm.call("player_add_consumables_values_asm", a=0, e=5)
+    vm.call("player_add_consumables_values_asm", a=1, e=3)
+    vm.call("player_add_consumables_values_asm", a=2, e=2)
+    assert vm.read_u8(bag) == b0 + 5
+    assert vm.read_u8(bag + 1) == k0 + 3
+    assert vm.read_u8(bag + 2) == m0 + 2
+
+    # Subtract -2 from 5 -> 3; exceeding 99 clamps to 99
+    vm.call("player_add_consumables_values_asm", a=0, e=0xFE)
+    assert vm.read_u8(bag) == b0 + 3
+    vm.call("player_add_consumables_values_asm", a=0, e=120)
+    assert vm.read_u8(bag) == 99
+
+
+def test_player_update_movement_attack_mine_and_render_helpers(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("reset_player_mines_asm")
+
+    pos = vm.addr("player_position")
+    vm.write_entity(pos, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 3)
+    vm.write_u8(vm.addr("actual_action"), 0x04 | 0x10)  # RIGHT + SHOOT
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(pos) > 36
+    assert vm.read_u8(vm.addr("all_attacks")) == 1
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 2
+
+    # Place mine with bit 6 after cooldown expires naturally via cooldown_control
+    vm.write_u8(vm.addr("actual_action"), 0x01)
+    for _ in range(12):
+        vm.call("player_update_asm")
+    vm.write_u8(vm.addr("player_bag") + 2, 2)
+    vm.write_u8(vm.addr("actual_action"), 0x40)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_mines")) == 1
+
+    # Non-blocking render/clean helpers
+    vm.call("clean_moved_player_asm")
+    vm.call("draw_player_early_asm")
+    vm.call("draw_attack_asm")
+    vm.call("clear_player_asm")
+

@@ -148,7 +148,7 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
 
         if rooms[cur][1] == 9:
             boss_room_idx = cur
-            expected_boss = BOSS_BY_LEVEL_MOD3[level % 3]
+            expected_boss = 7 if level in (8, 12, 16) else BOSS_BY_LEVEL_MOD3[level % 3]
             assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == expected_boss
 
     assert boss_room_idx is not None
@@ -199,3 +199,23 @@ def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
         assert vm.cpu.a == 0
 
     assert vm.read_bytes(0x7F00, 256) == mask_snapshot
+
+
+def test_milestone_overlord_floors_lv8_and_lv16_e2e(vm: TradAmsVM) -> None:
+    vm.call("init_mask_lut_asm")
+    vm.call("init_doors_sprites_asm")
+    vm.call("init_extra_objects_sprites_asm")
+    mask_snapshot = vm.read_bytes(0x7F00, 256)
+
+    vm.write_u8(vm.addr("max_unlocked_tier"), 2)  # cap = 8
+    vm.call("initialize_player_asm")
+    _play_floor(vm, 8, mask_snapshot)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 3
+
+    vm.write_u8(vm.addr("max_unlocked_tier"), 4)  # cap = 16
+    _play_floor(vm, 16, mask_snapshot)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 4

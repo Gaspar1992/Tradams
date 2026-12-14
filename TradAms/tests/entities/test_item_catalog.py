@@ -87,3 +87,89 @@ def test_new_boss_relics_35_36_grant_combo_shot_flags(vm: TradAmsVM) -> None:
     vm.call("use_object_asm", de=(36 << 8), bc=0, hl=pos_hl)
     assert vm.read_u8(vm.addr("player_shot_flags")) == 0x07
 
+
+def test_pick_unlocked_item_id_all_five_tiers_0_to_4(vm: TradAmsVM) -> None:
+    expected_pools = {
+        0: set(range(6, 17)),
+        1: set(range(6, 20)),
+        2: set(range(6, 23)),
+        3: set(range(6, 25)) | {37},
+        4: set(range(6, 25)) | {37, 38, 39, 40},
+    }
+    for tier, allowed in expected_pools.items():
+        vm.write_u8(vm.addr("max_unlocked_tier"), tier)
+        seen = set()
+        for _ in range(300):
+            vm.call("pick_unlocked_item_id_asm")
+            item_id = vm.cpu.d
+            assert item_id in allowed, f"Tier {tier} returned unexpected {item_id}"
+            seen.add(item_id)
+        assert len(seen) >= 4
+        if tier >= 1:
+            assert any(i >= 17 for i in seen)
+        if tier >= 4:
+            assert any(i >= 37 for i in seen)
+
+
+def test_all_new_items_33_to_40_apply_expected_effects(vm: TradAmsVM) -> None:
+    pos_hl = vm.addr("all_position_objects")
+    skills = vm.addr("player_skills")
+
+    # 33: omega_cap (Max Life +10)
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    max_hp0 = vm.read_u8(skills + 3)
+    vm.call("set_object_screen_asm", de=(33 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(33 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(skills + 3) == min(20, max_hp0 + 10)
+
+    # 34: nova_driver (DMG +4)
+    dmg0 = vm.read_u8(skills + 4)
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(34 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(34 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(skills + 4) == dmg0 + 4
+
+    # 37: sync_crystal (Fire Rate -4, min 2)
+    vm.write_u8(skills + 5, 12)
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(37 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(37 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(skills + 5) == 8
+
+    # 38: surge_cell (Bullet Speed +2)
+    vm.write_u8(skills + 6, 2)
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(38 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(38 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(skills + 6) == 4
+
+    # 39: hex_cache (Bits +12)
+    bits0 = vm.read_u8(vm.addr("player_bag"))
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(39 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(39 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(vm.addr("player_bag")) == bits0 + 12
+
+    # 40: apex_shield (Heal +20 clamped to max_life)
+    vm.write_u8(vm.addr("player_life"), 2)
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(40 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(40 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(vm.addr("player_life")) == vm.read_u8(skills + 3)
+
+
+def test_hide_room_objects_and_overlap_dirty_marking(vm: TradAmsVM) -> None:
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(6 << 8), bc=0x5028)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+
+    ent = 0x7000
+    vm.write_entity(ent, x=40, w=4, y=80, h=16)
+    vm.call("mark_objects_dirty_if_overlap_asm", iy=ent)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+    ticks = vm.call("hide_room_objects_asm")
+    assert ticks < 50_000
+

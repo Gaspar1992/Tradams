@@ -233,3 +233,47 @@ def test_floor_heal_skips_center_emblem_when_stairs_active(vm: TradAmsVM) -> Non
 
     vm.call("redraw_room_floor_art_asm")
     assert vm.read_bytes(vram_ptr, 4) == b"\x00\x00\x00\x00"
+
+
+def test_all_room_types_settings_dispatch_cleanly(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    for rtype in range(1, 11):
+        vm.call("reset_objects_asm")
+        vm.call("reset_enemies_room_asm")
+        vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, rtype, 0])
+        ticks = vm.call("set_specific_setting_room", max_ticks=500_000)
+        assert ticks < 500_000
+
+
+def test_spikes_setup_and_collision_damage(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("setup_room_spikes_asm")
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=44, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("check_spike_collision_asm")  # must not crash regardless of spike placement
+
+
+def test_stairs_draw_unset_and_secret_wall_crack(vm: TradAmsVM) -> None:
+    vm.call("clear_room_obstacles_asm")
+    vm.call("set_stairs_asm")
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    vm.call("draw_stairs_asm")
+    vm.call("unset_stairs_asm")
+    assert vm.read_u8(vm.addr("set_stairs")) == 0
+
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("generate_new_level_asm")
+    vm.call("init_secret_wall_asm")
+    vm.call("draw_secret_wall_crack_asm")
+    vm.call("draw_room_obstacles_asm")
+
+    # find_room_by_id hit (room 0) & miss (room 250)
+    vm.call("find_room_by_id", a=0)
+    assert vm.cpu.hl == vm.addr("generated_rooms")
+    vm.call("find_room_by_id", a=250)
+    assert (vm.cpu.f & 0x40) == 0  # NZ
+
+    vm.call("reset_generated_rooms_asm")
+    assert vm.read_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS")) == 0

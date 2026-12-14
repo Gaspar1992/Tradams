@@ -28,12 +28,12 @@ enemy_bullet_sprite:
 
 MAX_ENEMY_HAZARDS = 6
 HAZARD_STRIDE     = 10
-enemy_hazards:
+enemy_hazards::
     .ds MAX_ENEMY_HAZARDS * HAZARD_STRIDE
 
 MAX_PLAYER_MINES  = 3
 MINE_STRIDE       = 8
-player_mines:
+player_mines::
     .ds MAX_PLAYER_MINES * MINE_STRIDE
 
 blast_fx_timer: .db #0

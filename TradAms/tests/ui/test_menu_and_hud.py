@@ -58,3 +58,27 @@ def test_draw_player_hud_clears_dirty_flag(vm: TradAmsVM) -> None:
     vm.write_u8(vm.addr("hud_changes"), 1)
     vm.call("draw_player_hud_asm")
     assert vm.read_u8(vm.addr("hud_changes")) == 0
+
+
+def test_hud_init_and_timed_message_countdown(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    msg_addr = 0x9000
+    vm.write_bytes(msg_addr, [15, 11, 99])  # "OK"
+    vm.call("hud_show_msg_asm", hl=msg_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) > 0
+
+    for _ in range(130):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+
+def test_all_ui_screens_render_and_clear_cleanly(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_level"), 5)
+    assert vm.call("draw_pause_screen") < 200_000
+    assert vm.call("clear_pause_screen") < 200_000
+    assert vm.call("draw_game_over_screen") < 200_000
+    assert vm.call("draw_level_screen") < 200_000
+    assert vm.call("draw_real_main_senteces_menu") < 250_000
+    assert vm.call("draw_initial_senteces") < 250_000
+    assert vm.call("clear_initial_sentences") < 250_000

@@ -206,3 +206,37 @@ def test_enemy_hazard_bullet_spawns_hits_player_and_resets(vm: TradAmsVM) -> Non
     for _ in range(10):
         vm.call("update_enemy_hazards_asm")
     assert vm.read_u8(vm.addr("player_life")) == life_after_reset
+
+
+def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_player_mines_asm")
+
+    # Spawn 2 robots in slots 0 and 1
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0, 1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    p0 = vm.cpu.hl
+    vm.write_entity(p0, x=30, w=4, y=90, h=16, lx=28, ly=90)
+    vm.call("get_enemy_position", bc=1)
+    p1 = vm.cpu.hl
+    vm.write_entity(p1, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.call("rebuild_active_enemies_asm")
+
+    # check_other_enemy_collision_asm: slot 0 overlaps slot 1
+    vm.call("check_other_enemy_collision_asm", iy=p0, c=0)
+    assert vm.cpu.a != 0
+
+    # mark_enemies_dirty_if_overlap_asm sets dirty_groups bit 2 and enemy_dirty_mask
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.call("mark_enemies_dirty_if_overlap_asm", hl=p0)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x03) == 0x03
+
+    # is_mine_in_front_of_enemy_asm: A = mine_y (120 > enemy_y 90 + 8)
+    vm.call("is_mine_in_front_of_enemy_asm", a=120)
+    assert vm.cpu.a != 0
+
+    # clean_moved_enemies_asm executes cleanly
+    ticks = vm.call("clean_moved_enemies_asm")
+    assert ticks < 30_000
