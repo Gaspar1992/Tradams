@@ -91,6 +91,13 @@
 .globl change_room_asm
 .globl generate_new_level_asm
 .globl draw_room_asm
+.globl draw_room_obstacles_asm
+.globl draw_objects_asm
+.globl draw_all_enemies_asm
+.globl draw_player_asm
+.globl dirty_groups
+.globl enemy_dirty_mask
+.globl frame_redraw_dirty
 .globl doors_collision_asm
 .globl actual_action
 .globl draw_stairs_asm
@@ -649,6 +656,16 @@ _pause_wait_rel2:
     xor a
     ld (raster_zone) , a
     call clear_pause_screen
+    ld a  , #1
+    ld (frame_redraw_dirty) , a
+    ld a  , #0x0F
+    ld (dirty_groups) , a
+    ld a  , #0xFF
+    ld (enemy_dirty_mask) , a
+    call draw_room_obstacles_asm
+    call draw_objects_asm
+    call draw_all_enemies_asm
+    call draw_player_asm
 ret
 
 game_over_bucle:

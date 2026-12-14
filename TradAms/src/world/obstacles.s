@@ -10,6 +10,7 @@ BOSSES_ROOM    = #9
 .globl clean_last_position_entity
 .globl collision_entities_asm
 .globl draw_room_tile
+.globl frame_redraw_dirty
 
 MAX_ROOM_OBSTACLES = 4
 room_obstacles_count:: .db #0
@@ -296,6 +297,87 @@ _obs_collided:
 	ld a , #1
 	or a
 _obs_ret:
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+ret
+
+;;===============================================================================
+;; DESTROY_OBSTACLES_NEAR_ASM
+;; Input: IY = mine TEntity [0:X, 1:W, 2:LastX, 3:Y, 4:H, 5:LastY]
+;; Output: A = destroyed count | Preserves: BC, DE, IX, IY
+;;===============================================================================
+destroy_obstacles_near_asm::
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld c  , #0                      ;; C = destroyed count
+	ld a  , (room_obstacles_count)
+	or a
+	jr z  , _don_done
+	ld b  , a
+	ld ix , #room_obstacles
+_don_loop:
+	;; Check |obs.X - mine.X| <= 10
+	ld a  , 0(ix)
+	sub 0(iy)
+	jr nc , _don_dx_pos
+	neg
+_don_dx_pos:
+	cp #11
+	jr nc , _don_next
+	;; Check |obs.Y - mine.Y| <= 28
+	ld a  , 3(ix)
+	sub 3(iy)
+	jr nc , _don_dy_pos
+	neg
+_don_dy_pos:
+	cp #29
+	jr nc , _don_next
+	;; Within blast radius: erase from VRAM & compact room_obstacles
+	push bc
+	push ix
+	pop hl
+	call clean_last_position_entity
+	ld hl , #room_obstacles_count
+	dec (hl)
+	ld a  , (hl)
+	add a
+	ld e  , a
+	add a
+	add e                           ;; A = new_count * 6 = offset of last slot
+	ld e  , a
+	ld d  , #0
+	ld hl , #room_obstacles
+	add hl , de                     ;; HL = last slot ptr
+	push ix
+	pop de                          ;; DE = current slot ptr
+	ld a  , h
+	cp d
+	jr nz , _don_copy
+	ld a  , l
+	cp e
+	jr z  , _don_compacted
+_don_copy:
+	ld bc , #6
+	ldir
+_don_compacted:
+	pop bc
+	inc c
+	ld a  , #1
+	ld (frame_redraw_dirty) , a
+	djnz _don_loop
+	jr _don_done
+_don_next:
+	ld de , #6
+	add ix , de
+	djnz _don_loop
+_don_done:
+	ld a  , c
 	pop iy
 	pop ix
 	pop hl

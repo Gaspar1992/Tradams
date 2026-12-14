@@ -22,6 +22,7 @@
 .globl is_mine_in_front_of_enemy_asm
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
+.globl destroy_obstacles_near_asm
 
 enemy_bullet_sprite:
     .db #0x66, #0xff, #0xff, #0x66
@@ -408,7 +409,10 @@ _detonate_pm:
     call clean_last_position_entity
     pop iy
     call detonate_mine_at_asm
+    push iy
     call try_blast_locked_doors_asm
+    pop iy
+    call destroy_obstacles_near_asm
     pop ix
     pop bc
 _next_pm_update:

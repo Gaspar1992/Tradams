@@ -4,15 +4,16 @@
 ;;===============================================================================
 
 keys:
-    .dw #0x0407 ;; KEY_E	| 7
-    .dw #0x0408 ;; KEY_ESC	| 6
-    .dw #0x8005 ;; KEY_SPACE| 5
-	.dw #0x2008 ;; KEY_A	| 4
-	.dw #0x2007 ;; KEY_D	| 3
-    .dw #0x0807 ;; KEY_W	| 2
-    .dw #0x1007 ;; KEY_S	| 1
+    .dw #0x0808 ;; KEY_Q (DASH) | 7
+    .dw #0x0407 ;; KEY_E	| 6
+    .dw #0x0408 ;; KEY_ESC	| 5
+    .dw #0x8005 ;; KEY_SPACE| 4
+	.dw #0x2008 ;; KEY_A	| 3
+	.dw #0x2007 ;; KEY_D	| 2
+    .dw #0x0807 ;; KEY_W	| 1
+    .dw #0x1007 ;; KEY_S	| 0
 
-number_actions 	= #7		  ;; Number of Used Keys
+number_actions 	= #8		  ;; Number of Used Keys
 
 
 

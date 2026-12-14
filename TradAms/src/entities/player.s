@@ -1,5 +1,8 @@
 .area _DATA
 
+player_dash_timer:: .db #0
+player_dash_cd::    .db #0
+
 ;;===============================================================================
 ;; DEFINED CONSTANTS
 ;;===============================================================================
@@ -171,6 +174,10 @@ _third_init_loop:
 	ld (hl) , a
 	ld hl , #player_shot_flags
 	ld (hl) , a
+	ld hl , #player_dash_timer
+	ld (hl) , a
+	ld hl , #player_dash_cd
+	ld (hl) , a
 	ld hl , #actual_action
 	ld (hl) , a
 	jp init_run_boss_pool_asm
@@ -302,6 +309,7 @@ player_add_consumables_values_asm::
 player_update_asm::
 	call cooldown_control
 	call damage_cooldown_control
+	call dash_control_asm
 	ld hl , #actual_action		;; Actual Action Pointer
 	ld a , (hl)					;; Action Bitmask
 	or a 						;; Active Flags
@@ -315,7 +323,70 @@ player_update_asm::
 	ld a , (hl)
 	bit 6 , a
 	call nz , player_place_mine
+	ld hl , #actual_action
+	ld a , (hl)
+	bit 7 , a
+	call nz , player_try_dash_asm
 ret
+
+player_try_dash_asm::
+	ld a  , (player_dash_cd)
+	or a
+	ret nz
+	ld a  , #4
+	ld (player_dash_timer) , a
+	ld a  , #35
+	ld (player_dash_cd) , a
+	ld a  , (player_damage_cooldown)
+	cp #8
+	jr nc , _ptd_ifr_ok
+	ld a  , #8
+	ld (player_damage_cooldown) , a
+_ptd_ifr_ok:
+	ld a  , #1
+	ld (frame_redraw_dirty) , a
+ret
+
+dash_control_asm::
+	ld hl , #player_dash_cd
+	ld a  , (hl)
+	or a
+	jr z  , _dc_chk_active
+	dec (hl)
+_dc_chk_active:
+	ld hl , #player_dash_timer
+	ld a  , (hl)
+	or a
+	ret z
+	dec (hl)
+	ld b  , #0
+	ld c  , #0
+	ld hl , #player_skills
+	ld a  , (player_vision)
+	or a
+	jr z  , _dc_down
+	cp #1
+	jr z  , _dc_up
+	cp #2
+	jr z  , _dc_right
+	;; 3 = LEFT
+	ld a  , (hl)
+	neg
+	ld b  , a
+	jp _do_move_axes
+_dc_right:
+	ld b  , (hl)
+	jp _do_move_axes
+_dc_down:
+	inc hl
+	ld c  , (hl)
+	jp _do_move_axes
+_dc_up:
+	inc hl
+	ld a  , (hl)
+	neg
+	ld c  , a
+	jp _do_move_axes
 cooldown_control::
 	ld hl , #player_cooldown		;; HL = Pointer to CoolDown
 	ld a , (hl)						;; A = CoolDown Value

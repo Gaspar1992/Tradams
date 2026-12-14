@@ -23,7 +23,7 @@ game_instruction_text_pos_x = #10
 game_instruction_text_pos_y = #120
 
 pause_text_pos_x     = #34
-pause_text_pos_y     = #92
+pause_text_pos_y     = #52
 gameover_text_pos_x  = #35
 gameover_text_pos_y  = #72
 gameover_sub_pos_x   = #33
@@ -151,9 +151,19 @@ Music:
 .globl cpct_drawSolidBox_asm
 .globl int_to_string_asm
 .globl actual_level
+.globl actual_room
+.globl generated_rooms
+.globl NUMBER_OF_GENERATED_ROOMS
+.globl cpct_getScreenPtr_asm
+.globl cpct_drawSolidBox_asm
 .globl run_rooms_cleared
 .globl run_items_collected
 .globl actual_level
+.globl actual_room
+.globl generated_rooms
+.globl NUMBER_OF_GENERATED_ROOMS
+.globl cpct_getScreenPtr_asm
+.globl cpct_drawSolidBox_asm
 .globl run_rooms_cleared
 .globl run_items_collected
 
@@ -614,6 +624,7 @@ draw_pause_screen::
     ld 2(ix) , #0
     ld hl , #Game_Paused
     call draw_sentence
+    call draw_pause_minimap_asm
     call reset_values
 ret
 
@@ -624,7 +635,91 @@ clear_pause_screen::
     ld 2(ix) , #0
     ld hl , #Game_Paused
     call clear_sentence
+    call _clear_pause_minimap_box
     call reset_values
+ret
+
+_clear_pause_minimap_box:
+    ld c  , #26
+    ld b  , #64
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    xor a
+    ld c  , #28
+    ld b  , #72
+    jp cpct_drawSolidBox_asm
+
+draw_pause_minimap_asm::
+    call _clear_pause_minimap_box
+    ld a  , (NUMBER_OF_GENERATED_ROOMS)
+    or a
+    ret z
+    ld b  , a
+    ld ix , #generated_rooms
+_dpm_loop:
+    push bc
+    ld a  , 0(ix)                   ;; A = room_id (col = &7, row = >>3)
+    ld c  , a
+    and #7
+    ld d  , a
+    add a
+    add d                           ;; col * 3
+    add #28
+    ld d  , a                       ;; D = X
+    ld a  , c
+    rrca
+    rrca
+    rrca
+    and #7
+    add a
+    add a
+    add a                           ;; row * 8
+    add #68
+    ld e  , a                       ;; E = Y
+    ;; Pick cell color
+    ld a  , (actual_room)
+    cp c
+    jr nz , _dpm_not_cur
+    ld a  , #0xFF                   ;; current room (bright pen 3)
+    jr _dpm_draw
+_dpm_not_cur:
+    ld a  , 2(ix)                   ;; room_type
+    cp #9                           ;; BOSSES_ROOM
+    jr nz , _dpm_not_boss
+    ld a  , #0xF0                   ;; boss room (pen 2)
+    jr _dpm_draw
+_dpm_not_boss:
+    cp #6                           ;; STORE_ROOM
+    jr z  , _dpm_special
+    cp #8                           ;; OBJECT_ROOM
+    jr nz , _dpm_not_spec
+_dpm_special:
+    ld a  , #0xAA                   ;; special room
+    jr _dpm_draw
+_dpm_not_spec:
+    ld a  , 3(ix)                   ;; finished?
+    or a
+    jr z  , _dpm_unvisited
+    ld a  , #0x0F                   ;; visited (pen 1)
+    jr _dpm_draw
+_dpm_unvisited:
+    ld a  , #0x55                   ;; unvisited (dim pattern)
+_dpm_draw:
+    push af
+    ld c  , d
+    ld b  , e
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop af
+    ld c  , #2
+    ld b  , #6
+    call cpct_drawSolidBox_asm
+    ld de , #4
+    add ix , de
+    pop bc
+    djnz _dpm_loop
 ret
 
 draw_game_over_screen::
