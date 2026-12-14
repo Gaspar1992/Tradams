@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
@@ -27,13 +27,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/cpctelera
-          key: cpctelera-v1.4.2-v3-${{ runner.os }}
+          key: cpctelera-v1.4.2-u2204-v4-${{ runner.os }}
 
       - name: Install CPCtelera (on cache miss)
         if: steps.cache-cpct.outputs.cache-hit != 'true'
         run: |
+          set -o pipefail
           git clone --depth 1 https://github.com/lronaldo/cpctelera.git ~/cpctelera
-          cd ~/cpctelera && yes "" | ./setup.sh -dme
+          cd ~/cpctelera
+          if ! ./setup.sh -dme </dev/null; then
+            tail -n 80 ~/cpctelera/cpctelera/logs/tool_building.log || true
+            exit 1
+          fi
+          test -x "$HOME/cpctelera/cpctelera/tools/sdcc-3.6.8-r9946/bin/sdasz80"
 
       - name: Build TradAms (Release DEBUG=0)
         run: |
