@@ -16,6 +16,7 @@
 .globl SNAKE_SPRITE_BODY
 .globl SNAKE_SPRITE_TAIL
 .globl hud_show_msg_asm
+.globl actual_level
 
 ;;===============================================================================
 ;; SNAKE BOSS (Head = type 5, Body/Tail = type 6)
@@ -39,6 +40,7 @@ snake_tail_slot::         .db #SNAKE_INIT_SEGMENTS
 snake_dir::               .db #SNAKE_DIR_RIGHT
 snake_turn_timer::        .db #14
 snake_turn_base::         .db #12
+snake_move_cd::           .db #1
 snake_self_eat_triggered:: .db #0
 snake_prev_x:             .db #0
 snake_prev_y:             .db #0
@@ -63,6 +65,8 @@ snake_reset_asm::
 	ld a  , (snake_turn_base)
 	add #2
 	ld (snake_turn_timer) , a
+	ld a  , #1
+	ld (snake_move_cd) , a
 	xor a
 	ld (snake_self_eat_triggered) , a
 	ld a  , #16
@@ -89,6 +93,26 @@ ret
 ;; Moves Head (slot 0), records trail, and drags active body slots 1..tail_slot.
 ;;===============================================================================
 snake_head_state_machine::
+	;; Space-Invaders dynamic speed-up: fewer segments -> faster ticks
+	ld hl , #snake_move_cd
+	dec (hl)
+	ret nz
+	ld a  , (snake_tail_slot)
+	or a
+	jr nz , _shs_cd_nz
+	ld a  , #1
+_shs_cd_nz:
+	ld b  , a
+	ld a  , (actual_level)
+	cp #9
+	ld a  , b
+	jr c  , _shs_cd_store
+	cp #2
+	jr c  , _shs_cd_store
+	dec a
+_shs_cd_store:
+	ld (hl) , a
+
 	ld c  , #0
 	call get_enemy_position
 	push hl

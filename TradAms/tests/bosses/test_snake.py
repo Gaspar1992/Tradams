@@ -238,3 +238,28 @@ def test_snake_draw_fast_path_tstate_budget(vm: TradAmsVM) -> None:
     assert t_draw < 65_000
     assert t_clean < 50_000
 
+
+def test_snake_accelerates_as_segments_are_destroyed(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    assert vm.read_u8(vm.addr("snake_move_cd")) == 1
+
+    # Full length (5 segments) at Lv 3 -> cooldown reloads to 5
+    vm.call("snake_head_state_machine")
+    assert vm.read_u8(vm.addr("snake_move_cd")) == 5
+
+    # Lose 3 segments -> cooldown shrinks to 2 (faster as it shrinks)
+    vm.write_u8(vm.addr("snake_tail_slot"), 2)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    vm.call("snake_head_state_machine")
+    assert vm.read_u8(vm.addr("snake_move_cd")) == 2
+
+    # High-level bonus (Lv 12 >= 9) -> cooldown is 1 tick faster (5 -> 4)
+    vm.write_u8(vm.addr("actual_level"), 12)
+    vm.write_u8(vm.addr("snake_tail_slot"), 5)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    vm.call("snake_head_state_machine")
+    assert vm.read_u8(vm.addr("snake_move_cd")) == 4
+

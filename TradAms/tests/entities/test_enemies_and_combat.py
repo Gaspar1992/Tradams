@@ -275,3 +275,33 @@ def test_reset_enemies_room_clears_all_8_slot_timers(vm: TradAmsVM) -> None:
         assert vm.read_bytes(vm.addr(sym), 8) == b"\x00" * 8
     assert vm.read_bytes(vm.addr("enemy_stun_timer") + 8, 8) == b"\x00" * 8
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+
+
+def test_stationary_robot_sprite_change_cleans_vram_and_marks_dirty(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Place Robot at (36, 92) with x==lx, y==ly, facing DOWN (0), blocked by obstacle below
+    spr0 = vm.addr("Tradams_Robot_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=36, w=4, y=94, h=16)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Write ghost pixels at (36, 92) and clear dirty flags
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(92 << 8) | 36)
+    vram_e = vm.cpu.hl
+    vm.write_bytes(vram_e, [0xAA, 0x55, 0xAA, 0x55])
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+
+    # Tick enemies_update_asm twice (staggered AI runs every 2nd frame) -> cleans ghost VRAM
+    vm.call("enemies_update_asm")
+    vm.call("enemies_update_asm")
+    assert vm.read_bytes(vram_e, 4) == b"\x00\x00\x00\x00"
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0

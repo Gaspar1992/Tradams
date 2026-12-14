@@ -1196,10 +1196,11 @@ _ai_unstuck_dir:
 	ld a , c
 	ld hl , #enemy_stun_timer
 	call get_indexed_ptr_asm
-	ld (hl) , #4				;; brief pause so colliding robots separate cleanly
+	ld (hl) , #6				;; brief pause so colliding robots separate cleanly
 	ld a , c
 	ld hl , #enemy_ai_timer
 	call get_indexed_ptr_asm
+	push bc
 	push hl
 	call cpct_getRandom_lcg_u8_asm
 	and #15
@@ -1207,6 +1208,7 @@ _ai_unstuck_dir:
 	pop hl
 	ld (hl) , a
 	call cpct_getRandom_lcg_u8_asm
+	pop bc
 	and #1
 	inc a						;; +1 or +2 (guaranteed different dir)
 	add 4(ix)
@@ -1218,6 +1220,7 @@ _ai_choose_dir:
 	ld hl , #enemy_ai_timer
 	call get_indexed_ptr_asm
 _ai_choose_dir_hl:
+	push bc
 	push hl
 	call cpct_getRandom_lcg_u8_asm
 	and #31
@@ -1225,18 +1228,23 @@ _ai_choose_dir_hl:
 	pop hl
 	ld (hl) , a
 	call cpct_getRandom_lcg_u8_asm
+	pop bc
 	and #7
 	cp #3
 	jr c , _ai_flank_random
 _ai_smart_chase:
+	push bc
 	call aim_at_player_asm
+	pop bc
 	ld hl , #DIR_TO_ROBOT_STATE
 	call get_indexed_ptr_asm
 	ld a  , (hl)
 	ld 4(ix) , a
 	jr update_sprite_value
 _ai_flank_random:
+	push bc
 	call cpct_getRandom_lcg_u8_asm
+	pop bc
 	and #states_filter
 	ld 4(ix) , a
 update_sprite_value:
@@ -1258,9 +1266,34 @@ _up_state_sprite:
 _left_state_sprite:
 	ld hl , #Tradams_Robot_2
 _assign_new_sprite:
+	jr _set_enemy_sprite_cleanly
+
+;; Input: HL = new sprite, IX = all_defined_enemies[c], C = enemy slot.
+;; Cleans VRAM if stationary so transparent pixels leave zero ghosting.
+_set_enemy_sprite_cleanly:
+	ld a  , 1(ix)
+	cp h
+	jr nz , _sesc_changed
+	ld a  , 2(ix)
+	cp l
+	ret z
+_sesc_changed:
 	ld 1(ix) , h
 	ld 2(ix) , l
-ret
+	push bc
+	push ix
+	call get_enemy_position
+	push hl
+	call check_sprite_draw
+	pop hl
+	jr nz , _sesc_moved
+	call clean_last_position_entity
+	ld hl , #frame_redraw_dirty
+	ld (hl) , #1
+_sesc_moved:
+	pop ix
+	pop bc
+	jp _mark_enemy_c_dirty
 ;;===============================================================================
 ;; FUNCTION RESET_ENEMIES_ROOM
 ;;===============================================================================
@@ -1645,8 +1678,7 @@ _m_sprite_anim:
 _m_spr1:
 	ld hl , #Tradams_miner_1
 _m_spr_set:
-	ld 1(ix) , h
-	ld 2(ix) , l
+	call _set_enemy_sprite_cleanly
 	pop bc
 	ld a , c
 	ld hl , #enemy_attack_timer
