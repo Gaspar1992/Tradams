@@ -92,15 +92,21 @@ change_room_asm::
 	ld ix , #actual_room			;; Pointer to Actual Room
 	ld  a , 0(ix)					;; A = Index Room
 	call find_room_by_id
+	jr nz , _cr_skip_save
 	push hl 						;; Save HL Values
 	pop iy 							;; Recover HL into IY
 	ld a , 1(ix)					;; Connection Value
 	ld 1(iy) , a 					;; HL = New Connection Value
 	ld 3(iy) , #1					;; Finished Room
+_cr_skip_save:
 	ld a , 0(ix)					;; A = ID Room
 	ld hl , #change_room			;; HL = Change Room 
 	add (hl)						;;  A = ID Room + Change Room
 	call find_room_by_id			;; Find New Room
+	jr z  , update_actual_room
+	xor a
+	ld (change_room) , a
+ret
 update_actual_room::
 	push hl 						;; Save HL Values
 	pop iy 							;; Recover HL Values into IY
@@ -240,12 +246,17 @@ select_palette_colour::
 	dec iy 
 	dec iy 
 	ld a , 2(ix)					;; A = Type Room
+	ld b , #10
 _loop_palette_colour:
 	inc iy 
 	inc iy 
 	cp (hl)							;; COMPARE
 	inc hl 							;; Increment HL Pos
-	jr nz , _loop_palette_colour
+	jr z  , _spc_found
+	djnz _loop_palette_colour
+	ld hl , #palette_GREEN
+	jr _set_palette
+_spc_found:
 	ld h , 1(iy)					;; Set First Pointer Part
 	ld l , 0(iy)					;; Set Second Pointer Part
 _set_palette:

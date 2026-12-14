@@ -1163,6 +1163,9 @@ ret
 find_room_by_id::
 	ld hl , #NUMBER_OF_GENERATED_ROOMS		;; Number of Generated Rooms
 	ld  b , (hl)
+	inc b
+	dec b
+	jr z  , _frbi_not_found
 	ld hl , #generated_rooms				;; Generated Room Pointer
 	ld  c , a 								;; C = A(ID)
 _loop_find_by_id:
@@ -1174,4 +1177,7 @@ _loop_find_by_id:
 	pop bc 									;; Recover BC
 	ld a , c 								;; A = C
 	djnz _loop_find_by_id
+_frbi_not_found:
+	ld a  , #1
+	or a
 ret

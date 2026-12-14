@@ -155,6 +155,9 @@ ret
 init_construct_generator_values:
     ld hl , #INDEX
     ld (hl) , #FIRST_ROOM_POSITION
+    ld a  , #-10
+    ld (LAST_INDEX) , a
+    ld (AUX_INDEX) , a
     call init_number_of_rooms
     call reset_matrix_value
     call reset_generated_rooms_asm

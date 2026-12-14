@@ -187,3 +187,36 @@ def test_temple_and_bet_room_setup_modes(vm: TradAmsVM) -> None:
     vm.call("setup_bet_room_asm")
     assert vm.read_u8(vm.addr("sr_mode")) == 3
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0x01
+
+
+def test_multilevel_map_generation_has_zero_dangling_doors(vm: TradAmsVM) -> None:
+    for seed in range(1, 21):
+        vm.write_u8(vm.addr("SEED"), seed)
+        for lvl in (1, 2, 3, 5, 9):
+            vm.write_u8(vm.addr("actual_level"), lvl)
+            vm.call("generate_new_level_asm")
+            n = vm.read_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"))
+            raw = vm.read_bytes(vm.addr("generated_rooms"), n * 4)
+            ids = {raw[i * 4] for i in range(n)}
+            for i in range(n):
+                idx, conn, rtype = raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2]
+                assert 1 <= rtype <= 10
+                for bit, delta in ((128, 8), (64, -8), (32, 1), (16, -1)):
+                    if conn & bit:
+                        assert ((idx + delta) & 0xFF) in ids
+
+
+def test_select_palette_and_change_room_guard_invalid_room(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("generate_new_level_asm")
+    vm.write_bytes(vm.addr("actual_room"), [0, 0x80, 10, 0])
+    vm.write_u8(vm.addr("change_room"), 0xF8)  # -8 (non-existent room 248)
+    vm.call("change_room_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("change_room")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 2) == 10
+
+    # select_palette_colour with invalid type 0 must stay bounded and not hang
+    vm.write_bytes(vm.addr("actual_room"), [0, 0, 0, 0])
+    ticks = vm.call("select_palette_colour", ix=vm.addr("actual_room"))
+    assert ticks < 5000
