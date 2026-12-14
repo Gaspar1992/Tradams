@@ -1,0 +1,65 @@
+name: Build & Z80 Tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install CPCtelera build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison flex libboost-dev libfreeimage-dev \
+            libtinyxml2-dev zlib1g-dev libncurses5-dev git ca-certificates
+
+      - name: Cache CPCtelera toolchain
+        id: cache-cpct
+        uses: actions/cache@v4
+        with:
+          path: ~/cpctelera
+          key: cpctelera-v1.4.2-${{ runner.os }}
+
+      - name: Install CPCtelera (on cache miss)
+        if: steps.cache-cpct.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/lronaldo/cpctelera.git ~/cpctelera
+          cd ~/cpctelera && ./setup.sh --no-pause || true
+
+      - name: Build TradAms (Release DEBUG=0)
+        env:
+          CPCT_PATH: ${{ github.workspace }}/../../cpctelera/cpctelera
+        run: |
+          export CPCT_PATH="$HOME/cpctelera/cpctelera"
+          export PATH="$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
+          make -C TradAms clean
+          make -C TradAms
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Z80 test dependencies
+        run: pip install -r TradAms/tests/requirements.txt
+
+      - name: Run Z80 test suite
+        working-directory: TradAms
+        run: pytest -v tests
+
+      - name: Upload DSK & CDT build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tradams-cpc-release
+          path: |
+            TradAms/TradAms.dsk
+            TradAms/TradAms.cdt

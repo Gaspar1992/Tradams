@@ -1,0 +1,310 @@
+import pytest
+from z80_harness import TradAmsVM
+
+
+@pytest.mark.parametrize(
+    "bx,bw,by,bh,expected_hit",
+    [
+        # 1-byte/line overlap on each of the 4 edges
+        (39, 4, 80, 16, True),   # overlaps left edge of A(40..44, 80..96)
+        (43, 4, 80, 16, True),   # overlaps right edge
+        (40, 4, 65, 16, True),   # overlaps top edge
+        (40, 4, 95, 16, True),   # overlaps bottom edge
+        # Exact non-overlapping adjacency on each of the 4 edges
+        (36, 4, 80, 16, False),  # 36 + 4 == 40
+        (44, 4, 80, 16, False),  # 40 + 4 == 44
+        (40, 4, 64, 16, False),  # 64 + 16 == 80
+        (40, 4, 96, 16, False),  # 80 + 16 == 96
+        # Full containment inside 12x48 boss
+        (34, 12, 60, 48, True),
+    ],
+)
+def test_aabb_collision_exact_boundaries(
+    vm: TradAmsVM, bx: int, bw: int, by: int, bh: int, expected_hit: bool
+) -> None:
+    ent_a = 0x7000
+    ent_b = 0x7010
+    vm.write_entity(ent_a, x=40, w=4, y=80, h=16)
+    vm.write_entity(ent_b, x=bx, w=bw, y=by, h=bh)
+    vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
+    if expected_hit:
+        assert vm.cpu.a != 0
+    else:
+        assert vm.cpu.a == 0
+
+
+@pytest.mark.parametrize(
+    "action_bit,start_x,start_y,min_x,max_x,min_y,max_y",
+    [
+        (0x08, 4, 92, 4, 72, 40, 167),    # LEFT wall
+        (0x04, 72, 92, 4, 72, 40, 167),   # RIGHT wall
+        (0x02, 36, 40, 4, 72, 40, 167),   # TOP wall
+        (0x01, 36, 167, 4, 72, 40, 167),  # BOTTOM wall
+    ],
+)
+def test_player_movement_clamped_on_all_four_walls(
+    vm: TradAmsVM,
+    action_bit: int,
+    start_x: int,
+    start_y: int,
+    min_x: int,
+    max_x: int,
+    min_y: int,
+    max_y: int,
+) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    pos = vm.addr("player_position")
+    vm.write_entity(pos, x=start_x, w=4, y=start_y, h=16, lx=start_x, ly=start_y)
+    vm.write_u8(vm.addr("actual_action"), action_bit)
+    for _ in range(5):
+        vm.call("player_update_asm")
+    x = vm.read_u8(pos)
+    y = vm.read_u8(pos + 3)
+    assert min_x <= x <= max_x
+    assert min_y <= y <= max_y
+
+
+@pytest.mark.parametrize(
+    "px,py,dx,dy",
+    [
+        (36, 92, 1, 0),    # approach obstacle at (40, 92) from left
+        (44, 92, -1, 0),   # from right
+        (40, 76, 0, 2),    # from top
+        (40, 108, 0, -2),  # from bottom
+    ],
+)
+def test_player_blocked_by_obstacle_from_all_four_sides(
+    vm: TradAmsVM, px: int, py: int, dx: int, dy: int
+) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=40, w=4, y=92, h=16)
+
+    pos = vm.addr("player_position")
+    vm.write_entity(pos, x=px, w=4, y=py, h=16, lx=px, ly=py)
+    vm.call("move_entity_safe_asm", hl=pos, bc=((dx & 0xFF) << 8) | (dy & 0xFF))
+    assert vm.read_u8(pos) == px
+    assert vm.read_u8(pos + 3) == py
+
+
+@pytest.mark.parametrize(
+    "enemy_type,expected_solid",
+    [
+        (0, True),   # Miner (solid)
+        (1, False),  # Robot
+        (2, True),   # Turret (solid)
+        (3, False),  # Jumper
+        (4, False),  # Burrower
+        (5, False),  # Snake Head
+        (6, False),  # Snake Body
+        (7, False),  # Overlord
+    ],
+)
+def test_player_solid_vs_nonsolid_enemy_collisions(
+    vm: TradAmsVM, enemy_type: int, expected_solid: bool
+) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, enemy_type, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
+
+    vm.call("check_solid_enemy_collision_asm", iy=vm.addr("player_position"))
+    if expected_solid:
+        assert vm.cpu.a != 0
+    else:
+        assert vm.cpu.a == 0
+
+
+def test_player_contact_damage_respects_cooldown_and_burrower_intangibility(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])  # Robot
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
+
+    # Cooldown == 0 -> deals damage & sets cooldown 150
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life0 = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life0 - 1
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
+
+    # Cooldown > 0 -> invulnerable
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life0 - 1
+
+    # Burrower hidden/dive/telegraph -> harmless even when cooldown == 0
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    for phase, hidden in ((1, 0), (2, 1), (3, 0)):
+        vm.write_u8(vm.addr("burrower_phase"), phase)
+        vm.write_u8(vm.addr("burrower_hidden"), hidden)
+        vm.call("player_enemies_collision_asm")
+        assert vm.read_u8(vm.addr("player_life")) == life0 - 1
+
+
+@pytest.mark.parametrize(
+    "px,py,action_bit,expected_delta",
+    [
+        (36, 169, 0x01, 8),     # DOWN door (CONNECT_DOWN = +8)
+        (36, 39, 0x02, 0xF8),   # UP door (CONNECT_UP = -8)
+        (73, 88, 0x04, 1),      # RIGHT door (CONNECT_RIGHT = +1)
+        (3, 88, 0x08, 0xFF),    # LEFT door (CONNECT_LEFT = -1)
+    ],
+)
+def test_player_doors_collision_all_four_directions_and_locked_guard(
+    vm: TradAmsVM, px: int, py: int, action_bit: int, expected_delta: int
+) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [10, 0xFF, 1, 1])  # all 4 doors open
+    vm.write_bytes(vm.addr("EXISTING_DOORS"), [1, 1, 1, 1])
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("actual_action"), action_bit)
+
+    # Locked combat room blocks all doors
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.write_u8(vm.addr("change_room"), 0)
+    vm.write_entity(vm.addr("player_position"), x=px, w=4, y=py, h=16)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("change_room")) == 0
+
+    # Unlocked room transitions cleanly
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("change_room")) == expected_delta
+
+
+@pytest.mark.parametrize(
+    "bx,by,speed,direction",
+    [
+        (40, 177, 4, 0),    # DOWN wall
+        (40, 40, 0xFC, 1),  # UP wall
+        (76, 90, 2, 2),     # RIGHT wall
+        (4, 90, 0xFE, 3),   # LEFT wall
+    ],
+)
+def test_normal_bullet_dies_on_obstacle_and_all_four_walls(
+    vm: TradAmsVM, bx: int, by: int, speed: int, direction: int
+) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, speed, 15, direction, 4])
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 0
+
+    # Obstacle hit also deactivates normal bullet
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
+    vm.write_bytes(atk, [1, 2, 15, 2, 4])
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 0
+
+
+def test_piercing_bullet_hits_two_enemies_in_line(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("player_add_shot_flag_asm", a=0x01)  # SHOT_PIERCE
+
+    # Two robots at (40, 80) and (50, 80)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0, 1, 0, 0, 1, 0])
+    for slot, rx in ((0, 40), (1, 50)):
+        vm.call("get_enemy_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=rx, w=4, y=80, h=16)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_u8(vm.cpu.hl + 2, 15)
+    vm.call("rebuild_active_enemies_asm")
+
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 20, 2, 5])
+    vm.call("get_attack_position", bc=0)
+    pos = vm.cpu.hl
+    vm.write_entity(pos, x=40, w=2, y=82, h=6)
+    vm.write_u8(vm.addr("attack_pierce_cd"), 0)
+
+    vm.call("enemies_bullet_collision_asm")
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 10
+
+    # Advance 5 ticks so pierce cooldown expires and bullet hits robot 1
+    for _ in range(5):
+        vm.call("update_attacks_asm")
+    vm.call("enemies_bullet_collision_asm")
+    vm.call("get_enemy_skills", bc=1)
+    assert vm.read_u8(vm.cpu.hl + 2) == 10
+    assert vm.read_u8(atk) == 1
+
+
+def test_enemy_bullet_blocked_by_obstacle_and_respects_player_invulnerability(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemy_hazards_asm")
+
+    # Obstacle at (42, 80) blocks bullet moving RIGHT from (38, 80)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
+    shooter = 0x7000
+    vm.write_entity(shooter, x=36, w=4, y=80, h=16)
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=2)  # RIGHT
+    hz = vm.addr("enemy_hazards")
+    assert vm.read_u8(hz) == 1
+    for _ in range(4):
+        vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(hz) == 0
+
+    # Enemy bullet respects player_damage_cooldown > 0
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_entity(shooter, x=40, w=4, y=64, h=16)
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=0)  # DOWN
+    bx, by = vm.read_u8(hz + 4), vm.read_u8(hz + 7)
+    vm.write_entity(vm.addr("player_position"), x=bx, w=4, y=by, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 20)
+    life0 = vm.read_u8(vm.addr("player_life"))
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life0
+
+
+def test_robot_reverts_and_stuns_on_other_enemy_or_obstacle(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    spr0 = vm.addr("Tradams_Robot_0")
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 3, 1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0],
+    )
+    vm.call("get_enemy_position", bc=0)
+    p0 = vm.cpu.hl
+    vm.write_entity(p0, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=39, w=4, y=92, h=16, lx=39, ly=92)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [2, 2, 10, 10, 1, 0, 0, 0])
+    vm.call("get_enemy_skills", bc=1)
+    vm.write_bytes(vm.cpu.hl, [1, 1, 10, 10, 1, 0, 0, 0])
+    vm.write_bytes(vm.addr("enemy_ai_timer"), [20, 20])
+    vm.call("rebuild_active_enemies_asm")
+
+    # Tick until Robot 0 runs its AI and collides with Robot 1 -> reverts X and stuns 6 ticks
+    vm.call("enemies_update_asm")
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(p0) == 36
+    assert vm.read_u8(vm.addr("enemy_stun_timer")) == 6

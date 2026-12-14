@@ -193,10 +193,11 @@ _loop_eh_update:
     pop iy
     ld a  , 0(iy)
     cp 2(iy)
-    jr nz , _eh_check_player
+    jr nz , _eh_chk_obs
     ld a  , 3(iy)
     cp 5(iy)
     jp z , _eh_expire
+_eh_chk_obs:
     push bc
     push ix
     call check_obstacle_collision_asm
