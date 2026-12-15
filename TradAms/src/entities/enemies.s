@@ -137,7 +137,7 @@ enemy_movement_turn: .db #0
 enemy_ai_tick:       .db #0
 miner_ai_tick:       .db #0
 enemy_draw_order:    .db #0 , #1 , #2 , #3 , #4 , #5 , #6 , #7
-_dae_draw_count:     .db #0
+_dae_draw_count::    .db #0
 _ai_stagger_mask:    .db #1
 room_combat_locked:: .db #0
 enemy_hit_flash::  .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
@@ -936,19 +936,19 @@ ret
 ;; Preserves: IX, IY
 ;;===============================================================================
 is_mine_in_front_of_enemy_asm::
+	ld d  , a
+	ld a  , (active_enemy_count)
+	or a
+	ret z
 	push ix
 	push iy
-	ld d  , a
-	ld b  , #max_enemies_by_room
-	ld c  , #0
-	ld hl , #all_defined_enemies
+	ld b  , a
+	ld hl , #active_enemy_list
 _loop_mine_front:
+	ld c  , (hl)
 	push bc
 	push de
 	push hl
-	ld a  , (hl)
-	or a
-	jr z , _next_mine_front
 	call get_enemy_position
 	inc hl
 	inc hl
@@ -957,13 +957,10 @@ _loop_mine_front:
 	add #8
 	cp d
 	jr c , _mine_is_front
-_next_mine_front:
 	pop hl
-	ld de , #defined_enemy_params
-	add hl , de
+	inc hl
 	pop de
 	pop bc
-	inc c
 	djnz _loop_mine_front
 	xor a
 	jr _mine_front_done
@@ -1162,9 +1159,6 @@ _check_last_movement::
 	pop  bc 					;; Recover C (enemy index)
 	or a
 	jr nz , _robot_check_stuck
-	call check_other_enemy_collision_asm
-	or a
-	jr nz , _robot_revert_pos
 	call check_mine_collision_asm
 	or a
 	jr nz , _robot_revert_pos
@@ -1582,9 +1576,6 @@ _m_move:
 	pop bc
 	or a
 	jr nz , _m_check_stuck
-	call check_other_enemy_collision_asm
-	or a
-	jr nz , _m_revert_pos
 	push bc
 	push ix
 	push iy

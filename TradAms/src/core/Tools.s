@@ -828,8 +828,73 @@ draw_sprite_masked_at_asm::
     pop de
     pop bc
     ld a  , c
+    cp #4
+    jr z  , _dsm_row_exact4
     and #3
-    jr nz , _dsm_row_generic
+    jp nz , _dsm_row_generic
+    jr _dsm_row_4
+_dsm_row_exact4:
+    ld a  , b
+    push bc
+    push hl
+    ld b  , #MODE1_MASK_LUT_HI
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme_2:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme_3
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme_3:
+    pop hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme_next
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_dsme_next:
+    pop bc
+    djnz _dsm_row_exact4
+ret
+
 _dsm_row_4:
     push bc
     push hl

@@ -20,6 +20,8 @@
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm
 .globl is_mine_in_front_of_enemy_asm
+.globl active_enemy_count
+.globl _dae_draw_count
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
 .globl destroy_obstacles_near_asm
@@ -463,6 +465,12 @@ ret
 ;; DRAW_FRONT_MINES_ASM (Redraw mines positioned in front of any enemy)
 ;;===============================================================================
 draw_front_mines_asm::
+    ld a  , (active_enemy_count)
+    or a
+    ret z
+    ld a  , (_dae_draw_count)
+    or a
+    ret z
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_fm_eh:

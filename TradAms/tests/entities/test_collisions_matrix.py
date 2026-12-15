@@ -303,7 +303,15 @@ def test_robot_reverts_and_stuns_on_other_enemy_or_obstacle(vm: TradAmsVM) -> No
     vm.write_bytes(vm.addr("enemy_ai_timer"), [20, 20])
     vm.call("rebuild_active_enemies_asm")
 
-    # Tick until Robot 0 runs its AI and collides with Robot 1 -> reverts X and stuns 6 ticks
+    # Enemies can cross each other freely (no O(N^2) solid enemy-vs-enemy blocking)
+    vm.call("enemies_update_asm")
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(p0) == 38
+
+    # Obstacles still revert robot movement and trigger 6-tick stun
+    vm.write_entity(p0, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_bytes(vm.addr("room_obstacles"), [39, 4, 39, 92, 16, 92])
     vm.call("enemies_update_asm")
     vm.call("enemies_update_asm")
     assert vm.read_u8(p0) == 36
