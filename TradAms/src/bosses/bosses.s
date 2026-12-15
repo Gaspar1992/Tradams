@@ -54,10 +54,10 @@ states_filter    = #0x03
 ;; +5 trait_a, +6 trait_b, +7 trait_c
 BOSS_CAT_STRIDE = #8
 BOSS_CATALOG::
-	.db #14 , #4 , #110 , #2 , #4 , #3  , #2  , #8   ;; 0: Jumper (jumps=3, step_x=2, step_y=8)
-	.db #16 , #5 , #120 , #2 , #4 , #30 , #60 , #25  ;; 1: Burrower (telegraph=30, stun=60, under=25)
-	.db #5  , #2 , #35  , #2 , #5 , #12 , #2  , #4   ;; 2: Snake (seg_hp=5+2*lvl, turn_base=12, spd 2x4)
-	.db #40 , #5 , #140 , #2 , #4 , #65 , #14 , #2   ;; 3: Overlord (HP=40+5*lvl, dmg=2+lvl/4)
+	.db #17 , #4 , #125 , #2 , #4 , #3  , #2  , #8   ;; 0: Jumper (base_hp=17 +20%, jumps=3, step_x=2, step_y=8)
+	.db #19 , #5 , #125 , #2 , #4 , #30 , #60 , #25  ;; 1: Burrower (base_hp=19 +20%, telegraph=30, stun=60, under=25)
+	.db #6  , #2 , #42  , #2 , #5 , #12 , #2  , #4   ;; 2: Snake (seg_hp=6 +20% + 2*lvl, turn_base=12, spd 2x4)
+	.db #48 , #5 , #125 , #2 , #4 , #65 , #14 , #2   ;; 3: Overlord (HP=48 +20% + 5*lvl, max=125, dmg=2+lvl/4)
 
 .area _CODE
 
@@ -188,8 +188,8 @@ set_overlord_boss_asm::
 	pop iy
 	ld 0(iy) , #34
 	ld 2(iy) , #34
-	ld 3(iy) , #52
-	ld 5(iy) , #52
+	ld 3(iy) , #76
+	ld 5(iy) , #76
 	call overlord_reset_asm
 	;; vuln_len = max(36, 75 - level * 2)
 	ld a  , (actual_level)
@@ -390,9 +390,9 @@ _setup_boss_common:
 	ld 0(iy) , #34						;; X Pos (room centre)
 	ld 1(iy) , #JUMPER_WIDTH			;; Width
 	ld 2(iy) , #34						;; Last X
-	ld 3(iy) , #60						;; Y Pos
+	ld 3(iy) , #76						;; Y Pos (clear of all 4 entry doors)
 	ld 4(iy) , #JUMPER_HEIGHT			;; Height
-	ld 5(iy) , #60						;; Last Y
+	ld 5(iy) , #76						;; Last Y
 
 	ld c , #0
 	call get_enemy_skills

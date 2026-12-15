@@ -335,7 +335,16 @@ _spd_commit:
 	ld (snake_dir) , a
 ret
 
-;; Input: A = candidate dir | Output: Z if blocked by wall, NZ if clear
+;; Public reusable wall-check helper (Input: A = dir 0..3, IY = TEntity | Output: Z if blocked, NZ if open)
+;; Preserves: BC, DE, HL, IX, IY
+is_dir_wall_blocked_asm::
+	push de
+	ld e  , a
+	call _is_dir_wall_blocked
+	pop de
+ret
+
+;; Input: A = candidate dir (E = candidate dir) | Output: Z if blocked by wall, NZ if clear
 _is_dir_wall_blocked:
 	cp #SNAKE_DIR_UP
 	jr z  , _idwb_up

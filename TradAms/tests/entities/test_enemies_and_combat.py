@@ -130,8 +130,10 @@ def test_enemy_flyweight_archetypes_and_variants(vm: TradAmsVM) -> None:
     expected = [
         (0, 2, 8, 0x02),   # ENEMY_BOMBER: solid
         (1, 4, 16, 0x01),  # ENEMY_ROBOT: contact dmg
-        (2, 4, 16, 0x02),  # ENEMY_TURRET: solid
+        (2, 3, 12, 0x02),  # ENEMY_TURRET: solid (compact 3x12)
         (3, 12, 48, 0x0D), # ENEMY_JUMPER: contact + no_knockback + armored_tired
+        (8, 4, 12, 0x01),  # ENEMY_CHARGER: contact dmg
+        (9, 4, 12, 0x01),  # ENEMY_SENTINEL: contact dmg
     ]
     for etype, w, h, flags in expected:
         vm.call("get_enemy_archetype_asm", a=etype)
@@ -282,9 +284,9 @@ def test_stationary_robot_sprite_change_cleans_vram_and_marks_dirty(vm: TradAmsV
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
 
-    # Place Robot at (36, 92) with x==lx, y==ly, facing DOWN (0), blocked by obstacle below
-    spr0 = vm.addr("Tradams_Robot_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    # Place Robot at (36, 92) with x==lx, y==ly, initial sprite Tradams_Robot_1, blocked below
+    spr1 = vm.addr("Tradams_Robot_1")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr1 >> 8) & 0xFF, spr1 & 0xFF, 1, 0])
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=36, w=4, y=92, h=16, lx=36, ly=92)
     vm.call("get_enemy_skills", bc=0)
@@ -300,7 +302,7 @@ def test_stationary_robot_sprite_change_cleans_vram_and_marks_dirty(vm: TradAmsV
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
     vm.write_u8(vm.addr("dirty_groups"), 0)
 
-    # Tick enemies_update_asm twice (staggered AI runs every 2nd frame) -> cleans ghost VRAM
+    # Tick enemies_update_asm twice -> sprite toggles Tradams_Robot_1 -> Tradams_Robot_0 & cleans VRAM
     vm.call("enemies_update_asm")
     vm.call("enemies_update_asm")
     assert vm.read_bytes(vram_e, 4) == b"\x00\x00\x00\x00"

@@ -316,3 +316,51 @@ def test_robot_reverts_and_stuns_on_other_enemy_or_obstacle(vm: TradAmsVM) -> No
     vm.call("enemies_update_asm")
     assert vm.read_u8(p0) == 36
     assert vm.read_u8(vm.addr("enemy_stun_timer")) == 6
+
+
+@pytest.mark.parametrize(
+    "boss_fn",
+    [
+        "set_jumper_boss_asm",
+        "set_burrower_boss_asm",
+        "set_snake_boss_asm",
+        "set_overlord_boss_asm",
+    ],
+)
+def test_bosses_never_overlap_any_door_entry_point(vm: TradAmsVM, boss_fn: str) -> None:
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call(boss_fn)
+    vm.call("get_enemy_position", bc=0)
+    boss_pos = vm.cpu.hl
+    ppos = vm.addr("player_position")
+
+    # All 4 door entry coordinates: UP, DOWN, LEFT, RIGHT
+    for px, py in ((36, 47), (36, 160), (8, 88), (68, 88)):
+        vm.write_entity(ppos, x=px, w=4, y=py, h=16, lx=px, ly=py)
+        vm.call("collision_entities_asm", ix=boss_pos, iy=ppos)
+        assert vm.cpu.a == 0, f"{boss_fn} overlapped player entry at ({px}, {py})"
+
+
+@pytest.mark.parametrize("px,py", [(36, 47), (36, 160), (8, 88), (68, 88)])
+def test_normal_enemies_never_spawn_on_player_entry_door(
+    vm: TradAmsVM, px: int, py: int
+) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("actual_level"), 16)
+    ppos = vm.addr("player_position")
+    vm.write_entity(ppos, x=px, w=4, y=py, h=16, lx=px, ly=py)
+    vm.call("set_enemies_room_asm")
+
+    count = vm.read_u8(vm.addr("active_enemy_count"))
+    assert count > 0
+    for idx in range(count):
+        slot = vm.read_u8(vm.addr("active_enemy_list") + idx)
+        vm.call("get_enemy_position", bc=slot)
+        epos = vm.cpu.hl
+        vm.call("collision_entities_asm", ix=epos, iy=ppos)
+        assert vm.cpu.a == 0
+        ex = vm.read_u8(epos)
+        ey = vm.read_u8(epos + 3)
+        assert not (abs(ex - px) < 16 and abs(ey - py) < 36)

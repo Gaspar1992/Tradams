@@ -66,8 +66,8 @@ def test_blast_secret_wall_and_glitch_room_roundtrip(vm: TradAmsVM) -> None:
     wall_x = vm.read_u8(dp_addr)
     wall_y = vm.read_u8(dp_addr + 1)
 
-    # Blast near secret wall with a mine entity in IY
-    mine_ent = 0x7000
+    # Blast near secret wall with a mine entity in IY (in free High RAM above binary)
+    mine_ent = 0x9000
     vm.write_entity(mine_ent, x=wall_x, w=4, y=wall_y, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
 

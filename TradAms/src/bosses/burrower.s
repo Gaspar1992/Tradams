@@ -14,6 +14,8 @@
 .globl BURROWER_SPRITE_NORMAL
 .globl BURROWER_SPRITE_DIG
 .globl BURROWER_SPRITE_STUN
+.globl ai_clamp_target_to_room_asm
+.globl set_enemy_sprite_cleanly_asm
 
 ;;===============================================================================
 ;; BURROWER BOSS (type 4): 12x48, three times the player in each axis.
@@ -105,36 +107,15 @@ _bs_under:
     dec (hl)
     ret nz
     ;; Compute clamped target (player_x - 4 in [4..64], player_y - 16 in [40..135])
-    ld a  , (player_position)
-    sub #BURROWER_CENTER_X
-    jr nc , _bu_x_min
-    ld a  , #4
-_bu_x_min:
-    cp #4
-    jr nc , _bu_x_max
-    ld a  , #4
-_bu_x_max:
-    cp #65
-    jr c  , _bu_x_ok
-    ld a  , #64
-_bu_x_ok:
-    ld 0(iy) , a
-    ld 2(iy) , a
-    ld a  , (player_position + 3)
-    sub #BURROWER_CENTER_Y
-    jr nc , _bu_y_min
-    ld a  , #40
-_bu_y_min:
-    cp #40
-    jr nc , _bu_y_max
-    ld a  , #40
-_bu_y_max:
-    cp #136
-    jr c  , _bu_y_ok
-    ld a  , #135
-_bu_y_ok:
-    ld 3(iy) , a
-    ld 5(iy) , a
+    ld b  , #BURROWER_CENTER_X
+    ld c  , #BURROWER_CENTER_Y
+    ld d  , #64
+    ld e  , #135
+    call ai_clamp_target_to_room_asm
+    ld 0(iy) , d
+    ld 2(iy) , d
+    ld 3(iy) , e
+    ld 5(iy) , e
     xor a
     ld (burrower_hidden) , a
     ld a  , #BURROWER_PHASE_TELEGRAPH
@@ -203,19 +184,8 @@ _bs_stun:
     ld (burrower_stunned) , a
     jr _bs_enter_dive
 
-;; Input: HL = sprite, IY = boss TEntity. Cleans current rect and flags redraw.
+;; Input: HL = sprite. Delegates to shared set_enemy_sprite_cleanly_asm for slot 0.
 _bs_set_sprite:
-    ld a  , h
-    ld (all_defined_enemies + 1) , a
-    ld a  , l
-    ld (all_defined_enemies + 2) , a
-    push iy
-    pop hl
-    call clean_last_position_entity
-    ld hl , #frame_redraw_dirty
-    ld (hl) , #1
-    ld hl , #enemy_dirty_mask
-    set 0 , (hl)
-    ld hl , #dirty_groups
-    set 2 , (hl)
-ret
+    ld ix , #all_defined_enemies
+    ld c  , #0
+    jp set_enemy_sprite_cleanly_asm

@@ -33,6 +33,10 @@ states_filter = #0x03
 .globl set_damage_cooldown
 .globl player_shot_flags
 .globl attack_pierce_cd
+.globl ai_is_slot_hidden_asm
+.globl enemy_phase
+
+ENEMY_MOLE = #11
 .globl enemy_hit_flash
 .globl enemy_stun_timer
 .globl enemy_ai_timer
@@ -527,8 +531,10 @@ _next_mine_dmg:
 ret
 
 
-;; Returns A != 0 (NZ) when Burrower is underground (hidden), diving (1), or telegraphing (3).
+;; Returns A != 0 (NZ) when slot is hidden (Mole/Burrower) or Burrower is diving/telegraphing.
 _is_burrower_intangible:
+	call ai_is_slot_hidden_asm
+	ret nz
 	push hl
 	inc hl
 	inc hl
@@ -537,6 +543,19 @@ _is_burrower_intangible:
 	pop hl
 	cp #ENEMY_BURROWER
 	jr z  , _ibi_chk
+	cp #ENEMY_MOLE
+	jr z  , _ibi_mole
+	xor a
+ret
+_ibi_mole:
+	push hl
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	pop hl
+	cp #2                           ;; MOLE phase 2 = TELEGRAPH (harmless warning)
+	jr z  , _ibi_yes
 	xor a
 ret
 _ibi_chk:

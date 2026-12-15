@@ -10,6 +10,9 @@
 .globl frame_redraw_dirty
 .globl dirty_groups
 .globl enemy_dirty_mask
+.globl ai_axis_step_asm
+.globl ai_burst_exhaust_advance_asm
+.globl set_enemy_sprite_cleanly_asm
 
 ;;===============================================================================
 ;; JUMPER BOSS (type 3): 12x48, three times the player in each axis.
@@ -100,13 +103,13 @@ _js_jump:
     ld d  , 0(iy)
     ld hl , #jumper_step_x
     ld e  , (hl)
-    call _js_axis_step
+    call ai_axis_step_asm
     ld b  , a
     ld a  , (jumper_ty)
     ld d  , 3(iy)
     ld hl , #jumper_step_y
     ld e  , (hl)
-    call _js_axis_step
+    call ai_axis_step_asm
     ld c  , a
     or b
     jr z  , _js_begin_land          ;; Reached the target
@@ -117,8 +120,6 @@ _js_jump:
     dec (hl)
     ret nz
 _js_begin_land:
-    ld hl , #jumper_count
-    inc (hl)
     ld a  , #JUMPER_PHASE_LAND
     ld (jumper_phase) , a
     ld a  , #JUMPER_LAND_TICKS
@@ -130,12 +131,11 @@ _js_land:
     dec (hl)
     ret nz
     ld hl , #jumper_max_jumps
-    ld a  , (jumper_count)
-    cp (hl)
-    jr c  , _js_to_crouch
-    xor a                           ;; Exhausted: vulnerable window
-    ld (jumper_count) , a
-    inc a
+    ld b  , (hl)
+    ld hl , #jumper_count
+    call ai_burst_exhaust_advance_asm
+    jr nz , _js_to_crouch
+    ld a  , #1
     ld (jumper_tired) , a
     ld a  , #JUMPER_PHASE_TIRED
     ld (jumper_phase) , a
@@ -159,37 +159,8 @@ _js_to_crouch:
     ld (jumper_timer) , a
 ret
 
-;; Input: HL = sprite. Stores it in enemy slot 0 (hi, lo) and forces a clean+redraw.
+;; Input: HL = sprite. Delegates to shared set_enemy_sprite_cleanly_asm for slot 0.
 _js_set_sprite:
-    ld a  , h
-    ld (all_defined_enemies + 1) , a
-    ld a  , l
-    ld (all_defined_enemies + 2) , a
-    push iy
-    pop hl
-    call clean_last_position_entity
-    ld hl , #frame_redraw_dirty
-    ld (hl) , #1
-    ld hl , #enemy_dirty_mask
-    set 0 , (hl)
-    ld hl , #dirty_groups
-    set 2 , (hl)
-ret
-
-;; Input: A = target, D = current, E = max step. Output: A = signed step (0 = reached)
-_js_axis_step:
-    sub d
-    ret z
-    jr c  , _jas_neg
-    cp e
-    ret c
-    ld a  , e
-ret
-_jas_neg:
-    neg
-    cp e
-    jr c  , _jas_neg_ok
-    ld a  , e
-_jas_neg_ok:
-    neg
-ret
+    ld ix , #all_defined_enemies
+    ld c  , #0
+    jp set_enemy_sprite_cleanly_asm

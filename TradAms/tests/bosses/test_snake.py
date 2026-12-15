@@ -135,7 +135,7 @@ def test_mine_explode_damage_on_snake_head_and_body(vm: TradAmsVM) -> None:
     tail_hp_before = vm.read_u8(vm.cpu.hl + 2)
 
     # Mine at Head (36, 92) must be absorbed (Head immune)
-    mine_ent = 0x7000
+    mine_ent = 0x9000
     vm.write_entity(mine_ent, x=36, w=4, y=92, h=12)
     vm.call("mine_explode_damage_asm", iy=mine_ent)
     vm.call("get_enemy_skills", bc=0)
@@ -144,7 +144,7 @@ def test_mine_explode_damage_on_snake_head_and_body(vm: TradAmsVM) -> None:
     # Mine at Body tail (6, 92) overlaps tail segments -> routes 8 dmg per hit to snake_tail_slot
     vm.write_entity(mine_ent, x=6, w=4, y=92, h=12)
     vm.call("mine_explode_damage_asm", iy=mine_ent)
-    assert tail_hp_before == 11
+    assert tail_hp_before == 12
     assert vm.read_u8(vm.addr("snake_tail_slot")) < 5
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
 

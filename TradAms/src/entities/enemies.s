@@ -5,8 +5,16 @@ MINER_WIDTH = #2
 MINER_HEIGHT = #8
 ROBOT_WIDTH = #4
 ROBOT_HEIGHT = #16
-TURRET_WIDTH = #4
-TURRET_HEIGHT = #16
+TURRET_WIDTH = #3
+TURRET_HEIGHT = #12
+CHARGER_WIDTH = #4
+CHARGER_HEIGHT = #12
+SENTINEL_WIDTH = #4
+SENTINEL_HEIGHT = #12
+HOPPER_WIDTH = #3
+HOPPER_HEIGHT = #12
+MOLE_WIDTH = #3
+MOLE_HEIGHT = #12
 
 ;;===============================================================================
 ;; DEFINED CONSTANTS
@@ -16,18 +24,46 @@ TURRET_HEIGHT = #16
 .globl ENEMY_BOMBER_SPRITE
 .globl ENEMY_ROBOT_SPRITE
 .globl ENEMY_TURRET_SPRITE
+.globl ENEMY_CHARGER_SPRITE
+.globl ENEMY_SENTINEL_SPRITE
 .globl ALL_ENEMY_SIZE
 .globl ALL_ENEMY_SPRITES
 .globl Tradams_Robot_0
 .globl Tradams_Robot_1
 .globl Tradams_Robot_2
 .globl Tradams_Robot_3
+.globl Tradams_Turret_0
+.globl Tradams_Turret_1
+.globl Tradams_Turret_2
+.globl Tradams_Turret_3
+.globl Tradams_Charger_0
+.globl Tradams_Charger_1
+.globl Tradams_Sentinel_0
+.globl Tradams_Sentinel_1
+.globl ENEMY_HOPPER_SPRITE
+.globl ENEMY_MOLE_SPRITE
+.globl Tradams_Hopper_0
+.globl Tradams_Hopper_1
+.globl Tradams_Mole_0
+.globl Tradams_Mole_1
+.globl enemy_hidden_mask
+.globl enemy_phase
+.globl enemy_subcount
+.globl ai_check_stun_asm
+.globl ai_axis_step_asm
+.globl ai_clamp_target_to_room_asm
+.globl ai_burst_exhaust_advance_asm
+.globl ai_set_hidden_slot_asm
+.globl ai_clear_hidden_slot_asm
+.globl ai_is_slot_hidden_asm
+.globl ai_step_snake_patrol_asm
 .globl Tradams_miner_0
 .globl Tradams_miner_1
 .globl max_attack_into_screen_asm
 .globl entity_attack_param_asm
 .globl spawn_enemy_bullet_asm
 .globl spawn_enemy_mine_asm
+.globl is_dir_wall_blocked_asm
 .globl check_obstacle_collision_asm
 .globl get_indexed_ptr_asm
 .globl move_entity_safe_asm
@@ -89,6 +125,10 @@ ENEMY_BURROWER   = #4
 ENEMY_SNAKE_HEAD = #5
 ENEMY_SNAKE_BODY = #6
 ENEMY_OVERLORD   = #7
+ENEMY_CHARGER    = #8
+ENEMY_SENTINEL   = #9
+ENEMY_HOPPER     = #10
+ENEMY_MOLE       = #11
 
 ROBOT_DOWN_STATE = #0
 ROBOT_LEFT_STATE = #1
@@ -203,6 +243,39 @@ ENEMY_ARCHETYPES::
 	.db #0x0D , #0
 	.dw OVERLORD_SPRITE_SHIELD
 
+	.db #CHARGER_WIDTH , #CHARGER_HEIGHT
+	.dw charger_state_machine
+	.db #EFLAG_CONTACT_DMG , #0
+	.dw ENEMY_CHARGER_SPRITE
+
+	.db #SENTINEL_WIDTH , #SENTINEL_HEIGHT
+	.dw sentinel_state_machine
+	.db #EFLAG_CONTACT_DMG , #1
+	.dw ENEMY_SENTINEL_SPRITE
+
+	.db #HOPPER_WIDTH , #HOPPER_HEIGHT
+	.dw hopper_state_machine
+	.db #EFLAG_CONTACT_DMG , #0
+	.dw ENEMY_HOPPER_SPRITE
+
+	.db #MOLE_WIDTH , #MOLE_HEIGHT
+	.dw mole_state_machine
+	.db #EFLAG_CONTACT_DMG , #0
+	.dw ENEMY_MOLE_SPRITE
+
+COMMON_ENEMY_POOL:
+	.db #ENEMY_BOMBER , #ENEMY_ROBOT , #ENEMY_ROBOT , #ENEMY_TURRET
+	.db #ENEMY_CHARGER , #ENEMY_CHARGER , #ENEMY_SENTINEL , #ENEMY_SENTINEL
+	.db #ENEMY_HOPPER , #ENEMY_HOPPER , #ENEMY_HOPPER , #ENEMY_MOLE
+	.db #ENEMY_MOLE , #ENEMY_MOLE , #ENEMY_ROBOT , #ENEMY_TURRET
+
+;; Default skills for Bloque C+ common enemy types 8..11 (8 bytes each: spX, spY, life, maxLife, dmg, spd, rng, fr)
+enemy_skills_ext:
+	.db #1 , #2 , #10 , #10 , #1 , #0 , #0  , #0   ;; 8:  ENEMY_CHARGER
+	.db #1 , #2 , #8  , #8  , #1 , #1 , #10 , #6   ;; 9:  ENEMY_SENTINEL
+	.db #1 , #2 , #8  , #8  , #1 , #0 , #0  , #0   ;; 10: ENEMY_HOPPER
+	.db #1 , #2 , #6  , #6  , #1 , #0 , #0  , #0   ;; 11: ENEMY_MOLE
+
 room_env_variant::   .db #0
 enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 
@@ -282,19 +355,20 @@ _loop_enemies_room:
 	push bc 							;; Save BC Values -------------------(0)
 	push hl 							;; Save HL Values -------------------(1)
 	call cpct_getRandom_lcg_u8_asm
-	and #3
-	cp #3
-	jr nz , _enemy_type_ok
-	ld a , #ENEMY_ROBOT
-_enemy_type_ok:
-	ld d , a							;; D = Enemy Type (0..2)
-	add a								;; A = Type * 2
-	ld hl , #ALL_ENEMY_SPRITES
-	call simple_loop_inc_hl
-	ld e , (hl)
+	and #15
+	ld hl , #COMMON_ENEMY_POOL
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld d  , a							;; D = Enemy Type (0,1,2,8,9)
+	add a
+	add a
+	add a								;; A = Type * 8
+	ld hl , #ENEMY_ARCHETYPES + 6
+	call get_indexed_ptr_asm
+	ld e  , (hl)
 	inc hl
-	ld b , (hl)
-	ld c , e
+	ld b  , (hl)
+	ld c  , e
 	push bc
 	pop ix								;; IX = ENEMY_*_SPRITE table
 	pop hl								;; HL = Defined Enemy Pointer
@@ -350,13 +424,15 @@ _next_enemy_setting:
 	ld 3(iy) , a 						;; Enemy Y Pos = A
 	ld 5(iy) , a 						;; Enemy Y Last Pos = A 
 	dec 5(iy)							;; Enemy Y Last Pos--
-	ld hl , #ALL_ENEMY_SIZE				;; HL = All Enemy Size
 	pop ix 								;; Recover HL into IX Values --------(1)
 	ld a , 3(ix)						;; A = Enemy Type
-	add a 								;; A = A*2
+	add a
+	add a
+	add a								;; A = Type * 8
+	ld hl , #ENEMY_ARCHETYPES
 	push ix 							;; Save IX Values -------------------(3)
-	call simple_loop_inc_hl 			;; HL Loop
-	ld a , (hl)							;; A = Enemy Width 
+	call get_indexed_ptr_asm
+	ld a , (hl)							;; A = Enemy Width
 	inc hl 								;; Next Enemy Size Value
 	ld 1(iy) , a 						;; Enemy Width = A
 	ld a , (hl)							;; A = Enemy Height
@@ -507,6 +583,27 @@ _check_enemy_spawn_conflict:
 	call check_obstacle_collision_asm
 	or a
 	ret nz
+	;; Never spawn an enemy on top of or adjacent to the player's entry door
+	ld a  , 0(iy)
+	ld hl , #player_position
+	sub (hl)
+	jr nc , _cesc_px_ok
+	neg
+_cesc_px_ok:
+	cp #16
+	jr nc , _cesc_player_ok
+	ld a  , 3(iy)
+	ld hl , #player_position + 3
+	sub (hl)
+	jr nc , _cesc_py_ok
+	neg
+_cesc_py_ok:
+	cp #36
+	jr nc , _cesc_player_ok
+	ld a  , #1
+	or a
+	ret
+_cesc_player_ok:
 	push hl
 	push bc
 	push de
@@ -577,16 +674,21 @@ get_enemy_skills::
 ;; Output Parameters: HL = Array Pointer Position
 ;;===============================================================================
 get_enemy_default_skills:
-	ld hl , #number_of_skill_parameters
-	ld  b , (hl)
+	ld a  , c
+	cp #8
+	jr nc , _geds_ext
+	add a
+	add a
+	add a
 	ld hl , #enemy_skills
-	xor a
-_loop_get_enemy_default_skills:
-	add c
-	ret z
-	djnz _loop_get_enemy_default_skills
-	call simple_loop_inc_hl
-ret
+	jp get_indexed_ptr_asm
+_geds_ext:
+	sub #8
+	add a
+	add a
+	add a
+	ld hl , #enemy_skills_ext
+	jp get_indexed_ptr_asm
 ;;===============================================================================
 ;; FUNCTION SET_ENEMY_SKILLS
 ;; Input Parameters : C = Array Pos
@@ -629,9 +731,6 @@ get_enemy_position::
 ;; drawn afterwards, so repaint the player on top only if one of them overlaps it.
 ;;===============================================================================
 redraw_player_if_enemy_overlap_asm::
-	ld  a , (player_dirty_after)
-	or  a
-	jr  nz , _rpo_force_draw
 	ld  b , #max_enemies_by_room
 	ld  c , #0
 _rpo_loop:
@@ -645,22 +744,28 @@ _rpo_loop:
 	ld  a , (hl)
 	or  a
 	jr  z , _rpo_next
+	call ai_is_slot_hidden_asm
+	jr  nz , _rpo_next
 	call get_enemy_position
 	push hl
 	pop iy
 	ld  ix , #player_position
 	call collision_entities_asm
 	or  a
-	jr  nz , _rpo_found
+	jr  z , _rpo_next
+	call _mark_enemy_c_dirty
+	ld  a , #1
+	ld  (player_dirty_after) , a
 _rpo_next:
 	pop bc
 	inc c
 	djnz _rpo_loop
+	ld  a , (player_dirty_after)
+	or  a
+	jr  nz , _rpo_force_draw
 	xor a
 	ld  (frame_redraw_dirty) , a
 ret
-_rpo_found:
-	pop bc
 _rpo_force_draw:
 	xor a
 	ld  (player_dirty_after) , a
@@ -679,7 +784,7 @@ _loop_clean_moved_e:
 	push bc
 	ld  a , 0(ix)
 	or a
-	jr z , _next_clean_moved_e
+	jp z , _next_clean_moved_e
 	call get_enemy_position
 	push hl
 	call check_sprite_draw
@@ -693,7 +798,9 @@ _loop_clean_moved_e:
 	call clean_last_position_entity
 	pop hl
 	call update_entity_position
-	;; If Burrower is hidden underground, do not draw or mark dirty
+	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
+	call ai_is_slot_hidden_asm
+	jr nz , _next_clean_moved_e
 	ld  a , 3(ix)
 	cp #ENEMY_BURROWER
 	jr nz , _cme_chk_flash
@@ -722,10 +829,14 @@ _cme_chk_flash:
 	jr nz , _cme_defer_dirty
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
-	jr nc , _cme_fast_draw
+	jr z  , _cme_fast_draw
+	cp #ENEMY_SNAKE_BODY
+	jr z  , _cme_fast_draw
 	call check_other_enemy_collision_asm
 	or a
-	jr nz , _cme_defer_dirty
+	jr z  , _cme_fast_draw
+	call _dirty_overlapped_enemies_asm
+	jr _cme_defer_dirty
 _cme_fast_draw:
 	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
 	ld c  , 0(iy)
@@ -778,6 +889,9 @@ _dae_collect:
 	or a
 	jr nz , _dae_col_next
 _dae_vis:
+	ld a  , (enemy_hidden_mask)
+	and (hl)
+	jr nz , _dae_col_next
 	ld a  , (_dae_draw_mask)
 	and (hl)
 	jr z  , _dae_col_next
@@ -1062,6 +1176,7 @@ _check_next_enemy:
 ;; Input Parameters: C = slot index (stack has list_ptr, BC)
 ;;===============================================================================
 disable_enemy:
+	call ai_clear_hidden_slot_asm
 	ld a  , c
 	add a
 	add a
@@ -1112,51 +1227,11 @@ ROBOT_RIGHT_STATE = #3
 ROBOT_STATES      = #4
 
 robot_state_machine:
-	push bc 					;; Save enemy index C ----------(S1)
-	ld a  , c
-	ld hl , #enemy_stun_timer
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	or a
-	jr z , _ai_not_stunned
-	dec (hl)
+	call ai_check_stun_asm
+	ret nz
+	push bc 					;; Save C ----------------------(S1)
+	call ai_step_snake_patrol_asm
 	pop bc
-	ret
-_ai_not_stunned:
-	pop bc						;; Recover C
-	push bc 					;; Save C ----------------------(S1)
-	call get_enemy_skills		;; HL = Enemy Skills
-	pop bc 						;; Recover C
-	push bc 					;; Save C ----------------------(S1)
-	push hl 					;; Save Enemy Skills -----------(S2)
-	call get_enemy_position     ;; HL = Enemy Position
-	pop iy 						;; IY = Enemy Skills -----------(S1)
-	ld a , 4(ix) 				;; A = Enemy State
-	ld bc,#0					;; BC = 0
-	cp #ROBOT_RIGHT_STATE		;; COMPARE WITH STATES
-	jr z , _right_state			;; IF CP == 0
-	cp #ROBOT_UP_STATE			;; COMPARE WITH STATES
-	jr z , _up_state			;; IF CP == 0
-	cp #ROBOT_LEFT_STATE		;; COMPARE WITH STATES
-	jr z , _left_state			;; IF CP == 0
-_down_state:
-	ld c , 1(iy)				;; C = Enemy Y Speed
-	jr _check_last_movement
-_right_state:
-	ld b , 0(iy)				;; B = Enemy X Speed
-	jr _check_last_movement
-_up_state:
-	ld a , 1(iy)				;; A = Enemy Y Speed
-	neg							;; A = -A
-	ld c , a 					;; C = A
-	jr _check_last_movement
-_left_state:
-	ld a , 0(iy)				;; A = Enemy X Speed
-	neg							;; A = -A
-	ld b , a 					;; B = A
-_check_last_movement::
-	call move_entity_safe_asm	;; Move & revert if obstacle hit (sets IY=pos)
-	pop  bc 					;; Recover C (enemy index)
 	or a
 	jr nz , _robot_check_stuck
 	call check_mine_collision_asm
@@ -1185,7 +1260,7 @@ _ai_check_timer:
 	or a
 	jr z , _ai_choose_dir_hl
 	dec (hl)
-	jr update_sprite_value
+	jp update_sprite_value
 _ai_unstuck_dir:
 	ld a , c
 	ld hl , #enemy_stun_timer
@@ -1208,7 +1283,7 @@ _ai_unstuck_dir:
 	add 4(ix)
 	and #states_filter
 	ld 4(ix) , a
-	jr update_sprite_value
+	jp update_sprite_value
 _ai_choose_dir:
 	ld a , c
 	ld hl , #enemy_ai_timer
@@ -1228,12 +1303,11 @@ _ai_choose_dir_hl:
 	jr c , _ai_flank_random
 _ai_smart_chase:
 	push bc
-	call aim_at_player_asm
+	call get_enemy_position
+	push hl
+	pop iy
+	call _robot_pick_snake_dir
 	pop bc
-	ld hl , #DIR_TO_ROBOT_STATE
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld 4(ix) , a
 	jr update_sprite_value
 _ai_flank_random:
 	push bc
@@ -1241,29 +1315,92 @@ _ai_flank_random:
 	pop bc
 	and #states_filter
 	ld 4(ix) , a
+	jr update_sprite_value
+
+;; Input: A = robot state | Output: A = dir (0=DOWN, 1=UP, 2=RIGHT, 3=LEFT)
+_robot_state_to_dir::
+	push hl
+	push bc
+	ld hl , #DIR_TO_ROBOT_STATE
+	ld b  , #4
+	ld c  , #0
+_rstd_loop:
+	cp (hl)
+	jr z  , _rstd_found
+	inc hl
+	inc c
+	djnz _rstd_loop
+	ld c  , #0
+_rstd_found:
+	ld a  , c
+	pop bc
+	pop hl
+ret
+
+;; Snake-style wall-safe steering toward player_position.
+;; Input: IY = enemy position, IX = all_defined_enemies[c]
+_robot_pick_snake_dir::
+	ld a  , (player_position)
+	sub 0(iy)
+	jr c  , _rpsd_left
+	ld c  , #2						;; RIGHT
+	jr _rpsd_y
+_rpsd_left:
+	ld c  , #3						;; LEFT
+	neg
+_rpsd_y:
+	ld d  , a						;; D = |dx|
+	ld a  , (player_position + 3)
+	sub 3(iy)
+	jr c  , _rpsd_up
+	ld b  , #0						;; DOWN
+	jr _rpsd_cmp
+_rpsd_up:
+	ld b  , #1						;; UP
+	neg
+_rpsd_cmp:
+	srl a							;; scale dy/2 vs dx
+	cp d
+	jr c  , _rpsd_horiz
+	ld a  , b
+	ld e  , c
+	jr _rpsd_try
+_rpsd_horiz:
+	ld a  , c
+	ld e  , b
+_rpsd_try:
+	call is_dir_wall_blocked_asm
+	jr nz , _rpsd_commit
+	ld a  , e
+	call is_dir_wall_blocked_asm
+	jr nz , _rpsd_commit
+	ld b  , #4
+	ld c  , #0
+_rpsd_any:
+	ld a  , c
+	call is_dir_wall_blocked_asm
+	jr nz , _rpsd_commit
+	inc c
+	djnz _rpsd_any
+	xor a
+_rpsd_commit:
+	ld hl , #DIR_TO_ROBOT_STATE
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld 4(ix) , a
+ret
 update_sprite_value:
-	ld a , 4(ix)				;; A = Enemy State
-	cp #ROBOT_RIGHT_STATE		;; COMPARE WITH STATES
-	jr z , _right_state_sprite	;; IF CP == 0
-	cp #ROBOT_UP_STATE			;; COMPARE WITH STATES
-	jr z , _up_state_sprite		;; IF CP == 0
-	cp #ROBOT_LEFT_STATE		;; COMPARE WITH STATES
-	jr z , _left_state_sprite	;; IF CP == 0
+	ld a  , (enemy_ai_tick)
+	and #4
 	ld hl , #Tradams_Robot_0
-	jr _assign_new_sprite
-_right_state_sprite:
-	ld hl , #Tradams_Robot_3
-	jr _assign_new_sprite
-_up_state_sprite:
+	jr z  , _assign_new_sprite
 	ld hl , #Tradams_Robot_1
-	jr _assign_new_sprite
-_left_state_sprite:
-	ld hl , #Tradams_Robot_2
 _assign_new_sprite:
 	jr _set_enemy_sprite_cleanly
 
 ;; Input: HL = new sprite, IX = all_defined_enemies[c], C = enemy slot.
 ;; Cleans VRAM if stationary so transparent pixels leave zero ghosting.
+set_enemy_sprite_cleanly_asm::
 _set_enemy_sprite_cleanly:
 	ld a  , 1(ix)
 	cp h
@@ -1328,7 +1465,14 @@ _loop_reset_var:
 	ld (hl) , #0
 	inc hl
 	djnz _loop_reset_var
+	ld hl , #enemy_phase
+	ld b  , #16
+_loop_reset_ai_mod:
+	ld (hl) , #0
+	inc hl
+	djnz _loop_reset_ai_mod
 	xor a
+	ld (enemy_hidden_mask) , a
 	ld (enemy_dirty_mask) , a
 	ld (active_enemy_count) , a
 ret
@@ -1426,14 +1570,15 @@ _loop_spw:
 	push bc
 	call cpct_getRandom_lcg_u8_asm
 	pop bc
-	and #3
-	cp #3
-	jr nz , _spw_type_ok
-	ld a  , #ENEMY_ROBOT
-_spw_type_ok:
+	and #15
+	ld hl , #COMMON_ENEMY_POOL
+	call get_indexed_ptr_asm
+	ld a  , (hl)
 	ld d  , a					;; D = enemy type
 	add a
-	ld hl , #ALL_ENEMY_SPRITES
+	add a
+	add a
+	ld hl , #ENEMY_ARCHETYPES + 6
 	call get_indexed_ptr_asm
 	ld e  , (hl)
 	inc hl
@@ -1495,7 +1640,9 @@ _spw_y_ok:
 	ld 5(iy) , d
 	ld a  , 3(ix)
 	add a
-	ld hl , #ALL_ENEMY_SIZE
+	add a
+	add a
+	ld hl , #ENEMY_ARCHETYPES
 	call get_indexed_ptr_asm
 	ld a  , (hl)
 	ld 1(iy) , a
@@ -1693,19 +1840,29 @@ ret
 ;; FUNCTION TURRET_STATE_MACHINE
 ;; Input Parameters: 	IX = Defined Enemy Pointer, C = Array Index
 ;;===============================================================================
-turret_state_machine:
+turret_state_machine::
+	call ai_check_stun_asm
+	ret nz
 	push bc
-	ld a  , c
-	ld hl , #enemy_stun_timer
-	call simple_loop_inc_hl
-	ld a  , (hl)
-	or a
-	jr z , _t_not_stunned
-	dec (hl)
+	call get_enemy_position
+	push hl
+	pop iy
+	call aim_at_player_asm			;; A = dir toward player (0..3)
 	pop bc
-	ret
-_t_not_stunned:
+	cp 4(ix)
+	jr z , _t_dir_ok
+	ld 4(ix) , a
+	add a
+	ld hl , #ENEMY_TURRET_SPRITE
+	call get_indexed_ptr_asm
+	ld e  , (hl)
+	inc hl
+	ld h  , (hl)
+	ld l  , e
+	push bc
+	call _set_enemy_sprite_cleanly
 	pop bc
+_t_dir_ok:
 	push bc
 	ld a  , c
 	ld hl , #enemy_attack_timer
@@ -1730,6 +1887,346 @@ _t_fire:
 	call aim_at_player_asm
 	call spawn_enemy_bullet_asm
 ret
+
+;;===============================================================================
+;; FUNCTION CHARGER_STATE_MACHINE (Bloque C - ENEMY_CHARGER = 8)
+;;===============================================================================
+;; Phase timer in enemy_attack_timer[c]:
+;;   > 20: idle / telegraph (at 20, aims at player & locks 4(ix))
+;;   1..20: fast cardinal dash; resets to 65 on wall/obstacle or timeout
+charger_state_machine::
+	call ai_check_stun_asm
+	ret nz
+	push bc
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z , _csm_reset_timer
+	dec (hl)
+	ld a  , (hl)
+	cp #20
+	jr z , _csm_lock_aim
+	jr c , _csm_do_dash
+	;; Telegraph / cooldown (> 20): pulse sprite when <= 30
+	cp #31
+	ld hl , #Tradams_Charger_0
+	jr nc , _csm_set_idle_spr
+	and #2
+	jr z , _csm_set_idle_spr
+	ld hl , #Tradams_Charger_1
+_csm_set_idle_spr:
+	pop bc
+	jp _set_enemy_sprite_cleanly
+_csm_reset_timer:
+	ld (hl) , #65
+	ld hl , #Tradams_Charger_0
+	pop bc
+	jp _set_enemy_sprite_cleanly
+_csm_lock_aim:
+	pop bc
+	push bc
+	call get_enemy_position
+	push hl
+	pop iy
+	call aim_at_player_asm
+	ld 4(ix) , a
+	ld hl , #Tradams_Charger_1
+	pop bc
+	jp _set_enemy_sprite_cleanly
+_csm_do_dash:
+	pop bc
+	push bc
+	call get_enemy_position
+	push hl
+	pop iy
+	ld a  , 4(ix)					;; 0=D, 1=U, 2=R, 3=L
+	call is_dir_wall_blocked_asm
+	jr z , _csm_hit_wall
+	ld bc , #0
+	ld a  , 4(ix)
+	or a
+	jr nz , _csm_not_d
+	ld c  , #4
+	jr _csm_move
+_csm_not_d:
+	dec a
+	jr nz , _csm_not_u
+	ld c  , #-4
+	jr _csm_move
+_csm_not_u:
+	dec a
+	jr nz , _csm_left
+	ld b  , #2
+	jr _csm_move
+_csm_left:
+	ld b  , #-2
+_csm_move:
+	call move_entity_safe_asm
+	or a
+	jr nz , _csm_hit_wall
+	ld hl , #Tradams_Charger_1
+	pop bc
+	jp _set_enemy_sprite_cleanly
+_csm_hit_wall:
+	pop bc
+	push bc
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld (hl) , #65
+	ld hl , #Tradams_Charger_0
+	pop bc
+	jp _set_enemy_sprite_cleanly
+
+;;===============================================================================
+;; FUNCTION SENTINEL_STATE_MACHINE (Bloque C - ENEMY_SENTINEL = 9)
+;;===============================================================================
+;; Reuses Snake wall-safe patrol steering + periodic aimed bullet fire
+sentinel_state_machine::
+	call ai_check_stun_asm
+	ret nz
+	push bc
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr nz , _ssm_tick_move
+	ld (hl) , #85
+	pop bc
+	push bc
+	call get_enemy_position
+	push hl
+	pop iy
+	call aim_at_player_asm
+	call spawn_enemy_bullet_asm
+	jr _ssm_after_fire
+_ssm_tick_move:
+	dec (hl)
+_ssm_after_fire:
+	pop bc
+	call ai_step_snake_patrol_asm
+	ld a  , 0(iy)
+	cp 2(iy)
+	jr nz , _ssm_anim
+	ld a  , 3(iy)
+	cp 5(iy)
+	jr nz , _ssm_anim
+	;; Unstuck on obstacle
+	push bc
+	call _robot_pick_snake_dir
+	pop bc
+_ssm_anim:
+	ld a  , (enemy_ai_tick)
+	and #4
+	ld hl , #Tradams_Sentinel_0
+	jr z  , _ssm_spr
+	ld hl , #Tradams_Sentinel_1
+_ssm_spr:
+	jp _set_enemy_sprite_cleanly
+
+;;===============================================================================
+;; FUNCTION HOPPER_STATE_MACHINE (ENEMY_HOPPER = 10 — Modular Jumper Pattern)
+;;===============================================================================
+;; Reuses ai_check_stun_asm, ai_axis_step_asm, ai_burst_exhaust_advance_asm
+;; Phases in enemy_phase[c]: 0=CROUCH, 1=LEAP (3x), 2=TIRED (vulnerable)
+hopper_state_machine::
+	call ai_check_stun_asm
+	ret nz
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	cp #1
+	jr z  , _hsm_leap
+	cp #2
+	jp z  , _hsm_tired
+_hsm_crouch:
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _hsm_start_leap
+	dec (hl)
+	ret
+_hsm_start_leap:
+	ld (hl) , #6					;; leap duration = 6 ticks
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld (hl) , #1
+	ret
+_hsm_leap:
+	push bc
+	call get_enemy_position
+	push hl
+	pop iy
+	ld a  , (player_position)
+	ld d  , 0(iy)
+	ld e  , #2
+	call ai_axis_step_asm
+	ld b  , a
+	ld a  , (player_position + 3)
+	ld d  , 3(iy)
+	ld e  , #6
+	call ai_axis_step_asm
+	ld c  , a
+	or b
+	jr z  , _hsm_leap_end
+	push iy
+	pop hl
+	call move_entity_safe_asm
+	pop bc
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _hsm_leap_end_noc
+	dec (hl)
+	ret
+_hsm_leap_end:
+	pop bc
+_hsm_leap_end_noc:
+	ld a  , c
+	ld hl , #enemy_subcount
+	call get_indexed_ptr_asm
+	ld b  , #3
+	call ai_burst_exhaust_advance_asm
+	jr z  , _hsm_enter_tired
+	;; Back to crouch for next leap
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld (hl) , #0
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld (hl) , #10
+	ret
+_hsm_enter_tired:
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld (hl) , #2
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld (hl) , #35
+	ld hl , #Tradams_Hopper_1
+	jp _set_enemy_sprite_cleanly
+_hsm_tired:
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _hsm_recover
+	dec (hl)
+	ret
+_hsm_recover:
+	ld (hl) , #10
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld (hl) , #0
+	ld hl , #Tradams_Hopper_0
+	jp _set_enemy_sprite_cleanly
+
+;;===============================================================================
+;; FUNCTION MOLE_STATE_MACHINE (ENEMY_MOLE = 11 — Modular Burrower Pattern)
+;;===============================================================================
+;; Reuses ai_check_stun_asm, ai_clamp_target_to_room_asm, ai_set/clear_hidden_slot_asm
+;; Phases in enemy_phase[c]: 0=EMERGED, 1=UNDERGROUND (hidden), 2=TELEGRAPH
+mole_state_machine::
+	call ai_check_stun_asm
+	ret nz
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	cp #1
+	jr z  , _msm_under
+	cp #2
+	jr z  , _msm_telegraph
+_msm_emerged:
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _msm_dive
+	dec (hl)
+	ret
+_msm_dive:
+	ld (hl) , #20					;; underground ticks
+	push bc
+	call get_enemy_position
+	call clean_last_position_entity
+	pop bc
+	call ai_set_hidden_slot_asm
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld (hl) , #1
+	ret
+_msm_under:
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _msm_surface_telegraph
+	dec (hl)
+	ret
+_msm_surface_telegraph:
+	ld (hl) , #18					;; telegraph ticks
+	push bc
+	ld b  , #0
+	ld c  , #2
+	ld d  , #72
+	ld e  , #170
+	call ai_clamp_target_to_room_asm	;; D = X, E = Y
+	pop bc
+	push bc
+	push de
+	call get_enemy_position
+	push hl
+	pop iy
+	pop de
+	ld 0(iy) , d
+	ld 2(iy) , d
+	ld 3(iy) , e
+	ld 5(iy) , e
+	pop bc
+	call ai_clear_hidden_slot_asm
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld (hl) , #2
+	ld hl , #Tradams_Mole_1
+	call _set_enemy_sprite_cleanly
+	jp _mark_enemy_c_dirty
+_msm_telegraph:
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _msm_emerge
+	dec (hl)
+	ret
+_msm_emerge:
+	ld (hl) , #30					;; emerged vulnerable ticks
+	ld a  , c
+	ld hl , #enemy_phase
+	call get_indexed_ptr_asm
+	ld (hl) , #0
+	ld hl , #Tradams_Mole_0
+	jp _set_enemy_sprite_cleanly
 
 ;;===============================================================================
 ;; FUNCTION AIM_AT_PLAYER_ASM
@@ -1832,6 +2329,58 @@ _other_enemy_hit:
 	ld a , #1
 	or a
 _other_enemy_done:
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+	ret
+
+;; Input: C = moved slot, IY = moved enemy TEntity.
+;; Marks every overlapping active enemy slot dirty so stationary enemies repaint same-frame.
+_dirty_overlapped_enemies_asm:
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld d  , c
+	ld e  , #0
+	ld b  , #max_enemies_by_room
+	ld hl , #all_defined_enemies
+_loop_doe:
+	ld a  , e
+	cp d
+	jr z  , _next_doe
+	ld a  , (hl)
+	or a
+	jr z  , _next_doe
+	push bc
+	push de
+	push hl
+	ld c  , e
+	call get_enemy_position
+	push hl
+	pop ix
+	push iy
+	call collision_entities_asm
+	pop iy
+	pop hl
+	pop de
+	pop bc
+	or a
+	jr z  , _next_doe
+	push bc
+	ld c  , e
+	call _mark_enemy_c_dirty
+	pop bc
+_next_doe:
+	push bc
+	ld bc , #defined_enemy_params
+	add hl , bc
+	pop bc
+	inc e
+	djnz _loop_doe
 	pop iy
 	pop ix
 	pop hl

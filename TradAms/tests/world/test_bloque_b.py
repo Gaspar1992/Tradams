@@ -20,16 +20,26 @@ def test_pause_minimap_draws_and_clears_cleanly(vm: TradAmsVM) -> None:
         vm.write_u8(base + 3, fin)
     vm.write_u8(vm.addr("actual_room"), 0x00)
 
-    assert vm.call("draw_pause_screen") < 300_000
+    assert vm.call("draw_pause_screen") < 350_000
 
-    # Check current room pixel at (28, 68) and boss room pixel at (28, 76)
-    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(68 << 8) | 28)
+    # Frame border: left edge (24, 58)=0xC0, top edge (25, 58)=0xF0, bottom-right (55, 140)=0x30
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(58 << 8) | 24)
+    assert vm.read_u8(vm.cpu.hl) == 0xC0
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(58 << 8) | 25)
+    assert vm.read_u8(vm.cpu.hl) == 0xF0
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(140 << 8) | 55)
+    assert vm.read_u8(vm.cpu.hl) == 0x30
+
+    # Bounding-box centered: col 0..2 -> orig_x = 36, row 0..1 -> orig_y = 98
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(98 << 8) | 36)
     assert vm.read_u8(vm.cpu.hl) == 0xFF
-    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(76 << 8) | 28)
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(106 << 8) | 36)
     assert vm.read_u8(vm.cpu.hl) == 0xF0
 
     assert vm.call("clear_pause_screen") < 200_000
-    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(68 << 8) | 28)
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(58 << 8) | 24)
+    assert vm.read_u8(vm.cpu.hl) == 0x00
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(98 << 8) | 36)
     assert vm.read_u8(vm.cpu.hl) == 0x00
 
 

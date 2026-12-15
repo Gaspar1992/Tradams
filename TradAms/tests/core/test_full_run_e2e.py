@@ -131,6 +131,7 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
             vm.write_u8(vm.addr("change_room"), delta & 0xFF)
             vm.call("change_room_asm", max_ticks=500_000)
             assert vm.cpu.a == 1
+            vm.call("reset_objects_asm")
         return dst
 
     cur = 0

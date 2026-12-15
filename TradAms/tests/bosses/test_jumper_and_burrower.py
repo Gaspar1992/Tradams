@@ -11,7 +11,7 @@ def _fire_bullet_at_boss(vm: TradAmsVM) -> None:
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 1, 5, 2, 4])
     vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=2, y=70, h=6)
+    vm.write_entity(vm.cpu.hl, x=36, w=2, y=84, h=6)
 
 
 def test_boss_is_jumper_three_times_player_size(vm: TradAmsVM) -> None:

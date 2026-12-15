@@ -1,0 +1,218 @@
+.area _DATA
+
+.globl player_position
+.globl enemy_stun_timer
+.globl ENEMY_BIT_MASKS
+.globl get_indexed_ptr_asm
+.globl get_enemy_position
+.globl get_enemy_skills
+.globl move_entity_safe_asm
+.globl is_dir_wall_blocked_asm
+.globl _robot_state_to_dir
+.globl _robot_pick_snake_dir
+
+ROBOT_UP_STATE    = #2
+ROBOT_LEFT_STATE  = #1
+ROBOT_RIGHT_STATE = #3
+
+enemy_hidden_mask:: .db #0
+enemy_phase::       .ds 8
+enemy_subcount::    .ds 8
+
+.area _CODE
+
+;;===============================================================================
+;; AI_CHECK_STUN_ASM
+;; Input: C = enemy slot (0..7)
+;; Output: Z if ready (not stunned), NZ if stunned (and decremented)
+;; Preserves: BC, IX
+;;===============================================================================
+ai_check_stun_asm::
+	push bc
+	ld a  , c
+	ld hl , #enemy_stun_timer
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _acs_ready
+	dec (hl)
+	pop bc
+	ld a  , #1
+	or a
+	ret
+_acs_ready:
+	pop bc
+	xor a
+	ret
+
+;;===============================================================================
+;; AI_AXIS_STEP_ASM
+;; Input: A = target, D = current, E = max step
+;; Output: A = signed clamped step (0 = reached)
+;;===============================================================================
+ai_axis_step_asm::
+	sub d
+	ret z
+	jr c  , _aas_neg
+	cp e
+	ret c
+	ld a  , e
+	ret
+_aas_neg:
+	neg
+	cp e
+	jr c  , _aas_neg_ok
+	ld a  , e
+_aas_neg_ok:
+	neg
+	ret
+
+;;===============================================================================
+;; AI_CLAMP_TARGET_TO_ROOM_ASM
+;; Input:  B = center_offset_x, C = center_offset_y, D = max_x, E = max_y
+;; Output: D = clamped target X in [4..max_x], E = clamped target Y in [40..max_y]
+;;===============================================================================
+ai_clamp_target_to_room_asm::
+	ld a  , (player_position)
+	sub b
+	jr nc , _act_x_min
+	ld a  , #4
+_act_x_min:
+	cp #4
+	jr nc , _act_x_max
+	ld a  , #4
+_act_x_max:
+	cp d
+	jr c  , _act_x_ok
+	ld a  , d
+_act_x_ok:
+	ld d  , a
+	ld a  , (player_position + 3)
+	sub c
+	jr nc , _act_y_min
+	ld a  , #40
+_act_y_min:
+	cp #40
+	jr nc , _act_y_max
+	ld a  , #40
+_act_y_max:
+	cp e
+	jr c  , _act_y_ok
+	ld a  , e
+_act_y_ok:
+	ld e  , a
+	ret
+
+;;===============================================================================
+;; AI_BURST_EXHAUST_ADVANCE_ASM
+;; Input:  HL = ptr to attack count byte, B = max_attacks
+;; Output: Z if burst exhausted (count reset to 0), NZ if more attacks remain
+;;===============================================================================
+ai_burst_exhaust_advance_asm::
+	inc (hl)
+	ld a  , (hl)
+	cp b
+	jr c  , _abe_more
+	ld (hl) , #0
+	xor a
+	ret
+_abe_more:
+	ld a  , #1
+	or a
+	ret
+
+;;===============================================================================
+;; HIDDEN SLOT HELPERS (underground / intangible state for slots 0..7)
+;;===============================================================================
+ai_set_hidden_slot_asm::
+	push hl
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (enemy_hidden_mask)
+	or (hl)
+	ld (enemy_hidden_mask) , a
+	pop hl
+	ret
+
+ai_clear_hidden_slot_asm::
+	push hl
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	cpl
+	ld hl , #enemy_hidden_mask
+	and (hl)
+	ld (hl) , a
+	pop hl
+	ret
+
+;; Input: C = slot (0..7) | Output: Z = visible, NZ = hidden
+;; Preserves: BC, DE, HL, IX, IY
+ai_is_slot_hidden_asm::
+	push hl
+	push de
+	ld d  , #0
+	ld e  , c
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , de
+	ld a  , (enemy_hidden_mask)
+	and (hl)
+	pop de
+	pop hl
+	ret
+
+;;===============================================================================
+;; AI_STEP_SNAKE_PATROL_ASM
+;; Input:  IX = all_defined_enemies[c], C = slot index
+;; Output: IY = enemy_position (moved with Snake wall-safe steering)
+;; Preserves: BC, IX
+;;===============================================================================
+ai_step_snake_patrol_asm::
+	push bc
+	call get_enemy_position
+	push hl
+	pop iy
+	ld a  , 4(ix)
+	call _robot_state_to_dir
+	call is_dir_wall_blocked_asm
+	jr nz , _assp_dir_ok
+	push bc
+	call _robot_pick_snake_dir
+	pop bc
+_assp_dir_ok:
+	pop bc
+	push bc
+	call get_enemy_skills
+	pop bc
+	push bc
+	push hl
+	call get_enemy_position
+	pop iy
+	ld a  , 4(ix)
+	ld bc , #0
+	cp #ROBOT_RIGHT_STATE
+	jr z  , _assp_r
+	cp #ROBOT_UP_STATE
+	jr z  , _assp_u
+	cp #ROBOT_LEFT_STATE
+	jr z  , _assp_l
+	ld c  , 1(iy)
+	jr _assp_move
+_assp_r:
+	ld b  , 0(iy)
+	jr _assp_move
+_assp_u:
+	ld a  , 1(iy)
+	neg
+	ld c  , a
+	jr _assp_move
+_assp_l:
+	ld a  , 0(iy)
+	neg
+	ld b  , a
+_assp_move:
+	call move_entity_safe_asm
+	pop bc
+	ret

@@ -6,7 +6,7 @@ def _fire_bullet_at_overlord(vm: TradAmsVM, dmg: int = 10) -> None:
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 1, 5, 2, dmg])
     vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=2, y=60, h=6)
+    vm.write_entity(vm.cpu.hl, x=36, w=2, y=84, h=6)
 
 
 def test_overlord_spawns_on_milestone_levels_8_12_16(vm: TradAmsVM) -> None:
@@ -41,7 +41,7 @@ def test_overlord_armor_vulnerable_cycle_and_summon(vm: TradAmsVM) -> None:
 
     life_addr = vm.addr("all_enemy_skills") + 2
     start_life = vm.read_u8(life_addr)
-    assert start_life == 80  # 40 + 8*5
+    assert start_life == 88  # 48 + 8*5
 
     # Armored during BARRAGE
     assert vm.read_u8(vm.addr("overlord_vulnerable")) == 0
@@ -143,9 +143,9 @@ def test_overlord_vulnerable_cycles_back_to_barrage(vm: TradAmsVM) -> None:
 
 def test_overlord_asymmetric_scaling_lv8_lv12_lv16(vm: TradAmsVM) -> None:
     expected = [
-        (8, 80, 4, 59, 14),
-        (12, 100, 5, 51, 12),
-        (16, 120, 6, 43, 10),
+        (8, 88, 4, 59, 14),
+        (12, 108, 5, 51, 12),
+        (16, 125, 6, 43, 10),
     ]
     for lvl, exp_hp, exp_dmg, exp_vuln, exp_cd in expected:
         vm.call("reset_enemies_room_asm")

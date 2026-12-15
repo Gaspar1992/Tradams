@@ -397,3 +397,82 @@ def test_fast_get_screen_ptr_matches_cpct_across_all_rows(vm: TradAmsVM) -> None
             t_fast = vm.call("fast_get_screen_ptr_asm", bc=bc)
             assert vm.cpu.hl == expected
             assert t_fast < 120
+
+
+def _spawn_typed_enemies(vm: TradAmsVM, types_and_dims: list[tuple[int, str, int, int]]) -> None:
+    vm.call("reset_enemies_room_asm")
+    base = vm.addr("all_defined_enemies")
+    for slot, (etype, spr_sym, w, h) in enumerate(types_and_dims):
+        spr = vm.addr(spr_sym)
+        x = 12 + (slot % 4) * 16
+        y = 56 + (slot // 4) * 56
+        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, etype, slot & 3])
+        vm.call("get_enemy_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=x, w=w, y=y, h=h, lx=x, ly=y)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("rebuild_active_enemies_asm")
+
+
+def test_perf_mixed_bloque_c_6_enemies(vm: TradAmsVM) -> None:
+    _init_playfield(vm, level=12, room_type=1)
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("setup_room_obstacles")
+    _spawn_typed_enemies(
+        vm,
+        [
+            (10, "Tradams_Hopper_0", 3, 12),
+            (10, "Tradams_Hopper_0", 3, 12),
+            (11, "Tradams_Mole_0", 3, 12),
+            (11, "Tradams_Mole_0", 3, 12),
+            (8, "Tradams_Charger_0", 4, 12),
+            (9, "Tradams_Sentinel_0", 4, 12),
+        ],
+    )
+    vm.write_u8(vm.addr("player_shot_flags"), 0x05)
+
+    frames = []
+    for f in range(10):
+        action = (0x04 if f % 2 == 0 else 0x08) | 0x10
+        vm.write_u8(vm.addr("actual_action"), action)
+        frames.append(run_full_game_frame(vm))
+
+    _, _, steady_mean, steady_peak = _report(
+        "Bloque C+ Mixed (2 Hopper + 2 Mole + Charger + Sentinel + shots)", frames
+    )
+    assert steady_mean < 190_000
+    assert steady_peak < 260_000
+
+
+def test_perf_hopper_mole_chaos_4v4(vm: TradAmsVM) -> None:
+    _init_playfield(vm, level=16, room_type=1)
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("setup_room_obstacles")
+    _spawn_typed_enemies(
+        vm,
+        [
+            (10, "Tradams_Hopper_0", 3, 12),
+            (10, "Tradams_Hopper_0", 3, 12),
+            (10, "Tradams_Hopper_0", 3, 12),
+            (10, "Tradams_Hopper_0", 3, 12),
+            (11, "Tradams_Mole_0", 3, 12),
+            (11, "Tradams_Mole_0", 3, 12),
+            (11, "Tradams_Mole_0", 3, 12),
+            (11, "Tradams_Mole_0", 3, 12),
+        ],
+    )
+    vm.write_u8(vm.addr("player_shot_flags"), 0x05)
+
+    frames = []
+    for f in range(10):
+        action = (0x04 if f % 2 == 0 else 0x08) | 0x10
+        vm.write_u8(vm.addr("actual_action"), action)
+        frames.append(run_full_game_frame(vm))
+
+    _, _, steady_mean, steady_peak = _report(
+        "Bloque C+ Chaos (4 Hoppers + 4 Moles = 8 modular enemies)", frames
+    )
+    assert steady_mean < 210_000
+    assert steady_peak < 290_000

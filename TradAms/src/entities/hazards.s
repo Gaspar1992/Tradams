@@ -16,11 +16,14 @@
 .globl draw_room_obstacles_asm
 .globl cpct_drawSolidBox_asm
 .globl cpct_getScreenPtr_asm
+.globl fast_get_screen_ptr_asm
 .globl draw_entity_asm
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm
 .globl is_mine_in_front_of_enemy_asm
 .globl active_enemy_count
+.globl active_enemy_list
+.globl get_enemy_position
 .globl _dae_draw_count
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
@@ -275,6 +278,46 @@ _next_eh_update:
     jp nz , _loop_eh_update
 ret
 
+_eh_erase_1x4_at:
+    call fast_get_screen_ptr_asm
+    xor a
+    ld d  , #4
+_ehe4_loop:
+    ld (hl) , a
+    dec d
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _ehe4_next
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_ehe4_next:
+    xor a
+    jr _ehe4_loop
+
+_eh_draw_1x4_at:
+    call fast_get_screen_ptr_asm
+    ld de , #enemy_bullet_sprite
+    ld b  , #4
+_ehd4_loop:
+    ld a  , (de)
+    ld (hl) , a
+    inc de
+    dec b
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _ehd4_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _ehd4_loop
+
 draw_enemy_hazards_asm::
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
@@ -286,19 +329,38 @@ _loop_eh_draw:
     push ix
     cp #1
     jr nz , _draw_eh_mine
-    push ix
-    pop hl
-    ld de , #4
-    add hl , de
-    ld de , #enemy_bullet_sprite
-    call draw_entity_asm
+    ;; 1x4 enemy bullet fast-path: erase old (lx,ly) only if moved, then draw (x,y)
+    ld a  , 4(ix)                   ;; x
+    cp 6(ix)                        ;; lx
+    jr nz , _eh_b_erase
+    ld a  , 7(ix)                   ;; y
+    cp 9(ix)                        ;; ly
+    jr z  , _eh_b_draw
+_eh_b_erase:
+    ld c  , 6(ix)
+    ld b  , 9(ix)
+    call _eh_erase_1x4_at
+    ld a  , 4(ix)
+    ld 6(ix) , a
+    ld a  , 7(ix)
+    ld 9(ix) , a
+_eh_b_draw:
+    ld c  , 4(ix)
+    ld b  , 7(ix)
+    call _eh_draw_1x4_at
     jr _eh_draw_done
 _draw_eh_mine:
     ld a  , 3(ix)
     cp #25
-    jr nc , _draw_eh_mine_sprite
+    jr c  , _draw_eh_mine_blink
+    cp #119                         ;; Initial draw only on spawn/first tick
+    jr c  , _eh_draw_done
+    jr _draw_eh_mine_sprite
+_draw_eh_mine_blink:
+    bit 0 , a                       ;; Edge-triggered: act only on even ticks
+    jr nz , _eh_draw_done
     and #2
-    jr z , _draw_eh_mine_sprite
+    jr z  , _draw_eh_mine_sprite
     push ix
     pop hl
     ld de , #4
@@ -435,7 +497,13 @@ _loop_pm_draw:
     push ix
     ld a  , 1(ix)
     cp #20
-    jr nc , _draw_pm_sprite
+    jr c  , _pm_blink
+    cp #59                          ;; Initial draw only on spawn/first tick
+    jr c  , _pm_draw_done
+    jr _draw_pm_sprite
+_pm_blink:
+    bit 0 , a                       ;; Edge-triggered: act only on even ticks
+    jr nz , _pm_draw_done
     and #2
     jr z , _draw_pm_sprite
     push ix
@@ -485,8 +553,9 @@ _loop_fm_eh:
 _chk_fm_eh:
     push bc
     push ix
-    ld a  , 7(ix)
-    call is_mine_in_front_of_enemy_asm
+    ld d  , 7(ix)
+    ld e  , 4(ix)
+    call _is_mine_near_enemy_xy
     or a
     jr z  , _skip_fm_eh
     ld c  , 4(ix)
@@ -516,8 +585,9 @@ _loop_fm_pm:
 _chk_fm_pm:
     push bc
     push ix
-    ld a  , 5(ix)
-    call is_mine_in_front_of_enemy_asm
+    ld d  , 5(ix)
+    ld e  , 2(ix)
+    call _is_mine_near_enemy_xy
     or a
     jr z  , _skip_fm_pm
     ld c  , 2(ix)
@@ -533,6 +603,52 @@ _next_fm_pm:
     ld de , #MINE_STRIDE
     add ix , de
     djnz _loop_fm_pm
+ret
+
+;; Input: D = mine_y, E = mine_x | Output: A = 1 (NZ) if active enemy overlaps near mine, 0 (Z)
+_is_mine_near_enemy_xy:
+    ld a  , (active_enemy_count)
+    or a
+    ret z
+    ld b  , a
+    ld hl , #active_enemy_list
+_imn_loop:
+    ld c  , (hl)
+    push bc
+    push de
+    push hl
+    call get_enemy_position         ;; HL = [0:x, 1:w, 2:lx, 3:y, 4:h, 5:ly]
+    ld a  , (hl)                    ;; enemy_x
+    sub e                           ;; enemy_x - mine_x
+    jr nc , _imn_dx_ok
+    neg
+_imn_dx_ok:
+    cp #12
+    jr nc , _imn_next
+    inc hl
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; enemy_y
+    add #8
+    cp d                            ;; enemy_y + 8 < mine_y ?
+    jr nc , _imn_next
+    ld a  , (hl)
+    add #24
+    cp d                            ;; enemy_y + 24 > mine_y ?
+    jr c  , _imn_next
+    pop hl
+    pop de
+    pop bc
+    ld a  , #1
+    or a
+    ret
+_imn_next:
+    pop hl
+    inc hl
+    pop de
+    pop bc
+    djnz _imn_loop
+    xor a
 ret
 
 ;;===============================================================================

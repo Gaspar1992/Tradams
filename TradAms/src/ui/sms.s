@@ -23,7 +23,7 @@ game_instruction_text_pos_x = #10
 game_instruction_text_pos_y = #120
 
 pause_text_pos_x     = #34
-pause_text_pos_y     = #52
+pause_text_pos_y     = #46
 gameover_text_pos_x  = #35
 gameover_text_pos_y  = #72
 gameover_sub_pos_x   = #33
@@ -82,6 +82,7 @@ CharSet::
     New_Game:    .db 14 , 5 , 23 , 0 , 7 , 1 , 13 , 5 , 99
                 ;;   G   A   M    E   _   P    A   U    S    E   D   FN
     Game_Paused: .db 7 , 1 , 13 , 5 , 0 , 16 , 1 , 21 , 19 , 5 , 4 , 99
+    Pause_Map_Label: .db 13 , 1 , 16 , 99
                 ;;   C   O    N    T    I   N    U    E   FN
     Continue:    .db 3 , 15 , 14 , 20 , 9 , 14 , 21 , 5 , 99 
                 ;;   C   O    D   E   S
@@ -639,22 +640,160 @@ clear_pause_screen::
     call reset_values
 ret
 
+_dpm_min_col: .db #0
+_dpm_max_col: .db #0
+_dpm_min_row: .db #0
+_dpm_max_row: .db #0
+_dpm_orig_x:  .db #28
+_dpm_orig_y:  .db #74
+
 _clear_pause_minimap_box:
-    ld c  , #26
-    ld b  , #64
+    ld c  , #24
+    ld b  , #58
     ld de , #0xC000
     call cpct_getScreenPtr_asm
     ex de , hl
     xor a
-    ld c  , #28
-    ld b  , #72
+    ld c  , #32
+    ld b  , #84
+    jp cpct_drawSolidBox_asm
+
+_dpm_draw_box:
+    ;; Entry: C = X, B = Y, E = W, D = H, A = color
+    push af
+    push de
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc                          ;; B = H, C = W
+    pop af
     jp cpct_drawSolidBox_asm
 
 draw_pause_minimap_asm::
     call _clear_pause_minimap_box
+    ;; Draw outer frame (X=24..55, Y=58..141)
+    ld c  , #24
+    ld b  , #58
+    ld e  , #32
+    ld d  , #2
+    ld a  , #0xF0
+    call _dpm_draw_box              ;; Top border
+    ld c  , #24
+    ld b  , #140
+    ld e  , #32
+    ld d  , #2
+    ld a  , #0xF0
+    call _dpm_draw_box              ;; Bottom border
+    ld c  , #24
+    ld b  , #58
+    ld e  , #1
+    ld d  , #84
+    ld a  , #0xC0
+    call _dpm_draw_box              ;; Left border
+    ld c  , #55
+    ld b  , #58
+    ld e  , #1
+    ld d  , #84
+    ld a  , #0x30
+    call _dpm_draw_box              ;; Right border
+    ;; Header "MAP" + divider
+    ld ix , #Sentences_values
+    ld 0(ix) , #38
+    ld 1(ix) , #62
+    ld 2(ix) , #0
+    ld hl , #Pause_Map_Label
+    call draw_sentence
+    ld c  , #25
+    ld b  , #70
+    ld e  , #30
+    ld d  , #1
+    ld a  , #0x0F
+    call _dpm_draw_box              ;; Divider line
+
     ld a  , (NUMBER_OF_GENERATED_ROOMS)
     or a
     ret z
+
+    ;; Pass 1: compute bounding box (min/max col & row)
+    ld b  , a
+    ld ix , #generated_rooms
+    ld a  , #7
+    ld (_dpm_min_col) , a
+    ld (_dpm_min_row) , a
+    xor a
+    ld (_dpm_max_col) , a
+    ld (_dpm_max_row) , a
+_dpm_bbox_loop:
+    ld a  , 0(ix)
+    ld c  , a
+    and #7                          ;; col
+    ld hl , #_dpm_min_col
+    cp (hl)
+    jr nc , _dpm_not_minc
+    ld (hl) , a
+_dpm_not_minc:
+    ld hl , #_dpm_max_col
+    cp (hl)
+    jr c  , _dpm_not_maxc
+    ld (hl) , a
+_dpm_not_maxc:
+    ld a  , c
+    rrca
+    rrca
+    rrca
+    and #7                          ;; row
+    ld hl , #_dpm_min_row
+    cp (hl)
+    jr nc , _dpm_not_minr
+    ld (hl) , a
+_dpm_not_minr:
+    ld hl , #_dpm_max_row
+    cp (hl)
+    jr c  , _dpm_not_maxr
+    ld (hl) , a
+_dpm_not_maxr:
+    ld de , #4
+    add ix , de
+    djnz _dpm_bbox_loop
+
+    ;; Compute centered origin X = 26 + ((28 - ((max_col - min_col)*3 + 2)) >> 1)
+    ld a  , (_dpm_max_col)
+    ld hl , #_dpm_min_col
+    sub (hl)
+    ld c  , a
+    add a
+    add c
+    add #2                          ;; span_x
+    ld c  , a
+    ld a  , #28
+    sub c
+    jr nc , _dpm_ox_ok
+    xor a
+_dpm_ox_ok:
+    srl a
+    add #26
+    ld (_dpm_orig_x) , a
+
+    ;; Compute centered origin Y = 73 + ((64 - ((max_row - min_row)*8 + 5)) >> 1)
+    ld a  , (_dpm_max_row)
+    ld hl , #_dpm_min_row
+    sub (hl)
+    add a
+    add a
+    add a
+    add #5                          ;; span_y
+    ld c  , a
+    ld a  , #64
+    sub c
+    jr nc , _dpm_oy_ok
+    xor a
+_dpm_oy_ok:
+    srl a
+    add #73
+    ld (_dpm_orig_y) , a
+
+    ;; Pass 2: draw rooms relative to bounding box origin
+    ld a  , (NUMBER_OF_GENERATED_ROOMS)
     ld b  , a
     ld ix , #generated_rooms
 _dpm_loop:
@@ -662,20 +801,26 @@ _dpm_loop:
     ld a  , 0(ix)                   ;; A = room_id (col = &7, row = >>3)
     ld c  , a
     and #7
+    ld hl , #_dpm_min_col
+    sub (hl)
     ld d  , a
     add a
-    add d                           ;; col * 3
-    add #28
+    add d                           ;; (col - min_col) * 3
+    ld hl , #_dpm_orig_x
+    add (hl)
     ld d  , a                       ;; D = X
     ld a  , c
     rrca
     rrca
     rrca
     and #7
+    ld hl , #_dpm_min_row
+    sub (hl)
     add a
     add a
-    add a                           ;; row * 8
-    add #68
+    add a                           ;; (row - min_row) * 8
+    ld hl , #_dpm_orig_y
+    add (hl)
     ld e  , a                       ;; E = Y
     ;; Pick cell color
     ld a  , (actual_room)
@@ -714,7 +859,7 @@ _dpm_draw:
     ex de , hl
     pop af
     ld c  , #2
-    ld b  , #6
+    ld b  , #5
     call cpct_drawSolidBox_asm
     ld de , #4
     add ix , de

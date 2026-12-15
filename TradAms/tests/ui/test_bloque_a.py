@@ -41,7 +41,7 @@ def test_boss_hp_bar_draw_dirty_skip_and_enrage(vm: TradAmsVM) -> None:
     vm.call("set_overlord_boss_asm")
 
     max_hp = vm.read_u8(vm.addr("boss_bar_max_hp"))
-    assert max_hp == 80  # 40 + 8 * 5
+    assert max_hp == 88  # 48 + 8 * 5
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
 
     # Full HP -> fill = 32
@@ -82,7 +82,7 @@ def test_boss_hp_bar_snake_sums_body_segments(vm: TradAmsVM) -> None:
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call("set_snake_boss_asm")
 
-    seg_hp = 5 + 3 * 2  # 11
+    seg_hp = 6 + 3 * 2  # 12
     assert vm.read_u8(vm.addr("boss_bar_max_hp")) == seg_hp * 5
 
     vm.call("hud_draw_boss_bar_asm")
