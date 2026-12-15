@@ -39,6 +39,7 @@ palette_size 	= #4		  ;; Number of Colors
 .globl main_game_bucle
 .globl init_doors_sprites_asm
 .globl init_extra_objects_sprites_asm
+.globl init_enemy_sprites_asm
 
 .globl palette_GREEN
 
@@ -53,6 +54,7 @@ initialize:
 	call cpct_setPALColour_asm		;; Set Border Color
 	call init_doors_sprites_asm
 	call init_extra_objects_sprites_asm
+	call init_enemy_sprites_asm
 ret
 
 _main::

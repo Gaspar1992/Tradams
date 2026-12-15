@@ -57,6 +57,7 @@ MOLE_HEIGHT = #12
 .globl ai_clear_hidden_slot_asm
 .globl ai_is_slot_hidden_asm
 .globl ai_step_snake_patrol_asm
+.globl init_enemy_sprites_asm
 .globl Tradams_miner_0
 .globl Tradams_miner_1
 .globl max_attack_into_screen_asm
@@ -1429,6 +1430,7 @@ _sesc_moved:
 ;; FUNCTION RESET_ENEMIES_ROOM
 ;;===============================================================================
 reset_enemies_room_asm::
+	call init_enemy_sprites_asm
 	xor a
 	ld (burrower_hidden) , a
 	ld (burrower_stunned) , a

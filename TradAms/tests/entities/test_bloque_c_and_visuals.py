@@ -138,6 +138,39 @@ def test_all_common_enemy_types_spawn_with_valid_hp_and_survive(vm: TradAmsVM) -
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
 
 
+def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("enemy_sprites_ready"), 0)
+    t_decrunch = vm.call("init_enemy_sprites_asm")
+    assert vm.read_u8(vm.addr("enemy_sprites_ready")) == 1
+    assert t_decrunch < 100_000
+
+    # Verify all 14 sprite High-RAM addresses are populated with non-zero bytes
+    for sym, size in (
+        ("Tradams_miner_0", 16),
+        ("Tradams_miner_1", 16),
+        ("Tradams_Robot_0", 64),
+        ("Tradams_Robot_1", 64),
+        ("Tradams_Turret_0", 36),
+        ("Tradams_Turret_1", 36),
+        ("Tradams_Turret_2", 36),
+        ("Tradams_Turret_3", 36),
+        ("Tradams_Charger_0", 48),
+        ("Tradams_Charger_1", 48),
+        ("Tradams_Sentinel_0", 48),
+        ("Tradams_Sentinel_1", 48),
+        ("Tradams_Hopper_0", 36),
+        ("Tradams_Hopper_1", 36),
+        ("Tradams_Mole_0", 36),
+        ("Tradams_Mole_1", 36),
+    ):
+        addr = vm.addr(sym)
+        assert 0x9A00 <= addr <= 0x9C7F
+        assert any(b != 0 for b in vm.read_bytes(addr, size))
+
+    # Second call is a fast no-op
+    assert vm.call("init_enemy_sprites_asm") < 100
+
+
 def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
@@ -332,3 +365,36 @@ def test_all_common_enemy_types_spawn_with_valid_hp_and_survive(vm: TradAmsVM) -
     assert vm.read_u8(vm.addr("all_enemy_skills") + 2) == 125
     vm.call("enemies_update_asm")
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
+
+
+def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
+    vm.write_u8(vm.addr("enemy_sprites_ready"), 0)
+    t_decrunch = vm.call("init_enemy_sprites_asm")
+    assert vm.read_u8(vm.addr("enemy_sprites_ready")) == 1
+    assert t_decrunch < 100_000
+
+    # Verify all 14 sprite High-RAM addresses are populated with non-zero bytes
+    for sym, size in (
+        ("Tradams_miner_0", 16),
+        ("Tradams_miner_1", 16),
+        ("Tradams_Robot_0", 64),
+        ("Tradams_Robot_1", 64),
+        ("Tradams_Turret_0", 36),
+        ("Tradams_Turret_1", 36),
+        ("Tradams_Turret_2", 36),
+        ("Tradams_Turret_3", 36),
+        ("Tradams_Charger_0", 48),
+        ("Tradams_Charger_1", 48),
+        ("Tradams_Sentinel_0", 48),
+        ("Tradams_Sentinel_1", 48),
+        ("Tradams_Hopper_0", 36),
+        ("Tradams_Hopper_1", 36),
+        ("Tradams_Mole_0", 36),
+        ("Tradams_Mole_1", 36),
+    ):
+        addr = vm.addr(sym)
+        assert 0x9A00 <= addr <= 0x9C7F
+        assert any(b != 0 for b in vm.read_bytes(addr, size))
+
+    # Second call is a fast no-op
+    assert vm.call("init_enemy_sprites_asm") < 100
