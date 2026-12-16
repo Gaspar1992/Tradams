@@ -130,16 +130,6 @@ defineEntityPosition        enemy_6 , 0 , 0 , 0 , 0 , 0 , 0 ;;
 defineEntityPosition        enemy_7 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
 defineEntityPosition        enemy_8 , 0 , 0 , 0 , 0 , 0 , 0 ;; 
 
-all_enemy_vision::
-defineEntityVision          enemy_1
-defineEntityVision          enemy_2
-defineEntityVision          enemy_3
-defineEntityVision          enemy_4
-defineEntityVision          enemy_5
-defineEntityVision          enemy_6
-defineEntityVision          enemy_7
-defineEntityVision          enemy_8
-
 enemy_skills::
 defineEntitySkills          enemy_T1 , 1 , 2 , 8 , 8 , 1 , 0 , 10 , 6   ;; Bomberman
 defineEntitySkills          enemy_T2 , 1 , 1 , 8 , 8 , 1 , 00 , 0 , 0   ;; Robot

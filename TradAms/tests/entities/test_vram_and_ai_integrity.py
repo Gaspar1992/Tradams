@@ -446,3 +446,70 @@ def test_mole_telegraph_pulses_before_emerging_and_sprite_distinct_from_turret(v
 
     assert spr1 in seen_telegraph and spr2 in seen_telegraph
     assert emerged
+
+
+def test_bloque_c_enemy_overlapping_other_enemy_draws_masked(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    _clear_playfield_vram(vm)
+
+    # Slot 0: Turret at (40, 100); Slot 1: Charger at (40, 101) overlapping Turret
+    # Charger_0 row 0 has transparent 0x00 in bytes 1..2; Turret_0 row 1 has 0xFF at (41, 101)
+    tspr = vm.addr("Tradams_Turret_0")
+    cspr = vm.addr("Tradams_Charger_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (tspr >> 8) & 0xFF, tspr & 0xFF, 2, 0])
+    vm.write_bytes(vm.addr("all_defined_enemies") + 5, [1, (cspr >> 8) & 0xFF, cspr & 0xFF, 8, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=3, y=100, h=12, lx=40, ly=100)
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=101, h=12, lx=40, ly=101)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+
+    assert vm.read_u8(_cpc_vram_addr(41, 101)) == 0xFF
+
+
+def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Hopper in leap phase (1) hits obstacle -> immediately exits leap phase
+    hspr = vm.addr("Tradams_Hopper_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (hspr >> 8) & 0xFF, hspr & 0xFF, 10, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=20, w=3, y=80, h=12, lx=20, ly=80)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.write_entity(vm.addr("player_position"), x=50, w=4, y=80, h=16, lx=50, ly=80)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=23, w=4, y=78, h=16)
+    vm.write_u8(vm.addr("enemy_phase"), 1)
+    vm.write_u8(vm.addr("enemy_hit_flash") + 24, 6)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("enemies_update_asm")
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("enemy_phase")) == 0
+
+    # Sentinel blocked by an enemy mine reverts its position instead of stepping onto it
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    sspr = vm.addr("Tradams_Sentinel_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (sspr >> 8) & 0xFF, sspr & 0xFF, 9, 3])  # RIGHT
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=20, w=4, y=80, h=12, lx=20, ly=80)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_hit_flash") + 24, 50)
+    miner = 0x7000
+    vm.write_entity(miner, x=24, w=4, y=80, h=16)
+    vm.call("spawn_enemy_mine_asm", iy=miner)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("enemies_update_asm")
+    vm.call("enemies_update_asm")
+    vm.call("get_enemy_position", bc=0)
+    sx, sy = _read_xy(vm, vm.cpu.hl)
+    assert (sx, sy) == (20, 80)

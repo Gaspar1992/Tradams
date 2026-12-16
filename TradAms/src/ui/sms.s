@@ -31,9 +31,6 @@ gameover_sub_pos_y   = #110
 level_text_pos_x     = #36
 level_text_pos_y     = #92
 
-Sentence_selected: .db 0      ;; Actual Sentence
-Sentence_Tremble:  .db 4      ;; Tremble Loop
-
 
 
 CharSet::
@@ -134,14 +131,6 @@ CharSet::
     ;; BUFFER TO FUNCTION INT TO STRING
                         ;;   0    0    FN
     StringBuffer::      .db 27 , 27  , 99
-
-Main_Menu:
-    .db #2                                  ;; Num of Sentences
-    .dw New_Game , Codes                    ;; Sentences
-
-Pause_Menu:
-    .db #2                                  ;; Num of Sentences
-    .dw Game_Paused , Continue              ;; Sentences
 
 Music:
     .dw Music_OFF , Music_ON
@@ -274,35 +263,6 @@ reset_values:
     ld (hl) , a                 ;; HL(Y Pos) = A
     inc hl                      ;; Next Position Num Sentences
     xor (hl)
-ret
-;;======================================================
-;;  MUSIC SENTENCE
-;;======================================================
-draw_active_music_sentence:
-ret
-;;======================================================
-;;  TREMBLE SENTENCE
-;;======================================================
-draw_tremble_sentence:
-ret
-;;======================================================
-;;  DRAW MENU
-;;  Input: HL = Menu Sentences
-;;======================================================
-draw_menu:
-    ld b , (hl)         ;; B = Number of Sentences
-draw_menu_loop:
-    inc hl              ;; First Part
-    ld e , (hl)         ;; First Part
-    inc hl              ;; Second Part
-    ld d , (hl)         ;; Second Part
-    ex de , hl          ;; Exchange DE<->HL
-    push de             ;; Push MENU Pointer
-    call draw_sentence  ;; Draw Sentence
-    call next_line      ;; Next Line
-    pop hl              ;; Recover Menu Pointer
-    djnz draw_menu_loop ;; IF B != 0 LOOP
-    call reset_values   ;; RESET VALUES
 ret
 ;;======================================================
 ;;  CLEAR SENTENCE

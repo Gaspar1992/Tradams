@@ -17,10 +17,8 @@
 .globl cpct_drawSolidBox_asm
 .globl cpct_getScreenPtr_asm
 .globl fast_get_screen_ptr_asm
-.globl draw_entity_asm
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm
-.globl is_mine_in_front_of_enemy_asm
 .globl active_enemy_count
 .globl active_enemy_list
 .globl get_enemy_position
@@ -164,7 +162,7 @@ spawn_enemy_mine_asm::
     ld 0(ix) , #2
     ld 1(ix) , #0
     ld 2(ix) , #0
-    ld 3(ix) , #120
+    ld 3(ix) , #125
     ld a , 0(iy)
     ld 4(ix) , a
     ld 6(ix) , a
@@ -350,23 +348,6 @@ _eh_b_draw:
     call _eh_draw_1x4_at
     jr _eh_draw_done
 _draw_eh_mine:
-    ld a  , 3(ix)
-    cp #25
-    jr c  , _draw_eh_mine_blink
-    cp #119                         ;; Initial draw only on spawn/first tick
-    jr c  , _eh_draw_done
-    jr _draw_eh_mine_sprite
-_draw_eh_mine_blink:
-    bit 0 , a                       ;; Edge-triggered: act only on even ticks
-    jr nz , _eh_draw_done
-    and #2
-    jr z  , _draw_eh_mine_sprite
-    push ix
-    pop hl
-    ld de , #4
-    add hl , de
-    call clean_last_position_entity
-    jr _eh_draw_done
 _draw_eh_mine_sprite:
     ld c  , 4(ix)
     ld b  , 7(ix)
@@ -425,7 +406,7 @@ _pm_slot_found:
     pop ix
     ld iy , #player_position
     ld 0(ix) , #1
-    ld 1(ix) , #60
+    ld 1(ix) , #125
     ld a  , 0(iy)
     inc a
     ld 2(ix) , a
@@ -495,23 +476,6 @@ _loop_pm_draw:
     jr z , _next_pm_draw
     push bc
     push ix
-    ld a  , 1(ix)
-    cp #20
-    jr c  , _pm_blink
-    cp #59                          ;; Initial draw only on spawn/first tick
-    jr c  , _pm_draw_done
-    jr _draw_pm_sprite
-_pm_blink:
-    bit 0 , a                       ;; Edge-triggered: act only on even ticks
-    jr nz , _pm_draw_done
-    and #2
-    jr z , _draw_pm_sprite
-    push ix
-    pop hl
-    inc hl
-    inc hl
-    call clean_last_position_entity
-    jr _pm_draw_done
 _draw_pm_sprite:
     ld c  , 2(ix)
     ld b  , 5(ix)
@@ -545,11 +509,6 @@ _loop_fm_eh:
     ld a  , 0(ix)
     cp #2
     jr nz , _next_fm_eh
-    ld a  , 3(ix)
-    cp #25
-    jr nc , _chk_fm_eh
-    and #2
-    jr nz , _next_fm_eh
 _chk_fm_eh:
     push bc
     push ix
@@ -577,11 +536,6 @@ _loop_fm_pm:
     ld a  , 0(ix)
     or a
     jr z  , _next_fm_pm
-    ld a  , 1(ix)
-    cp #20
-    jr nc , _chk_fm_pm
-    and #2
-    jr nz , _next_fm_pm
 _chk_fm_pm:
     push bc
     push ix

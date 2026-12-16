@@ -59,20 +59,33 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run Z80 test suite (release gate)
+      - name: Run Z80 test suite & export benchmarks
         working-directory: TradAms
         run: |
           pip install -r tests/requirements.txt
           pytest -q tests
+          python3 tests/export_benchmarks.py
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release create "$TAG" \
-            TradAms/TradAms.dsk \
-            TradAms/TradAms.cdt \
-            TradAms/obj/TradAms.bin \
-            --title "TradAms $TAG" \
-            --generate-notes
+          PREV_TAG=$(git tag --sort=-v:refname | grep -Fx -A1 "$TAG" | tail -n1 || true)
+          if [ "$PREV_TAG" = "$TAG" ]; then PREV_TAG=""; fi
+          TITLE=$(python3 TradAms/scripts/generate_release_notes.py "$TAG" --print-title)
+          if python3 TradAms/scripts/generate_release_notes.py "$TAG" --prev-tag "$PREV_TAG" --output /tmp/release_notes.md; then
+            gh release create "$TAG" \
+              TradAms/TradAms.dsk \
+              TradAms/TradAms.cdt \
+              TradAms/obj/TradAms.bin \
+              --title "$TITLE" \
+              --notes-file /tmp/release_notes.md
+          else
+            gh release create "$TAG" \
+              TradAms/TradAms.dsk \
+              TradAms/TradAms.cdt \
+              TradAms/obj/TradAms.bin \
+              --title "$TITLE" \
+              --generate-notes
+          fi

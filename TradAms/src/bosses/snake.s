@@ -2,8 +2,10 @@
 
 .globl all_defined_enemies
 .globl get_enemy_position
+.globl get_enemy_def_ptr_asm
 .globl get_enemy_skills
 .globl get_indexed_ptr_asm
+.globl mark_enemy_c_dirty_asm
 .globl clean_last_position_entity
 .globl player_position
 .globl enemy_hit_flash
@@ -533,12 +535,7 @@ _snake_self_eat_instakill:
 	ld c  , #1
 _sse_seg_loop:
 	push bc
-	ld a  , c
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	ld (hl) , #0
 	call get_enemy_skills
 	inc hl
@@ -589,26 +586,13 @@ snake_damage_tail_asm::
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld (hl) , #10
-	ld a  , c
-	ld hl , #ENEMY_BIT_MASKS
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld hl , #enemy_dirty_mask
-	or (hl)
-	ld (hl) , a
-	ld hl , #dirty_groups
-	set 2 , (hl)
+	call mark_enemy_c_dirty_asm
 ret
 
 _sdt_killed:
 	ld 2(ix) , #0
 	pop bc                          ;; C = killed tail slot
-	ld a  , c
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	ld (hl) , #0                    ;; deactivate tail slot
 	call get_enemy_position
 	call clean_last_position_entity
@@ -623,25 +607,13 @@ _sdt_killed:
 
 	;; Promote new farthest segment to SNAKE_SPRITE_TAIL
 	ld c  , a
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	inc hl
 	ld de , #SNAKE_SPRITE_TAIL
 	ld (hl) , d
 	inc hl
 	ld (hl) , e
-	ld a  , c
-	ld hl , #ENEMY_BIT_MASKS
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld hl , #enemy_dirty_mask
-	or (hl)
-	ld (hl) , a
-	ld hl , #dirty_groups
-	set 2 , (hl)
+	call mark_enemy_c_dirty_asm
 	jp rebuild_active_enemies_asm
 
 _sdt_kill_head:

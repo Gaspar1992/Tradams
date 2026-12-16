@@ -27,6 +27,7 @@
 .globl BURROWER_PACK_ZX7B_END
 .globl SNAKE_PACK_ZX7B_END
 .globl get_enemy_position
+.globl get_enemy_def_ptr_asm
 .globl get_enemy_skills
 .globl get_indexed_ptr_asm
 .globl rebuild_active_enemies_asm
@@ -285,12 +286,7 @@ _ssb_tb_ok:
 _ssb_seg_loop:
 	push bc
 	push de
-	ld a  , c
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	ld de , #SNAKE_SPRITE_BODY
 	ld a  , c
 	cp #5

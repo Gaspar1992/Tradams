@@ -507,22 +507,10 @@ no_collision:
     ld a , #0
 ret
 ;;===============================================================================
-;; FUNCTION SIMPLE_LOOP_INC_HL
-;;
-;; Input parameters:   HL => Pointer to "Array"
-;;                      A => Iterator
-;; Return parameters:  HL => Specific position into Array
-;;===============================================================================
-simple_loop_inc_hl::
-    ld  bc , #0             ;; BC = 0
-    ld  c , a               ;; B = ITERATOR        
-    add hl , bc             ;; HL = HL + BC
-ret
-
-;;===============================================================================
-;; FUNCTION GET_INDEXED_PTR_ASM
+;; FUNCTION SIMPLE_LOOP_INC_HL / GET_INDEXED_PTR_ASM
 ;; Input: HL = array base, A = 8-bit offset | Output: HL = HL + A (preserves BC/DE/IX/IY)
 ;;===============================================================================
+simple_loop_inc_hl::
 get_indexed_ptr_asm::
     add l
     ld l , a
@@ -556,12 +544,20 @@ move_entity_safe_asm::
     call check_obstacle_collision_asm
     or a
     ret z
+    call revert_entity_pos_asm
+    ld a , #1
+    or a
+ret
+
+;;===============================================================================
+;; REVERT_ENTITY_POS_ASM
+;; Input: IY = TEntity | Restores (x,y) from (lx,ly). Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+revert_entity_pos_asm::
     ld a , 2(iy)
     ld 0(iy) , a
     ld a , 5(iy)
     ld 3(iy) , a
-    ld a , #1
-    or a
 ret
 ;;===============================================================================
 ;; FUNCTION INT_TO_STRING_ASM

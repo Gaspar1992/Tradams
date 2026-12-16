@@ -263,3 +263,33 @@ def test_snake_accelerates_as_segments_are_destroyed(vm: TradAmsVM) -> None:
     vm.call("snake_head_state_machine")
     assert vm.read_u8(vm.addr("snake_move_cd")) == 4
 
+
+def test_snake_head_zero_vram_corruption_over_400_frames(vm: TradAmsVM) -> None:
+    def vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=160, h=16, lx=36, ly=160)
+    vm.call("set_snake_boss_asm")
+    vm.call("rebuild_active_enemies_asm")
+    head_spr = vm.read_bytes(vm.addr("SNAKE_SPRITE_HEAD"), 96)
+
+    for _ in range(400):
+        vm.call("enemies_update_asm")
+        vm.call("clean_moved_enemies_asm")
+        vm.call("draw_all_enemies_asm")
+        if vm.read_u8(vm.addr("all_defined_enemies")) == 0:
+            break
+        vm.call("get_enemy_position", bc=0)
+        hx, hw, _, hy, hh, _ = vm.read_bytes(vm.cpu.hl, 6)
+        for yy in range(hh):
+            row = vm.read_bytes(vram_addr(hx, hy + yy), hw)
+            exp = head_spr[yy * hw : (yy + 1) * hw]
+            for a, b in zip(row, exp):
+                for s in (3, 2, 1, 0):
+                    pm = (1 << (s + 4)) | (1 << s)
+                    if (b & pm) != 0:
+                        assert (a & pm) == (b & pm)
+

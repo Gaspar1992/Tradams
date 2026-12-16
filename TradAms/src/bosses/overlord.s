@@ -10,10 +10,13 @@
 .globl dirty_groups
 .globl enemy_dirty_mask
 .globl ENEMY_BIT_MASKS
+.globl mark_enemy_c_dirty_asm
+.globl get_enemy_def_ptr_asm
 .globl rebuild_active_enemies_asm
 .globl spawn_enemy_bullet_asm
 .globl actual_level
-.globl ENEMY_ROBOT_SPRITE
+.globl Tradams_Robot_0
+.globl set_enemy_sprite_cleanly_asm
 .globl OVERLORD_SPRITE_SHIELD
 .globl OVERLORD_SPRITE_CORE
 
@@ -201,22 +204,11 @@ _os_vulnerable:
     inc (hl)
     ld hl , #OVERLORD_SPRITE_SHIELD
 
-;; Input: HL = sprite, IY = boss TEntity. Cleans current rect and flags redraw.
+;; Input: HL = sprite, IY = boss TEntity. Delegates to deferred clean/dirty helper.
 _os_set_sprite:
-    ld a  , h
-    ld (all_defined_enemies + 1) , a
-    ld a  , l
-    ld (all_defined_enemies + 2) , a
-    push iy
-    pop hl
-    call clean_last_position_entity
-    ld hl , #frame_redraw_dirty
-    ld (hl) , #1
-    ld hl , #enemy_dirty_mask
-    set 0 , (hl)
-    ld hl , #dirty_groups
-    set 2 , (hl)
-ret
+    ld ix , #all_defined_enemies
+    ld c  , #0
+    jp set_enemy_sprite_cleanly_asm
 
 ;; Spawns a support Robot in slot 1 (X=18, Y=120) or slot 2 (X=54, Y=120) if free.
 _os_try_spawn_minion:
@@ -231,7 +223,7 @@ _os_try_spawn_minion:
     or a
     ret nz
 _otsm_slot_ok:
-    ld de , #ENEMY_ROBOT_SPRITE
+    ld de , #Tradams_Robot_0
     ld (hl) , #1
     inc hl
     ld (hl) , d
@@ -279,16 +271,7 @@ _otsm_pos_set:
     ld 6(ix) , #0
     ld 7(ix) , #0
     pop bc
-
-    ld a  , c
-    ld hl , #ENEMY_BIT_MASKS
-    call get_indexed_ptr_asm
-    ld a  , (hl)
-    ld hl , #enemy_dirty_mask
-    or (hl)
-    ld (hl) , a
-    ld hl , #dirty_groups
-    set 2 , (hl)
+    call mark_enemy_c_dirty_asm
     jp rebuild_active_enemies_asm
 
 ;;===============================================================================
@@ -300,12 +283,7 @@ overlord_on_death_asm::
     ld c  , #1
 _ood_loop:
     push bc
-    ld a  , c
-    add a
-    add a
-    add c
-    ld hl , #all_defined_enemies
-    call get_indexed_ptr_asm
+    call get_enemy_def_ptr_asm
     ld a  , (hl)
     or a
     jr z  , _ood_next

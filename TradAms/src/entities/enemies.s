@@ -26,8 +26,6 @@ MOLE_HEIGHT = #12
 .globl ENEMY_TURRET_SPRITE
 .globl ENEMY_CHARGER_SPRITE
 .globl ENEMY_SENTINEL_SPRITE
-.globl ALL_ENEMY_SIZE
-.globl ALL_ENEMY_SPRITES
 .globl Tradams_Robot_0
 .globl Tradams_Robot_1
 .globl Tradams_Robot_2
@@ -62,12 +60,12 @@ MOLE_HEIGHT = #12
 .globl Tradams_miner_0
 .globl Tradams_miner_1
 .globl max_attack_into_screen_asm
-.globl entity_attack_param_asm
 .globl spawn_enemy_bullet_asm
 .globl spawn_enemy_mine_asm
 .globl is_dir_wall_blocked_asm
 .globl check_obstacle_collision_asm
 .globl get_indexed_ptr_asm
+.globl revert_entity_pos_asm
 .globl move_entity_safe_asm
 .globl check_mine_collision_asm
 .globl check_spike_collision_asm
@@ -78,7 +76,6 @@ MOLE_HEIGHT = #12
 .globl player_dirty_after
 .globl player_add_skills_values_asm
 .globl all_enemy_position
-.globl all_enemy_vision
 .globl all_enemy_skills
 .globl enemy_skills
 .globl simple_loop_inc_hl
@@ -175,7 +172,6 @@ max_enemies_by_room = #8
 active_enemy_count:: .db #0
 active_enemy_list::  .ds 8
 
-enemy_movement_turn: .db #0
 enemy_ai_tick:       .db #0
 miner_ai_tick:       .db #0
 enemy_draw_order:    .db #0 , #1 , #2 , #3 , #4 , #5 , #6 , #7
@@ -187,9 +183,9 @@ enemy_ai_timer::   .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_stun_timer:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_attack_timer:.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_dirty_mask:: .db #0xFF
+enemy_clean_mask:: .db #0
 ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask:    .db #0
-ENEMY_DROP_TABLE:  .db #0 , #1 , #2 , #3 , #4 , #4 , #5 , #1
 DIR_TO_ROBOT_STATE:.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
 
 EFLAG_CONTACT_DMG   = #0x01
@@ -737,12 +733,7 @@ redraw_player_if_enemy_overlap_asm::
 	ld  c , #0
 _rpo_loop:
 	push bc
-	ld  hl , #all_defined_enemies
-	ld  a , c
-	add a
-	add a
-	add c
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	ld  a , (hl)
 	or  a
 	jr  z , _rpo_next
@@ -791,7 +782,25 @@ _loop_clean_moved_e:
 	push hl
 	call check_sprite_draw
 	pop hl
-	jr z , _next_clean_moved_e
+	jr nz , _cme_do_clean
+	push hl
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (enemy_clean_mask)
+	and (hl)
+	jr z  , _cme_skip_clean
+	ld a  , (hl)
+	cpl
+	ld hl , #enemy_clean_mask
+	and (hl)
+	ld (hl) , a
+	pop hl
+	jr _cme_do_clean
+_cme_skip_clean:
+	pop hl
+	jp _next_clean_moved_e
+_cme_do_clean:
 	push hl
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
@@ -831,9 +840,20 @@ _cme_chk_flash:
 	jr nz , _cme_defer_dirty
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
-	jr z  , _cme_fast_draw
+	jr z  , _cme_defer_dirty
 	cp #ENEMY_SNAKE_BODY
-	jr z  , _cme_fast_draw
+	jr nz , _cme_chk_other
+	ld a  , c
+	cp #1
+	jr nz , _cme_fast_draw
+	push hl
+	ld hl , #enemy_dirty_mask
+	set 0 , (hl)
+	ld hl , #dirty_groups
+	set 2 , (hl)
+	pop hl
+	jr _cme_fast_draw
+_cme_chk_other:
 	call check_other_enemy_collision_asm
 	or a
 	jr z  , _cme_fast_draw
@@ -939,12 +959,7 @@ _draw_sorted_enemies:
 	push bc
 	push hl
 	ld c  , (hl)
-	ld a  , c
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	push hl
 	pop ix
 	ld a  , c
@@ -974,7 +989,11 @@ _draw_sorted_sprite_e:
 	jr nz , _use_masked_e
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
-	jr nc , _dse_fast_draw
+	jr z  , _use_masked_e
+	cp #ENEMY_SNAKE_BODY
+	jr z  , _dse_fast_draw
+	cp #ENEMY_OVERLORD
+	jr z  , _dse_fast_draw
 	call check_other_enemy_collision_asm
 	or a
 	jr nz , _use_masked_e
@@ -1030,15 +1049,19 @@ _no_swap_e:
 ret
 
 _get_enemy_draw_y:
-	ld a  , c
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	ld a  , (hl)
 	or a
 	ret z
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	cp #ENEMY_SNAKE_HEAD
+	jr nz , _gedy_pos
+	ld a  , #255
+	ret
+_gedy_pos:
 	call get_enemy_position
 	inc hl
 	inc hl
@@ -1046,50 +1069,6 @@ _get_enemy_draw_y:
 	ld a  , (hl)
 ret
 
-;;===============================================================================
-;; FUNCTION IS_MINE_IN_FRONT_OF_ENEMY_ASM
-;; Input: A = mine_y | Output: A = 1 (NZ) if mine_y > enemy_y + 8, 0 (Z) else
-;; Preserves: IX, IY
-;;===============================================================================
-is_mine_in_front_of_enemy_asm::
-	ld d  , a
-	ld a  , (active_enemy_count)
-	or a
-	ret z
-	push ix
-	push iy
-	ld b  , a
-	ld hl , #active_enemy_list
-_loop_mine_front:
-	ld c  , (hl)
-	push bc
-	push de
-	push hl
-	call get_enemy_position
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	add #8
-	cp d
-	jr c , _mine_is_front
-	pop hl
-	inc hl
-	pop de
-	pop bc
-	djnz _loop_mine_front
-	xor a
-	jr _mine_front_done
-_mine_is_front:
-	pop hl
-	pop de
-	pop bc
-	ld a  , #1
-	or a
-_mine_front_done:
-	pop iy
-	pop ix
-ret
 ;;===============================================================================
 ;; FUNCTION ENEMIES_UPDATE_ASM
 ;;===============================================================================
@@ -1136,12 +1115,7 @@ _no_flash_dec:
 	jr z , disable_enemy
 	jp m , disable_enemy
 _check_next_enemy_state:
-	ld a  , c
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	push hl
 	pop ix								;; IX = all_defined_enemies[c]
 	ld a , 3(ix)
@@ -1179,12 +1153,7 @@ _check_next_enemy:
 ;;===============================================================================
 disable_enemy:
 	call ai_clear_hidden_slot_asm
-	ld a  , c
-	add a
-	add a
-	add c
-	ld hl , #all_defined_enemies
-	call get_indexed_ptr_asm
+	call get_enemy_def_ptr_asm
 	ld (hl) , #0						;; active = 0
 	inc hl
 	inc hl
@@ -1243,10 +1212,7 @@ robot_state_machine:
 	or a
 	jr z , _robot_check_stuck
 _robot_revert_pos:
-	ld a , 2(iy)
-	ld 0(iy) , a
-	ld a , 5(iy)
-	ld 3(iy) , a
+	call revert_entity_pos_asm
 _robot_check_stuck:
 	ld a , 0(iy) 				;; Check if stuck on wall/obstacle/mine
 	cp 2(iy)
@@ -1416,13 +1382,14 @@ _sesc_changed:
 	push bc
 	push ix
 	call get_enemy_position
-	push hl
 	call check_sprite_draw
-	pop hl
 	jr nz , _sesc_moved
-	call clean_last_position_entity
-	ld hl , #frame_redraw_dirty
-	ld (hl) , #1
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (enemy_clean_mask)
+	or (hl)
+	ld (enemy_clean_mask) , a
 _sesc_moved:
 	pop ix
 	pop bc
@@ -1477,6 +1444,7 @@ _loop_reset_ai_mod:
 	xor a
 	ld (enemy_hidden_mask) , a
 	ld (enemy_dirty_mask) , a
+	ld (enemy_clean_mask) , a
 	ld (active_enemy_count) , a
 ret
 
@@ -1749,10 +1717,7 @@ _m_move:
 	or a
 	jr z , _m_check_stuck
 _m_revert_pos:
-	ld a , 2(iy)
-	ld 0(iy) , a
-	ld a , 5(iy)
-	ld 3(iy) , a
+	call revert_entity_pos_asm
 _m_check_stuck:
 	ld a , 0(iy)
 	cp 2(iy)
@@ -2011,6 +1976,17 @@ _ssm_tick_move:
 _ssm_after_fire:
 	pop bc
 	call ai_step_snake_patrol_asm
+	or a
+	jr nz , _ssm_chk_stuck
+	call check_mine_collision_asm
+	or a
+	jr nz , _ssm_revert
+	call check_spike_collision_asm
+	or a
+	jr z  , _ssm_chk_stuck
+_ssm_revert:
+	call revert_entity_pos_asm
+_ssm_chk_stuck:
 	ld a  , 0(iy)
 	cp 2(iy)
 	jr nz , _ssm_anim
@@ -2082,6 +2058,8 @@ _hsm_leap:
 	push iy
 	pop hl
 	call move_entity_safe_asm
+	or a
+	jr nz , _hsm_leap_end
 	pop bc
 	ld a  , c
 	ld hl , #enemy_attack_timer
@@ -2472,6 +2450,7 @@ _next_doe:
 ;; _MARK_ENEMY_C_DIRTY
 ;; Input: C = enemy index (0..3). Preserves AF, BC, DE, HL, IX, IY.
 ;;===============================================================================
+mark_enemy_c_dirty_asm::
 _mark_enemy_c_dirty:
 	push af
 	push bc
@@ -2624,6 +2603,19 @@ get_enemy_archetype_asm::
 	jp get_indexed_ptr_asm
 
 ;;===============================================================================
+;; GET_ENEMY_DEF_PTR_ASM
+;; Input: C = slot index (0..7) | Output: HL = &all_defined_enemies[c]
+;; Preserves: BC, DE, IX, IY
+;;===============================================================================
+get_enemy_def_ptr_asm::
+	ld a  , c
+	add a
+	add a
+	add c
+	ld hl , #all_defined_enemies
+	jp get_indexed_ptr_asm
+
+;;===============================================================================
 ;; APPLY_ENEMY_VARIANT_ASM
 ;; Input: C = enemy slot (0..7), A = variant bitmask. Preserves: BC, IX
 ;;===============================================================================
@@ -2658,20 +2650,4 @@ _aev_dmg:
 _aev_done:
 	pop bc
 	ret
-
-_is_enemy_hidden:
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	pop hl
-	cp #ENEMY_BURROWER
-	jr z  , _ieh_chk
-	xor a
-ret
-_ieh_chk:
-	ld a  , (burrower_hidden)
-	or a
-ret
 

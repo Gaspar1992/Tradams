@@ -123,7 +123,15 @@ _bs_under:
     ld a  , (burrower_telegraph_len)
     ld (burrower_timer)  , a
     ld hl , #BURROWER_SPRITE_DIG
-    jp _bs_set_sprite
+    ld a  , h
+    ld (all_defined_enemies + 1) , a
+    ld a  , l
+    ld (all_defined_enemies + 2) , a
+    ld hl , #enemy_dirty_mask
+    set 0 , (hl)
+    ld hl , #dirty_groups
+    set 2 , (hl)
+ret
 
 _bs_telegraph:
     ld hl , #burrower_timer

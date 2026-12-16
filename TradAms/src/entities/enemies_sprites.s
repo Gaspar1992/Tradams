@@ -95,11 +95,6 @@ ENEMY_HOPPER_SPRITE::
 ENEMY_MOLE_SPRITE::
 	.dw Tradams_Mole_0 , Tradams_Mole_1 , Tradams_Mole_0 , Tradams_Mole_1
 
-ALL_ENEMY_SIZE:: .db #MINER_WIDTH , MINER_HEIGHT , ROBOT_WIDTH , ROBOT_HEIGHT , TURRET_WIDTH , TURRET_HEIGHT
-
-ALL_ENEMY_SPRITES::
-	.dw ENEMY_BOMBER_SPRITE , ENEMY_ROBOT_SPRITE , ENEMY_TURRET_SPRITE
-
 .area _CODE
 
 ;;===============================================================================

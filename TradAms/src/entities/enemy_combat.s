@@ -14,9 +14,11 @@ states_filter = #0x03
 .globl active_enemy_count
 .globl active_enemy_list
 .globl get_enemy_position
+.globl get_enemy_def_ptr_asm
 .globl get_enemy_skills
 .globl get_enemy_archetype_asm
 .globl get_indexed_ptr_asm
+.globl revert_entity_pos_asm
 .globl simple_loop_inc_hl
 .globl collision_entities_asm
 .globl move_entity_safe_asm
@@ -26,7 +28,6 @@ states_filter = #0x03
 .globl all_attack_position
 .globl get_attack_position
 .globl max_attack_into_screen_asm
-.globl entity_attack_param_asm
 .globl player_position
 .globl player_damage_cooldown
 .globl player_add_skills_values_asm
@@ -96,14 +97,7 @@ _loop_enemies_bullet_collision:
 	ld  c , (hl)						;; C = active enemy slot index
 	push bc 							;; Save BC (B=rem, C=slot) ----------(0)
 	push hl 							;; Save active_enemy_list ptr --------(1)
-	ld a  , c
-	add a
-	add a
-	add c								;; A = slot * 5
-	ld e  , a
-	ld d  , #0
-	ld hl , #all_defined_enemies
-	add hl , de							;; HL = defined enemy ptr
+	call get_enemy_def_ptr_asm
 	push hl								;; Save defined enemy ptr ------------(2)
 	call _is_burrower_intangible
 	jr nz , _next_enemy_to_evaluate
@@ -322,10 +316,7 @@ _kb_y_ok:
 	call check_other_enemy_collision_asm
 	or a
 	jr z , _kb_other_done
-	ld a , 2(iy)
-	ld 0(iy) , a
-	ld a , 5(iy)
-	ld 3(iy) , a
+	call revert_entity_pos_asm
 _kb_other_done:
 	push bc
 	push hl

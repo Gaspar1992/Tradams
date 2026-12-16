@@ -235,10 +235,6 @@ def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x03) == 0x03
 
-    # is_mine_in_front_of_enemy_asm: A = mine_y (120 > enemy_y 90 + 8)
-    vm.call("is_mine_in_front_of_enemy_asm", a=120)
-    assert vm.cpu.a != 0
-
     # clean_moved_enemies_asm executes cleanly
     ticks = vm.call("clean_moved_enemies_asm")
     assert ticks < 30_000
@@ -302,8 +298,17 @@ def test_stationary_robot_sprite_change_cleans_vram_and_marks_dirty(vm: TradAmsV
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
     vm.write_u8(vm.addr("dirty_groups"), 0)
 
-    # Tick enemies_update_asm twice -> sprite toggles Tradams_Robot_1 -> Tradams_Robot_0 & cleans VRAM
+    # Tick enemies_update_asm twice -> sprite toggles Tradams_Robot_1 -> Tradams_Robot_0,
+    # defers VRAM clean until PASS 3 (no pre-VSYNC flicker!)
     vm.call("enemies_update_asm")
     vm.call("enemies_update_asm")
-    assert vm.read_bytes(vram_e, 4) == b"\x00\x00\x00\x00"
+    assert vm.read_bytes(vram_e, 4) == b"\xaa\x55\xaa\x55"
+    assert (vm.read_u8(vm.addr("enemy_clean_mask")) & 0x01) != 0
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+
+    # PASS 3: clean_moved_enemies_asm + draw_all_enemies_asm cleans ghost bytes & draws Robot_0
+    vm.call("clean_moved_enemies_asm")
+    vm.call("draw_all_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_clean_mask")) & 0x01) == 0
+    assert vm.read_bytes(vram_e, 4) == vm.read_bytes(vm.addr("Tradams_Robot_0"), 4)

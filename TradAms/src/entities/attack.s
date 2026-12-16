@@ -29,7 +29,6 @@
 .globl get_indexed_ptr_asm
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm
-.globl is_mine_in_front_of_enemy_asm
 .globl sfx_play_shot_asm
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
@@ -66,7 +65,6 @@ PARABOLIC_ARC_DY:  .db #-3, #-3, #-2, #-2, #-1, #-1, #0, #0, #0, #0, #1, #1, #2,
 .endm
 
 entity_attack_parameters = 5
-entity_attack_param_asm:: .db #entity_attack_parameters
 
 all_attacks::
 defineEntityAttack a , 0 , 0 , 0 , 0 , 0   ;; 1

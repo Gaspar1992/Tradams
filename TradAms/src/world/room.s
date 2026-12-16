@@ -209,11 +209,6 @@ TRADAMS_TILE_11:
 	.db #0x02, #0x02, #0x02, #0x03
 	.db #0x0f, #0x0f, #0x0f, #0x0f
 
-Horizontal_Construction_1:	.db #6 , #2 , #1 , #1 , #2 
-							.db #2 , #2 , #2 , #1 , #1
-							.db #1 , #2 , #1 , #2 , #1 
-							.db #2 , #2 , #1 , #1 , #9
-
 Horizontal_Construction_2:	.db #7 , #3 , #1 , #2 , #1 
 							.db #1 , #3 , #2 , #1 , #1
 							.db #1 , #1 , #3 , #1 , #2 

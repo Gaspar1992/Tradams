@@ -179,3 +179,18 @@ def test_overlord_contact_damage_and_reset(vm: TradAmsVM) -> None:
     vm.call("player_enemies_collision_asm")
     assert vm.read_u8(vm.addr("player_life")) < life_before
     assert vm.read_u8(pos) == bx and vm.read_u8(pos + 3) == by
+
+
+def test_overlord_minion_spawns_with_valid_robot_sprite_ptr(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+    vm.write_u8(vm.addr("overlord_phase"), 1)
+    vm.write_u8(vm.addr("overlord_timer"), 1)
+    vm.call("overlord_state_machine")
+
+    row1 = vm.read_bytes(vm.addr("all_defined_enemies") + 5, 5)
+    assert row1[0] == 1
+    assert row1[3] == 1  # ENEMY_ROBOT
+    assert ((row1[1] << 8) | row1[2]) == vm.addr("Tradams_Robot_0")

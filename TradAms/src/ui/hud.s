@@ -67,8 +67,6 @@ TradamsKeys::
 keys_size = #0x0802
 keys_position = bit_coin_pos + string_separator*2
 
-TradamsMines: .dw TradamsMina_0 , TradamsMina_1
-
 TradamsMina_0::
 	.db #0x00, #0x00
 	.db #0x11, #0x88
@@ -140,7 +138,6 @@ rate_position = damage_position + string_separator*2
 string_separator = #3
 player_bag_it: .db #0
 player_bag_value: .db #0
-player_skills_it: .db #0
 player_skills_value: .db #0
 X_hud_position: .db 0
 
@@ -162,8 +159,6 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 number_skills = #2
 
 skills: .dw #TradamsDMG , #TradamsFireRate
-skills_size: .dw #damage_size , #rate_size
-skills_position: .db #damage_position , #rate_position
 
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
@@ -184,9 +179,6 @@ skills_position: .db #damage_position , #rate_position
 .globl StringBuffer
 
 .globl simple_loop_inc_hl
-
-global_score_1:: .db #0
-global_score_2:: .db #0
 
 .area _CODE 
 
