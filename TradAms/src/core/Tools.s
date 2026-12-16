@@ -172,9 +172,72 @@ clean_last_position_entity::
     inc hl              ;; Next Position X Pos
     inc hl              ;; next Position height
     ld b , (hl)         ;; B = Height Value
-    ld a , #0x00        ;; A = Black Pixel
-    call cpct_drawSolidBox_asm
-ret
+    ld a , c
+    cp #4
+    jr z , _feb_4
+    cp #3
+    jr z , _feb_3
+    cp #2
+    jr z , _feb_2
+    xor a               ;; A = Black Pixel
+    jp cpct_drawSolidBox_asm
+_feb_4:
+    ex de , hl
+    ld de , #0x07FD
+    xor a
+_feb4_loop:
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    dec b
+    ret z
+    add hl , de
+    jr nc , _feb4_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _feb4_loop
+_feb_3:
+    ex de , hl
+    ld de , #0x07FE
+    xor a
+_feb3_loop:
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    dec b
+    ret z
+    add hl , de
+    jr nc , _feb3_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _feb3_loop
+_feb_2:
+    ex de , hl
+    ld de , #0x07FF
+    xor a
+_feb2_loop:
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    dec b
+    ret z
+    add hl , de
+    jr nc , _feb2_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _feb2_loop
 
 ;;===============================================================================
 ;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
@@ -568,8 +631,65 @@ draw_sprite_at_asm::
     ex de , hl
     pop hl
     pop bc
-    call cpct_drawSprite_asm
-ret
+    ld a , c
+    cp #4
+    jr z , _dsa_4
+    cp #3
+    jr z , _dsa_3
+    cp #2
+    jr z , _dsa_2
+    jp cpct_drawSprite_asm
+_dsa_4:
+    ld a , b
+_dsa4_loop:
+    ldi
+    ldi
+    ldi
+    ldi
+    dec a
+    ret z
+    ex de , hl
+    ld bc , #0x07FC
+    add hl , bc
+    jr nc , _dsa4_nowrap
+    ld bc , #0xC050
+    add hl , bc
+_dsa4_nowrap:
+    ex de , hl
+    jr _dsa4_loop
+_dsa_3:
+    ld a , b
+_dsa3_loop:
+    ldi
+    ldi
+    ldi
+    dec a
+    ret z
+    ex de , hl
+    ld bc , #0x07FD
+    add hl , bc
+    jr nc , _dsa3_nowrap
+    ld bc , #0xC050
+    add hl , bc
+_dsa3_nowrap:
+    ex de , hl
+    jr _dsa3_loop
+_dsa_2:
+    ld a , b
+_dsa2_loop:
+    ldi
+    ldi
+    dec a
+    ret z
+    ex de , hl
+    ld bc , #0x07FE
+    add hl , bc
+    jr nc , _dsa2_nowrap
+    ld bc , #0xC050
+    add hl , bc
+_dsa2_nowrap:
+    ex de , hl
+    jr _dsa2_loop
 
 ;; ============================================================================
 ;; move_entity_safe_asm

@@ -146,9 +146,11 @@ _cme_do_clean:
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	pop hl
+	push bc
 	push hl
 	call clean_last_position_entity
 	pop hl
+	pop bc
 	call update_entity_position
 	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
 	call ai_is_slot_hidden_asm

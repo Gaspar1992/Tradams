@@ -230,3 +230,66 @@ def test_secret_codes_unlock_tiers_and_reject_invalid(vm: TradAmsVM) -> None:
     vm.call("apply_secret_code_asm")
     assert vm.cpu.a == 0
     assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+
+
+def test_fast_erase_and_sprite_blit_exact_vram_match_all_alignments(vm: TradAmsVM) -> None:
+    """Verify unrolled VRAM erase/blit (w=2,3,4,6) across all 8 scanline alignments and bank wraps."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    vm.call("init_mask_lut_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_objects_asm")
+
+    sprite_buf = 0x7000
+    ent_buf = 0x7100
+
+    # Test widths 2, 3, 4 (fast unrolled) + 6 (fallback), all 8 scanlines, plus right-edge x=75/y=183 wrap
+    cases = [(2, 8, 10, 64 + s) for s in range(8)]
+    cases += [(3, 12, 20, 64 + s) for s in range(8)]
+    cases += [(4, 16, 40, 64 + s) for s in range(8)]
+    cases += [(4, 16, 75, 183), (6, 8, 30, 71)]
+
+    for w, h, x, y in cases:
+        sprite_data = bytes(((i * 37 + 0x13) & 0xFF) for i in range(w * h))
+        vm.write_bytes(sprite_buf, sprite_data)
+
+        # Paint 0xAA sentinel guard around the target box [x-1..x+w+1, y-1..y+h+1]
+        for yy in range(y - 1, y + h + 1):
+            vm.write_bytes(cpc_vram_addr(x - 1, yy), b"\xAA" * (w + 2))
+
+        t_blit = vm.call(
+            "draw_sprite_at_asm",
+            bc=(y << 8) | x,
+            de=(h << 8) | w,
+            hl=sprite_buf,
+            ix=0x1357,
+            iy=0x2468,
+        )
+        assert vm.cpu.ix == 0x1357 and vm.cpu.iy == 0x2468
+        if (w, h, x, y) == (4, 16, 40, 64):
+            assert t_blit < 2_250, f"draw_sprite_at_asm 4x16 too slow: {t_blit}T"
+
+        # Every byte inside [x..x+w, y..y+h) must match sprite_data; sentinels must remain 0xAA
+        for row in range(h):
+            assert vm.read_bytes(cpc_vram_addr(x, y + row), w) == sprite_data[row * w : (row + 1) * w]
+            assert vm.read_u8(cpc_vram_addr(x - 1, y + row)) == 0xAA
+            assert vm.read_u8(cpc_vram_addr(x + w, y + row)) == 0xAA
+        assert vm.read_bytes(cpc_vram_addr(x - 1, y - 1), w + 2) == b"\xAA" * (w + 2)
+        assert vm.read_bytes(cpc_vram_addr(x - 1, y + h), w + 2) == b"\xAA" * (w + 2)
+
+        # Erase via clean_last_position_entity and verify exact 0x00 + untouched 0xAA sentinels
+        vm.write_entity(ent_buf, x=x, w=w, y=y, h=h, lx=x, ly=y)
+        t_erase = vm.call("clean_last_position_entity", hl=ent_buf, ix=0xABCD, iy=0xEF01)
+        assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
+        if (w, h, x, y) == (4, 16, 40, 64):
+            assert t_erase < 4_200, f"clean_last_position_entity 4x16 too slow: {t_erase}T"
+
+        for row in range(h):
+            assert vm.read_bytes(cpc_vram_addr(x, y + row), w) == b"\x00" * w
+            assert vm.read_u8(cpc_vram_addr(x - 1, y + row)) == 0xAA
+            assert vm.read_u8(cpc_vram_addr(x + w, y + row)) == 0xAA
+        assert vm.read_bytes(cpc_vram_addr(x - 1, y - 1), w + 2) == b"\xAA" * (w + 2)
+        assert vm.read_bytes(cpc_vram_addr(x - 1, y + h), w + 2) == b"\xAA" * (w + 2)

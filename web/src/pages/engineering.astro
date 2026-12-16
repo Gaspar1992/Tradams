@@ -1,0 +1,385 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import benchmarks from '../data/benchmarks.json';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const scenarios = benchmarks.scenarios ?? [];
+const micro = benchmarks.micro_optimizations ?? [];
+---
+
+<BaseLayout
+  title="Ingeniería Z80 y Optimización CPC — TradAms"
+  description="Estrategias reales de optimización en ensamblador Z80 para Amstrad CPC 6128 aplicadas en TradAms: mapa de High-RAM, ZX7B, LUTs alineadas, dirty-flags y lazos desenrollados."
+>
+  <section class="hero">
+    <span class="eyebrow">AMSTRAD CPC 6128 · Z80A @ 4 MHz · 64 KB RAM</span>
+    <h1>Ingeniería Z80 y Estrategias de Optimización</h1>
+    <p class="lead">
+      En un Z80 a 4 MHz (79,872 T-states por frame PAL a 50 Hz) y con 64 KB de RAM compartida con la VRAM
+      (<code>0xC000–0xFFFF</code>), cada ciclo y cada byte cuentan. Esta guía documenta las técnicas reales
+      usadas dentro de <strong>TradAms</strong> para ganar margen de memoria, eliminar trabajo redundante
+      y mantener la fluidez incluso con 8 enemigos y proyectiles en pantalla.
+    </p>
+  </section>
+
+  <section class="summary-grid" aria-label="Métricas actuales del binario">
+    <article class="stat-card">
+      <span class="stat-label">Techo del binario</span>
+      <strong class="stat-value">0x9100</strong>
+      <span class="stat-sub">~4.3 KB libres tras reubicar High-RAM</span>
+    </article>
+    <article class="stat-card">
+      <span class="stat-label">Suite Z80 verificada</span>
+      <strong class="stat-value">{benchmarks.total_tests ?? 259} tests</strong>
+      <span class="stat-sub">Alineación VRAM, registros, IA y estrés</span>
+    </article>
+    <article class="stat-card">
+      <span class="stat-label">Caos táctico Lv 16</span>
+      <strong class="stat-value">~50 FPS</strong>
+      <span class="stat-sub">73,994T de media (92.6% del frame PAL)</span>
+    </article>
+  </section>
+
+  <section class="techniques">
+    <article class="tech-card">
+      <div class="tech-header">
+        <span class="badge">01 · MEMORIA</span>
+        <h2>Mapa de memoria y reubicación de High-RAM</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Con el crecimiento del código y tablas, el binario alcanzó <code>0x7D4D</code>
+        dejando apenas <strong>434 bytes</strong> libres antes de chocar con la tabla de máscaras en <code>0x7F00</code>,
+        mientras que entre <code>0x9CA4</code> y <code>0xBBFF</code> había ~8 KB de High-RAM contigua sin usar.
+      </p>
+      <p>
+        <strong>Estrategia:</strong> Reubicar los buffers temporales y LUTs hacia High-RAM alta dejando 1 KB de margen
+        para el stack bajo <code>0xC000</code>:
+      </p>
+      <pre><code>0x0100 – 0x7FB9  Binario (_CODE + _DATA) · ~32 KB
+0x7FBA – 0x90FF  Margen libre para código y datos (~4,422 B)
+0x9100 – 0x96FF  Sprites extendidos de ítems 17..40 (ZX7B -&gt; RAM)
+0x9700 – 0x97FF  MASK_LUT alineada a página de 256 B (antes 0x7F00)
+0x9800 – 0x99C7  VRAM_ROW_LUT (direcciones de las 200 líneas)
+0x9A00 – 0x9CA3  Sprites comunes de enemigos (ZX7B -&gt; RAM)
+0x9D00 – 0xA529  Scratch compartido Menú Principal / Bosses (antes 0x8000)
+0xA600 – 0xAD7F  Sprites de puertas (antes 0x8900)
+0xAD80 – 0xBBFF  Libre + Stack bajo 0xC000</code></pre>
+      <p class="note">
+        <strong>Reserva hardware CPC:</strong> En modo estándar 80×200 sin scroll CRTC, los 8 bancos de VRAM
+        tienen 48 bytes finales invisibles cada uno (<code>0xC7D0..0xC7FF</code>, etc., <strong>384 B</strong> en total)
+        que quedan disponibles como reserva para buffers de runtime de 48 B (<code>room_obstacles</code>,
+        <code>all_enemy_position</code>).
+      </p>
+    </article>
+
+    <article class="tech-card">
+      <div class="tech-header">
+        <span class="badge">02 · COMPRESIÓN</span>
+        <h2>Descompresión ZX7B bajo demanda en High-RAM</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Guardar descomprimidos en <code>_DATA</code> los sprites de 4 jefes (hasta 3×1 en
+        Mode 1, 576 B por frame), el menú principal y las puertas agotaba el binario de carga.
+      </p>
+      <p>
+        <strong>Estrategia:</strong> Empaquetar los assets con <strong>ZX7B</strong> dentro del binario y
+        descomprimirlos solo cuando hacen falta mediante <code>cpct_zx7b_decrunch_s_asm</code>. Los jefes y el menú
+        comparten la misma zona scratch (<code>0x9D00–0xA529</code>) porque nunca coexisten en pantalla, mientras que
+        puertas, enemigos e ítems se descomprimen una sola vez al iniciar.
+      </p>
+    </article>
+
+    <article class="tech-card">
+      <div class="tech-header">
+        <span class="badge">03 · LOOKUP TABLES</span>
+        <h2>Tablas LUT alineadas a página de 256 bytes</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Calcular la dirección de pantalla en CPC (<code>0xC000 + (y/8)*80 + (y%8)*0x800 + x</code>)
+        y extraer la máscara de transparencia Mode 1 (ink 0) píxel a píxel consume cientos de ciclos por sprite.
+      </p>
+      <p>
+        <strong>Estrategia:</strong> Dos tablas alineadas a <code>0xXX00</code> permiten indexar sin sumas de 16 bits
+        cargando directamente el byte alto en <code>H</code> y la coordenada en <code>L</code>:
+      </p>
+      <pre><code>; fast_get_screen_ptr_asm (B = Y, C = X)
+ld h, #VRAM_ROW_LO_HI   ; 0x98
+ld l, b                 ; L = Y (0..199)
+ld a, (hl)              ; byte bajo de fila
+inc h                   ; 0x99
+ld h, (hl)              ; byte alto de fila
+add c                   ; + X</code></pre>
+      <p>
+        La <code>MASK_LUT</code> en <code>0x9700</code> precalcula la máscara AND de transparencia para los 256 posibles
+        valores de un byte Mode 1, evitando rotaciones y ramas en el blit enmascarado.
+      </p>
+    </article>
+
+    <article class="tech-card">
+      <div class="tech-header">
+        <span class="badge">04 · ALGORITMIA Z80</span>
+        <h2>Eliminación de recorridos O(N²) en solapamiento de enemigos</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Al moverse un enemigo, <code>clean_moved_enemies_asm</code> ejecutaba hasta 3 bucles
+        de 8 slots llamando a <code>get_enemy_position</code> y <code>collision_entities_asm</code> con registros
+        indexados (<code>IX</code>/<code>IY</code> a 19T por lectura), gastando <strong>7,704T</strong> solo en comprobar
+        solapamientos (más de 3× lo que cuesta dibujar un sprite).
+      </p>
+      <p>
+        <strong>Estrategia:</strong> En <code>enemy_render.s</code> se precalculan los límites AABB <code>[x, x+w, y, y+h]</code>
+        una sola vez antes del bucle, se recorren <code>all_defined_enemies</code> (+5) y <code>all_enemy_position</code> (+6)
+        en paralelo con puntero <code>(HL)</code> (7T) y se fusionan detección y marcado de dirty bits en una única pasada
+        (<code>_check_and_dirty_other_enemies_asm</code>).
+      </p>
+      <p class="impact">
+        <strong>Impacto medido:</strong> <code>mark_enemies_dirty_if_overlap_asm</code> bajó de <code>3,325T</code> a
+        <strong>1,855T</strong> (-44%) y <code>check_other_enemy_collision_asm</code> de <code>4,379T</code> a
+        <strong>&lt; 1,950T</strong> (&gt;55% más rápido).
+      </p>
+    </article>
+
+    <article class="tech-card">
+      <div class="tech-header">
+        <span class="badge">05 · DIRTY FLAGS</span>
+        <h2>Render selectivo por Dirty-Flags (Minas, Suelo y HUD)</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Dibujar cada frame elementos estáticos (minas activas, decorado PCB del suelo, barra
+        de vida del boss cuando no cambia, objetos de tienda) desperdiciaba más de <strong>20,000T</strong> por frame.
+      </p>
+      <p>
+        <strong>Estrategia:</strong>
+      </p>
+      <ul>
+        <li><strong>Minas estáticas (<code>hazards.s</code>):</strong> Se dibujan al nacer y se omiten en frames ociosos
+          (<code>draw_player_mines_asm</code> sale en <strong>~28T</strong>). Si otra entidad borra encima,
+          <code>mark_mines_dirty_if_overlap_asm</code> las re-marca sucias para repintarse en el mismo frame.</li>
+        <li><strong>Curado de suelo (<code>floor_art.s</code>):</strong> Máscara de 7 bits (<code>floor_heal_needed</code>);
+          si es 0 sale en <strong>32T</strong> en lugar de <code>2,634T</code>.</li>
+        <li><strong>Grupos y barra de boss (<code>dirty_groups</code>, <code>hud.s</code>):</strong> La barra de HP del
+          jefe cachea ancho y estado <em>enrage</em>, bajando de <code>9,379T</code> a <strong>1,915T</strong> cuando no cambia.</li>
+      </ul>
+      <p class="impact">
+        <strong>Impacto medido:</strong> En escenario <em>Bullet Hell</em> (6 balas + 3 minas + 4 enemigos), el coste medio
+        bajó de <code>133,700T</code> a <strong>120,067T</strong> (~33.3 FPS).
+      </p>
+    </article>
+
+    <article class="tech-card">
+      <div class="tech-header">
+        <span class="badge">06 · LAZOS DESENROLLADOS</span>
+        <h2>Borrado y blit desenrollado para anchos 2, 3 y 4 bytes</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Las rutinas genéricas de librería (<code>cpct_drawSolidBox_asm</code> y
+        <code>cpct_drawSprite_asm</code>) recalculan contadores por fila en cada scanline, aunque la gran mayoría de
+        sprites de TradAms miden exactamente 2×8, 3×12 o 4×16 bytes.
+      </p>
+      <p>
+        <strong>Estrategia:</strong> En <code>Tools.s</code>, <code>clean_last_position_entity</code> y
+        <code>draw_sprite_at_asm</code> despachan por ancho (2, 3 o 4 bytes) a lazos desenrollados con
+        <code>ld (hl), a</code> y <code>ldi</code> continuos, avanzando de scanline con suma de 16 bits
+        (<code>+0x07FD..0x07FF</code>) y corrección de banco por acarreo (<code>+0xC050</code>).
+      </p>
+      <p class="impact">
+        <strong>Impacto medido:</strong> El blit 4×16 bajó de <code>2,479T</code> a <strong>2,147T</strong>, llevando
+        el escenario de Caos Táctico Lv 16 a <strong>73,994T (~50.0 FPS)</strong>.
+      </p>
+    </article>
+  </section>
+
+  {scenarios.length > 0 && (
+    <section class="bench-section">
+      <div class="section-head">
+        <h2>Resultados medidos en emulador Z80</h2>
+        <a href={`${base}/testing`} class="link-more">Ver suite completa en Testing &amp; Benchmarks →</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Escenario</th>
+              <th>Media estable</th>
+              <th>Pico</th>
+              <th>FPS est.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {scenarios.slice(0, 6).map((sc) => (
+              <tr>
+                <td>{sc.name}</td>
+                <td><code>{sc.steady_mean_t?.toLocaleString('en-US')}T</code></td>
+                <td><code>{sc.steady_peak_t?.toLocaleString('en-US')}T</code></td>
+                <td><strong>{sc.fps_est}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
+</BaseLayout>
+
+<style>
+  .hero {
+    background: linear-gradient(135deg, rgba(56, 229, 77, 0.08), rgba(56, 189, 248, 0.06));
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 20px;
+  }
+  .eyebrow {
+    display: inline-block;
+    font-size: 0.75rem;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 1.75rem;
+    color: #f8fafc;
+  }
+  .lead {
+    margin: 0;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+    margin-bottom: 24px;
+  }
+  .stat-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .stat-label {
+    font-size: 0.78rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .stat-value {
+    font-size: 1.45rem;
+    color: var(--accent);
+  }
+  .stat-sub {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .techniques {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin-bottom: 28px;
+  }
+  .tech-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 22px;
+  }
+  .tech-header {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .badge {
+    align-self: flex-start;
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12);
+    color: var(--cyan);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+  }
+  .tech-card h2 {
+    margin: 0;
+    font-size: 1.2rem;
+    color: #f8fafc;
+  }
+  .tech-card p, .tech-card li {
+    color: var(--text);
+    line-height: 1.6;
+    font-size: 0.94rem;
+  }
+  .tech-card ul {
+    margin: 8px 0;
+    padding-left: 20px;
+  }
+  .tech-card pre {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-size: 0.83rem;
+    color: #cbd5e1;
+    margin: 12px 0;
+  }
+  .impact {
+    background: rgba(56, 229, 77, 0.07);
+    border-left: 3px solid var(--accent);
+    padding: 8px 12px;
+    border-radius: 0 6px 6px 0;
+  }
+  .note {
+    background: rgba(250, 204, 21, 0.07);
+    border-left: 3px solid var(--amber);
+    padding: 8px 12px;
+    border-radius: 0 6px 6px 0;
+  }
+  .bench-section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 1.15rem;
+    color: #f8fafc;
+  }
+  .link-more {
+    color: var(--cyan);
+    text-decoration: none;
+    font-size: 0.88rem;
+  }
+  .link-more:hover {
+    text-decoration: underline;
+  }
+  .table-wrap {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    color: var(--muted);
+    font-weight: 600;
+  }
+</style>
