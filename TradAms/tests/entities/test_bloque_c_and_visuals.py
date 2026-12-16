@@ -162,9 +162,10 @@ def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
         ("Tradams_Hopper_1", 36),
         ("Tradams_Mole_0", 36),
         ("Tradams_Mole_1", 36),
+        ("Tradams_Mole_2", 36),
     ):
         addr = vm.addr(sym)
-        assert 0x9A00 <= addr <= 0x9C7F
+        assert 0x9A00 <= addr <= 0x9CA3
         assert any(b != 0 for b in vm.read_bytes(addr, size))
 
     # Second call is a fast no-op
@@ -391,9 +392,10 @@ def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
         ("Tradams_Hopper_1", 36),
         ("Tradams_Mole_0", 36),
         ("Tradams_Mole_1", 36),
+        ("Tradams_Mole_2", 36),
     ):
         addr = vm.addr(sym)
-        assert 0x9A00 <= addr <= 0x9C7F
+        assert 0x9A00 <= addr <= 0x9CA3
         assert any(b != 0 for b in vm.read_bytes(addr, size))
 
     # Second call is a fast no-op

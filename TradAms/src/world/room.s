@@ -338,6 +338,10 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl frame_redraw_dirty
 .globl floor_heal_needed
 .globl dirty_groups
+.globl player_position
+.globl player_dirty_after
+.globl check_floor_decor_overlap_asm
+.globl mark_enemies_dirty_for_floor_mask_asm
 .globl draw_secret_wall_crack_asm
 INITIAL_ROOM = #10
 .globl reset_objects_asm
@@ -828,7 +832,17 @@ redraw_room_floor_art_asm::
 	ld a  , (floor_heal_cur)
 	bit 6 , a
 	call nz , _fa_emblem
-ret
+	ld hl , #player_position
+	call check_floor_decor_overlap_asm
+	ld hl , #floor_heal_cur
+	and (hl)
+	jr z  , _rrfa_chk_enemies
+	ld a  , #1
+	ld (frame_redraw_dirty) , a
+	ld (player_dirty_after) , a
+_rrfa_chk_enemies:
+	ld a  , (floor_heal_cur)
+	jp mark_enemies_dirty_for_floor_mask_asm
 
 draw_room_floor_art:
 	;; 1. Clear previous center emblem & pedestal areas

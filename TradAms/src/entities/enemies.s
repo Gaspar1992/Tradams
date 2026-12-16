@@ -46,6 +46,7 @@ MOLE_HEIGHT = #12
 .globl Tradams_Hopper_1
 .globl Tradams_Mole_0
 .globl Tradams_Mole_1
+.globl Tradams_Mole_2
 .globl enemy_hidden_mask
 .globl enemy_phase
 .globl enemy_subcount
@@ -2153,7 +2154,7 @@ mole_state_machine::
 	cp #1
 	jr z  , _msm_under
 	cp #2
-	jr z  , _msm_telegraph
+	jp z  , _msm_telegraph
 _msm_emerged:
 	ld a  , c
 	ld hl , #enemy_attack_timer
@@ -2162,7 +2163,19 @@ _msm_emerged:
 	or a
 	jr z  , _msm_dive
 	dec (hl)
-	ret
+	ld a  , (hl)
+	cp #7
+	jr c  , _msm_dive_windup
+	ld a  , (enemy_ai_tick)
+	and #4
+	ld hl , #Tradams_Mole_0
+	jr z  , _msm_emerged_spr
+	ld hl , #Tradams_Mole_2
+_msm_emerged_spr:
+	jp _set_enemy_sprite_cleanly
+_msm_dive_windup:
+	ld hl , #Tradams_Mole_1
+	jp _set_enemy_sprite_cleanly
 _msm_dive:
 	ld (hl) , #20					;; underground ticks
 	push bc
@@ -2203,6 +2216,11 @@ _msm_surface_telegraph:
 	ld 2(iy) , d
 	ld 3(iy) , e
 	ld 5(iy) , e
+	push ix
+	call check_obstacle_collision_asm
+	or a
+	call nz , _mole_avoid_obstacle
+	pop ix
 	pop bc
 	call ai_clear_hidden_slot_asm
 	ld a  , c
@@ -2210,7 +2228,8 @@ _msm_surface_telegraph:
 	call get_indexed_ptr_asm
 	ld (hl) , #2
 	ld hl , #Tradams_Mole_1
-	call _set_enemy_sprite_cleanly
+	ld 1(ix) , h
+	ld 2(ix) , l
 	jp _mark_enemy_c_dirty
 _msm_telegraph:
 	ld a  , c
@@ -2220,7 +2239,15 @@ _msm_telegraph:
 	or a
 	jr z  , _msm_emerge
 	dec (hl)
-	ret
+	ld a  , (hl)
+	cp #5
+	ret nc
+	and #2
+	ld hl , #Tradams_Mole_1
+	jr z  , _msm_tele_spr
+	ld hl , #Tradams_Mole_2
+_msm_tele_spr:
+	jp _set_enemy_sprite_cleanly
 _msm_emerge:
 	ld (hl) , #30					;; emerged vulnerable ticks
 	ld a  , c
@@ -2229,6 +2256,54 @@ _msm_emerge:
 	ld (hl) , #0
 	ld hl , #Tradams_Mole_0
 	jp _set_enemy_sprite_cleanly
+
+;; Input: IY = Mole TEntity. Nudges out of solid obstacles without player-proximity rejection.
+_mole_avoid_obstacle:
+	ld c  , 0(iy)
+	ld b  , 3(iy)
+	ld hl , #_ENEMY_NUDGE_OFFSETS
+	ld e  , #8
+_mao_loop:
+	push bc
+	push de
+	ld a  , c
+	add (hl)
+	inc hl
+	ld d  , a
+	cp #4
+	jr c  , _mao_next
+	cp #73
+	jr nc , _mao_next
+	ld a  , b
+	add (hl)
+	cp #40
+	jr c  , _mao_next
+	cp #171
+	jr nc , _mao_next
+	ld 0(iy) , d
+	ld 2(iy) , d
+	ld 3(iy) , a
+	ld 5(iy) , a
+	push hl
+	call check_obstacle_collision_asm
+	pop hl
+	or a
+	jr z  , _mao_found
+_mao_next:
+	inc hl
+	pop de
+	pop bc
+	dec e
+	jr nz , _mao_loop
+	ld 0(iy) , c
+	ld 2(iy) , c
+	ld 3(iy) , b
+	ld 5(iy) , b
+	ret
+_mao_found:
+	pop de
+	pop bc
+	ret
 
 ;;===============================================================================
 ;; FUNCTION AIM_AT_PLAYER_ASM
@@ -2475,6 +2550,60 @@ _med_next:
 	pop hl
 	pop de
 	pop bc
+	pop af
+ret
+
+;;===============================================================================
+;; MARK_ENEMIES_DIRTY_FOR_FLOOR_MASK_ASM
+;; Input: A = floor_heal_cur bitmask of repainted floor decorations.
+;; Preserves: AF, BC, DE, HL, IX, IY.
+;;===============================================================================
+mark_enemies_dirty_for_floor_mask_asm::
+	or a
+	ret z
+	push af
+	ld a  , (active_enemy_count)
+	or a
+	jr z  , _medf_ret_af
+	push bc
+	push de
+	push hl
+	ld b  , a
+	ld hl , #active_enemy_list
+	;; Recover floor_mask from saved AF on stack: [HL_tmp][HL][DE][BC][AF]
+	push hl
+	ld hl , #9
+	add hl , sp
+	ld d  , (hl)					;; D = floor_mask (high byte of pushed AF)
+	pop hl
+_medf_loop:
+	ld c  , (hl)					;; C = active slot index (0..7)
+	push hl
+	push bc
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld e  , (hl)					;; E = slot bitmask
+	ld a  , (enemy_dirty_mask)
+	and e
+	jr nz , _medf_next				;; already dirty (e.g. moving Snake segments)
+	ld a  , (enemy_hidden_mask)
+	and e
+	jr nz , _medf_next				;; hidden underground (Mole)
+	call get_enemy_position
+	call check_floor_decor_overlap_asm
+	and d
+	jr z  , _medf_next
+	call _mark_enemy_c_dirty
+_medf_next:
+	pop bc
+	pop hl
+	inc hl
+	djnz _medf_loop
+	pop hl
+	pop de
+	pop bc
+_medf_ret_af:
 	pop af
 ret
 

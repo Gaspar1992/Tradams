@@ -229,3 +229,220 @@ def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
     assert _read_box_nonzero_count(vm, hx, hy, 3, 12) > 0
     _erase_box_vram(vm, hx, hy, 3, 12)
     assert _find_leftover_playfield_pixels(vm) == []
+
+
+def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Paint center emblem first, then place player stationary at (40, 100) on top of it
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    vm.call("redraw_room_floor_art_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=40, ly=100)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("draw_player_asm")
+    before = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+
+    # Bullet cleaning over center emblem sets floor_heal_needed bit 6 without overlapping player
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+
+    vm.call("clean_moved_player_asm")
+    vm.call("redraw_room_floor_art_asm")
+    vm.call("draw_player_early_asm")
+    vm.call("redraw_player_if_enemy_overlap_asm")
+
+    after = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+    assert after == before
+
+
+def test_floor_redraw_preserves_stationary_enemy_over_decor(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    _clear_playfield_vram(vm)
+
+    # Place stationary Turret over EMBLEM_CPU_SOCKET (37..43, 100..112)
+    tspr = vm.addr("Tradams_Turret_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (tspr >> 8) & 0xFF, tspr & 0xFF, 2, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=38, w=3, y=100, h=12, lx=38, ly=100)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("draw_all_enemies_asm")
+
+    # Floor heal bit 6 repaints emblem over turret; must mark turret dirty so draw_all_enemies restores it
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    vm.call("redraw_room_floor_art_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    vm.call("draw_all_enemies_asm")
+    assert _read_box_nonzero_count(vm, 38, 100, 3, 12) > 0
+
+
+def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    _clear_playfield_vram(vm)
+
+    spr0 = vm.addr("Tradams_Mole_0")
+    spr1 = vm.addr("Tradams_Mole_1")
+    spr2 = vm.addr("Tradams_Mole_2")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 11, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=20, w=3, y=80, h=12, lx=20, ly=80)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.write_entity(vm.addr("player_position"), x=50, w=4, y=110, h=16, lx=50, ly=110)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("draw_player_asm")
+    player_before = [vm.read_bytes(_cpc_vram_addr(50, y), 4) for y in range(110, 126)]
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_hit_flash") + 24, 30)
+
+    # 1. While emerged, Mole alternates between Tradams_Mole_0 and Tradams_Mole_2, and shows Mole_1 before diving
+    seen_emerged = set()
+    saw_windup = False
+    for _ in range(90):
+        vm.call("enemies_update_asm")
+        phase = vm.read_u8(vm.addr("enemy_phase"))
+        row = vm.read_bytes(vm.addr("all_defined_enemies"), 5)
+        spr = (row[1] << 8) | row[2]
+        if phase == 0:
+            seen_emerged.add(spr)
+            if spr == spr1:
+                saw_windup = True
+        if phase == 1:
+            break
+    assert spr0 in seen_emerged and spr2 in seen_emerged
+    assert saw_windup
+
+    # 2. Place an obstacle right at (50, 108) and advance until Mole surfaces (phase 2)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=50, w=4, y=108, h=12)
+    surfaced = False
+    for _ in range(80):
+        vm.call("enemies_update_asm")
+        if vm.read_u8(vm.addr("enemy_phase")) == 2:
+            surfaced = True
+            break
+    assert surfaced
+
+    # Player VRAM at (50, 110) must NOT have been punched black by surfacing!
+    player_after = [vm.read_bytes(_cpc_vram_addr(50, y), 4) for y in range(110, 126)]
+    assert player_after == player_before
+
+    # Surfaced Mole must not overlap the obstacle at (50, 108, 4x12)
+    vm.call("get_enemy_position", bc=0)
+    mx, my = _read_xy(vm, vm.cpu.hl)
+    overlap_x = (mx < 54) and (50 < mx + 3)
+    overlap_y = (my < 120) and (108 < my + 12)
+    assert not (overlap_x and overlap_y)
+
+
+def test_shooting_from_center_multi_frame_preserves_player_vram(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    _clear_playfield_vram(vm)
+
+    # Paint center emblem (EMBLEM_CPU_SOCKET at 37..43, 100..112) and stationary player at (40, 100)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    vm.call("redraw_room_floor_art_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=40, ly=100)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("draw_player_asm")
+    expected = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+
+    # Spawn active player bullet inside center emblem moving RIGHT (dir=2, speed=2, life=15)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 15, 2, 4])
+    vm.write_entity(vm.addr("all_attack_position"), x=40, w=2, y=104, h=4, lx=40, ly=104)
+
+    for _ in range(12):
+        vm.call("update_attacks_asm")
+        # PASS 1
+        vm.call("clean_moved_player_asm")
+        vm.call("redraw_room_floor_art_asm")
+        vm.call("draw_player_early_asm")
+        # PASS 3
+        vm.call("clean_moved_enemies_asm")
+        vm.call("redraw_room_floor_art_asm")
+        vm.call("draw_all_enemies_asm")
+        vm.call("draw_attack_asm")
+        vm.call("redraw_player_if_enemy_overlap_asm")
+
+    bx = vm.read_u8(vm.addr("all_attack_position"))
+    active = vm.read_u8(vm.addr("all_attacks"))
+    assert active == 0 or bx >= 44
+    actual = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+    assert actual == expected
+
+
+def test_pass3_floor_redraw_preserves_stationary_player(vm: TradAmsVM) -> None:
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    vm.call("redraw_room_floor_art_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=40, ly=100)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("draw_player_asm")
+    before = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+
+    # Simulate PASS 3 floor heal after PASS 1 already finished with clean player
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    vm.call("redraw_room_floor_art_asm")
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
+    vm.call("redraw_player_if_enemy_overlap_asm")
+
+    after = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+    assert after == before
+
+
+def test_mole_telegraph_pulses_before_emerging_and_sprite_distinct_from_turret(vm: TradAmsVM) -> None:
+    vm.call("init_enemy_sprites_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    mole0 = vm.read_bytes(vm.addr("Tradams_Mole_0"), 36)
+    mole2 = vm.read_bytes(vm.addr("Tradams_Mole_2"), 36)
+    assert mole0 != mole2
+    for t_sym in ("Tradams_Turret_0", "Tradams_Turret_1", "Tradams_Turret_2", "Tradams_Turret_3"):
+        assert mole0 != vm.read_bytes(vm.addr(t_sym), 36)
+
+    spr0 = vm.addr("Tradams_Mole_0")
+    spr1 = vm.addr("Tradams_Mole_1")
+    spr2 = vm.addr("Tradams_Mole_2")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr1 >> 8) & 0xFF, spr1 & 0xFF, 11, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=30, w=3, y=90, h=12, lx=30, ly=90)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_phase"), 2)
+    vm.write_u8(vm.addr("enemy_hit_flash") + 24, 18)
+
+    seen_telegraph = set()
+    emerged = False
+    for _ in range(60):
+        vm.call("enemies_update_asm")
+        phase = vm.read_u8(vm.addr("enemy_phase"))
+        row = vm.read_bytes(vm.addr("all_defined_enemies"), 5)
+        spr = (row[1] << 8) | row[2]
+        if phase == 2:
+            seen_telegraph.add(spr)
+        elif phase == 0:
+            emerged = (spr == spr0)
+            break
+
+    assert spr1 in seen_telegraph and spr2 in seen_telegraph
+    assert emerged
