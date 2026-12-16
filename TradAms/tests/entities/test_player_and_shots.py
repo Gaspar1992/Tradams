@@ -281,3 +281,38 @@ def test_bouncing_bullet_clean_marks_player_dirty_and_redraws(vm: TradAmsVM) -> 
     assert vm.read_u8(vm.addr("player_dirty_after")) == 0
     assert any(vm.read_bytes(vram_p, 4))
 
+
+
+def test_player_dash_moves_grants_iframes_and_enforces_cooldown(vm: TradAmsVM) -> None:
+    """Verify player dash (bit 7) moves across 4 frames, grants i-frames, and enforces cooldown."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("room_obstacles_count"), 0)
+    vm.write_u8(vm.addr("active_enemy_count"), 0)
+
+    ppos = vm.addr("player_position")
+    vm.write_u8(ppos + 0, 30)
+    vm.write_u8(ppos + 2, 30)
+    vm.write_u8(ppos + 3, 90)
+    vm.write_u8(ppos + 5, 90)
+    vm.write_u8(vm.addr("player_vision"), 2)  # RIGHT
+
+    # Trigger dash via bit 7 (KEY_Q)
+    vm.write_u8(vm.addr("actual_action"), 0x80)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 4
+    assert vm.read_u8(vm.addr("player_dash_cd")) == 35
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) >= 8
+
+    # Release keys: dash continues stepping right across 4 frames
+    vm.write_u8(vm.addr("actual_action"), 0x00)
+    for _ in range(4):
+        vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 0
+    assert vm.read_u8(ppos + 0) > 30
+
+    # Cannot re-trigger dash while on cooldown
+    cd_before = vm.read_u8(vm.addr("player_dash_cd"))
+    assert cd_before > 0
+    vm.write_u8(vm.addr("actual_action"), 0x80)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 0

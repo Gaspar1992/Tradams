@@ -1,5 +1,6 @@
 """Tests for procedural floor generation, door sprites/locks, floor healing, stores, stairs, and rooms."""
 
+import pytest
 from z80_harness import TradAmsVM
 
 
@@ -266,13 +267,29 @@ def test_all_room_types_settings_dispatch_cleanly(vm: TradAmsVM) -> None:
 
 
 def test_spikes_setup_and_collision_damage(vm: TradAmsVM) -> None:
-    """Verify setup_room_spikes_asm and check_spike_collision_asm execute without crashing."""
+    """Verify setup_room_spikes_asm places spikes on Lv >= 3 and check_spike_collision_asm detects overlap."""
     vm.call("initialize_player_asm")
-    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("clear_room_obstacles_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM, room_id=1
+
+    # Level < 3: no spikes placed even at slot 4 (28, 84)
+    vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("setup_room_spikes_asm")
-    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=44, h=16)
-    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
-    vm.call("check_spike_collision_asm")  # must not crash regardless of spike placement
+    vm.write_entity(vm.addr("player_position"), x=28, w=4, y=84, h=16)
+    vm.call("check_spike_collision_asm", iy=vm.addr("player_position"))
+    assert vm.cpu.a == 0
+
+    # Level 3, room_id 1 -> seed (1 + 3) & 7 = 4 -> SAFE_SPIKE_SLOTS[4] = (28, 84)
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("setup_room_spikes_asm")
+    vm.write_entity(vm.addr("player_position"), x=28, w=4, y=84, h=16)
+    vm.call("check_spike_collision_asm", iy=vm.addr("player_position"))
+    assert vm.cpu.a == 1
+
+    # Away from spikes -> no collision
+    vm.write_entity(vm.addr("player_position"), x=0, w=4, y=0, h=16)
+    vm.call("check_spike_collision_asm", iy=vm.addr("player_position"))
+    assert vm.cpu.a == 0
 
 
 def test_stairs_draw_unset_and_secret_wall_crack(vm: TradAmsVM) -> None:
@@ -298,3 +315,37 @@ def test_stairs_draw_unset_and_secret_wall_crack(vm: TradAmsVM) -> None:
 
     vm.call("reset_generated_rooms_asm")
     assert vm.read_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS")) == 0
+
+
+@pytest.mark.parametrize(
+    ("level", "expected_tier", "expected_sym"),
+    [
+        (1, 0, "palette_GREEN"),
+        (4, 0, "palette_GREEN"),
+        (5, 1, "palette_BIOME_CYAN"),
+        (8, 1, "palette_BIOME_CYAN"),
+        (9, 2, "palette_BIOME_MAGENTA"),
+        (12, 2, "palette_BIOME_MAGENTA"),
+        (13, 3, "palette_BIOME_CRIMSON"),
+        (16, 3, "palette_BIOME_CRIMSON"),
+    ],
+)
+def test_biome_tier_palettes_by_level(
+    vm: TradAmsVM, level: int, expected_tier: int, expected_sym: str
+) -> None:
+    """Verify get_biome_palette_hl and select_palette_colour map levels 1..16 to biome palettes."""
+    vm.write_u8(vm.addr("actual_level"), level)
+    vm.call("get_biome_palette_hl")
+    assert vm.cpu.a == expected_tier
+    assert vm.cpu.hl == vm.addr(expected_sym)
+
+    # CONNECTOR_ROOM (1) and INITIAL_ROOM (10) pick biome palette; BOSSES_ROOM (9) stays red
+    room_addr = vm.addr("actual_room")
+    vm.write_u8(room_addr + 2, 1)
+    vm.call("select_palette_colour", ix=room_addr)
+
+    vm.write_u8(room_addr + 2, 10)
+    vm.call("select_palette_colour", ix=room_addr)
+
+    vm.write_u8(room_addr + 2, 9)
+    vm.call("select_palette_colour", ix=room_addr)

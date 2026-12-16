@@ -93,14 +93,6 @@ def test_overlord_enrages_at_half_hp_and_clears_minions_on_death(vm: TradAmsVM) 
     assert vm.cpu.a == 0
 
 
-def test_victory_screen_renders_without_crash(vm: TradAmsVM) -> None:
-    """Verify the victory screen renders cleanly after defeating the final Overlord."""
-    for lvl in (2, 16):
-        vm.write_u8(vm.addr("actual_level"), lvl)
-        ticks = vm.call("draw_victory_screen")
-        assert ticks < 250_000
-
-
 def test_overlord_barrage_fires_2_bullets_normal_and_3_enraged(vm: TradAmsVM) -> None:
     """Verify Overlord barrage fires 2 bullets normally and 3 when enraged."""
     vm.call("initialize_player_asm")

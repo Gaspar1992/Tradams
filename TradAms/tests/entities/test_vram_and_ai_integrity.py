@@ -239,31 +239,52 @@ def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
 
 
 def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradAmsVM) -> None:
-    """Verify healing floor art while shooting from room center never erases the stationary player."""
+    """Verify pass-1 and pass-3 floor art healing while shooting from room center preserves player VRAM."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    _clear_playfield_vram(vm)
 
-    # Paint center emblem first, then place player stationary at (40, 100) on top of it
+    # Paint center emblem (EMBLEM_CPU_SOCKET at 37..43, 100..112) and stationary player at (40, 100)
     vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
     vm.call("redraw_room_floor_art_asm")
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=40, ly=100)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    before = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+    expected = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
 
-    # Bullet cleaning over center emblem sets floor_heal_needed bit 6 without overlapping player
-    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    # Verify PASS 3 floor heal marks player_dirty_after=1 and restores stationary player
     vm.write_u8(vm.addr("frame_redraw_dirty"), 0)
     vm.write_u8(vm.addr("player_dirty_after"), 0)
-
-    vm.call("clean_moved_player_asm")
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
     vm.call("redraw_room_floor_art_asm")
-    vm.call("draw_player_early_asm")
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
     vm.call("redraw_player_if_enemy_overlap_asm")
+    assert [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)] == expected
 
-    after = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
-    assert after == before
+    # Spawn active player bullet inside center emblem moving RIGHT (dir=2, speed=2, life=15)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 15, 2, 4])
+    vm.write_entity(vm.addr("all_attack_position"), x=40, w=2, y=104, h=4, lx=40, ly=104)
+
+    for _ in range(12):
+        vm.call("update_attacks_asm")
+        # PASS 1
+        vm.call("clean_moved_player_asm")
+        vm.call("redraw_room_floor_art_asm")
+        vm.call("draw_player_early_asm")
+        # PASS 3
+        vm.call("clean_moved_enemies_asm")
+        vm.call("redraw_room_floor_art_asm")
+        vm.call("draw_all_enemies_asm")
+        vm.call("draw_attack_asm")
+        vm.call("redraw_player_if_enemy_overlap_asm")
+
+    bx = vm.read_u8(vm.addr("all_attack_position"))
+    active = vm.read_u8(vm.addr("all_attacks"))
+    assert active == 0 or bx >= 44
+    actual = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+    assert actual == expected
 
 
 def test_floor_redraw_preserves_stationary_enemy_over_decor(vm: TradAmsVM) -> None:
@@ -352,71 +373,6 @@ def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) 
     overlap_x = (mx < 54) and (50 < mx + 3)
     overlap_y = (my < 120) and (108 < my + 12)
     assert not (overlap_x and overlap_y)
-
-
-def test_shooting_from_center_multi_frame_preserves_player_vram(vm: TradAmsVM) -> None:
-    """Verify multi-frame shooting from center preserves player VRAM bytes across floor healing."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
-    _clear_playfield_vram(vm)
-
-    # Paint center emblem (EMBLEM_CPU_SOCKET at 37..43, 100..112) and stationary player at (40, 100)
-    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
-    vm.call("redraw_room_floor_art_asm")
-    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=40, ly=100)
-    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
-    vm.call("draw_player_asm")
-    expected = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
-
-    # Spawn active player bullet inside center emblem moving RIGHT (dir=2, speed=2, life=15)
-    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 15, 2, 4])
-    vm.write_entity(vm.addr("all_attack_position"), x=40, w=2, y=104, h=4, lx=40, ly=104)
-
-    for _ in range(12):
-        vm.call("update_attacks_asm")
-        # PASS 1
-        vm.call("clean_moved_player_asm")
-        vm.call("redraw_room_floor_art_asm")
-        vm.call("draw_player_early_asm")
-        # PASS 3
-        vm.call("clean_moved_enemies_asm")
-        vm.call("redraw_room_floor_art_asm")
-        vm.call("draw_all_enemies_asm")
-        vm.call("draw_attack_asm")
-        vm.call("redraw_player_if_enemy_overlap_asm")
-
-    bx = vm.read_u8(vm.addr("all_attack_position"))
-    active = vm.read_u8(vm.addr("all_attacks"))
-    assert active == 0 or bx >= 44
-    actual = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
-    assert actual == expected
-
-
-def test_pass3_floor_redraw_preserves_stationary_player(vm: TradAmsVM) -> None:
-    """Verify pass-3 floor redraw keeps stationary player pixels intact."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-
-    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
-    vm.call("redraw_room_floor_art_asm")
-    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=40, ly=100)
-    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
-    vm.call("draw_player_asm")
-    before = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
-
-    # Simulate PASS 3 floor heal after PASS 1 already finished with clean player
-    vm.write_u8(vm.addr("frame_redraw_dirty"), 0)
-    vm.write_u8(vm.addr("player_dirty_after"), 0)
-    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
-    vm.call("redraw_room_floor_art_asm")
-    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
-    vm.call("redraw_player_if_enemy_overlap_asm")
-
-    after = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
-    assert after == before
 
 
 def test_mole_telegraph_pulses_before_emerging_and_sprite_distinct_from_turret(vm: TradAmsVM) -> None:

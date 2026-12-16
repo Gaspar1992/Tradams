@@ -176,3 +176,31 @@ def test_all_16_tactical_templates_form_walls_clear_doors_and_spawns(vm: TradAms
                 for ox, ow, _, oy, oh, _ in obs:
                     assert not (ex < ox + ow and ox < ex + ew and ey < oy + oh and oy < ey + eh)
 
+
+
+def test_destroy_obstacles_near_mine_compacts_and_clears_collision(vm: TradAmsVM) -> None:
+    """Verify destroy_obstacles_near_asm removes blasted obstacles, compacts the array, and clears collision."""
+    obs_addr = vm.addr("room_obstacles")
+    vm.write_u8(vm.addr("room_obstacles_count"), 2)
+    # Slot 0: near mine at (24, 90)
+    vm.write_bytes(obs_addr + 0, [24, 4, 24, 90, 16, 90])
+    # Slot 1: far from mine at (60, 140)
+    vm.write_bytes(obs_addr + 6, [60, 4, 60, 140, 16, 140])
+
+    mine_entity = 0x9000
+    vm.write_bytes(mine_entity, [26, 2, 26, 94, 8, 94])
+
+    # Confirm collision before blast
+    vm.call("check_obstacle_collision_asm", iy=mine_entity)
+    assert vm.cpu.a == 1
+
+    vm.call("destroy_obstacles_near_asm", iy=mine_entity)
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("room_obstacles_count")) == 1
+    # Slot 0 now holds the former slot 1
+    assert vm.read_u8(obs_addr + 0) == 60
+    assert vm.read_u8(obs_addr + 3) == 140
+
+    # Collision at old spot is gone
+    vm.call("check_obstacle_collision_asm", iy=mine_entity)
+    assert vm.cpu.a == 0

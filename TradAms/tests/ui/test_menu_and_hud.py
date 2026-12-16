@@ -96,3 +96,131 @@ def test_all_ui_screens_render_and_clear_cleanly(vm: TradAmsVM) -> None:
     assert vm.call("draw_real_main_senteces_menu") < 250_000
     assert vm.call("draw_initial_senteces") < 250_000
     assert vm.call("clear_initial_sentences") < 250_000
+
+
+def test_boss_hp_bar_draw_dirty_skip_and_enrage(vm: TradAmsVM) -> None:
+    """Verify hud_draw_boss_bar_asm draws fill widths, skips unchanged frames, and tracks enrage."""
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+
+    max_hp = vm.read_u8(vm.addr("boss_bar_max_hp"))
+    assert max_hp == 88  # 48 + 8 * 5
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+
+    # Full HP -> fill = 32
+    t_draw = vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0
+
+    # Dirty check: unchanged state skips VRAM writes cleanly (much faster than drawing)
+    t_idle = vm.call("hud_draw_boss_bar_asm")
+    assert t_idle < 3000
+    assert t_idle * 4 < t_draw
+
+    # 50% HP -> fill = 16
+    vm.call("get_enemy_skills", c=0)
+    skills_ptr = vm.cpu.hl
+    vm.write_u8(skills_ptr + 2, max_hp // 2)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 16
+
+    # Minimum 1-byte sliver when cur_hp == 1
+    vm.write_u8(skills_ptr + 2, 1)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 1
+
+    # Overlord enrage switches cached enrage flag
+    vm.write_u8(vm.addr("overlord_enraged"), 1)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 1
+
+    # Leaving boss room / unlocking combat clears boss bar
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+
+
+def test_boss_hp_bar_snake_sums_body_segments(vm: TradAmsVM) -> None:
+    """Verify Snake boss HP bar aggregates remaining HP across active body segments."""
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_snake_boss_asm")
+
+    seg_hp = 6 + 3 * 2  # 12
+    assert vm.read_u8(vm.addr("boss_bar_max_hp")) == seg_hp * 5
+
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+
+    # Deactivate slots 3..5 -> 2 segments left (40% HP -> fill ~12)
+    base_enemies = vm.addr("all_defined_enemies")
+    for slot in (3, 4, 5):
+        vm.write_u8(base_enemies + slot * 5, 0)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 12
+
+
+def test_run_stats_screens_render_cleanly(vm: TradAmsVM) -> None:
+    """Verify Game Over/Victory screens render within budget and run_rooms_cleared saturates at 99."""
+    vm.write_u8(vm.addr("actual_level"), 12)
+    vm.write_u8(vm.addr("run_rooms_cleared"), 27)
+    vm.write_u8(vm.addr("run_items_collected"), 9)
+
+    assert vm.call("draw_game_over_screen") < 350_000
+    assert vm.call("draw_victory_screen") < 450_000
+
+    # Verify check_room_clear_asm increments run_rooms_cleared and saturates at 99
+    vm.write_u8(vm.addr("run_rooms_cleared"), 98)
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.write_u8(vm.addr("active_enemy_count"), 0)
+    vm.call("check_room_clear_asm")
+    assert vm.read_u8(vm.addr("run_rooms_cleared")) == 99
+
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+    assert vm.read_u8(vm.addr("run_rooms_cleared")) == 99
+
+
+def test_pause_minimap_draws_and_clears_cleanly(vm: TradAmsVM) -> None:
+    """Verify draw_pause_screen renders centered minimap and border, and clear_pause_screen erases them."""
+    # Populate 5 rooms: current(0,0), visited(1,0), store(2,0), boss(0,1), unvisited(1,1)
+    rooms_addr = vm.addr("generated_rooms")
+    entries = [
+        (0x00, 0x01, 1, 0),   # id=0 (col=0,row=0), CONNECTOR, current
+        (0x01, 0x01, 1, 1),   # id=1 (col=1,row=0), CONNECTOR, visited
+        (0x02, 0x01, 6, 0),   # id=2 (col=2,row=0), STORE_ROOM
+        (0x08, 0x01, 9, 0),   # id=8 (col=0,row=1), BOSSES_ROOM
+        (0x09, 0x01, 1, 0),   # id=9 (col=1,row=1), CONNECTOR, unvisited
+    ]
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), len(entries))
+    for i, (rid, conn, rtype, fin) in enumerate(entries):
+        base = rooms_addr + i * 4
+        vm.write_u8(base + 0, rid)
+        vm.write_u8(base + 1, conn)
+        vm.write_u8(base + 2, rtype)
+        vm.write_u8(base + 3, fin)
+    vm.write_u8(vm.addr("actual_room"), 0x00)
+
+    assert vm.call("draw_pause_screen") < 350_000
+
+    # Frame border: left edge (24, 58)=0xC0, top edge (25, 58)=0xF0, bottom-right (55, 140)=0x30
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(58 << 8) | 24)
+    assert vm.read_u8(vm.cpu.hl) == 0xC0
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(58 << 8) | 25)
+    assert vm.read_u8(vm.cpu.hl) == 0xF0
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(140 << 8) | 55)
+    assert vm.read_u8(vm.cpu.hl) == 0x30
+
+    # Bounding-box centered: col 0..2 -> orig_x = 36, row 0..1 -> orig_y = 98
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(98 << 8) | 36)
+    assert vm.read_u8(vm.cpu.hl) == 0xFF
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(106 << 8) | 36)
+    assert vm.read_u8(vm.cpu.hl) == 0xF0
+
+    assert vm.call("clear_pause_screen") < 200_000
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(58 << 8) | 24)
+    assert vm.read_u8(vm.cpu.hl) == 0x00
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(98 << 8) | 36)
+    assert vm.read_u8(vm.cpu.hl) == 0x00

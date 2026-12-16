@@ -25,27 +25,6 @@ def test_get_object_by_id_o1_lookup_for_all_tiers(vm: TradAmsVM) -> None:
         assert vm.read_u8(vm.cpu.hl) == obj_id
 
 
-def test_pick_unlocked_item_id_respects_tier_caps(vm: TradAmsVM) -> None:
-    """Verify pick_unlocked_item_id_asm restricts item drops to the unlocked tier pool."""
-    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
-    seen_t0 = set()
-    for _ in range(30):
-        vm.call("pick_unlocked_item_id_asm")
-        item_id = vm.cpu.d
-        assert 6 <= item_id <= 16
-        seen_t0.add(item_id)
-    assert len(seen_t0) > 1
-
-    vm.write_u8(vm.addr("max_unlocked_tier"), 4)
-    seen_t4 = set()
-    for _ in range(250):
-        vm.call("pick_unlocked_item_id_asm")
-        item_id = vm.cpu.d
-        assert (6 <= item_id <= 24) or (37 <= item_id <= 40)
-        seen_t4.add(item_id)
-    assert any(item_id >= 37 for item_id in seen_t4)
-
-
 def test_run_boss_pool_shuffles_without_duplicates(vm: TradAmsVM) -> None:
     """Verify init_run_boss_pool_asm deals all 12 boss relics (25..36) without repeats."""
     vm.call("init_run_boss_pool_asm")

@@ -158,19 +158,6 @@ def test_jumper_unmasked_fast_path_in_open_space(vm: TradAmsVM) -> None:
     assert t_fast < 18_000
 
 
-def test_boss_room_alternates_jumper_and_burrower_by_level(vm: TradAmsVM) -> None:
-    """Verify boss selection alternates between Jumper and Burrower across levels."""
-    vm.write_u8(vm.addr("actual_level"), 1)
-    vm.call("set_boss_room_asm")
-    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # ENEMY_JUMPER
-
-    vm.write_u8(vm.addr("actual_level"), 2)
-    vm.call("set_boss_room_asm")
-    assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 4  # ENEMY_BURROWER
-    assert vm.read_u8(vm.addr("all_enemy_position") + 1) == 12
-    assert vm.read_u8(vm.addr("all_enemy_position") + 4) == 48
-
-
 def test_burrower_dives_hides_and_ignores_bullets_underground(vm: TradAmsVM) -> None:
     """Verify Burrower submerges cleanly and ignores bullets while underground."""
     vm.call("set_burrower_boss_asm")

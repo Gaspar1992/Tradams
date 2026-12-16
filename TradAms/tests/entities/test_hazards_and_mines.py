@@ -28,6 +28,15 @@ def test_enemy_bullet_spawns_moves_and_damages_player(vm: TradAmsVM) -> None:
     vm.call("update_enemy_hazards_asm")
     assert vm.read_u8(vm.addr("player_life")) < life_before
 
+    # Reset hazards clears active projectiles so no further hits occur
+    vm.call("reset_enemy_hazards_asm")
+    assert all(vm.read_u8(hz + i * 10) == 0 for i in range(4))
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_after_reset = vm.read_u8(vm.addr("player_life"))
+    for _ in range(10):
+        vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_after_reset
+
 
 def test_enemy_mine_spawns_and_triggers_collision(vm: TradAmsVM) -> None:
     """Verify enemy mines spawn at target coordinates and trigger damage on player overlap."""

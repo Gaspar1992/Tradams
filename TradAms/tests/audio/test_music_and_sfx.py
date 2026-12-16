@@ -131,6 +131,19 @@ def test_music_fade_to_theme_crossfades_out_and_in(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("music_fade_state")) == 1
     assert vm.read_u8(vm.addr("music_pending_theme")) == 0
 
+    saw_peak_attenuation = False
+    for _ in range(700):
+        vm.call("music_update_asm")
+        if vm.read_u8(vm.addr("music_fade_vol")) == 15:
+            saw_peak_attenuation = True
+        if vm.read_u8(vm.addr("music_fade_state")) == 0:
+            break
+
+    assert saw_peak_attenuation
+    assert vm.read_u8(vm.addr("music_theme")) == 0
+    assert vm.read_u8(vm.addr("music_fade_vol")) == 0
+    assert vm.read_u8(vm.addr("music_fade_state")) == 0
+
 
 def test_music_room_theme_cleared_boss_room_plays_normal(vm: TradAmsVM) -> None:
     """Verify cleared boss rooms (finished=1) select the normal theme (0) instead of boss music."""
@@ -180,19 +193,6 @@ def test_ay_write_reg_outputs_register_and_data(vm: TradAmsVM) -> None:
     vm.cpu.set_output_callback(on_out)
     vm.call("ay_write_reg", a=9, e=12)
     assert (9, 12) in writes
-
-    saw_peak_attenuation = False
-    for _ in range(700):
-        vm.call("music_update_asm")
-        if vm.read_u8(vm.addr("music_fade_vol")) == 15:
-            saw_peak_attenuation = True
-        if vm.read_u8(vm.addr("music_fade_state")) == 0:
-            break
-
-    assert saw_peak_attenuation
-    assert vm.read_u8(vm.addr("music_theme")) == 0
-    assert vm.read_u8(vm.addr("music_fade_vol")) == 0
-    assert vm.read_u8(vm.addr("music_fade_state")) == 0
 
 
 def test_boss_clear_triggers_music_fade_to_normal(vm: TradAmsVM) -> None:
@@ -209,53 +209,3 @@ def test_boss_clear_triggers_music_fade_to_normal(vm: TradAmsVM) -> None:
 
     assert vm.read_u8(vm.addr("music_fade_state")) == 1
     assert vm.read_u8(vm.addr("music_pending_theme")) == 0
-
-
-def test_music_room_theme_cleared_boss_room_plays_normal(vm: TradAmsVM) -> None:
-    """Verify cleared boss rooms (finished=1) select the normal theme (0) instead of boss music."""
-    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 1])  # BOSSES_ROOM finished=1
-    vm.call("music_room_theme_asm")
-    assert vm.read_u8(vm.addr("music_theme")) == 0
-
-
-def test_music_fade_noop_same_theme_and_stop_resets_fade(vm: TradAmsVM) -> None:
-    """Verify fading to the active theme is a no-op and music_stop_asm clears fade state."""
-    vm.call("music_set_theme_asm", a=0)
-    vm.call("music_update_asm")
-    assert vm.read_u8(vm.addr("music_on")) == 1
-
-    vm.call("music_fade_to_theme_asm", a=0)
-    assert vm.read_u8(vm.addr("music_fade_state")) == 0
-
-    vm.call("music_fade_to_theme_asm", a=2)
-    assert vm.read_u8(vm.addr("music_fade_state")) == 1
-    assert vm.read_u8(vm.addr("music_pending_theme")) == 2
-
-    vm.call("music_fade_to_theme_asm", a=2)
-    assert vm.read_u8(vm.addr("music_fade_state")) == 1
-
-    vm.call("music_stop_asm")
-    assert vm.read_u8(vm.addr("music_fade_state")) == 0
-    assert vm.read_u8(vm.addr("music_fade_vol")) == 0
-    assert vm.read_u8(vm.addr("music_pending_theme")) == 0xFF
-
-
-def test_ay_write_reg_outputs_register_and_data(vm: TradAmsVM) -> None:
-    """Verify ay_write_reg outputs register/data pairs and music fade completes attenuation."""
-    writes = []
-    state = {"data": 0, "reg": 0}
-
-    def on_out(port: int, val: int) -> None:
-        """Record (register, data) pairs latched to the AY-3-8912 PSG."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                state["reg"] = state["data"]
-            elif val == 0x80:
-                writes.append((state["reg"], state["data"]))
-
-    vm.cpu.set_output_callback(on_out)
-    vm.call("ay_write_reg", a=9, e=12)
-    assert (9, 12) in writes

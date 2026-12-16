@@ -33,6 +33,8 @@ def test_boss_rotation_three_way(vm: TradAmsVM) -> None:
     vm.write_u8(vm.addr("actual_level"), 2)
     vm.call("set_boss_room_asm")
     assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 4  # Burrower
+    assert vm.read_u8(vm.addr("all_enemy_position") + 1) == 12
+    assert vm.read_u8(vm.addr("all_enemy_position") + 4) == 48
 
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
