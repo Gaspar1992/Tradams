@@ -1,3 +1,18 @@
+;; ============================================================================
+;; player.s - Player State, Movement, Dash, Shooting & Rendering
+;;
+;; Responsibilities:
+;;   - Stores the 4 directional player sprites (4x16 bytes) and player
+;;     cooldown, invulnerability, dash, and shot-modifier flags.
+;;   - Initializes and resets player stats/bag/position (initialize_player_asm,
+;;     reset_player_position_asm, init_run_boss_pool_asm).
+;;   - Processes per-frame input bitmasks (actual_action), movement with
+;;     obstacle/solid-enemy collision, dash (player_try_dash_asm), shooting
+;;     (player_attack), and mine placement (player_place_mine).
+;;   - Handles flicker-free early draw and invulnerability blink rendering
+;;     (clean_moved_player_asm, draw_player_early_asm, draw_player_asm).
+;; ============================================================================
+
 .area _DATA
 
 player_dash_timer:: .db #0
@@ -145,6 +160,10 @@ SHOT_BOUNCE    = #0x04
 
 ;;===============================================================================
 ;; FUNCTION INITIALIZE_PLAYER_ASM
+;; Initializes mask LUT, copies initial skills/position/bag defaults, resets
+;; cooldown/shot/dash state, and shuffles the run boss relic pool.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 initialize_player_asm::
 	call init_mask_lut_asm
@@ -194,6 +213,12 @@ player_add_shot_flag_asm::
 	ld (hl) , a
 ret
 
+;;===============================================================================
+;; FUNCTION RESET_PLAYER_POSITION_ASM
+;; Copies player_ini_position into player_position.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 reset_player_position_asm::
 	ld ix , #player_ini_position
 	ld iy , #player_position
@@ -208,8 +233,11 @@ _second_init_loop:
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ADD_SKILLS_VALUES_ASM
-;;	Input Parameters : A = Position
-;; 					   E = Value
+;; Adds signed delta E to player_skills[A], clamping life (index 2) to
+;; max_life (player_skills[3]), flooring negative deltas at 2, and clamping
+;; positive deltas to player_limit_skills[A]; marks hud_changes dirty.
+;; Input:  A = skill index, E = signed delta
+;; Output: None
 ;;===============================================================================
 player_add_skills_values_asm::
 	ld d  , a 							;; D = A 
@@ -280,8 +308,10 @@ _extend_life_skill:
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ADD_CONSUMABLES_VALUES_ASM
-;;	Input Parameters : A = Position
-;; 					   E = Value
+;; Adds signed delta E to player_bag[A], clamping to player_limit_bag[A], and
+;; marks the corresponding hud_changes flag dirty.
+;; Input:  A = bag index (0=coins, 1=keys, 2=mines), E = signed delta
+;; Output: None
 ;;===============================================================================
 player_add_consumables_values_asm::
 	ld d  , a 							;; D = A 
@@ -306,7 +336,11 @@ player_add_consumables_values_asm::
 	ld (ix) , a 						;; IX = New Skill Value
 	ret 
 ;;===============================================================================
-;; PART UPDATE PLAYER FUNCTION
+;; FUNCTION PLAYER_UPDATE_ASM
+;; Per-frame player update: ticks attack/damage/dash cooldowns and dispatches
+;; movement, attack (bit 4), mine (bit 6), and dash (bit 7) from actual_action.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 player_update_asm::
 	call cooldown_control
@@ -331,6 +365,13 @@ player_update_asm::
 	call nz , player_try_dash_asm
 ret
 
+;;===============================================================================
+;; FUNCTION PLAYER_TRY_DASH_ASM
+;; Initiates a 4-tick dash with 35-tick cooldown and at least 8 i-frames if
+;; player_dash_cd == 0.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 player_try_dash_asm::
 	ld a  , (player_dash_cd)
 	or a
@@ -349,6 +390,13 @@ _ptd_ifr_ok:
 	ld (frame_redraw_dirty) , a
 ret
 
+;;===============================================================================
+;; FUNCTION DASH_CONTROL_ASM
+;; Decrements player_dash_cd and, while player_dash_timer > 0, moves the player
+;; along player_vision using player_skills speed.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 dash_control_asm::
 	ld hl , #player_dash_cd
 	ld a  , (hl)
@@ -389,6 +437,12 @@ _dc_up:
 	neg
 	ld c  , a
 	jp _do_move_axes
+;;===============================================================================
+;; FUNCTION COOLDOWN_CONTROL
+;; Decrements player_cooldown by 1 if non-zero.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 cooldown_control::
 	ld hl , #player_cooldown		;; HL = Pointer to CoolDown
 	ld a , (hl)						;; A = CoolDown Value
@@ -396,6 +450,12 @@ cooldown_control::
 	ret z 							;; Return if cooldown == 0
 	dec (hl)						;; Decrement CoolDown Value
 ret
+;;===============================================================================
+;; FUNCTION DAMAGE_COOLDOWN_CONTROL
+;; Decrements player_damage_cooldown by 1 if non-zero.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 damage_cooldown_control::
 	ld hl , #player_damage_cooldown	;; HL = Pointer to CoolDown
 	ld a , (hl)						;; A = CoolDown Value
@@ -427,7 +487,10 @@ select_player_sprite:
 	ld  (hl) , b 			;; Second Part of Pointer 
 ret
 ;;===============================================================================
-;; FUNCTION CLEAN_MOVED_PLAYER_ASM & DRAW_PLAYER_ASM
+;; FUNCTION CLEAN_MOVED_PLAYER_ASM
+;; Erases the player's previous VRAM position if moved and updates last coords.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 clean_moved_player_asm::
 	ld hl , #player_position
@@ -441,6 +504,13 @@ clean_moved_player_asm::
 	call update_entity_position
 ret
 
+;;===============================================================================
+;; FUNCTION DRAW_PLAYER_EARLY_ASM
+;; Draws the player early in the frame (preserving frame_redraw_dirty and
+;; recording player_dirty_after) to minimize beam-chase flicker.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 draw_player_early_asm::
 	ld  a , (frame_redraw_dirty)
 	push af
@@ -451,6 +521,13 @@ draw_player_early_asm::
 	ld  (frame_redraw_dirty) , a
 ret
 
+;;===============================================================================
+;; FUNCTION DRAW_PLAYER_ASM
+;; Renders the player sprite (with invulnerability blink when
+;; player_damage_cooldown != 0) when frame_redraw_dirty is set.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 draw_player_asm::
 	ld hl , #player_damage_cooldown
 	ld  a , (hl)
@@ -572,6 +649,10 @@ _after_move_axes:
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ATTACK
+;; Fires a player projectile along player_vision if player_cooldown == 0 and
+;; sets player_cooldown to player_skills[5] (fire rate).
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 player_attack::
 	ld ix , #player_skills			;; Player skills
@@ -587,6 +668,10 @@ player_attack::
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_PLACE_MINE
+;; Places a player mine if player_cooldown == 0 and player_bag[2] > 0; sets
+;; cooldown to 20 ticks and decrements mine count by 1.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 player_place_mine::
 	ld hl , #player_cooldown
@@ -610,6 +695,9 @@ player_place_mine::
 ret
 ;;===============================================================================
 ;; FUNCTION SET_DAMAGE_COOLDOWN
+;; Sets player_damage_cooldown to 150 ticks (3 seconds at 50Hz).
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 set_damage_cooldown::
 	ld hl , #player_damage_cooldown
@@ -617,6 +705,9 @@ set_damage_cooldown::
 ret
 ;;===============================================================================
 ;; FUNCTION CLEAR_PLAYER_ASM
+;; Erases the player's last VRAM position.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 clear_player_asm::
 	ld hl , #player_position

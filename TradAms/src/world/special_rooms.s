@@ -1,3 +1,24 @@
+;; ============================================================================
+;; special_rooms.s - Interactive Special Rooms & Floor Spike Hazards
+;;
+;; Responsibilities:
+;;   - Implements interactive room mechanics controlled by sr_mode:
+;;       0 = none, 1 = puzzle (4 plates), 2 = temple (HP sacrifice altar),
+;;       3 = bet (2-bit gamble, up to 3 uses), 4 = store (3 priced items).
+;;   - Manages up to MAX_ROOM_SPIKES (2) floor spike hazards in
+;;     CONNECTOR_ROOM / SURVIVE_ROOM from actual_level >= 3.
+;;   - Handles dirty-flag redraws (dirty_groups bit 0) and player overlap.
+;;
+;; Key Data Layouts:
+;;   - room_spikes: 2 x 6-byte TEntity records [X, W, LastX, Y, H, LastY].
+;;   - sr_box_ent: 6-byte scratch TEntity used for AABB collision checks.
+;;   - sr_plates: 4-bit mask of pressed puzzle plates (0x0F = solved).
+;;
+;; Engine Integration:
+;;   - Initialized/reset by room_flow.s; updated and drawn each frame via
+;;     update_special_room_asm and draw_special_room_asm.
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -101,6 +122,9 @@ SAFE_SPIKE_SLOTS:
 
 ;;===============================================================================
 ;; RESET_SPECIAL_ROOM_ASM
+;; Erases active special-room visuals (puzzle plates, center pad, or store
+;; banner/HUD message) per sr_mode, zeroes sr_mode/sr_plates/sr_uses/
+;; sr_cooldown, and erases all room_spikes.
 ;;===============================================================================
 reset_special_room_asm::
     ld hl , #sr_mode
@@ -133,7 +157,11 @@ _rsr_zero:
 ret
 
 ;;===============================================================================
-;; SETUP_ROOM_SPIKES_ASM (Level >= 3 in CONNECTOR / SURVIVE rooms)
+;; SETUP_ROOM_SPIKES_ASM
+;; Spawns up to MAX_ROOM_SPIKES (2) floor spikes in CONNECTOR_ROOM (1) or
+;; SURVIVE_ROOM (4) when actual_level >= 3, picking deterministic slots from
+;; SAFE_SPIKE_SLOTS that clear obstacles (check_obstacle_collision_asm).
+;; Sets dirty_groups bit 0.
 ;;===============================================================================
 setup_room_spikes_asm::
     ld hl , #room_spikes_count
@@ -200,6 +228,10 @@ _srs_next:
     set 0 , (hl)
 ret
 
+;;===============================================================================
+;; ENTER_STORE_BANNER_ASM
+;; Sets sr_mode = 4, marks dirty_groups bit 0, and shows sticky "SHOP BITS".
+;;===============================================================================
 enter_store_banner_asm::
     ld hl , #sr_mode
     ld (hl) , #4
@@ -211,6 +243,8 @@ ret
 
 ;;===============================================================================
 ;; SETUP_STORE_ROOM_ASM
+;; Marks the room finished, activates the store banner, and spawns 3 priced
+;; items (Life for 2 bits, Key/Mine for 3 bits, random stat upgrade for 5 bits).
 ;;===============================================================================
 setup_store_room_asm::
     call _sr_mark_finished
@@ -240,6 +274,8 @@ ret
 
 ;;===============================================================================
 ;; SETUP_PUZZLE_ROOM_ASM
+;; Initializes puzzle mode (sr_mode = 1, sr_plates = 0, sr_cooldown = 0)
+;; and marks dirty_groups bit 0.
 ;;===============================================================================
 setup_puzzle_room_asm::
     ld hl , #sr_mode
@@ -255,6 +291,8 @@ ret
 
 ;;===============================================================================
 ;; SETUP_TEMPLE_ROOM_ASM
+;; Initializes temple sacrifice altar (sr_mode = 2, sr_cooldown = 15)
+;; and marks dirty_groups bit 0.
 ;;===============================================================================
 setup_temple_room_asm::
     ld hl , #sr_mode
@@ -267,6 +305,8 @@ ret
 
 ;;===============================================================================
 ;; SETUP_BET_ROOM_ASM
+;; Initializes bet room (sr_mode = 3, sr_uses = 3, sr_cooldown = 15)
+;; and marks dirty_groups bit 0.
 ;;===============================================================================
 setup_bet_room_asm::
     ld hl , #sr_mode
@@ -281,6 +321,11 @@ ret
 
 ;;===============================================================================
 ;; UPDATE_SPECIAL_ROOM_ASM
+;; Updates floor spike damage, then runs per-frame logic for active sr_mode:
+;;   1 = puzzle (plate collision, wave spawn, completion rewards)
+;;   2 = temple (1 HP sacrifice for random stat upgrade if HP >= 2)
+;;   3 = bet (2-bit gamble for +4 bits / item / lose, up to 3 uses)
+;; Modes 2 and 3 are gated by sr_cooldown.
 ;;===============================================================================
 update_special_room_asm::
     call _sr_update_room_spikes
@@ -513,6 +558,9 @@ ret
 
 ;;===============================================================================
 ;; DRAW_SPECIAL_ROOM_ASM
+;; When dirty_groups bit 0 is set, clears bit 0, draws room_spikes, and
+;; renders the active sr_mode visual (puzzle plates, temple altar+label,
+;; store divider, or bet pad+label).
 ;;===============================================================================
 draw_special_room_asm::
     ld hl , #dirty_groups

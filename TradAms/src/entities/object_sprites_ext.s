@@ -1,3 +1,12 @@
+;; ============================================================================
+;; object_sprites_ext.s - Extended Item & Relic Sprite Assets (ZX7B Compressed)
+;;
+;; Responsibilities:
+;;   - Stores ZX7B-compressed pixel data for extended tier-unlocked items and
+;;     boss relics (IDs 17..40, 24 sprites of 64 bytes each = 1536 bytes).
+;;   - Decompresses the sprite pack on first use into 0x9100..0x96FF via
+;;     init_extra_objects_sprites_asm.
+;; ============================================================================
 ;; Extended object sprites 17..40 (ZX7B compressed, decompressed to 0x9100..0x96FF)
 SPR_CPU_OVERCLOCK == #0x9100
 SPR_TURBO_BUS == #0x9140

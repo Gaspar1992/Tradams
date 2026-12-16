@@ -1,3 +1,5 @@
+"""Collision matrix tests covering AABB boundaries, walls, obstacles, doors, bullets, and spawns."""
+
 import pytest
 from z80_harness import TradAmsVM
 
@@ -22,6 +24,7 @@ from z80_harness import TradAmsVM
 def test_aabb_collision_exact_boundaries(
     vm: TradAmsVM, bx: int, bw: int, by: int, bh: int, expected_hit: bool
 ) -> None:
+    """Verify collision_entities_asm on 1-unit overlaps, exact adjacency, and full containment."""
     ent_a = 0x7000
     ent_b = 0x7010
     vm.write_entity(ent_a, x=40, w=4, y=80, h=16)
@@ -52,6 +55,7 @@ def test_player_movement_clamped_on_all_four_walls(
     min_y: int,
     max_y: int,
 ) -> None:
+    """Verify player_update_asm clamps player coordinates within room bounds on all 4 walls."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     pos = vm.addr("player_position")
@@ -77,6 +81,7 @@ def test_player_movement_clamped_on_all_four_walls(
 def test_player_blocked_by_obstacle_from_all_four_sides(
     vm: TradAmsVM, px: int, py: int, dx: int, dy: int
 ) -> None:
+    """Verify move_entity_safe_asm reverts movement when approaching an obstacle from any side."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.write_u8(vm.addr("room_obstacles_count"), 1)
@@ -105,6 +110,7 @@ def test_player_blocked_by_obstacle_from_all_four_sides(
 def test_player_solid_vs_nonsolid_enemy_collisions(
     vm: TradAmsVM, enemy_type: int, expected_solid: bool
 ) -> None:
+    """Verify check_solid_enemy_collision_asm distinguishes solid (Miner/Turret) from non-solid enemies."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, enemy_type, 0])
@@ -120,6 +126,7 @@ def test_player_solid_vs_nonsolid_enemy_collisions(
 
 
 def test_player_contact_damage_respects_cooldown_and_burrower_intangibility(vm: TradAmsVM) -> None:
+    """Verify player contact damage honors invulnerability cooldown and Burrower hidden phases."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])  # Robot
@@ -163,6 +170,7 @@ def test_player_contact_damage_respects_cooldown_and_burrower_intangibility(vm: 
 def test_player_doors_collision_all_four_directions_and_locked_guard(
     vm: TradAmsVM, px: int, py: int, action_bit: int, expected_delta: int
 ) -> None:
+    """Verify doors_collision_asm triggers room deltas in all 4 directions unless combat-locked."""
     vm.call("initialize_player_asm")
     vm.write_bytes(vm.addr("actual_room"), [10, 0xFF, 1, 1])  # all 4 doors open
     vm.write_bytes(vm.addr("EXISTING_DOORS"), [1, 1, 1, 1])
@@ -194,6 +202,7 @@ def test_player_doors_collision_all_four_directions_and_locked_guard(
 def test_normal_bullet_dies_on_obstacle_and_all_four_walls(
     vm: TradAmsVM, bx: int, by: int, speed: int, direction: int
 ) -> None:
+    """Verify standard player bullets deactivate on room walls and obstacles."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_attacks_asm")
@@ -217,6 +226,7 @@ def test_normal_bullet_dies_on_obstacle_and_all_four_walls(
 
 
 def test_piercing_bullet_hits_two_enemies_in_line(vm: TradAmsVM) -> None:
+    """Verify SHOT_PIERCE bullets pass through and damage two aligned enemies after pierce cooldown."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.call("reset_attacks_asm")
@@ -252,6 +262,7 @@ def test_piercing_bullet_hits_two_enemies_in_line(vm: TradAmsVM) -> None:
 
 
 def test_enemy_bullet_blocked_by_obstacle_and_respects_player_invulnerability(vm: TradAmsVM) -> None:
+    """Verify enemy hazard bullets stop on obstacles and do not damage an invulnerable player."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemy_hazards_asm")
@@ -282,6 +293,7 @@ def test_enemy_bullet_blocked_by_obstacle_and_respects_player_invulnerability(vm
 
 
 def test_robot_reverts_and_stuns_on_other_enemy_or_obstacle(vm: TradAmsVM) -> None:
+    """Verify robots pass through each other but revert and stun for 6 ticks on obstacles."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -328,6 +340,7 @@ def test_robot_reverts_and_stuns_on_other_enemy_or_obstacle(vm: TradAmsVM) -> No
     ],
 )
 def test_bosses_never_overlap_any_door_entry_point(vm: TradAmsVM, boss_fn: str) -> None:
+    """Verify no boss spawn box overlaps any of the 4 cardinal door entry points."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
     vm.call(boss_fn)
@@ -346,6 +359,7 @@ def test_bosses_never_overlap_any_door_entry_point(vm: TradAmsVM, boss_fn: str) 
 def test_normal_enemies_never_spawn_on_player_entry_door(
     vm: TradAmsVM, px: int, py: int
 ) -> None:
+    """Verify set_enemies_room_asm keeps a safe clearance around the player's entry door."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.write_u8(vm.addr("actual_level"), 16)

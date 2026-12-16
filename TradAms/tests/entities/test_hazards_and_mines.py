@@ -1,7 +1,10 @@
+"""Tests for enemy bullets, player/enemy mines, solid fuse timing, and blast FX."""
+
 from z80_harness import TradAmsVM
 
 
 def test_enemy_bullet_spawns_moves_and_damages_player(vm: TradAmsVM) -> None:
+    """Verify enemy bullets spawn, advance per frame, and deal contact damage to the player."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemy_hazards_asm")
 
@@ -27,6 +30,7 @@ def test_enemy_bullet_spawns_moves_and_damages_player(vm: TradAmsVM) -> None:
 
 
 def test_enemy_mine_spawns_and_triggers_collision(vm: TradAmsVM) -> None:
+    """Verify enemy mines spawn at target coordinates and trigger damage on player overlap."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemy_hazards_asm")
 
@@ -49,6 +53,7 @@ def test_enemy_mine_spawns_and_triggers_collision(vm: TradAmsVM) -> None:
 
 
 def test_player_mine_arms_explodes_and_updates_blast_fx(vm: TradAmsVM) -> None:
+    """Verify player mines count down, detonate, and drive the blast FX lifecycle."""
     vm.call("initialize_player_asm")
     vm.call("reset_player_mines_asm")
     vm.call("reset_enemies_room_asm")
@@ -81,6 +86,7 @@ def test_player_mine_arms_explodes_and_updates_blast_fx(vm: TradAmsVM) -> None:
 
 
 def test_hazard_and_mine_draw_routines_stay_in_budget(vm: TradAmsVM) -> None:
+    """Verify hazard and mine draw routines execute within the frame T-state budget."""
     vm.call("reset_enemy_hazards_asm")
     vm.call("reset_player_mines_asm")
     t1 = vm.call("draw_enemy_hazards_asm")
@@ -90,6 +96,7 @@ def test_hazard_and_mine_draw_routines_stay_in_budget(vm: TradAmsVM) -> None:
 
 
 def test_mines_stay_solid_visible_without_blinking_and_explode_at_2_5s(vm: TradAmsVM) -> None:
+    """Verify both enemy and player mines remain solidly visible (no blink) and explode at 125 ticks (2.5s)."""
     def vram_addr(x: int, y: int) -> int:
         return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
 

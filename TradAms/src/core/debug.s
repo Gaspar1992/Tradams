@@ -1,3 +1,17 @@
+;; ============================================================================
+;; Module: core/debug.s
+;; Description:
+;;   Developer-only debug overlay, hotkeys, and main-menu tier selector
+;;   compiled only when DEBUG_BUILD != 0 (via src/build_mode.inc).
+;;
+;; Data Layouts:
+;;   - DBG_TIER_KEYS: CPCtelera keycodes for keys 0..4 to force unlock tiers.
+;;   - debug_key_cooldown / debug_hud_tick: debounce & HUD refresh throttlers.
+;;
+;; Engine Integration:
+;;   - debug_update_asm & debug_draw_hud_asm are called from game.s main loop.
+;;   - debug_menu_draw_asm & debug_menu_input_asm hook into main_menu.
+;; ============================================================================
 .include "src/build_mode.inc"
 
 .ifne DEBUG_BUILD
@@ -33,9 +47,14 @@ DBG_TIER_KEYS:
 
 .area _CODE
 
-;;===============================================================================
-;; FUNCTION DEBUG_UPDATE_ASM (DEV ONLY: 1=+5 keys/mines, 2=clear enemies, 3=next lvl)
-;;===============================================================================
+;; ============================================================================
+;; debug_update_asm
+;;   Polls dev hotkeys with a 15-frame cooldown: Key 1 grants +5 keys and +5
+;;   mines, Key 2 kills all active enemies in the room, Key 3 advances level.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: None (clobbers A, B, DE, HL, IX, IY).
+;; ============================================================================
 debug_update_asm::
 	ld hl , #debug_key_cooldown
 	ld a  , (hl)
@@ -87,9 +106,14 @@ _dbg_set_cd:
 	ld (hl) , #15
 ret
 
-;;===============================================================================
-;; FUNCTION DEBUG_DRAW_HUD_ASM (DEV ONLY: R=room T=type E=enemies L=lock)
-;;===============================================================================
+;; ============================================================================
+;; debug_draw_hud_asm
+;;   Draws compact room/entity diagnostics at Y=12 every 8th frame:
+;;   R=actual_room[0], T=actual_room[2], E=active enemies, L=combat lock.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: None (clobbers A, C, DE, HL, IX).
+;; ============================================================================
 debug_draw_hud_asm::
 	ld hl , #debug_hud_tick
 	inc (hl)
@@ -142,9 +166,14 @@ _dbg_draw_pair:
 	call draw_sentence
 ret
 
-;;===============================================================================
-;; DEBUG_MENU_DRAW_ASM (DEV ONLY: shows active unlock tier & level cap at Y=184)
-;;===============================================================================
+;; ============================================================================
+;; debug_menu_draw_asm
+;;   Renders the active max_unlocked_tier and level cap banner at (10, 184)
+;;   on the main menu screen.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: None (clobbers A, HL, IX).
+;; ============================================================================
 debug_menu_draw_asm::
 	ld ix , #Sentences_values
 	ld 0(ix) , #10
@@ -164,10 +193,14 @@ debug_menu_draw_asm::
 	call draw_sentence
 ret
 
-;;===============================================================================
-;; DEBUG_MENU_INPUT_ASM (DEV ONLY: keys 0..4 select unlock tier 0..4)
-;; Output: A = 1 (NZ) if a tier shortcut was handled, 0 (Z) otherwise.
-;;===============================================================================
+;; ============================================================================
+;; debug_menu_input_asm
+;;   Checks keys 0..4 on the main menu to set max_unlocked_tier directly and
+;;   redraws the dev banner if changed.
+;; Inputs: None.
+;; Outputs: A = 1 (NZ) if a tier key was pressed, 0 (Z) otherwise.
+;; Preserves: None (clobbers A, BC, DE, HL, IX).
+;; ============================================================================
 debug_menu_input_asm::
 	ld hl , #DBG_TIER_KEYS
 	ld b  , #5

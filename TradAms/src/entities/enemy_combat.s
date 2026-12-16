@@ -1,3 +1,17 @@
+;; ============================================================================
+;; enemy_combat.s - Enemy Collision Detection, Damage & Knockback
+;;
+;; Responsibilities:
+;;   - Resolves player projectile hits against active enemies
+;;     (enemies_bullet_collision_asm), supporting piercing cooldowns,
+;;     boss armor/intangibility, and Snake tail damage routing.
+;;   - Handles enemy contact damage and knockback against the player
+;;     (player_enemies_collision_asm).
+;;   - Provides mine contact checks (mine_check_enemy_contact_asm), solid
+;;     enemy obstacle checks (check_solid_enemy_collision_asm), and AoE
+;;     mine explosion damage (mine_explode_damage_asm).
+;; ============================================================================
+
 .area _DATA
 
 ENEMY_JUMPER     = #3
@@ -56,6 +70,11 @@ active_attack_list:  .ds 10
 
 ;;===============================================================================
 ;; FUNCTION ENEMIES_BULLET_COLLISION_ASM
+;; Builds a compact active bullet list and tests collisions against all
+;; tangible active enemies, applying damage and hit-flash (10 ticks) or
+;; routing Snake body hits to snake_damage_tail_asm.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 enemies_bullet_collision_asm::
 	call rebuild_active_enemies_asm
@@ -219,7 +238,13 @@ _next_bullet_to_evaluate:
 	xor a 								;; A = 0
 ret
 
+;;===============================================================================
 ;; FUNCTION PLAYER_ENEMIES_COLLISION_ASM
+;; Checks contact between the player and tangible EFLAG_CONTACT_DMG enemies when
+;; player_damage_cooldown == 0; deals damage, sets cooldown, and applies
+;; knockback + stun/AI timer unless EFLAG_NO_KNOCKBACK is set.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 player_enemies_collision_asm::
 	ld hl , #player_damage_cooldown		;; HL = Player Damage Cooldown
@@ -346,9 +371,10 @@ _next_PE_collision:
 ret
 
 ;;===============================================================================
-;; FUNCTION MINER_STATE_MACHINE
-
-;; Input: IY = Mine TEntity | Output: A = 1 if contact, 0 otherwise
+;; FUNCTION MINE_CHECK_ENEMY_CONTACT_ASM
+;; Checks if any active enemy overlaps the given mine entity.
+;; Input:  IY = Mine entity position pointer
+;; Output: A = 1 if contact, 0 otherwise
 ;;===============================================================================
 mine_check_enemy_contact_asm::
 	ld hl , #all_defined_enemies
@@ -382,7 +408,9 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION CHECK_SOLID_ENEMY_COLLISION_ASM
-;; Input: IY = TEntity | Output: A = 1 (NZ) if colliding with Turret/Minelayer, 0 (Z)
+;; Tests whether an entity collides with any active enemy marked EFLAG_SOLID.
+;; Input:  IY = Entity position pointer
+;; Output: A = 1 (NZ) if colliding with a solid enemy, 0 (Z) otherwise
 ;; Preserves: IY
 ;;===============================================================================
 check_solid_enemy_collision_asm::
@@ -433,7 +461,10 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION MINE_EXPLODE_DAMAGE_ASM
-;; Input: IY = Mine TEntity
+;; Deals 8 AoE damage (and 10-tick hit flash) to all tangible, unarmored
+;; active enemies within blast range of the detonating mine.
+;; Input:  IY = Mine entity position pointer
+;; Output: None
 ;;===============================================================================
 mine_explode_damage_asm::
 	ld hl , #all_defined_enemies

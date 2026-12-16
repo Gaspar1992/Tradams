@@ -1,3 +1,14 @@
+;; ============================================================================
+;; Module: core/keyboard.s
+;; Description:
+;;   Keyboard matrix scanner and action bitmask builder. Polls 8 bound keys
+;;   (Q=bit7, E=bit6, ESC=bit5, SPACE=bit4, A=bit3, D=bit2, W=bit1, S=bit0)
+;;   via CPCtelera and packs their pressed states into actual_action.
+;;
+;; Engine Integration:
+;;   - keyboard_function is called at 50Hz (every 6th 300Hz interrupt) from
+;;     interruption_function in core/options.s.
+;; ============================================================================
 .area _DATA
 ;;===============================================================================
 ;; DEFINED CONSTANTS
@@ -30,12 +41,14 @@ number_actions 	= #8		  ;; Number of Used Keys
 
 
 
-;;===============================================================================
-;; FUNCTION KEYBOARD_FUNCTION
-;;
-;; Input parameters :   B => Iterator
-;;                     HL => Pointer to Keys
-;;===============================================================================
+;; ============================================================================
+;; keyboard_function
+;;   Scans the CPC keyboard matrix and packs the 8 bound action keys into
+;;   actual_action (bit 7..0 = Q, E, ESC, SPACE, A, D, W, S).
+;; Inputs: None.
+;; Outputs: A = C = actual_action bitmask; Z flag set if no bound key pressed.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 keyboard_function::
 	call cpct_scanKeyboard_asm  ;; Read KeyBoard
 	ld hl , #keys			    ;; Keys

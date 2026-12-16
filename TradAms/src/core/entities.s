@@ -1,3 +1,22 @@
+;; ============================================================================
+;; Module: core/entities.s
+;; Description:
+;;   Entity component macros and static RAM allocations for the player, doors,
+;;   objects (10 slots), enemies (8 slots), attacks/bullets (30 slots),
+;;   menu sprites, and exit stairs.
+;;
+;; Data Layouts:
+;;   - Position (6 bytes): x, width, last_x, y, height, last_y.
+;;   - Skills (8 bytes): x_speed, y_speed, life, max_life, damage, fire_rate,
+;;     bullet_speed, bullet_range.
+;;   - Bag (3 bytes): bits, keys, bombs.
+;;   - Vision (2 bytes): actual_vision (0=DOWN,1=UP,2=RIGHT,3=LEFT), last_vision.
+;;
+;; Engine Integration:
+;;   - Stride constants (number_of_*_parameters) and contiguous arrays
+;;     (all_position_objects, all_enemy_position, all_enemy_skills,
+;;     all_attack_position, entity_doors_asm) are indexed by core/game modules.
+;; ============================================================================
 .area _DATA
 
 ;;===============================================================================

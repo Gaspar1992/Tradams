@@ -1,7 +1,10 @@
+"""Tests for player stats, invulnerability, floor-heal dirty tracking, shots, and consumables."""
+
 from z80_harness import TradAmsVM
 
 
 def test_player_add_skills_clamps_life_and_sets_hud_dirty(vm: TradAmsVM) -> None:
+    """Verify player_add_skills_values_asm clamps life to max_life and marks HUD dirty."""
     vm.call("initialize_player_asm")
     max_life = vm.read_u8(vm.addr("player_skills") + 3)
     # Damage by 1, then heal by 20 -> must clamp to max_life
@@ -18,6 +21,7 @@ def test_player_add_skills_clamps_life_and_sets_hud_dirty(vm: TradAmsVM) -> None
 
 
 def test_player_invulnerability_is_three_seconds(vm: TradAmsVM) -> None:
+    """Verify set_damage_cooldown sets player_damage_cooldown to 150 frames (3s at 50Hz)."""
     vm.call("set_damage_cooldown")
     assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
 
@@ -37,6 +41,7 @@ def test_player_walking_top_row_does_not_trigger_heal(vm):
 
 
 def test_redraw_player_only_when_enemy_overlaps(vm):
+    """Verify redraw_player_if_enemy_overlap_asm skips redraw when no enemy overlaps the player."""
     vm.call("initialize_player_asm")
     flag = vm.addr("frame_redraw_dirty")
     vm.write_u8(vm.addr("player_dirty_after"), 0)
@@ -55,6 +60,7 @@ def test_redraw_player_only_when_enemy_overlaps(vm):
 
 
 def test_reset_attacks_stack_and_bounds(vm: TradAmsVM) -> None:
+    """Verify reset_attacks_asm does not overwrite memory past the all_attacks buffer."""
     # Guard memory immediately after all_attacks against the old BC-clobber 256-loop bug
     guard_addr = vm.addr("all_attacks") + 10 * 5 + 10  # past max_attack_into_screen + aux
     vm.write_bytes(guard_addr, [0x5A] * 16)
@@ -63,6 +69,7 @@ def test_reset_attacks_stack_and_bounds(vm: TradAmsVM) -> None:
 
 
 def test_shot_pierce_keeps_bullet_alive_and_uses_cooldown(vm: TradAmsVM) -> None:
+    """Verify SHOT_PIERCE keeps the bullet active after hitting an enemy and applies a 4-tick cooldown."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.call("reset_attacks_asm")
@@ -100,6 +107,7 @@ def test_shot_pierce_keeps_bullet_alive_and_uses_cooldown(vm: TradAmsVM) -> None
 
 
 def test_shot_parabolic_flies_over_obstacles_and_curves_y(vm: TradAmsVM) -> None:
+    """Verify SHOT_PARABOLIC bullets arc over obstacles while airborne."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_attacks_asm")
@@ -124,6 +132,7 @@ def test_shot_parabolic_flies_over_obstacles_and_curves_y(vm: TradAmsVM) -> None
 
 
 def test_shot_bounce_reverses_once_on_obstacle(vm: TradAmsVM) -> None:
+    """Verify SHOT_BOUNCE reverses bullet direction and negates speed once on obstacle impact."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_attacks_asm")
@@ -147,6 +156,7 @@ def test_shot_bounce_reverses_once_on_obstacle(vm: TradAmsVM) -> None:
 
 
 def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> None:
+    """Verify SHOT_PIERCE | SHOT_PARABOLIC | SHOT_BOUNCE combine cleanly in one bullet lifecycle."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -198,6 +208,7 @@ def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> N
 
 
 def test_player_consumables_add_and_clamp(vm: TradAmsVM) -> None:
+    """Verify player_add_consumables_values_asm adds/subtracts bits, keys, and mines and clamps at 99."""
     vm.call("initialize_player_asm")
     bag = vm.addr("player_bag")
     b0, k0, m0 = vm.read_u8(bag), vm.read_u8(bag + 1), vm.read_u8(bag + 2)
@@ -217,6 +228,7 @@ def test_player_consumables_add_and_clamp(vm: TradAmsVM) -> None:
 
 
 def test_player_update_movement_attack_mine_and_render_helpers(vm: TradAmsVM) -> None:
+    """Verify player_update_asm movement, shooting, mine placement, and render/clean helpers."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_attacks_asm")
@@ -249,6 +261,7 @@ def test_player_update_movement_attack_mine_and_render_helpers(vm: TradAmsVM) ->
 
 
 def test_bouncing_bullet_clean_marks_player_dirty_and_redraws(vm: TradAmsVM) -> None:
+    """Verify cleaning a rect overlapping the player sets player_dirty_after and triggers redraw."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)

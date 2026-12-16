@@ -1,8 +1,21 @@
-;;===============================================================================
-;; MUSIC (AY-3-8912 channels B + C, channel A is reserved for SFX)
-;; Generated note data. Steps are 2 bytes: note on channel B (bass), note on
-;; channel C (lead). Note 0 = rest, 1..49 = C2..C6. Track ends with 0xFF.
-;;===============================================================================
+;; ============================================================================
+;; Module: audio/music.s
+;; Description:
+;;   AY-3-8912 background music sequencer and track data. Uses hardware
+;;   channels B (bass) and C (lead), leaving channel A and noise free for SFX.
+;;
+;; Data Layouts:
+;;   - music_periods: 50 16-bit AY tone period entries (0 = rest, 1..49 = C2..C6).
+;;   - Track format: 1-byte step duration (in 50Hz frames), followed by 2-byte
+;;     steps (channel B note, channel C note), terminated by 0xFF.
+;;   - Fade state: music_fade_state (0=idle, 1=fading out, 2=fading in) with
+;;     attenuation music_fade_vol (0..15).
+;;
+;; Engine Integration:
+;;   - music_update_asm is invoked at 300Hz from interruption_function and
+;;     divides down by 6 to a 50Hz tick.
+;;   - Theme changes use DI/EI around state updates shared with the ISR.
+;; ============================================================================
 
 .area _DATA
 
@@ -198,10 +211,14 @@ MUSIC_FADE_SPEED = #3           ;; 50Hz ticks per fade step (~0.9s out + ~0.9s i
 
 .area _CODE
 
-;;===============================================================================
-;; MUSIC_ROOM_THEME_ASM
-;;  Picks the theme from the current room ID and starts it (no-op if unchanged).
-;;===============================================================================
+;; ============================================================================
+;; music_room_theme_asm
+;;   Selects and fades to the appropriate music theme for the current room ID
+;;   (normal=0, special=1, boss=2 if boss room is not yet finished).
+;; Inputs: None (reads actual_room+2 and actual_room+3).
+;; Outputs: None.
+;; Preserves: None (clobbers A, B, DE, HL).
+;; ============================================================================
 music_room_theme_asm::
     ld hl , #actual_room
     inc hl
@@ -227,12 +244,15 @@ _mrt_check_boss:
 _mrt_normal:
     xor a
 
-;;===============================================================================
-;; MUSIC_FADE_TO_THEME_ASM
-;;  Input: A = target theme (0 normal, 1 special, 2 boss).
-;;  Smoothly fades out current theme, switches track, and fades in.
-;;  Falls back to instant load if music is not actively playing (music_on != 1).
-;;===============================================================================
+;; ============================================================================
+;; music_fade_to_theme_asm
+;;   Transitions to a target theme by fading out the active track, swapping
+;;   tracks at silence, and fading back in. Falls back to an instant load
+;;   when music_on != 1.
+;; Inputs: A = target theme index (0=normal, 1=special, 2=boss).
+;; Outputs: None.
+;; Preserves: None (clobbers A, B, DE, HL).
+;; ============================================================================
 music_fade_to_theme_asm::
     ld b  , a
     ld a  , (music_fade_state)
@@ -265,10 +285,14 @@ _mft_start_fade:
     ei
 ret
 
-;;===============================================================================
-;; MUSIC_SET_THEME_ASM
-;;  Input: A = theme (0 normal, 1 special, 2 boss). Restarts only if it changes.
-;;===============================================================================
+;; ============================================================================
+;; music_set_theme_asm
+;;   Immediately loads and starts a music theme if it differs from music_theme.
+;;   Disables interrupts while updating sequencer pointers read by the 300Hz ISR.
+;; Inputs: A = target theme index (0=normal, 1=special, 2=boss).
+;; Outputs: None.
+;; Preserves: None (clobbers A, DE, HL).
+;; ============================================================================
 music_set_theme_asm::
     ld hl , #music_theme
     cp (hl)
@@ -318,10 +342,14 @@ _music_load_track_di:
     ld (hl) , #3
 ret
 
-;;===============================================================================
-;; MUSIC_STOP_ASM
-;;  Silences channels B + C and forgets the current theme.
-;;===============================================================================
+;; ============================================================================
+;; music_stop_asm
+;;   Clears fade state, resets music_theme to 0xFF, and schedules channel B/C
+;;   silence on the next ISR tick if music was active.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, IX, IY (clobbers A, HL).
+;; ============================================================================
 music_stop_asm::
     di
     xor a
@@ -340,9 +368,15 @@ _ms_done:
     ei
 ret
 
-;;===============================================================================
-;; MUSIC_UPDATE_ASM (Called at 300Hz from interruption_function)
-;;===============================================================================
+;; ============================================================================
+;; music_update_asm
+;;   300Hz interrupt-driven music tick. Handles start/silence requests, divides
+;;   300Hz down to 50Hz via music_div, steps fade attenuation, advances track
+;;   notes, and applies per-frame volume decay down to MUSIC_VOL_FLOOR.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 music_update_asm::
     ld hl , #music_on
     ld a  , (hl)

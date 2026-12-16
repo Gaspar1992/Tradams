@@ -1,3 +1,13 @@
+;; ============================================================================
+;; MainMenu.s - Main Menu Graphics Decompression, Rendering & Cleanup
+;;
+;; Responsibilities:
+;;   - Stores ZX7B-compressed title banner and player HQ artwork
+;;     (MAIN_MENU_PACK_ZX7B), decompressed on demand to 0x8000..0x8829.
+;;   - Renders the main menu screen (draw_main_menu) and erases menu sprites
+;;     and text while restoring the green gameplay palette (clear_main_menu).
+;; ============================================================================
+
 .area _DATA
 
 ;; MainMenu sprites (ZX7B compressed, decompressed on demand to 0x8000..0x8829)
@@ -150,6 +160,13 @@ palette_size 	= #4
 ;	ld a , (de)					;; 
 ;ret
 
+;;===============================================================================
+;; FUNCTION DRAW_MAIN_MENU
+;; Decompresses title/HQ sprites to 0x8000..0x8829, draws all four menu
+;; sprite blocks, and renders the main menu option sentences.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 draw_main_menu::
 	ld hl , #MAIN_MENU_PACK_ZX7B_END
 	ld de , #0x8829
@@ -169,6 +186,13 @@ draw_main_menu::
     call draw_main_senteces_menu
 ret
 
+;;===============================================================================
+;; FUNCTION CLEAR_MAIN_MENU
+;; Erases all four main menu sprite blocks and menu sentences, then restores
+;; palette_GREEN (4 entries) for gameplay.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 clear_main_menu::
     ld hl , #title_0_position
     call clean_last_position_entity

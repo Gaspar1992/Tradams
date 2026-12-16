@@ -1,3 +1,11 @@
+;; ============================================================================
+;; Module: bosses/overlord_sprites.s
+;; Description:
+;;   ZX7B-compressed sprite pack for the Mainframe Overlord final boss
+;;   (12x48 Mode 1 sprites: shielded and exposed-core states). Decompressed on
+;;   demand into high-RAM scratch space (0x8000..0x847F) via
+;;   cpct_zx7b_decrunch_s_asm.
+;; ============================================================================
 ;; Final Boss: Mainframe Overlord sprites (12x48 Mode 1, ZX7B -> 0x8000..0x847F)
 OVERLORD_SPRITE_SHIELD == #0x8000
 OVERLORD_SPRITE_CORE   == #0x8240

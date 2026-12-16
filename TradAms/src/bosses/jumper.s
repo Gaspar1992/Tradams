@@ -1,3 +1,19 @@
+;; ============================================================================
+;; Module: bosses/jumper.s
+;; Description:
+;;   AI state machine for the Jumper boss (enemy type 3, 12x48 in slot 0).
+;;   Executes bursts of targeted jumps toward the player's centered position
+;;   and becomes vulnerable (jumper_tired = 1) after jumper_max_jumps landings.
+;;
+;; Data Layouts:
+;;   - jumper_phase (0..3): CROUCH, JUMP, LAND, TIRED.
+;;   - jumper_tx, jumper_ty: target coordinates latched at end of CROUCH.
+;;   - Scaled parameters: jumper_max_jumps, jumper_step_x, jumper_step_y.
+;;
+;; Engine Integration:
+;;   - Runs on the enemy stagger (every 2nd frame); moves via
+;;     move_entity_safe_asm and swaps sprites via set_enemy_sprite_cleanly_asm.
+;; ============================================================================
 .area _DATA
 
 .globl get_enemy_position
@@ -48,9 +64,14 @@ jumper_ty:         .db #0
 
 .area _CODE
 
-;;===============================================================================
-;; JUMPER_RESET_ASM
-;;===============================================================================
+;; ============================================================================
+;; jumper_reset_asm
+;;   Resets Jumper phase, jump counter, and tired flag, and sets jumper_timer
+;;   to JUMPER_CROUCH_TICKS.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
 jumper_reset_asm::
     xor a
     ld (jumper_phase) , a
@@ -60,9 +81,14 @@ jumper_reset_asm::
     ld (jumper_timer) , a
 ret
 
-;;===============================================================================
-;; JUMPER_STATE_MACHINE (boss is always enemy slot 0)
-;;===============================================================================
+;; ============================================================================
+;; jumper_state_machine
+;;   Advances the Jumper boss state machine in slot 0 through CROUCH, JUMP,
+;;   LAND, and TIRED phases.
+;; Inputs: None (reads enemy slot 0 position and player_position).
+;; Outputs: Updates boss coordinates, sprite, and vulnerability state.
+;; Preserves: None (clobbers A, BC, DE, HL, IX, IY).
+;; ============================================================================
 jumper_state_machine::
     ld c , #0
     call get_enemy_position

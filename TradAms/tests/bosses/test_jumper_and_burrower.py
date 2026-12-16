@@ -1,3 +1,5 @@
+"""Tests for the Jumper and Burrower bosses: state cycles, armor, VRAM fast-paths, and scaling."""
+
 from z80_harness import TradAmsVM
 
 
@@ -15,6 +17,7 @@ def _fire_bullet_at_boss(vm: TradAmsVM) -> None:
 
 
 def test_boss_is_jumper_three_times_player_size(vm: TradAmsVM) -> None:
+    """Verify Jumper boss dimensions are 3x the player sprite size."""
     pos = _spawn_boss(vm)
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
     assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # ENEMY_JUMPER
@@ -23,6 +26,7 @@ def test_boss_is_jumper_three_times_player_size(vm: TradAmsVM) -> None:
 
 
 def test_jumper_tires_after_three_jumps(vm: TradAmsVM) -> None:
+    """Verify Jumper enters the tired state after completing three leaps."""
     pos = _spawn_boss(vm)
     vm.write_entity(vm.addr("player_position"), x=60, w=4, y=120, h=16)
     jumps = 0
@@ -42,6 +46,7 @@ def test_jumper_tires_after_three_jumps(vm: TradAmsVM) -> None:
 
 
 def test_jumper_only_takes_damage_while_tired(vm: TradAmsVM) -> None:
+    """Verify Jumper ignores bullet damage until it enters the tired state."""
     _spawn_boss(vm)
     life_addr = vm.addr("all_enemy_skills") + 2
     start_life = vm.read_u8(life_addr)
@@ -59,6 +64,7 @@ def test_jumper_only_takes_damage_while_tired(vm: TradAmsVM) -> None:
 
 
 def test_jumper_is_not_solid_and_deals_contact_damage(vm: TradAmsVM) -> None:
+    """Verify Jumper allows overlap while dealing contact damage to the player."""
     pos = _spawn_boss(vm)
     vm.call("initialize_player_asm")
     boss_x = vm.read_u8(pos)
@@ -77,6 +83,7 @@ def test_jumper_is_not_solid_and_deals_contact_damage(vm: TradAmsVM) -> None:
 
 
 def test_jumper_recovers_from_tired_without_corrupting_last_y(vm: TradAmsVM) -> None:
+    """Verify Jumper recovery from tired state preserves last_y for clean VRAM erasure."""
     pos = _spawn_boss(vm)
     vm.write_entity(pos, x=34, w=12, y=40, h=48, lx=34, ly=40)
     vm.write_u8(vm.addr("jumper_phase"), 3)
@@ -92,6 +99,7 @@ def test_jumper_recovers_from_tired_without_corrupting_last_y(vm: TradAmsVM) -> 
 
 
 def test_jumper_mine_respects_armor_and_hits_full_body(vm: TradAmsVM) -> None:
+    """Verify mines respect Jumper armor state and collide across its full hitbox."""
     _spawn_boss(vm)
     mine_addr = 0x9000
     vm.write_entity(mine_addr, x=44, w=2, y=100, h=4)  # bottom-right corner of 12x48 boss at (34, 60)
@@ -108,6 +116,7 @@ def test_jumper_mine_respects_armor_and_hits_full_body(vm: TradAmsVM) -> None:
 
 
 def test_jumper_death_clears_boss_room_and_spawns_stairs(vm: TradAmsVM) -> None:
+    """Verify defeating Jumper clears the boss room and spawns exit stairs."""
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     _spawn_boss(vm)
     vm.write_u8(vm.addr("all_enemy_skills") + 2, 0)
@@ -119,6 +128,7 @@ def test_jumper_death_clears_boss_room_and_spawns_stairs(vm: TradAmsVM) -> None:
 
 
 def test_boss_room_has_no_obstacles(vm: TradAmsVM) -> None:
+    """Verify boss rooms remain free of tactical room obstacles."""
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     for room_idx in range(8):
         vm.write_u8(vm.addr("actual_room"), room_idx)
@@ -127,6 +137,7 @@ def test_boss_room_has_no_obstacles(vm: TradAmsVM) -> None:
 
 
 def test_jumper_draw_and_update_tstate_budget(vm: TradAmsVM) -> None:
+    """Verify Jumper update and draw routines stay within the frame T-state budget."""
     _spawn_boss(vm)
     vm.call("init_mask_lut_asm")
     t_draw = vm.call("draw_sprite_masked_at_asm", hl=vm.addr("JUMPER_SPRITE_NORMAL"), bc=(60 << 8) | 34, de=(48 << 8) | 12)
@@ -136,6 +147,7 @@ def test_jumper_draw_and_update_tstate_budget(vm: TradAmsVM) -> None:
 
 
 def test_jumper_unmasked_fast_path_in_open_space(vm: TradAmsVM) -> None:
+    """Verify Jumper uses the unmasked fast draw path when not overlapping other sprites."""
     pos = _spawn_boss(vm)
     vm.write_u8(vm.addr("sr_mode"), 0)
     vm.write_entity(pos, x=20, w=12, y=60, h=48, lx=20, ly=60)
@@ -147,6 +159,7 @@ def test_jumper_unmasked_fast_path_in_open_space(vm: TradAmsVM) -> None:
 
 
 def test_boss_room_alternates_jumper_and_burrower_by_level(vm: TradAmsVM) -> None:
+    """Verify boss selection alternates between Jumper and Burrower across levels."""
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("set_boss_room_asm")
     assert vm.read_u8(vm.addr("all_defined_enemies") + 3) == 3  # ENEMY_JUMPER
@@ -159,6 +172,7 @@ def test_boss_room_alternates_jumper_and_burrower_by_level(vm: TradAmsVM) -> Non
 
 
 def test_burrower_dives_hides_and_ignores_bullets_underground(vm: TradAmsVM) -> None:
+    """Verify Burrower submerges cleanly and ignores bullets while underground."""
     vm.call("set_burrower_boss_asm")
     # Tick through INTRO (20) + DIVE (12)
     for _ in range(32):
@@ -175,6 +189,7 @@ def test_burrower_dives_hides_and_ignores_bullets_underground(vm: TradAmsVM) -> 
 
 
 def test_burrower_emerge_miss_stuns_and_allows_damage(vm: TradAmsVM) -> None:
+    """Verify missing the player on emerge stuns Burrower and exposes it to damage."""
     vm.call("set_burrower_boss_asm")
     vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16)  # far away
     vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
@@ -201,6 +216,7 @@ def test_burrower_emerge_miss_stuns_and_allows_damage(vm: TradAmsVM) -> None:
 
 
 def test_burrower_emerge_hit_damages_player_without_stun(vm: TradAmsVM) -> None:
+    """Verify hitting the player on emerge deals damage without stunning Burrower."""
     vm.call("initialize_player_asm")
     vm.call("set_burrower_boss_asm")
     vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)  # overlaps boss at (34, 60)
@@ -217,6 +233,7 @@ def test_burrower_emerge_hit_damages_player_without_stun(vm: TradAmsVM) -> None:
 
 
 def test_burrower_telegraph_is_visible_but_harmless_until_emerge(vm: TradAmsVM) -> None:
+    """Verify Burrower emerge telegraph is visible in VRAM but deals zero damage until surfacing."""
     vm.call("initialize_player_asm")
     vm.call("set_burrower_boss_asm")
     vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)
@@ -238,6 +255,7 @@ def test_burrower_telegraph_is_visible_but_harmless_until_emerge(vm: TradAmsVM) 
 
 
 def test_zx7b_boss_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
+    """Verify Jumper and Burrower ZX7B sprites decompress cleanly."""
     vm.call("set_jumper_boss_asm")
     j_norm = vm.read_bytes(0x8000, 576)
     j_tired = vm.read_bytes(0x8240, 576)
@@ -254,6 +272,7 @@ def test_zx7b_boss_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
 
 
 def test_boss_room_clear_drop_does_not_overlap_stairs(vm: TradAmsVM) -> None:
+    """Verify boss room reward drops do not spawn on top of exit stairs."""
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 0])  # BOSSES_ROOM
     vm.call("reset_objects_asm")
     vm.call("reset_enemies_room_asm")
@@ -268,6 +287,7 @@ def test_boss_room_clear_drop_does_not_overlap_stairs(vm: TradAmsVM) -> None:
 
 
 def test_boss_catalog_asymmetric_level_scaling(vm: TradAmsVM) -> None:
+    """Verify boss catalog HP and behavior scale asymmetrically by level."""
     # Jumper: Lv 1 vs Lv 10
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("set_jumper_boss_asm")
@@ -320,6 +340,7 @@ def test_boss_catalog_asymmetric_level_scaling(vm: TradAmsVM) -> None:
 
 
 def test_jumper_and_burrower_reset_restore_initial_state(vm: TradAmsVM) -> None:
+    """Verify resetting Jumper and Burrower restores their initial state cleanly."""
     vm.write_u8(vm.addr("jumper_phase"), 3)
     vm.write_u8(vm.addr("jumper_count"), 2)
     vm.write_u8(vm.addr("jumper_tired"), 1)
@@ -338,6 +359,7 @@ def test_jumper_and_burrower_reset_restore_initial_state(vm: TradAmsVM) -> None:
 
 
 def test_burrower_surfacing_does_not_erase_player_before_vsync(vm: TradAmsVM) -> None:
+    """Verify Burrower surfacing re-dirties an overlapping player so player pixels are preserved."""
     def vram_addr(x: int, y: int) -> int:
         return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
 

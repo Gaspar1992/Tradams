@@ -1,7 +1,10 @@
+"""Tests for the 40-item catalog, High-RAM ZX7B sprite decrunch, tier pools, and boss relics."""
+
 from z80_harness import TradAmsVM
 
 
 def test_extra_object_sprites_decompress_all_24_distinct(vm: TradAmsVM) -> None:
+    """Verify init_extra_objects_sprites_asm decrunches 24 unique 64-byte sprites at 0x9100."""
     vm.write_u8(vm.addr("ext_obj_sprites_ready"), 0)
     vm.write_bytes(0x9100, [0] * 1536)
     vm.call("init_extra_objects_sprites_asm")
@@ -14,6 +17,7 @@ def test_extra_object_sprites_decompress_all_24_distinct(vm: TradAmsVM) -> None:
 
 
 def test_get_object_by_id_o1_lookup_for_all_tiers(vm: TradAmsVM) -> None:
+    """Verify get_object_by_id indexes defined_objects_id in O(1) across all item tiers."""
     base = vm.addr("defined_objects_id")
     for obj_id in (1, 16, 17, 25, 32, 33, 36, 37, 40):
         vm.call("get_object_by_id", de=(obj_id << 8))
@@ -22,6 +26,7 @@ def test_get_object_by_id_o1_lookup_for_all_tiers(vm: TradAmsVM) -> None:
 
 
 def test_pick_unlocked_item_id_respects_tier_caps(vm: TradAmsVM) -> None:
+    """Verify pick_unlocked_item_id_asm restricts item drops to the unlocked tier pool."""
     vm.write_u8(vm.addr("max_unlocked_tier"), 0)
     seen_t0 = set()
     for _ in range(30):
@@ -42,6 +47,7 @@ def test_pick_unlocked_item_id_respects_tier_caps(vm: TradAmsVM) -> None:
 
 
 def test_run_boss_pool_shuffles_without_duplicates(vm: TradAmsVM) -> None:
+    """Verify init_run_boss_pool_asm deals all 12 boss relics (25..36) without repeats."""
     vm.call("init_run_boss_pool_asm")
     picked = []
     for _ in range(12):
@@ -51,6 +57,7 @@ def test_run_boss_pool_shuffles_without_duplicates(vm: TradAmsVM) -> None:
 
 
 def test_boss_shot_relics_stack_player_shot_flags(vm: TradAmsVM) -> None:
+    """Verify collecting boss shot relics 25, 26, 27 accumulates player_shot_flags bits."""
     vm.call("initialize_player_asm")
     vm.call("reset_objects_asm")
     assert vm.read_u8(vm.addr("player_shot_flags")) == 0
@@ -63,6 +70,7 @@ def test_boss_shot_relics_stack_player_shot_flags(vm: TradAmsVM) -> None:
 
 
 def test_boss_room_clear_drops_exclusive_boss_relic(vm: TradAmsVM) -> None:
+    """Verify clearing a locked boss room spawns a boss-exclusive relic (IDs 25..36)."""
     vm.call("initialize_player_asm")
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 0])  # BOSSES_ROOM
     vm.call("reset_objects_asm")
@@ -75,6 +83,7 @@ def test_boss_room_clear_drops_exclusive_boss_relic(vm: TradAmsVM) -> None:
 
 
 def test_new_boss_relics_35_36_grant_combo_shot_flags(vm: TradAmsVM) -> None:
+    """Verify boss relics 35 and 36 grant multi-flag shot combinations (0x06 and 0x07)."""
     vm.call("initialize_player_asm")
     vm.call("reset_objects_asm")
     vm.call("set_object_screen_asm", de=(35 << 8), bc=0x5028)
@@ -89,6 +98,7 @@ def test_new_boss_relics_35_36_grant_combo_shot_flags(vm: TradAmsVM) -> None:
 
 
 def test_pick_unlocked_item_id_all_five_tiers_0_to_4(vm: TradAmsVM) -> None:
+    """Verify pick_unlocked_item_id_asm matches the exact item pool for tiers 0..4."""
     expected_pools = {
         0: set(range(6, 17)),
         1: set(range(6, 20)),
@@ -112,6 +122,7 @@ def test_pick_unlocked_item_id_all_five_tiers_0_to_4(vm: TradAmsVM) -> None:
 
 
 def test_all_new_items_33_to_40_apply_expected_effects(vm: TradAmsVM) -> None:
+    """Verify items 33..40 apply their expected stat, resource, and heal effects."""
     pos_hl = vm.addr("all_position_objects")
     skills = vm.addr("player_skills")
 
@@ -160,6 +171,7 @@ def test_all_new_items_33_to_40_apply_expected_effects(vm: TradAmsVM) -> None:
 
 
 def test_hide_room_objects_and_overlap_dirty_marking(vm: TradAmsVM) -> None:
+    """Verify mark_objects_dirty_if_overlap_asm sets dirty_groups bit 1 and hide_room_objects_asm finishes cleanly."""
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
     vm.call("reset_objects_asm")
     vm.call("set_object_screen_asm", de=(6 << 8), bc=0x5028)

@@ -1,7 +1,10 @@
+"""Core engine utilities, Mode 1 rendering primitives, dirty-group observers, and tier progression tests."""
+
 from z80_harness import TradAmsVM
 
 
 def test_get_indexed_ptr_handles_carry_and_preserves_bc(vm: TradAmsVM) -> None:
+    """Verify get_indexed_ptr_asm adds A to HL with carry without clobbering BC or DE."""
     vm.call("get_indexed_ptr_asm", hl=0x80F0, a=0x20, bc=0x1234, de=0x5678)
     assert vm.cpu.hl == 0x8110
     assert vm.cpu.bc == 0x1234
@@ -9,6 +12,7 @@ def test_get_indexed_ptr_handles_carry_and_preserves_bc(vm: TradAmsVM) -> None:
 
 
 def test_draw_sprite_masked_transparent_black(vm: TradAmsVM) -> None:
+    """Verify draw_sprite_masked_at_asm treats pen 0 (black) as transparent in Mode 1 VRAM."""
     # Pre-fill screen at (X=10, Y=40) with 0xFF; draw a 1x1 sprite of [0x00] -> must stay 0xFF
     vm.call("cpct_getScreenPtr_asm", de=0xC000, c=10, b=40)
     scr_addr = vm.cpu.hl
@@ -26,6 +30,7 @@ def test_draw_sprite_masked_transparent_black(vm: TradAmsVM) -> None:
 
 
 def test_mask_lut_matches_mode1_formula(vm: TradAmsVM) -> None:
+    """Verify init_mask_lut_asm populates the 256-byte Mode 1 transparency LUT at 0x7F00."""
     vm.call("init_mask_lut_asm")
     assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
     lut = vm.read_bytes(0x7F00, 256)
@@ -35,6 +40,7 @@ def test_mask_lut_matches_mode1_formula(vm: TradAmsVM) -> None:
 
 
 def test_dirty_groups_skip_special_and_objects_when_clean(vm: TradAmsVM) -> None:
+    """Verify clean dirty_groups bits cause draw_special_room_asm and draw_objects_asm to early-exit."""
     vm.write_u8(vm.addr("actual_room"), 1)
     vm.call("reset_objects_asm")
     vm.call("setup_store_room_asm")
@@ -56,6 +62,7 @@ def test_dirty_groups_skip_special_and_objects_when_clean(vm: TradAmsVM) -> None
 
 
 def test_dirty_groups_re_marks_when_clean_overlaps_store_item_or_banner(vm: TradAmsVM) -> None:
+    """Verify erasing an entity overlapping store banners or items re-sets the corresponding dirty_groups bits."""
     vm.write_u8(vm.addr("actual_room"), 1)
     vm.call("reset_objects_asm")
     vm.call("setup_store_room_asm")
@@ -81,6 +88,7 @@ def test_dirty_groups_re_marks_when_clean_overlaps_store_item_or_banner(vm: Trad
 
 
 def test_collision_entities_hit_and_miss(vm: TradAmsVM) -> None:
+    """Verify collision_entities_asm returns non-zero on AABB overlap and 0 on separation."""
     ent_a = 0x9000
     ent_b = 0x9010
     # Overlapping boxes: (10, 50, 4x12) vs (12, 56, 4x12)
@@ -96,6 +104,7 @@ def test_collision_entities_hit_and_miss(vm: TradAmsVM) -> None:
 
 
 def test_draw_merged_box_preserves_map_pixels(vm: TradAmsVM) -> None:
+    """Verify draw_merged_box_asm only paints background pixels (pen 0) and preserves foreground pens."""
     # Mode 1 byte: pixel 0 occupied (0x88), pixels 1-3 black -> mask = 0x88 | 0x88 = 0x88
     # Wait: ror4(0x88) = 0x88, so pixel 0 keeps 0x88 and pixels 1-3 (0x77) get FX (0xFF) -> 0xFF!
     # With pixel 0 = pen 1 (0x08) + pixels 1-3 black: ror4(0x08)=0x80 -> mask=0x88;
@@ -109,6 +118,7 @@ def test_draw_merged_box_preserves_map_pixels(vm: TradAmsVM) -> None:
 
 
 def test_progression_milestones_unlock_and_cap(vm: TradAmsVM) -> None:
+    """Verify tier level caps (2/4/8/12/16) and check_level_milestone_asm progression."""
     expected_caps = [2, 4, 8, 12, 16]
     for tier, cap in enumerate(expected_caps):
         vm.write_u8(vm.addr("max_unlocked_tier"), tier)
@@ -139,6 +149,7 @@ def test_progression_milestones_unlock_and_cap(vm: TradAmsVM) -> None:
 
 
 def test_run_victory_preserves_unlocked_tier_across_new_run(vm: TradAmsVM) -> None:
+    """Verify initialize_player_asm resets run-scoped shot flags while preserving max_unlocked_tier."""
     vm.write_u8(vm.addr("max_unlocked_tier"), 0)
     vm.write_u8(vm.addr("actual_level"), 2)
     vm.call("check_level_milestone_asm")
@@ -156,6 +167,7 @@ def test_run_victory_preserves_unlocked_tier_across_new_run(vm: TradAmsVM) -> No
 
 
 def test_int_to_string_formats_two_digits(vm: TradAmsVM) -> None:
+    """Verify int_to_string_asm formats 0..99 into two-byte tile-index strings (27='0')."""
     in_addr = 0x7000
     for val, expected in ((0, (27, 27)), (7, (27, 34)), (42, (31, 29)), (99, (36, 36))):
         vm.write_u8(in_addr, val)
@@ -165,6 +177,7 @@ def test_int_to_string_formats_two_digits(vm: TradAmsVM) -> None:
 
 
 def test_tools_move_entity_safe_and_core_helpers(vm: TradAmsVM) -> None:
+    """Verify move_entity_safe_asm, simple_loop_inc_hl, floor decor overlap, and draw helpers."""
     vm.call("clear_room_obstacles_asm")
     ent = 0x7000
     vm.write_entity(ent, x=36, w=4, y=92, h=16, lx=36, ly=92)
@@ -197,6 +210,7 @@ def test_tools_move_entity_safe_and_core_helpers(vm: TradAmsVM) -> None:
 
 
 def test_secret_codes_unlock_tiers_and_reject_invalid(vm: TradAmsVM) -> None:
+    """Verify apply_secret_code_asm accepts T1R4..T416 tile codes and rejects invalid codes."""
     codes = [
         ([20, 28, 18, 31], 1),  # T1R4
         ([20, 29, 18, 35], 2),  # T2R8

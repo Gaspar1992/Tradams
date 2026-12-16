@@ -1,3 +1,5 @@
+"""Pytest configuration and shared fixtures for the TradAms Z80 test suite."""
+
 import sys
 from pathlib import Path
 import pytest
@@ -11,4 +13,5 @@ from z80_harness import TradAmsVM  # noqa: E402
 
 @pytest.fixture()
 def vm() -> TradAmsVM:
+    """Provide a fresh isolated TradAmsVM instance for each test."""
     return TradAmsVM()

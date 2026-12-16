@@ -1,3 +1,13 @@
+;; ============================================================================
+;; enemies_sprites.s - Common Enemy Sprite Assets (ZX7B Compressed)
+;;
+;; Responsibilities:
+;;   - Stores ZX7B-compressed pixel data for common enemy archetypes (Miner,
+;;     Robot, Turret, Charger, Sentinel, Hopper, Mole) and their 4-direction
+;;     sprite pointer tables.
+;;   - Decompresses the 17 sprite frames (676 bytes total) on first use into
+;;     0x9A00..0x9CA3 via init_enemy_sprites_asm.
+;; ============================================================================
 ;; Common enemy sprites (ZX7B compressed, decompressed to 0x9A00..0x9CA3 = 676 bytes)
 MINER_WIDTH    = #2
 MINER_HEIGHT   = #8

@@ -1,3 +1,16 @@
+;; ============================================================================
+;; hud.s - Top HUD Bar, Event Message Banner & Boss HP Bar
+;;
+;; Responsibilities:
+;;   - Stores HUD icon sprites (hearts, coin, key, mine, DMG, fire rate, SPD)
+;;     and dirty-flag array (hud_changes[0..5]).
+;;   - Renders row-1 player life hearts, consumable counts (coins, keys, mines),
+;;     and stats (DMG, fire rate, speed, level) via draw_player_hud_asm.
+;;   - Manages row-2 timed/sticky event banners (hud_show_msg_asm,
+;;     hud_show_sticky_msg_asm, hud_update_msg_asm, hud_clear_msg_asm) and
+;;     the boss HP / enrage bar (hud_reset_boss_bar_asm, hud_draw_boss_bar_asm).
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -184,6 +197,9 @@ skills: .dw #TradamsDMG , #TradamsFireRate
 
 ;;===============================================================================
 ;; FUNCTION INITIALIZE_PLAYER_HUD_ASM
+;; Marks all 6 hud_changes flags dirty (= 1) so the full HUD redraws.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 initialize_player_hud_asm::
 	ld hl , #hud_changes
@@ -194,7 +210,11 @@ _init_hud_loop:
 	djnz _init_hud_loop
 ret
 ;;===============================================================================
-;; FUNCTION DRAW_PLAYER_HUD
+;; FUNCTION DRAW_PLAYER_HUD_ASM
+;; Redraws dirty HUD elements on row 1 (Y=0): life hearts, consumable counts
+;; (coins, keys, mines), and player stats (DMG, FireRate, SPD, LV).
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 draw_player_hud_asm::
 	ld hl , #hud_changes			;; HL = Pointer to HUD Changes
@@ -292,6 +312,13 @@ ret
 ;;===============================================================================
 ;; ROW 2 EVENT MESSAGE BANNER (centered at Y=12)
 ;;===============================================================================
+;;===============================================================================
+;; HUD_SHOW_MSG_ASM
+;; Clears row 2, centers a 99-terminated sentence at Y=12, and sets
+;; hud_msg_timer to 50 ticks (1s at 50Hz).
+;; Input:  HL = pointer to 99-terminated character-index string
+;; Output: None
+;;===============================================================================
 hud_show_msg_asm::
 	push hl
 	call hud_clear_msg_asm
@@ -321,12 +348,26 @@ _hsm_len_done:
 	ld (hl) , #50
 ret
 
+;;===============================================================================
+;; HUD_SHOW_STICKY_MSG_ASM
+;; Displays a centered row-2 message that remains visible until explicitly
+;; cleared (hud_msg_timer = 0xFF).
+;; Input:  HL = pointer to 99-terminated character-index string
+;; Output: None
+;;===============================================================================
 hud_show_sticky_msg_asm::
 	call hud_show_msg_asm
 	ld hl , #hud_msg_timer
 	ld (hl) , #0xFF
 ret
 
+;;===============================================================================
+;; HUD_UPDATE_MSG_ASM
+;; Ticks hud_msg_timer (ignoring 0 and 0xFF) and clears the row-2 banner when
+;; it reaches 0.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 hud_update_msg_asm::
 	ld hl , #hud_msg_timer
 	ld a  , (hl)
@@ -336,6 +377,12 @@ hud_update_msg_asm::
 	ret z
 	dec (hl)
 	ret nz
+;;===============================================================================
+;; HUD_CLEAR_MSG_ASM
+;; Resets hud_msg_timer to 0 and erases the row-2 banner (Y=12, height=6).
+;; Input:  None
+;; Output: None
+;;===============================================================================
 hud_clear_msg_asm::
 	ld hl , #hud_msg_timer
 	ld (hl) , #0
@@ -362,6 +409,12 @@ ret
 ;;===============================================================================
 ;; BOSS 3x1 HP BAR & ENRAGE INDICATOR (Row 2 at Y=12..16)
 ;;===============================================================================
+;;===============================================================================
+;; HUD_RESET_BOSS_BAR_ASM
+;; Resets cached boss HP bar state (boss_bar_max_hp = 0, last_fill/enrage = 0xFF).
+;; Input:  None
+;; Output: None
+;;===============================================================================
 hud_reset_boss_bar_asm::
 	xor a
 	ld (boss_bar_max_hp) , a
@@ -370,6 +423,13 @@ hud_reset_boss_bar_asm::
 	ld (boss_bar_last_enrage) , a
 ret
 
+;;===============================================================================
+;; HUD_DRAW_BOSS_BAR_ASM
+;; Draws or updates the boss HP bar and RAGE indicator on row 2 (Y=12..16)
+;; while in a locked BOSSES_ROOM, or clears it when inactive.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 hud_draw_boss_bar_asm::
 	ld a  , (actual_room + 2)
 	cp #9                           ;; BOSSES_ROOM

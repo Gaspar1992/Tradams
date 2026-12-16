@@ -1,3 +1,22 @@
+;; ============================================================================
+;; Module: core/Tools.s
+;; Description:
+;;   Shared entity movement, AABB collision, screen clearing, integer-to-string
+;;   formatting, high-RAM VRAM/mask LUT initialization, and Mode 1 masked/merged
+;;   sprite blitters.
+;;
+;; Data Layouts:
+;;   - TEntity (6 bytes): +0 x, +1 width, +2 last_x, +3 y, +4 height, +5 last_y.
+;;   - High-RAM LUTs (initialized by init_mask_lut_asm):
+;;       * 0x7F00..0x7FFF: 256-byte Mode-1 transparent-black pixel mask LUT.
+;;       * 0x9800..0x98C7 / 0x9900..0x99C7: 200-entry VRAM row lo/hi LUTs.
+;;
+;; Engine Integration:
+;;   - clean_last_position_entity triggers dirty-overlap notifications for
+;;     floor decor, special rooms, objects, enemies, and player.
+;;   - fast_get_screen_ptr_asm and draw_sprite_masked_at_asm accelerate Mode 1
+;;     rendering once mask_lut_ready == 1.
+;; ============================================================================
 .area _DATA
 
 ;;===============================================================================
@@ -39,13 +58,14 @@ mask_lut_ready:: .db #0
 ;;                   B4 Y Position                  B5 Height
 ;;                   B6 Y Last Position
 ;;===============================================================================
-;;===============================================================================
-;; FUNCTION MOVE_ENTITY_ASM
-;;
-;; Input parameters :  HL => Pointer to TEntity
-;;                      B => X Movement
-;;                      C => Y Movement
-;;===============================================================================
+;; ============================================================================
+;; move_entity_asm
+;;   Applies signed X (B) and Y (C) deltas to a TEntity, clamped to
+;;   [Min_screen_W..Max_screen_W] and [Min_screen_H..Max_screen_H].
+;; Inputs: HL = TEntity ptr, B = dx, C = dy.
+;; Outputs: Updates TEntity x and y in place.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 move_entity_asm::
     ld d , #Max_screen_W    ;; D = MAX Screen Width
     ld e , #Min_screen_W    ;; E = MIN Screen Width
@@ -103,12 +123,14 @@ _max_steps_ok:
     ld (hl) , a
 ret
 
-;;===============================================================================
-;; FUNCTION DRAW_ENTITY_ASM
-;;
-;; Input parameters :  HL => Pointer to TEntity
-;;                     DE => Sprite Memory Pointer
-;;===============================================================================
+;; ============================================================================
+;; draw_entity_asm
+;;   Erases the entity's previous bounding box, copies current (x,y) into
+;;   (last_x,last_y), and draws its sprite at the new VRAM address.
+;; Inputs: HL = TEntity ptr, DE = sprite memory ptr.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 draw_entity_asm::
     push de                             ;; Save Memory Sprite Pointer
     push hl                             ;; Save pointer to Entity
@@ -125,11 +147,14 @@ draw_entity_asm::
     pop hl                              ;; Recover Memory Sprite Pointer
     call cpct_drawSprite_asm            ;; Draw Sprite            
 ret
-;;===============================================================================
-;; FUNCTION CLEAN_LAST_POSITION_ENTITY
-;;
-;; Input parameters :  HL => Pointer to TEntity 
-;;===============================================================================
+;; ============================================================================
+;; clean_last_position_entity
+;;   Marks overlapping floor decor, special rooms, objects, enemies, and player
+;;   dirty, then fills the entity's (last_x, last_y, width, height) box black.
+;; Inputs: HL = TEntity ptr.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 clean_last_position_entity::
     call mark_floor_heal
     call mark_special_dirty_if_overlap_asm
@@ -212,11 +237,14 @@ _mpd_done:
     pop af
 ret
 
-;;===============================================================================
-;; FUNCTION CHECK_FLOOR_DECOR_OVERLAP_ASM
-;; Input: HL => TEntity (x,w,lx,y,h,ly). Output: A != 0 (NZ) if floor decor touched.
-;; Preserves: BC, DE, HL, IX, IY and floor_heal_needed.
-;;===============================================================================
+;; ============================================================================
+;; check_floor_decor_overlap_asm
+;;   Tests whether a TEntity's last-position rect overlaps any room floor
+;;   decoration piece without mutating floor_heal_needed.
+;; Inputs: HL = TEntity ptr.
+;; Outputs: A != 0 (NZ) if floor decor is overlapped, 0 (Z) otherwise.
+;; Preserves: BC, DE, HL, IX, IY, floor_heal_needed.
+;; ============================================================================
 check_floor_decor_overlap_asm::
     push bc
     ld a  , (floor_heal_needed)
@@ -425,12 +453,13 @@ position_entity:
     pop hl                          ;; Recover Entity Pointer
 
 ret
-;;============================================================
-;;  FUNCTION CHECK_SPRITE_DRAW
-;;
-;;  Input Parameters: HL = Position Entity
-;; Output Parameters:  F = Active Flag Z
-;;============================================================
+;; ============================================================================
+;; check_sprite_draw
+;;   Compares a TEntity's current (x,y) against (last_x,last_y).
+;; Inputs: HL = TEntity ptr.
+;; Outputs: Z flag set if position is unchanged, NZ if moved.
+;; Preserves: BC, DE, IX, IY (clobbers A, HL).
+;; ============================================================================
 check_sprite_draw::
 	ld  a , (hl)				;; A = X Pos
 	inc hl 						;; Next Position Width Value
@@ -443,11 +472,13 @@ check_sprite_draw::
 	inc hl 						;; Next Position Y Last Pos
 	cp (hl)						;; Compare
 ret  						
-;;===============================================================================
-;; FUNCTION UPDATE_ENTITY_POSITION
-;;
-;; Input parameters :  HL => Pointer to TEntity            
-;;===============================================================================
+;; ============================================================================
+;; update_entity_position
+;;   Copies a TEntity's current (x,y) into (last_x,last_y).
+;; Inputs: HL = TEntity ptr.
+;; Outputs: None.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
 update_entity_position::
     push hl                     ;; Save Entity Pointer
     ld a , (hl)                 ;; A = X Pos
@@ -467,13 +498,13 @@ ret
 ;;                   B4 Y Position                  B5 Height
 ;;                   B6 Y Last Position
 ;;===============================================================================
-;;===============================================================================
-;; FUNCTION COLLISION_ENTITIES_ASM
-;;
-;; Input parameters :  IX => Pointer to First TEntity
-;;                     IY => Pointer to Second TEntity
-;; Return parameters:   A => A = 0 (No Collision) || A != 0 (Collision)            
-;;===============================================================================
+;; ============================================================================
+;; collision_entities_asm
+;;   Performs 2D AABB overlap test between two TEntity structs.
+;; Inputs: IX = first TEntity ptr, IY = second TEntity ptr.
+;; Outputs: A = 1 if overlapping, 0 if disjoint.
+;; Preserves: BC, DE, HL (advances IX and IY by 3 bytes).
+;; ============================================================================
 collision_entities_asm::
     call axis_collision
     inc ix                      ;; Next Position IX (Width)
@@ -506,10 +537,13 @@ ret
 no_collision:
     ld a , #0
 ret
-;;===============================================================================
-;; FUNCTION SIMPLE_LOOP_INC_HL / GET_INDEXED_PTR_ASM
-;; Input: HL = array base, A = 8-bit offset | Output: HL = HL + A (preserves BC/DE/IX/IY)
-;;===============================================================================
+;; ============================================================================
+;; simple_loop_inc_hl / get_indexed_ptr_asm
+;;   Adds an unsigned 8-bit offset A to 16-bit base pointer HL.
+;; Inputs: HL = base address, A = unsigned 8-bit offset.
+;; Outputs: HL = HL + A.
+;; Preserves: BC, DE, IX, IY (clobbers A).
+;; ============================================================================
 simple_loop_inc_hl::
 get_indexed_ptr_asm::
     add l
@@ -518,10 +552,13 @@ get_indexed_ptr_asm::
     inc h
 ret
 
-;;===============================================================================
-;; FUNCTION DRAW_SPRITE_AT_ASM
-;; Input: HL = sprite pointer, B = Y, C = X, D = height, E = width
-;;===============================================================================
+;; ============================================================================
+;; draw_sprite_at_asm
+;;   Draws an unmasked sprite at screen coordinates (C, B).
+;; Inputs: HL = sprite ptr, C = X (bytes), B = Y (lines), E = width, D = height.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 draw_sprite_at_asm::
     push de
     push hl
@@ -532,11 +569,14 @@ draw_sprite_at_asm::
     call cpct_drawSprite_asm
 ret
 
-;;===============================================================================
-;; FUNCTION MOVE_ENTITY_SAFE_ASM
-;; Input: HL = TEntity, B = dx, C = dy
-;; Output: IY = TEntity, A = 1 (NZ) if obstacle hit & reverted, 0 (Z) otherwise
-;;===============================================================================
+;; ============================================================================
+;; move_entity_safe_asm
+;;   Moves a TEntity by (B, C) and reverts to (last_x, last_y) if it collides
+;;   with any room obstacle.
+;; Inputs: HL = TEntity ptr, B = dx, C = dy.
+;; Outputs: IY = TEntity ptr, A = 1 (NZ) if reverted on obstacle, 0 (Z) if clear.
+;; Preserves: None.
+;; ============================================================================
 move_entity_safe_asm::
     push hl
     call move_entity_asm
@@ -549,22 +589,27 @@ move_entity_safe_asm::
     or a
 ret
 
-;;===============================================================================
-;; REVERT_ENTITY_POS_ASM
-;; Input: IY = TEntity | Restores (x,y) from (lx,ly). Preserves: BC, DE, HL, IX, IY
-;;===============================================================================
+;; ============================================================================
+;; revert_entity_pos_asm
+;;   Restores a TEntity's (x, y) from (last_x, last_y).
+;; Inputs: IY = TEntity ptr.
+;; Outputs: None.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
 revert_entity_pos_asm::
     ld a , 2(iy)
     ld 0(iy) , a
     ld a , 5(iy)
     ld 3(iy) , a
 ret
-;;===============================================================================
-;; FUNCTION INT_TO_STRING_ASM
-;;
-;; Input parameters:   HL => Pointer to INT
-;; Return parameters:  HL => Pointer to Generated String
-;;===============================================================================
+;; ============================================================================
+;; int_to_string_asm
+;;   Converts an unsigned 8-bit integer (0..99) to a 2-digit CharSet string
+;;   in StringBuffer.
+;; Inputs: HL = pointer to 8-bit integer.
+;; Outputs: HL = pointer to StringBuffer.
+;; Preserves: DE, IY (clobbers A, BC, HL, IX).
+;; ============================================================================
 first_number = #27
 
 int_to_string_asm::
@@ -600,9 +645,14 @@ Div_Next:
 Div_NXTB:
         DJNZ    Div_Next
 RET
-;;=======================================================================================
-;; FUNCTION CLEAR_SCREEN_ASM
-;;=======================================================================================
+;; ============================================================================
+;; clear_screen_asm
+;;   Clears the entire 80x200 Mode 1 screen by tiling 20x20 black boxes via
+;;   clean_last_position_entity.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: None (clobbers A, BC, DE, HL, IX).
+;; ============================================================================
 clear_screen_asm::
     ld ix , #clear_entity_position
     ld 0(ix) , #0
@@ -632,13 +682,14 @@ _w_loop:
     dec c 
     jr nz , _h_loop
 ret
-;;===============================================================================
-;; FUNCTION CLEAR_ENTITY_MOVE_ASM
-;;
-;; Input parameters :  HL => Pointer to Clear TEntity
-;;                      B => X Movement
-;;                      C => Y Movement
-;;===============================================================================
+;; ============================================================================
+;; clear_entity_move_asm
+;;   Moves a clearing TEntity within [0..SCREEN_W] x [0..SCREEN_H] and updates
+;;   its (last_x, last_y).
+;; Inputs: HL = TEntity ptr, B = dx, C = dy.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 clear_entity_move_asm::
     push hl
     ld d , #SCREEN_W        ;; D = MAX Screen Width
@@ -691,11 +742,14 @@ limit_clear_max_bucle:
     djnz limit_clear_max_bucle    ;; IF B !=0
 ret
 
-;;===============================================================================
-;; FUNCTION DRAW_MERGED_BOX_ASM (Mode 1 bit-level merge: background-only FX)
-;; Input: DE = video mem ptr, A = fill byte, C = width (bytes), B = height (lines)
-;; Preserves: IX, IY
-;;===============================================================================
+;; ============================================================================
+;; draw_merged_box_asm
+;;   Fills a Mode 1 rectangle with fill_byte A only on black (ink 0) pixels,
+;;   preserving non-black foreground/background pixels.
+;; Inputs: DE = VRAM ptr, A = fill byte, C = width (bytes), B = height (lines).
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 draw_merged_box_asm::
     ex de , hl              ;; HL = screen ptr
     ld d  , a               ;; D = fill_byte
@@ -731,11 +785,15 @@ _dmb_next_row:
     djnz _dmb_row_loop
 ret
 
-;;===============================================================================
-;; FUNCTION INIT_MASK_LUT_ASM
-;; Builds 256-byte Mode-1 transparent-black mask LUT at 0x7F00..0x7FFF.
-;; Preserves: AF, BC, DE, HL, IX, IY
-;;===============================================================================
+;; ============================================================================
+;; init_mask_lut_asm
+;;   Populates the 256-byte Mode-1 transparent-black mask LUT at 0x7F00..0x7FFF
+;;   and the 200-entry VRAM row address LUT at 0x9800/0x9900, then sets
+;;   mask_lut_ready = 1.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: AF, BC, DE, HL, IX, IY.
+;; ============================================================================
 init_mask_lut_asm::
     push af
     push bc
@@ -786,11 +844,14 @@ _ivl_next:
     pop af
 ret
 
-;;===============================================================================
-;; FAST_GET_SCREEN_PTR_ASM (O(1) High-RAM LUT lookup: ~58T vs ~230T)
-;; Input: B = Y (0..199), C = X (0..79) | Output: HL = VRAM ptr
-;; Preserves: DE, IX, IY
-;;===============================================================================
+;; ============================================================================
+;; fast_get_screen_ptr_asm
+;;   Computes the Mode 1 VRAM address for (C=X, B=Y) using the high-RAM row LUT
+;;   when ready, falling back to cpct_getScreenPtr_asm otherwise.
+;; Inputs: B = Y (0..199), C = X (0..79).
+;; Outputs: HL = VRAM pointer.
+;; Preserves: DE, IX, IY (clobbers A, HL).
+;; ============================================================================
 fast_get_screen_ptr_asm::
     ld a  , (mask_lut_ready)
     or a
@@ -809,11 +870,15 @@ _fgsp_fallback:
     ld de , #0xC000
     jp cpct_getScreenPtr_asm
 
-;;===============================================================================
-;; FUNCTION DRAW_SPRITE_MASKED_AT_ASM (Mode 1 transparent-black sprite blit)
-;; Input: C = x, B = y, E = width (bytes), D = height (lines), HL = sprite ptr
-;; Preserves: IX, IY
-;;===============================================================================
+;; ============================================================================
+;; draw_sprite_masked_at_asm
+;;   Blits a Mode 1 sprite with transparent ink-0 pixels using the 0x7F00 mask
+;;   LUT, dispatching to specialized loops for width==4, width%4==0, or generic.
+;; Inputs: C = X (bytes), B = Y (lines), E = width (bytes), D = height (lines),
+;;         HL = sprite ptr.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 draw_sprite_masked_at_asm::
     ld a  , (mask_lut_ready)
     or a

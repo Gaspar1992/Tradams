@@ -22,6 +22,8 @@ from test_performance_stress import (  # noqa: E402
 
 
 def summarize_frames(frames: list[dict[str, int]]) -> dict[str, int | float]:
+    """Aggregate per-frame T-state timings into steady-state and peak metrics."""
+    # Exclude frame 0 (cold cache / initial spawn spike) when multiple frames exist
     steady = frames[1:] if len(frames) > 1 else frames
     steady_totals = [f["total"] for f in steady]
     steady_mean = sum(steady_totals) // len(steady_totals)
@@ -45,6 +47,7 @@ def summarize_frames(frames: list[dict[str, int]]) -> dict[str, int | float]:
 
 
 def collect_test_counts() -> int:
+    """Run pytest collection to determine the total number of Z80 test cases."""
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests"],
         cwd=TESTS_DIR.parent,
@@ -59,6 +62,7 @@ def collect_test_counts() -> int:
 
 
 def main() -> None:
+    """Execute enemy-scaling, worst-case, and micro-optimization benchmarks and write JSON."""
     enemy_scaling = []
     for count in range(1, 9):
         vm = TradAmsVM()

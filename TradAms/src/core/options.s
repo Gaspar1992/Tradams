@@ -1,3 +1,19 @@
+;; ============================================================================
+;; Module: core/options.s
+;; Description:
+;;   Global game-state flags, CPC hardware colour palettes (Mode 1, 4 inks
+;;   each), and the 300Hz CPCtelera interrupt handler.
+;;
+;; Data Layouts:
+;;   - actual_action: 8-bit input bitmask updated at 50Hz.
+;;   - change_room / change_level / actual_level: level & room progression.
+;;   - raster_zone: 0..5 counter incremented on each 300Hz interrupt.
+;;   - palette_*: 4-byte Gate Array hardware colour tables.
+;;
+;; Engine Integration:
+;;   - interruption_function runs at 300Hz, driving sfx_update_asm,
+;;     music_update_asm, and keyboard_function every 6th tick (50Hz).
+;; ============================================================================
 .area _DATA
 
 ;;===============================================================================
@@ -100,6 +116,15 @@ palette_BIOME_CRIMSON::
 ;; CODE SECTION
 ;;===============================================================================
 
+;; ============================================================================
+;; interruption_function
+;;   300Hz CPCtelera interrupt handler. Updates audio (SFX + music) and
+;;   raster_zone (0..5) every tick, and polls keyboard_function every 6th
+;;   tick (50Hz), clearing init_game_instructions on first key press.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: Registers saved by CPCtelera ISR wrapper.
+;; ============================================================================
 interruption_function::
 	call sfx_update_asm
 	call music_update_asm

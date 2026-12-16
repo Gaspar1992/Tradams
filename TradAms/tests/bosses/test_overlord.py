@@ -1,3 +1,5 @@
+"""Tests for the Overlord milestone boss: spawning, armor/vulnerable cycles, barrage, and minions."""
+
 from z80_harness import TradAmsVM
 
 
@@ -10,6 +12,7 @@ def _fire_bullet_at_overlord(vm: TradAmsVM, dmg: int = 10) -> None:
 
 
 def test_overlord_spawns_on_milestone_levels_8_12_16(vm: TradAmsVM) -> None:
+    """Verify Overlord spawns on milestone boss levels 8, 12, and 16."""
     for lvl in (8, 12, 16):
         vm.call("reset_enemies_room_asm")
         vm.write_u8(vm.addr("actual_level"), lvl)
@@ -25,6 +28,7 @@ def test_overlord_spawns_on_milestone_levels_8_12_16(vm: TradAmsVM) -> None:
 
 
 def test_overlord_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
+    """Verify Overlord ZX7B sprites decompress cleanly without buffer overrun."""
     vm.write_u8(vm.addr("actual_level"), 16)
     vm.call("set_overlord_boss_asm")
     shield = vm.read_bytes(0x8000, 576)
@@ -34,6 +38,7 @@ def test_overlord_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
 
 
 def test_overlord_armor_vulnerable_cycle_and_summon(vm: TradAmsVM) -> None:
+    """Verify Overlord alternates armored and vulnerable phases and summons minions."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
@@ -64,6 +69,7 @@ def test_overlord_armor_vulnerable_cycle_and_summon(vm: TradAmsVM) -> None:
 
 
 def test_overlord_enrages_at_half_hp_and_clears_minions_on_death(vm: TradAmsVM) -> None:
+    """Verify Overlord enrages below half HP and clears active minions upon defeat."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 16)
@@ -88,6 +94,7 @@ def test_overlord_enrages_at_half_hp_and_clears_minions_on_death(vm: TradAmsVM) 
 
 
 def test_victory_screen_renders_without_crash(vm: TradAmsVM) -> None:
+    """Verify the victory screen renders cleanly after defeating the final Overlord."""
     for lvl in (2, 16):
         vm.write_u8(vm.addr("actual_level"), lvl)
         ticks = vm.call("draw_victory_screen")
@@ -95,6 +102,7 @@ def test_victory_screen_renders_without_crash(vm: TradAmsVM) -> None:
 
 
 def test_overlord_barrage_fires_2_bullets_normal_and_3_enraged(vm: TradAmsVM) -> None:
+    """Verify Overlord barrage fires 2 bullets normally and 3 when enraged."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.call("reset_enemy_hazards_asm")
@@ -118,6 +126,7 @@ def test_overlord_barrage_fires_2_bullets_normal_and_3_enraged(vm: TradAmsVM) ->
 
 
 def test_overlord_vulnerable_cycles_back_to_barrage(vm: TradAmsVM) -> None:
+    """Verify Overlord transitions from vulnerable phase back to armored barrage."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
@@ -142,6 +151,7 @@ def test_overlord_vulnerable_cycles_back_to_barrage(vm: TradAmsVM) -> None:
 
 
 def test_overlord_asymmetric_scaling_lv8_lv12_lv16(vm: TradAmsVM) -> None:
+    """Verify Overlord HP and difficulty scale asymmetrically across levels 8, 12, and 16."""
     expected = [
         (8, 88, 4, 59, 14),
         (12, 108, 5, 51, 12),
@@ -158,6 +168,7 @@ def test_overlord_asymmetric_scaling_lv8_lv12_lv16(vm: TradAmsVM) -> None:
 
 
 def test_overlord_contact_damage_and_reset(vm: TradAmsVM) -> None:
+    """Verify Overlord deals contact damage and resets cleanly between rooms."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
@@ -182,6 +193,7 @@ def test_overlord_contact_damage_and_reset(vm: TradAmsVM) -> None:
 
 
 def test_overlord_minion_spawns_with_valid_robot_sprite_ptr(vm: TradAmsVM) -> None:
+    """Verify Overlord-summoned minions initialize with a valid Robot sprite pointer."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 8)

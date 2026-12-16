@@ -1,3 +1,20 @@
+;; ============================================================================
+;; Module: bosses/bosses.s
+;; Description:
+;;   Boss room dispatcher and catalog-driven initialization for all four boss
+;;   archetypes (Jumper, Burrower, Snake, and Mainframe Overlord).
+;;
+;; Data Layouts:
+;;   - BOSS_CATALOG: 8-byte stride table per boss index (0..3):
+;;       +0 base_hp, +1 hp_per_lvl, +2 max_hp, +3 base_dmg,
+;;       +4 dmg_lvl_div, +5 trait_a, +6 trait_b, +7 trait_c.
+;;   - Bosses always occupy enemy slot 0 (Snake also uses slots 1..5 for body).
+;;
+;; Engine Integration:
+;;   - Decompresses the selected boss ZX7B sprite pack into 0x8000+ high RAM.
+;;   - Configures all_defined_enemies, positions, skills, boss_bar_max_hp,
+;;     room_combat_locked, dirty flags, and calls rebuild_active_enemies_asm.
+;; ============================================================================
 .area _DATA
 
 .globl all_defined_enemies
@@ -62,9 +79,15 @@ BOSS_CATALOG::
 
 .area _CODE
 
-;;===============================================================================
-;; FUNCTION SET_BOSS_ROOM_ASM
-;;===============================================================================
+;; ============================================================================
+;; set_boss_room_asm
+;;   Selects and initializes the boss for the current actual_level. Milestone
+;;   levels 8, 12, and 16 spawn Overlord; otherwise level % 3 selects Jumper
+;;   (0 or 1), Burrower (2), or Snake (0 with level > 0).
+;; Inputs: None (reads actual_level).
+;; Outputs: Rebuilds active enemy tables and locks the room.
+;; Preserves: None.
+;; ============================================================================
 set_boss_room_asm::
 	ld a  , (actual_level)
 	or a
@@ -87,6 +110,15 @@ _sbr_mod_done:
 	jr z  , set_burrower_boss_asm
 	jp set_snake_boss_asm
 
+;; ============================================================================
+;; set_jumper_boss_asm
+;;   Decompresses Jumper sprites, initializes slot 0 from BOSS_CATALOG[0],
+;;   resets Jumper state, and applies level-based scaling to max_jumps,
+;;   step_x, and step_y.
+;; Inputs: None (reads actual_level).
+;; Outputs: None.
+;; Preserves: None.
+;; ============================================================================
 set_jumper_boss_asm::
 	ld hl , #JUMPER_PACK_ZX7B_END
 	ld de , #0x847F
@@ -126,6 +158,15 @@ _sjb_sy_ok:
 	ld (jumper_step_y) , a
 ret
 
+;; ============================================================================
+;; set_burrower_boss_asm
+;;   Decompresses Burrower sprites, initializes slot 0 from BOSS_CATALOG[1],
+;;   resets Burrower state, and scales damage, telegraph, stun, and underground
+;;   durations by actual_level.
+;; Inputs: None (reads actual_level).
+;; Outputs: None.
+;; Preserves: None.
+;; ============================================================================
 set_burrower_boss_asm::
 	ld hl , #BURROWER_PACK_ZX7B_END
 	ld de , #0x86BF
@@ -175,6 +216,15 @@ _sbb_und_ok:
 	ld (burrower_under_len) , a
 ret
 
+;; ============================================================================
+;; set_overlord_boss_asm
+;;   Decompresses Overlord sprites, initializes slot 0 from BOSS_CATALOG[3]
+;;   centered at (34, 76), resets Overlord state, and scales vulnerability
+;;   duration and barrage cooldown by actual_level.
+;; Inputs: None (reads actual_level).
+;; Outputs: None.
+;; Preserves: None.
+;; ============================================================================
 set_overlord_boss_asm::
 	ld hl , #OVERLORD_PACK_ZX7B_END
 	ld de , #0x847F
@@ -218,6 +268,15 @@ _sob_bc_ok:
 	ld (overlord_barrage_cd) , a
 ret
 
+;; ============================================================================
+;; set_snake_boss_asm
+;;   Decompresses Snake sprites and initializes the 6-slot boss: immune Head
+;;   (6x16) in slot 0 at (36, 92) and 5 destructible body/tail segments (4x16)
+;;   in slots 1..5, summing segment HP for boss_bar_max_hp.
+;; Inputs: None (reads actual_level).
+;; Outputs: Rebuilds active enemy tables and locks the room.
+;; Preserves: None.
+;; ============================================================================
 set_snake_boss_asm::
 	ld hl , #SNAKE_PACK_ZX7B_END
 	ld de , #0x80DF

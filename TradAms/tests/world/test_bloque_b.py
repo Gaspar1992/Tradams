@@ -1,7 +1,10 @@
+"""Tests for pause minimap rendering, destructible obstacles, and player dash mechanics."""
+
 from z80_harness import TradAmsVM
 
 
 def test_pause_minimap_draws_and_clears_cleanly(vm: TradAmsVM) -> None:
+    """Verify draw_pause_screen renders centered minimap and border, and clear_pause_screen erases them."""
     # Populate 5 rooms: current(0,0), visited(1,0), store(2,0), boss(0,1), unvisited(1,1)
     rooms_addr = vm.addr("generated_rooms")
     entries = [
@@ -44,6 +47,7 @@ def test_pause_minimap_draws_and_clears_cleanly(vm: TradAmsVM) -> None:
 
 
 def test_destroy_obstacles_near_mine_compacts_and_clears_collision(vm: TradAmsVM) -> None:
+    """Verify destroy_obstacles_near_asm removes blasted obstacles, compacts the array, and clears collision."""
     obs_addr = vm.addr("room_obstacles")
     vm.write_u8(vm.addr("room_obstacles_count"), 2)
     # Slot 0: near mine at (24, 90)
@@ -71,6 +75,7 @@ def test_destroy_obstacles_near_mine_compacts_and_clears_collision(vm: TradAmsVM
 
 
 def test_player_dash_moves_grants_iframes_and_enforces_cooldown(vm: TradAmsVM) -> None:
+    """Verify player dash (bit 7) moves across 4 frames, grants i-frames, and enforces cooldown."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("room_obstacles_count"), 0)
     vm.write_u8(vm.addr("active_enemy_count"), 0)

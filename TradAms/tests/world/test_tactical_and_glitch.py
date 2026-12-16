@@ -1,12 +1,17 @@
+"""Tests for tactical room obstacle templates, level scaling, and secret glitch rooms."""
+
 from z80_harness import TradAmsVM
 
 
 def test_tiered_tactical_rooms_scale_with_level(vm: TradAmsVM) -> None:
+    """Verify obstacle count and template tier scale up with dungeon level."""
+    # For room=5: (5 + lvl) & 3 selects template variant:
+    # lv1 -> idx 2 (3 obs), lv3 -> idx 0 (5 obs), lv6 -> idx 3 (7 obs), lv10 -> idx 3 (7 obs)
     expected = [
-        (1, 0, 2, 2),
-        (3, 1, 3, 3),
-        (6, 2, 4, 3),
-        (10, 3, 4, 4),
+        (1, 0, 3, 2),
+        (3, 1, 5, 3),
+        (6, 2, 7, 3),
+        (10, 3, 7, 4),
     ]
     for lvl, exp_tier, exp_obs, exp_cap in expected:
         vm.write_u8(vm.addr("actual_level"), lvl)
@@ -25,6 +30,7 @@ def test_tiered_tactical_rooms_scale_with_level(vm: TradAmsVM) -> None:
 
 
 def test_secret_wall_assigned_to_connector_without_door(vm: TradAmsVM) -> None:
+    """Verify secret walls only spawn on connector walls that have no normal door."""
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("generate_new_level_asm")
 
@@ -48,6 +54,7 @@ def test_secret_wall_assigned_to_connector_without_door(vm: TradAmsVM) -> None:
 
 
 def test_blast_secret_wall_and_glitch_room_roundtrip(vm: TradAmsVM) -> None:
+    """Verify bombing a secret wall opens the glitch room and allows safe return."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_level"), 2)
     vm.call("generate_new_level_asm")
@@ -93,6 +100,7 @@ def test_blast_secret_wall_and_glitch_room_roundtrip(vm: TradAmsVM) -> None:
 
 
 def test_doors_collision_enters_glitch_room_via_secret_wall(vm: TradAmsVM) -> None:
+    """Verify player door collision transitions into the glitch room through an open secret wall."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_level"), 2)
     vm.call("generate_new_level_asm")
@@ -119,4 +127,52 @@ def test_doors_collision_enters_glitch_room_via_secret_wall(vm: TradAmsVM) -> No
     vm.call("doors_collision_asm")
 
     assert vm.read_u8(vm.addr("change_room")) == 0x7F  # CHANGE_ROOM_GLITCH
+
+
+def test_all_16_tactical_templates_form_walls_clear_doors_and_spawns(vm: TradAmsVM) -> None:
+    """Verify all 16 tactical templates stay clear of doors/spawns and contain valid obstacles."""
+    vm.call("initialize_player_asm")
+    door_zones = [
+        (36, 8, 40, 20),   # UP entry corridor
+        (36, 8, 164, 20),  # DOWN entry corridor
+        (4, 14, 84, 40),   # LEFT entry corridor
+        (62, 14, 84, 40),  # RIGHT entry corridor
+    ]
+
+    for lvl in (1, 3, 6, 10):
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        for room_idx in range(4):
+            vm.write_bytes(vm.addr("actual_room"), [room_idx, 0xFF, 1, 0])  # CONNECTOR_ROOM
+            vm.call("setup_room_obstacles")
+            ocnt = vm.read_u8(vm.addr("room_obstacles_count"))
+            assert 3 <= ocnt <= 8
+            obs = [vm.read_bytes(vm.addr("room_obstacles") + i * 6, 6) for i in range(ocnt)]
+
+            # 1. Every obstacle clears all 4 door entry corridors
+            for ox, ow, _, oy, oh, _ in obs:
+                for dx, dw, dy, dh in door_zones:
+                    assert not (ox < dx + dw and dx < ox + ow and oy < dy + dh and dy < oy + oh)
+
+            # 2. Tiers 1..3 (lvl >= 3) form contiguous wall segments (touching horizontally or vertically)
+            if lvl >= 3:
+                has_wall = any(
+                    (abs(o1[0] - o2[0]) == 4 and o1[3] == o2[3])
+                    or (o1[0] == o2[0] and abs(o1[3] - o2[3]) <= 20)
+                    for i, o1 in enumerate(obs)
+                    for o2 in obs[i + 1 :]
+                )
+                assert has_wall, f"lv={lvl} room={room_idx} lacks contiguous wall"
+
+            # 3. Enemies spawn with zero obstacle overlap
+            vm.call("reset_enemies_room_asm")
+            vm.write_entity(vm.addr("player_position"), x=36, w=4, y=54, h=16, lx=36, ly=54)
+            vm.call("set_enemies_room_asm")
+            for s in range(8):
+                row = vm.read_bytes(vm.addr("all_defined_enemies") + s * 5, 5)
+                if row[0] == 0:
+                    continue
+                vm.call("get_enemy_position", bc=s)
+                ex, ew, _, ey, eh, _ = vm.read_bytes(vm.cpu.hl, 6)
+                for ox, ow, _, oy, oh, _ in obs:
+                    assert not (ex < ox + ow and ox < ex + ew and ey < oy + oh and oy < ey + eh)
 

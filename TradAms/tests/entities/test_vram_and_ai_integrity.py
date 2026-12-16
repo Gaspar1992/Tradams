@@ -1,3 +1,5 @@
+"""VRAM integrity, dirty-flag, floor-healing, and AI regression tests for regular enemies."""
+
 import pytest
 from z80_harness import TradAmsVM
 
@@ -55,6 +57,7 @@ def _find_leftover_playfield_pixels(vm: TradAmsVM) -> list[tuple[int, int, int]]
 def test_zero_ghost_trails_all_moving_archetypes(
     vm: TradAmsVM, etype: int, spr_sym: str, w: int, h: int
 ) -> None:
+    """Verify all moving enemy archetypes erase their previous VRAM footprint cleanly."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -84,6 +87,7 @@ def test_zero_ghost_trails_all_moving_archetypes(
 
 
 def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) -> None:
+    """Verify a moving enemy crossing a stationary Hopper re-dirties both so neither vanishes."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -120,6 +124,7 @@ def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) ->
 
 
 def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> None:
+    """Verify player movement across a stationary enemy marks the enemy dirty for redraw."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -139,6 +144,7 @@ def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> No
 
 
 def test_mole_telegraph_is_visible_and_deals_zero_contact_damage(vm: TradAmsVM) -> None:
+    """Verify Mole underground telegraph renders in VRAM while dealing zero contact damage."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -191,6 +197,7 @@ def test_mole_telegraph_is_visible_and_deals_zero_contact_damage(vm: TradAmsVM) 
 
 
 def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
+    """Verify Hopper idle/leap/land cycle leaves zero ghost pixels in VRAM."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -232,6 +239,7 @@ def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
 
 
 def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradAmsVM) -> None:
+    """Verify healing floor art while shooting from room center never erases the stationary player."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -259,6 +267,7 @@ def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradA
 
 
 def test_floor_redraw_preserves_stationary_enemy_over_decor(vm: TradAmsVM) -> None:
+    """Verify healing floor art re-dirties overlapping stationary enemies so they stay visible."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -284,6 +293,7 @@ def test_floor_redraw_preserves_stationary_enemy_over_decor(vm: TradAmsVM) -> No
 
 
 def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) -> None:
+    """Verify emerged Mole animates its sprite and surfacing does not erase an overlapping player."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -345,6 +355,7 @@ def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) 
 
 
 def test_shooting_from_center_multi_frame_preserves_player_vram(vm: TradAmsVM) -> None:
+    """Verify multi-frame shooting from center preserves player VRAM bytes across floor healing."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -384,6 +395,7 @@ def test_shooting_from_center_multi_frame_preserves_player_vram(vm: TradAmsVM) -
 
 
 def test_pass3_floor_redraw_preserves_stationary_player(vm: TradAmsVM) -> None:
+    """Verify pass-3 floor redraw keeps stationary player pixels intact."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -408,6 +420,7 @@ def test_pass3_floor_redraw_preserves_stationary_player(vm: TradAmsVM) -> None:
 
 
 def test_mole_telegraph_pulses_before_emerging_and_sprite_distinct_from_turret(vm: TradAmsVM) -> None:
+    """Verify Mole telegraph pulses before surfacing and uses a distinct sprite from Turret."""
     vm.call("init_enemy_sprites_asm")
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
@@ -449,6 +462,7 @@ def test_mole_telegraph_pulses_before_emerging_and_sprite_distinct_from_turret(v
 
 
 def test_bloque_c_enemy_overlapping_other_enemy_draws_masked(vm: TradAmsVM) -> None:
+    """Verify Bloque C+ enemies overlapping another enemy use masked drawing to avoid black-box overwrite."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -472,6 +486,7 @@ def test_bloque_c_enemy_overlapping_other_enemy_draws_masked(vm: TradAmsVM) -> N
 
 
 def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) -> None:
+    """Verify Hopper handles obstacle landings and Sentinel avoids spike hazards."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")

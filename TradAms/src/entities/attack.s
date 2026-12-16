@@ -1,5 +1,19 @@
 
 
+;; ============================================================================
+;; attack.s - Player Projectile Pool, Movement & Lifecycle
+;;
+;; Responsibilities:
+;;   - Manages the 10-slot player projectile pool (all_attacks, 5 bytes/slot:
+;;     active, speed, life, direction, damage) and parallel per-slot modifiers
+;;     (attack_pierce_cd, attack_arc_step, attack_bounced).
+;;   - Spawns centered projectiles relative to the firing entity
+;;     (set_attack_into_screen), updates trajectories including parabolic arc,
+;;     obstacle/wall collisions, and one-time bounce (update_attacks_asm).
+;;   - Renders active bullets (draw_attack_asm) and clears/resets slots on
+;;     room transitions (reset_attacks_asm, disabled_actual_attack).
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -90,6 +104,9 @@ defineEntityAttack aux , 0 , 0 , 0 , 0 , 0   ;; AUXILIAR
 ;;===============================================================================
 ;;===============================================================================
 ;; FUNCTION DRAW_ATTACK_ASM
+;; Renders all active player projectiles in all_attacks using bullet_sprite.
+;; Input:  None
+;; Output: None (draws active bullets via draw_entity_asm)
 ;;===============================================================================
 draw_attack_asm::
     ld b , #max_attack_into_screen          ;; B = Max Number of Iterations
@@ -303,6 +320,10 @@ _prepare_pointer:
 ret
 ;;===============================================================================
 ;; FUNCTION UPDATE_ATTACKS_ASM
+;; Advances all active player projectiles (lifetime, movement, parabolic arc,
+;; obstacle/wall collision, and bounce handling).
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 update_attacks_asm::
     ld b , #max_attack_into_screen          ;; B = Max Number of Iterations
@@ -449,6 +470,12 @@ _tba_fail:
     xor a
 ret
 
+;;===============================================================================
+;; FUNCTION DISABLED_ACTUAL_ATTACK
+;; Deactivates the current attack slot and erases its last screen position.
+;; Input:  IX = attack attribute struct pointer, IY = attack position struct pointer
+;; Output: None
+;;===============================================================================
 disabled_actual_attack::
     dec 0(ix)               ;; Disable Actual Attack
     push iy                 ;; Save IY
@@ -456,6 +483,13 @@ disabled_actual_attack::
     call clean_last_position_entity
 ret
 
+;;===============================================================================
+;; FUNCTION RESET_ATTACKS_ASM
+;; Deactivates all active player projectiles, erases their sprites, and clears
+;; per-slot pierce/arc/bounce state arrays (30 bytes total).
+;; Input:  None
+;; Output: None
+;;===============================================================================
 reset_attacks_asm::
     ld b  , #max_attack_into_screen
     ld c  , #0

@@ -1,8 +1,20 @@
-.area _DATA
+;; ============================================================================
+;; Module: audio/sfx.s
+;; Description:
+;;   AY-3-8912 hardware sound effect driver using Channel A and the shared
+;;   noise generator. Leaves Channels B and C enabled in mixer register 7 so
+;;   background music continues uninterrupted.
+;;
+;; Data Layouts:
+;;   - sfx_active: 0 = idle, 1 = descending laser shot, 2 = noise explosion.
+;;   - sfx_timer, sfx_period_lo/hi, sfx_vol: active effect envelope state.
+;;
+;; Engine Integration:
+;;   - sfx_update_asm is called from interruption_function (options.s).
+;;   - ay_write_reg provides low-level PPI port 0xF4/0xF6 AY register writes.
+;; ============================================================================
 
-;;===============================================================================
-;; AY-3-8912 HARDWARE SFX (CHANNEL A + NOISE)
-;;===============================================================================
+.area _DATA
 
 sfx_active:     .db #0          ;; 0 = idle, 1 = shot, 2 = explosion
 sfx_timer:      .db #0
@@ -12,9 +24,14 @@ sfx_vol:        .db #0
 
 .area _CODE
 
-;;===============================================================================
-;; SFX_PLAY_SHOT_ASM (Crisp descending laser pew on Channel A)
-;;===============================================================================
+;; ============================================================================
+;; sfx_play_shot_asm
+;;   Triggers a short descending laser sound on AY Channel A. Ignored if an
+;;   explosion (sfx_active == 2) is currently playing.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, IX, IY (clobbers A, HL).
+;; ============================================================================
 sfx_play_shot_asm::
     ld hl , #sfx_active
     ld a  , (hl)
@@ -33,9 +50,14 @@ sfx_play_shot_asm::
     ld (hl) , #1
 ret
 
-;;===============================================================================
-;; SFX_PLAY_EXPLOSION_ASM (Noise + low bass rumble on Channel A)
-;;===============================================================================
+;; ============================================================================
+;; sfx_play_explosion_asm
+;;   Triggers a low-frequency tone + noise explosion on AY Channel A,
+;;   overriding any active shot sound.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, IX, IY (clobbers A, HL).
+;; ============================================================================
 sfx_play_explosion_asm::
     ld hl , #sfx_active
     ld (hl) , #0
@@ -51,9 +73,14 @@ sfx_play_explosion_asm::
     ld (hl) , #2
 ret
 
-;;===============================================================================
-;; SFX_UPDATE_ASM (Called at 50Hz from interruption_function)
-;;===============================================================================
+;; ============================================================================
+;; sfx_update_asm
+;;   Advances the active Channel A sound effect by one tick, updating pitch
+;;   sweep, mixer register 7, and volume decay. Silences Channel A on expiry.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 sfx_update_asm::
     ld hl , #sfx_active
     ld a  , (hl)
@@ -127,7 +154,14 @@ _sfx_stop:
     call ay_write_reg
 ret
 
-;; Input: A = AY register (0..13), E = value
+;; ============================================================================
+;; ay_write_reg
+;;   Writes a byte to an AY-3-8912 PSG register via Amstrad CPC PPI ports
+;;   0xF4 (data) and 0xF6 (control: 0xC0 latch register, 0x80 write data).
+;; Inputs: A = AY register index (0..13), E = value to write.
+;; Outputs: None.
+;; Preserves: C, DE, HL, IX, IY (clobbers A, B).
+;; ============================================================================
 ay_write_reg::
     ld b  , #0xF4
     out (c) , a

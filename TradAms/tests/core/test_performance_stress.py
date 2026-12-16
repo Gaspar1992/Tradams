@@ -1,3 +1,5 @@
+"""Z80 cycle-budget stress tests, enemy-scaling benchmarks, and VRAM LUT verification."""
+
 import pytest
 from z80_harness import TradAmsVM
 
@@ -55,6 +57,7 @@ def spawn_n_active_enemies(vm: TradAmsVM, count: int) -> None:
 
 
 def _init_playfield(vm: TradAmsVM, level: int, room_type: int) -> None:
+    """Reset player, room, objects, hazards, and LUT state for a clean benchmark frame."""
     vm.call("init_mask_lut_asm")
     vm.call("initialize_player_asm")
     vm.call("initialize_player_hud_asm")
@@ -138,6 +141,7 @@ def run_full_game_frame(vm: TradAmsVM) -> dict[str, int]:
 
 
 def _report(label: str, frames: list[dict[str, int]]) -> tuple[int, int, int, int]:
+    """Print steady-state and peak T-state telemetry and return summary metrics."""
     totals = [f["total"] for f in frames]
     mean_t = sum(totals) // len(totals)
     peak_i = max(range(len(frames)), key=lambda i: frames[i]["total"])
@@ -158,6 +162,7 @@ def _report(label: str, frames: list[dict[str, int]]) -> tuple[int, int, int, in
 
 
 def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
+    """Verify 50Hz music + SFX ISR overhead stays under 4,000 T-states (<5% of a PAL frame)."""
     vm.write_u8(vm.addr("Music_option"), 0)
     peak_audio = 0
     for theme in (0, 1, 2):
@@ -175,6 +180,7 @@ def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
+    """Verify Lv 16 tactical room with 4 obstacles, 4 enemies, 3x shots, dash, and mine stays within 25Hz budget."""
     _init_playfield(vm, level=16, room_type=1)  # CONNECTOR_ROOM
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
@@ -203,6 +209,7 @@ def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
+    """Verify Lv 15 Snake boss (6 segments + shots + Boss HP bar) stays within 25Hz steady-state budget."""
     _init_playfield(vm, level=15, room_type=9)  # BOSSES_ROOM
     vm.call("music_set_theme_asm", a=2)
     vm.call("set_snake_boss_asm")
@@ -223,6 +230,7 @@ def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
+    """Verify Lv 16 Mainframe Overlord Enraged stays within 25Hz steady-state budget."""
     _init_playfield(vm, level=16, room_type=9)  # BOSSES_ROOM
     vm.call("music_set_theme_asm", a=2)
     vm.call("set_overlord_boss_asm")
@@ -245,6 +253,7 @@ def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
+    """Verify Lv 14 Burrower boss (3x1 + shots + mine + HP bar) stays within 25Hz steady-state budget."""
     _init_playfield(vm, level=14, room_type=9)  # BOSSES_ROOM
     vm.call("music_set_theme_asm", a=2)
     vm.call("set_burrower_boss_asm")
@@ -268,6 +277,7 @@ def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_mine_blast_worst_case_spike(vm: TradAmsVM) -> None:
+    """Verify a single mine destroying 4 clustered obstacles completes within frame spike bounds."""
     _init_playfield(vm, level=12, room_type=1)
     obs_addr = vm.addr("room_obstacles")
     vm.write_u8(vm.addr("room_obstacles_count"), 4)
@@ -292,6 +302,7 @@ def test_perf_stress_mine_blast_worst_case_spike(vm: TradAmsVM) -> None:
 def test_perf_scaling_1_to_8_enemies_with_player_and_bullets(
     vm: TradAmsVM, enemy_count: int
 ) -> None:
+    """Verify frame time scaling from 1 to 8 simultaneous active enemies with obstacles and shots."""
     _init_playfield(vm, level=16, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
@@ -311,6 +322,7 @@ def test_perf_scaling_1_to_8_enemies_with_player_and_bullets(
 
 
 def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
+    """Verify saturated projectile load (6 enemy bullets + 3 mines + 4 enemies + dash) stays within 25Hz."""
     _init_playfield(vm, level=16, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
@@ -347,6 +359,7 @@ def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
 
 
 def test_perf_micro_optimizations_impact(vm: TradAmsVM) -> None:
+    """Verify fast-path cycle savings for floor_heal, dirty_groups, boss HP bar, and ZX7B decrunch."""
     _init_playfield(vm, level=8, room_type=1)
 
     # 1. Floor heal idle vs dirty
@@ -400,6 +413,7 @@ def test_fast_get_screen_ptr_matches_cpct_across_all_rows(vm: TradAmsVM) -> None
 
 
 def _spawn_typed_enemies(vm: TradAmsVM, types_and_dims: list[tuple[int, str, int, int]]) -> None:
+    """Spawn a custom list of typed enemies (etype, sprite_sym, w, h) into slots 0..7."""
     vm.call("reset_enemies_room_asm")
     base = vm.addr("all_defined_enemies")
     for slot, (etype, spr_sym, w, h) in enumerate(types_and_dims):
@@ -417,6 +431,7 @@ def _spawn_typed_enemies(vm: TradAmsVM, types_and_dims: list[tuple[int, str, int
 
 
 def test_perf_mixed_bloque_c_6_enemies(vm: TradAmsVM) -> None:
+    """Verify mixed Bloque C+ enemy roster (Hopper, Mole, Charger, Sentinel) stays within cycle bounds."""
     _init_playfield(vm, level=12, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
@@ -447,6 +462,7 @@ def test_perf_mixed_bloque_c_6_enemies(vm: TradAmsVM) -> None:
 
 
 def test_perf_hopper_mole_chaos_4v4(vm: TradAmsVM) -> None:
+    """Verify 8 modular Bloque C+ enemies (4 Hoppers + 4 Moles) stay within cycle bounds."""
     _init_playfield(vm, level=16, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")

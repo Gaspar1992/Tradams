@@ -1,3 +1,18 @@
+;; ============================================================================
+;; exitlevel.s - Level-Exit Trapdoor Placement, Rendering & Collision
+;;
+;; Responsibilities:
+;;   - Defines the 4x16 Mode 1 Stairs (cyber-hatch trapdoor) sprite.
+;;   - Places the exit trapdoor at the first obstacle-free slot from
+;;     STAIRS_CANDIDATES (5 candidate (X, Y) coordinates).
+;;   - Draws, erases, and tests player collision to trigger level advance.
+;;
+;; Key Data & Engine Integration:
+;;   - set_stairs: 0 = inactive, 1 = active on screen.
+;;   - exit_position: External 6-byte TEntity updated by set_stairs_asm.
+;;   - Increments change_level when player_position overlaps exit_position.
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -48,6 +63,8 @@ STAIRS_CANDIDATES:
 
 ;;===============================================================================
 ;; FUNCTION DRAW_STAIRS_ASM
+;; Draws the Stairs sprite at exit_position when set_stairs != 0.
+;; Clobbers: AF, DE, HL (plus draw_entity_asm)
 ;;===============================================================================
 draw_stairs_asm::
     ld hl , #set_stairs
@@ -60,6 +77,8 @@ draw_stairs_asm::
 ret
 ;;===============================================================================
 ;; FUNCTION UNSET_STAIRS_ASM
+;; Deactivates the exit trapdoor (set_stairs = 0) and erases exit_position.
+;; Clobbers: HL (plus clean_last_position_entity)
 ;;===============================================================================
 unset_stairs_asm::
     ld hl , #set_stairs
@@ -69,6 +88,10 @@ unset_stairs_asm::
 ret
 ;;===============================================================================
 ;; FUNCTION SET_STAIRS_ASM
+;; Selects the first obstacle-free (X, Y) slot from STAIRS_CANDIDATES
+;; via check_obstacle_collision_asm, updates exit_position, sets
+;; set_stairs = 1, and flags frame_redraw_dirty = 1.
+;; Clobbers: AF, B, HL, IY
 ;;===============================================================================
 set_stairs_asm::
     ld hl , #STAIRS_CANDIDATES
@@ -103,6 +126,9 @@ _stairs_slot_ok:
 ret
 ;;===============================================================================
 ;; FUNCTION STAIRS_COLLISION_ASM
+;; Checks player_position vs exit_position via collision_entities_asm
+;; when set_stairs != 0; increments change_level on overlap.
+;; Clobbers: AF, HL, IX, IY
 ;;===============================================================================
 stairs_collision_asm::
     ld hl , #set_stairs

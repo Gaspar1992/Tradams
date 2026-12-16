@@ -1,7 +1,10 @@
+"""Tests for Bloque C+ enemy archetypes, ZX7B High-RAM sprites, and shared AI primitives."""
+
 from z80_harness import TradAmsVM
 
 
 def test_glitch_base_enemy_aliases_and_2frame_toggle(vm: TradAmsVM) -> None:
+    """Verify Robot 2/3 sprite aliases and 2-frame animation toggling during AI updates."""
     assert vm.addr("Tradams_Robot_2") == vm.addr("Tradams_Robot_0")
     assert vm.addr("Tradams_Robot_3") == vm.addr("Tradams_Robot_1")
 
@@ -28,6 +31,7 @@ def test_glitch_base_enemy_aliases_and_2frame_toggle(vm: TradAmsVM) -> None:
 
 
 def test_turret_rotates_toward_player_in_all_four_directions(vm: TradAmsVM) -> None:
+    """Verify Turret selects the sprite facing the player across all 4 cardinal directions."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -66,6 +70,7 @@ def test_turret_rotates_toward_player_in_all_four_directions(vm: TradAmsVM) -> N
 
 
 def test_charger_dashes_and_dies_normally(vm: TradAmsVM) -> None:
+    """Verify Charger dashes toward the player and dies normally when hit by a bullet."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -103,6 +108,7 @@ def test_charger_dashes_and_dies_normally(vm: TradAmsVM) -> None:
 
 
 def test_all_common_enemy_types_spawn_with_valid_hp_and_survive(vm: TradAmsVM) -> None:
+    """Verify all common enemy types spawn with valid stats and Lv16 Overlord caps at 125 HP."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
@@ -139,6 +145,7 @@ def test_all_common_enemy_types_spawn_with_valid_hp_and_survive(vm: TradAmsVM) -
 
 
 def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
+    """Verify init_enemy_sprites_asm decrunches all enemy sprites into 0x9A00..0x9CA3 once."""
     vm.write_u8(vm.addr("enemy_sprites_ready"), 0)
     t_decrunch = vm.call("init_enemy_sprites_asm")
     assert vm.read_u8(vm.addr("enemy_sprites_ready")) == 1
@@ -173,6 +180,7 @@ def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
 
 
 def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
+    """Verify Sentinel patrols and spawns an enemy hazard bullet toward the player."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -199,6 +207,7 @@ def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
 
 
 def test_set_enemies_room_spawns_new_common_archetypes(vm: TradAmsVM) -> None:
+    """Verify set_enemies_room_asm spawns Charger (8), Sentinel (9), Hopper (10), and Mole (11)."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
@@ -216,6 +225,7 @@ def test_set_enemies_room_spawns_new_common_archetypes(vm: TradAmsVM) -> None:
 
 
 def test_shared_ai_primitives(vm: TradAmsVM) -> None:
+    """Verify ai_axis_step_asm, ai_burst_exhaust_advance_asm, and ai_clamp_target_to_room_asm."""
     # ai_axis_step_asm: target=50, current=40, max_step=3 -> +3
     vm.call("ai_axis_step_asm", a=50, de=(40 << 8) | 3)
     assert vm.cpu.a == 3
@@ -243,6 +253,7 @@ def test_shared_ai_primitives(vm: TradAmsVM) -> None:
 
 
 def test_hopper_three_leaps_then_tired_cycle(vm: TradAmsVM) -> None:
+    """Verify Hopper executes 3 leaps before entering the TIRED phase (phase=2)."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -269,6 +280,7 @@ def test_hopper_three_leaps_then_tired_cycle(vm: TradAmsVM) -> None:
 
 
 def test_mole_hides_intangible_telegraphs_and_emerges(vm: TradAmsVM) -> None:
+    """Verify Mole hides intangibly underground, telegraphs near the player, and emerges vulnerable."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -333,6 +345,7 @@ def test_mole_hides_intangible_telegraphs_and_emerges(vm: TradAmsVM) -> None:
 
 
 def test_all_common_enemy_types_spawn_with_valid_hp_and_survive(vm: TradAmsVM) -> None:
+    """Verify all common enemy types spawn with valid stats and Lv16 Overlord caps at 125 HP."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
@@ -369,6 +382,7 @@ def test_all_common_enemy_types_spawn_with_valid_hp_and_survive(vm: TradAmsVM) -
 
 
 def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
+    """Verify init_enemy_sprites_asm decrunches all enemy sprites into 0x9A00..0x9CA3 once."""
     vm.write_u8(vm.addr("enemy_sprites_ready"), 0)
     t_decrunch = vm.call("init_enemy_sprites_asm")
     assert vm.read_u8(vm.addr("enemy_sprites_ready")) == 1

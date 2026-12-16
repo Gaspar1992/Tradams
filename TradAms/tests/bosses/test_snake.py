@@ -1,3 +1,5 @@
+"""Tests for the Snake boss: 3-way boss rotation, tail-inward damage, movement, and VRAM integrity."""
+
 from z80_harness import TradAmsVM
 
 
@@ -21,6 +23,7 @@ def _spawn_player_bullet_at(vm: TradAmsVM, x: int, y: int, dmg: int = 10) -> Non
 
 
 def test_boss_rotation_three_way(vm: TradAmsVM) -> None:
+    """Verify boss rooms rotate cleanly across Jumper, Burrower, and Snake."""
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("set_boss_room_asm")
@@ -44,6 +47,7 @@ def test_boss_rotation_three_way(vm: TradAmsVM) -> None:
 
 
 def test_snake_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
+    """Verify Snake ZX7B sprites decompress into VRAM buffers without overflow."""
     vm.call("set_snake_boss_asm")
     head = vm.read_bytes(0x8000, 96)
     body = vm.read_bytes(0x8060, 64)
@@ -53,6 +57,7 @@ def test_snake_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
 
 
 def test_snake_head_is_immune_to_bullets(vm: TradAmsVM) -> None:
+    """Verify Snake head deflects player bullets without taking HP damage."""
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.call("set_snake_boss_asm")
@@ -70,6 +75,7 @@ def test_snake_head_is_immune_to_bullets(vm: TradAmsVM) -> None:
 
 
 def test_snake_body_destroys_from_tail_inward(vm: TradAmsVM) -> None:
+    """Verify Snake body segments are destroyed strictly from tail inward."""
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.call("set_snake_boss_asm")
@@ -100,6 +106,7 @@ def test_snake_body_destroys_from_tail_inward(vm: TradAmsVM) -> None:
 
 
 def test_snake_movement_keeps_bounds_and_drags_body(vm: TradAmsVM) -> None:
+    """Verify Snake head stays inside room bounds and drags body segments along its path."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
@@ -125,6 +132,7 @@ def test_snake_movement_keeps_bounds_and_drags_body(vm: TradAmsVM) -> None:
 
 
 def test_mine_explode_damage_on_snake_head_and_body(vm: TradAmsVM) -> None:
+    """Verify mine blasts damage Snake segments appropriately."""
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.call("set_snake_boss_asm")
@@ -150,6 +158,7 @@ def test_mine_explode_damage_on_snake_head_and_body(vm: TradAmsVM) -> None:
 
 
 def test_snake_never_piles_up_on_wall(vm: TradAmsVM) -> None:
+    """Verify Snake turns cleanly at walls without piling body segments onto the same tile."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
@@ -178,6 +187,7 @@ def test_snake_never_piles_up_on_wall(vm: TradAmsVM) -> None:
 
 
 def test_snake_self_eat_easter_egg_instakills(vm: TradAmsVM) -> None:
+    """Verify Snake self-collision triggers the instant-kill easter egg."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
@@ -203,6 +213,7 @@ def test_snake_self_eat_easter_egg_instakills(vm: TradAmsVM) -> None:
 
 
 def test_snake_reset_and_partial_tail_damage_flashes(vm: TradAmsVM) -> None:
+    """Verify Snake reset restores initial state and partial tail hits trigger flash feedback."""
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.call("set_snake_boss_asm")
@@ -224,6 +235,7 @@ def test_snake_reset_and_partial_tail_damage_flashes(vm: TradAmsVM) -> None:
 
 
 def test_snake_draw_fast_path_tstate_budget(vm: TradAmsVM) -> None:
+    """Verify Snake draw routine stays within the frame T-state budget."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
@@ -240,6 +252,7 @@ def test_snake_draw_fast_path_tstate_budget(vm: TradAmsVM) -> None:
 
 
 def test_snake_accelerates_as_segments_are_destroyed(vm: TradAmsVM) -> None:
+    """Verify Snake movement cadence accelerates as body segments are destroyed."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 3)
@@ -265,6 +278,7 @@ def test_snake_accelerates_as_segments_are_destroyed(vm: TradAmsVM) -> None:
 
 
 def test_snake_head_zero_vram_corruption_over_400_frames(vm: TradAmsVM) -> None:
+    """Verify Snake head sprite rotation/redraw leaves zero VRAM corruption over 400 frames."""
     def vram_addr(x: int, y: int) -> int:
         return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
 

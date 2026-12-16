@@ -68,6 +68,12 @@ mine_oct_segments:
 ;;===============================================================================
 ;; ENEMY HAZARDS POOL (BULLETS & MINES)
 ;;===============================================================================
+;;===============================================================================
+;; RESET_ENEMY_HAZARDS_ASM
+;; Deactivates all active enemy bullets/mines and erases their last positions.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 reset_enemy_hazards_asm::
     ld b  , #MAX_ENEMY_HAZARDS
     ld hl , #enemy_hazards
@@ -103,7 +109,13 @@ _loop_find_eh:
     or a
 ret
 
-;; Input: IY = enemy position, A = direction (0=D,1=U,2=R,3=L)
+;;===============================================================================
+;; SPAWN_ENEMY_BULLET_ASM
+;; Allocates a slot in enemy_hazards (type=1, life=45) centered on the firing
+;; enemy and sets cardinal velocity from direction A.
+;; Input:  IY = enemy position pointer, A = direction (0=D, 1=U, 2=R, 3=L)
+;; Output: None
+;;===============================================================================
 spawn_enemy_bullet_asm::
     push af
     call find_free_enemy_hazard
@@ -154,6 +166,24 @@ _eb_left:
 ret
 
 ;; Input: IY = enemy position
+;; ============================================================================
+;; hazards.s - Room Hazards, Enemy Mines & Player Mines
+;;
+;; Responsibilities:
+;;   - Spawns and updates enemy mines (spawn_enemy_mine_asm) and player mines
+;;     (spawn_player_mine_asm) with a 125-tick (2.5s @ 50Hz) fuse timer.
+;;   - Renders hazards cleanly without blinking (draw_enemy_hazards_asm,
+;;     draw_player_mines_asm, draw_front_mines_asm) so mines remain solidly
+;;     visible in VRAM until detonation.
+;; ============================================================================
+
+;;===============================================================================
+;; SPAWN_ENEMY_MINE_ASM
+;; Allocates a slot in enemy_hazards (type=2, fuse=125 ticks) at the enemy's
+;; current position.
+;; Input:  IY = enemy position pointer
+;; Output: None
+;;===============================================================================
 spawn_enemy_mine_asm::
     call find_free_enemy_hazard
     ret nz
@@ -162,6 +192,7 @@ spawn_enemy_mine_asm::
     ld 0(ix) , #2
     ld 1(ix) , #0
     ld 2(ix) , #0
+    ;; Fuse = 125 ticks (2.5s at 50Hz); mine stays solidly visible (no blink) until detonation
     ld 3(ix) , #125
     ld a , 0(iy)
     ld 4(ix) , a
@@ -173,6 +204,13 @@ spawn_enemy_mine_asm::
     ld 8(ix) , #8
 ret
 
+;;===============================================================================
+;; UPDATE_ENEMY_HAZARDS_ASM
+;; Advances all active enemy hazards: decrements timers, moves bullets, checks
+;; obstacle/player collisions, and detonates expired or triggered mines.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 update_enemy_hazards_asm::
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
@@ -316,6 +354,12 @@ _ehd4_loop:
     pop de
     jr _ehd4_loop
 
+;;===============================================================================
+;; DRAW_ENEMY_HAZARDS_ASM
+;; Renders active enemy bullets (1x4 fast-path) and mines (masked 2x8 sprite).
+;; Input:  None
+;; Output: None
+;;===============================================================================
 draw_enemy_hazards_asm::
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
@@ -368,6 +412,12 @@ ret
 ;;===============================================================================
 ;; ACTIVE PLAYER MINES POOL
 ;;===============================================================================
+;;===============================================================================
+;; RESET_PLAYER_MINES_ASM
+;; Deactivates all active player mines and erases their last VRAM positions.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 reset_player_mines_asm::
     ld b  , #MAX_PLAYER_MINES
     ld hl , #player_mines
@@ -389,6 +439,12 @@ _next_reset_pm:
     djnz _loop_reset_pm
 ret
 
+;;===============================================================================
+;; SPAWN_PLAYER_MINE_ASM
+;; Allocates a slot in player_mines (fuse=125 ticks) at player_position.
+;; Input:  None
+;; Output: A = 1 if spawned, 0 if pool is full
+;;===============================================================================
 spawn_player_mine_asm::
     ld b  , #MAX_PLAYER_MINES
     ld hl , #player_mines
@@ -406,6 +462,7 @@ _pm_slot_found:
     pop ix
     ld iy , #player_position
     ld 0(ix) , #1
+    ;; Fuse = 125 ticks (2.5s at 50Hz); player mine stays solidly visible until detonation
     ld 1(ix) , #125
     ld a  , 0(iy)
     inc a
@@ -420,6 +477,13 @@ _pm_slot_found:
     ld a  , #1
 ret
 
+;;===============================================================================
+;; UPDATE_PLAYER_MINES_ASM
+;; Ticks active player mine fuses and checks enemy contact; detonates on timeout
+;; or enemy contact, dealing AoE damage, blasting doors/obstacles, and starting FX.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 update_player_mines_asm::
     ld b  , #MAX_PLAYER_MINES
     ld ix , #player_mines
@@ -467,6 +531,12 @@ _next_pm_update:
     jp nz , _loop_pm_update
 ret
 
+;;===============================================================================
+;; DRAW_PLAYER_MINES_ASM
+;; Renders all active player mines using masked 2x8 sprite draws.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 draw_player_mines_asm::
     ld b  , #MAX_PLAYER_MINES
     ld ix , #player_mines
@@ -494,7 +564,11 @@ _next_pm_draw:
 ret
 
 ;;===============================================================================
-;; DRAW_FRONT_MINES_ASM (Redraw mines positioned in front of any enemy)
+;; DRAW_FRONT_MINES_ASM
+;; Re-renders active enemy and player mines positioned near drawn enemies so
+;; mines remain visible in front of overlapping enemy sprites.
+;; Input:  None
+;; Output: None
 ;;===============================================================================
 draw_front_mines_asm::
     ld a  , (active_enemy_count)
@@ -652,6 +726,12 @@ ret
 ;;===============================================================================
 ;; BLAST RADIUS VISUAL FX
 ;;===============================================================================
+;;===============================================================================
+;; RESET_BLAST_FX_ASM
+;; Clears any active blast-radius octagon overlay from VRAM and resets its timer.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 reset_blast_fx_asm::
     ld hl , #blast_fx_timer
     ld a  , (hl)
@@ -662,6 +742,13 @@ reset_blast_fx_asm::
     call render_blast_fx_boxes
 ret
 
+;;===============================================================================
+;; UPDATE_BLAST_FX_ASM
+;; Decrements blast_fx_timer and erases the octagon overlay (restoring room
+;; obstacles) when the timer reaches zero.
+;; Input:  None
+;; Output: None
+;;===============================================================================
 update_blast_fx_asm::
     ld hl , #blast_fx_timer
     ld a  , (hl)

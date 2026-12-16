@@ -1,3 +1,14 @@
+;; ============================================================================
+;; Module: core/main.s
+;; Description:
+;;   Program entry point (_main) and hardware/asset initialization for the
+;;   Amstrad CPC Mode 1 roguelike. Disables CPC firmware, sets Mode 1, loads
+;;   the default green palette and black border, and initializes door, object,
+;;   and enemy sprite lookup tables before entering main_game_bucle.
+;;
+;; Engine Integration:
+;;   - _main is the C/crt0 entry symbol; never returns during normal play.
+;; ============================================================================
 ;;-----------------------------LICENSE NOTICE------------------------------------
 ;;  This file is part of ################ 
 ;;  Copyright (C) 2017 
@@ -57,6 +68,14 @@ initialize:
 	call init_enemy_sprites_asm
 ret
 
+;; ============================================================================
+;; _main
+;;   Entry point called at startup. Runs one-time hardware/sprite initialization
+;;   and transfers control to main_game_bucle.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: None.
+;; ============================================================================
 _main::
 	call initialize
 	call main_game_bucle	

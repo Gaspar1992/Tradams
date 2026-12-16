@@ -1,3 +1,15 @@
+;; ============================================================================
+;; sms.s - Bitmap Font, Sentence Renderer & UI Screen Layouts
+;;
+;; Responsibilities:
+;;   - Defines the 1x6-pixel bitmap charset (CharSet: A-Z, 0-9, punctuation)
+;;     and all 99-terminated UI string tables.
+;;   - Renders and clears character-index sentences at Sentences_values
+;;     coordinates (draw_sentence) and draws 3D-beveled keycaps (draw_keycap_asm).
+;;   - Renders menu, codes-entry, initial-room controls, pause (+ minimap),
+;;     game-over, victory, and level-transition screens.
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -165,8 +177,11 @@ Music:
 
 ;;================================================================
 ;; DRAW_SENTENCE
-;; INPUT : HL = SENTENCE
-;; ==============================================================
+;; Renders a 99-terminated character-index string starting at
+;; Sentences_values (X, Y), advancing X by 2 bytes per glyph (0 = space).
+;; Input:  HL = pointer to 99-terminated sentence
+;; Output: None
+;;================================================================
 draw_sentence::
     ld ix , #First_sentence_x_pos    ;; First Sentence X Pos
     ld iy , #Sentences_values        ;; Sentence Values
@@ -301,7 +316,10 @@ _clear_sentence_loop:
 
     jp _clear_sentence_loop
 ;;======================================================
-;;  CLEAR MAIN MENU
+;;  CLEAR_MAIN_MENU_SENTENCES
+;;  Erases the "PRESS ANY KEY" prompt and the keycap controls panel.
+;;  Input:  None
+;;  Output: None
 ;;======================================================
 clear_main_menu_sentences::
     ld hl , #Sentences_values
@@ -393,7 +411,11 @@ draw_keycap_asm::
 ret
 
 ;;======================================================
-;;  MAIN MENU
+;;  DRAW_MAIN_SENTECES_MENU
+;;  Draws the "PRESS ANY KEY" prompt and the WASD / SPACE / E / ESC / C
+;;  keycap control legend on the main menu.
+;;  Input:  None
+;;  Output: None
 ;;======================================================
 draw_main_senteces_menu::
     ld hl , #Sentences_values
@@ -480,6 +502,12 @@ draw_main_senteces_menu::
     call draw_sentence
 ret
 
+;;======================================================
+;;  DRAW_CODES_SCREEN_ASM
+;;  Renders the "ENTER CODE" header and "RET OK  ESC BACK" help prompt.
+;;  Input:  None
+;;  Output: None
+;;======================================================
 draw_codes_screen_asm::
     ld ix , #Sentences_values
     ld 0(ix) , #30
@@ -496,7 +524,12 @@ draw_codes_screen_asm::
     call reset_values
 ret
 
-;; Input: HL = code_input_buf (4 bytes + 99)
+;;======================================================
+;;  DRAW_CODES_INPUT_ASM
+;;  Clears the code input box and draws the current 4-character buffer.
+;;  Input:  HL = pointer to code_input_buf (4 bytes + 99 terminator)
+;;  Output: None
+;;======================================================
 draw_codes_input_asm::
     push hl
     ld c  , #34
@@ -517,7 +550,12 @@ draw_codes_input_asm::
     call reset_values
 ret
 
-;; Input: A = 1 valid, 0 invalid
+;;======================================================
+;;  DRAW_CODES_STATUS_ASM
+;;  Displays "CODE OK" or "INVALID" below the code input box.
+;;  Input:  A = 1 if valid, 0 if invalid
+;;  Output: None
+;;======================================================
 draw_codes_status_asm::
     or a
     ld hl , #Code_Bad
@@ -532,6 +570,12 @@ _dcs_draw:
     call reset_values
 ret
 
+;;======================================================
+;;  DRAW_REAL_MAIN_SENTECES_MENU
+;;  Draws the New Game / Continue / Codes menu option list.
+;;  Input:  None
+;;  Output: None
+;;======================================================
 draw_real_main_senteces_menu::
     ld hl , #Sentences_values
     ld (hl) , #initial_main_text_pos_x
@@ -551,7 +595,10 @@ draw_real_main_senteces_menu::
 ret
 
 ;;======================================================
-;;  CLEAR INITIAL ROOM
+;;  CLEAR_INITIAL_SENTENCES
+;;  Erases the initial-room control instructions text.
+;;  Input:  None
+;;  Output: None
 ;;======================================================
 clear_initial_sentences::
     ld ix , #Sentences_values
@@ -563,7 +610,10 @@ clear_initial_sentences::
     call reset_values
 ret
 ;;======================================================
-;;  INITIAL ROOM
+;;  DRAW_INITIAL_SENTECES
+;;  Draws the initial-room control instructions text.
+;;  Input:  None
+;;  Output: None
 ;;======================================================
 draw_initial_senteces::
     ld ix , #Sentences_values
@@ -576,7 +626,10 @@ draw_initial_senteces::
 ret
 
 ;;======================================================
-;;  PAUSE & GAME OVER SCREENS
+;;  DRAW_PAUSE_SCREEN
+;;  Renders "GAME PAUSED" and the procedural floor minimap.
+;;  Input:  None
+;;  Output: None
 ;;======================================================
 draw_pause_screen::
     ld ix , #Sentences_values
@@ -589,6 +642,12 @@ draw_pause_screen::
     call reset_values
 ret
 
+;;======================================================
+;;  CLEAR_PAUSE_SCREEN
+;;  Erases "GAME PAUSED" and the minimap bounding box.
+;;  Input:  None
+;;  Output: None
+;;======================================================
 clear_pause_screen::
     ld ix , #Sentences_values
     ld 0(ix) , #pause_text_pos_x
@@ -629,6 +688,13 @@ _dpm_draw_box:
     pop af
     jp cpct_drawSolidBox_asm
 
+;;======================================================
+;;  DRAW_PAUSE_MINIMAP_ASM
+;;  Clears the minimap box, draws its outer frame, computes the grid
+;;  bounding box of generated_rooms, and renders room nodes + current room.
+;;  Input:  None
+;;  Output: None
+;;======================================================
 draw_pause_minimap_asm::
     call _clear_pause_minimap_box
     ;; Draw outer frame (X=24..55, Y=58..141)
@@ -827,6 +893,12 @@ _dpm_draw:
     djnz _dpm_loop
 ret
 
+;;======================================================
+;;  DRAW_GAME_OVER_SCREEN
+;;  Renders "GAME OVER", the run stats row (LV/RM/IT), and "PRESS ANY KEY".
+;;  Input:  None
+;;  Output: None
+;;======================================================
 draw_game_over_screen::
     ld ix , #Sentences_values
     ld 0(ix) , #gameover_text_pos_x
@@ -845,6 +917,13 @@ draw_game_over_screen::
     call reset_values
 ret
 
+;;======================================================
+;;  DRAW_VICTORY_SCREEN
+;;  Renders "RUN COMPLETE" (or "SYSTEM FREE" for level >= 16), "TIER UNLOCKED",
+;;  run stats row (LV/RM/IT), and "PRESS ANY KEY".
+;;  Input:  None
+;;  Output: None
+;;======================================================
 draw_victory_screen::
     ld ix , #Sentences_values
     ld 0(ix) , #28
@@ -923,6 +1002,12 @@ _drs_lbl:
     pop bc
 ret
 
+;;======================================================
+;;  DRAW_LEVEL_SCREEN
+;;  Renders "LEVEL <actual_level>" centered on the transition screen.
+;;  Input:  None
+;;  Output: None
+;;======================================================
 draw_level_screen::
     ld ix , #Sentences_values
     ld 0(ix) , #level_text_pos_x

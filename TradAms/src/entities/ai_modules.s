@@ -1,3 +1,14 @@
+;; ============================================================================
+;; ai_modules.s - Shared Enemy AI Utility Modules
+;;
+;; Responsibilities:
+;;   - Manages per-slot AI timers/state (enemy_phase, enemy_subcount) and
+;;     the bitmask of underground/intangible enemy slots (enemy_hidden_mask).
+;;   - Provides shared movement, clamping, stun-check, burst-counter, and
+;;     Snake-style wall-safe patrol helpers consumed by enemy_ai.s and
+;;     archetype modules.
+;; ============================================================================
+
 .area _DATA
 
 .globl player_position
@@ -124,6 +135,14 @@ _abe_more:
 ;;===============================================================================
 ;; HIDDEN SLOT HELPERS (underground / intangible state for slots 0..7)
 ;;===============================================================================
+
+;;===============================================================================
+;; AI_SET_HIDDEN_SLOT_ASM
+;; Marks an enemy slot as hidden/intangible in enemy_hidden_mask.
+;; Input:  C = enemy slot index (0..7)
+;; Output: None (updates enemy_hidden_mask)
+;; Preserves: BC, DE, IX, IY
+;;===============================================================================
 ai_set_hidden_slot_asm::
 	push hl
 	ld a  , c
@@ -135,6 +154,13 @@ ai_set_hidden_slot_asm::
 	pop hl
 	ret
 
+;;===============================================================================
+;; AI_CLEAR_HIDDEN_SLOT_ASM
+;; Clears an enemy slot's hidden/intangible bit in enemy_hidden_mask.
+;; Input:  C = enemy slot index (0..7)
+;; Output: None (updates enemy_hidden_mask)
+;; Preserves: BC, DE, IX, IY
+;;===============================================================================
 ai_clear_hidden_slot_asm::
 	push hl
 	ld a  , c

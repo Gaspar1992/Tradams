@@ -26,6 +26,7 @@ class TradAmsVM:
     """Isolated headless Z80 machine loaded with TradAms.bin."""
 
     def __init__(self, bin_path: Path = BIN_PATH, noi_path: Path = NOI_PATH) -> None:
+        """Load the assembled Z80 binary at LOAD_ADDR and parse SDCC symbols."""
         self.symbols = load_symbols(noi_path)
         self.cpu = z80.Z80Machine()
         self.cpu.set_memory_block(LOAD_ADDR, bin_path.read_bytes())
@@ -34,22 +35,28 @@ class TradAmsVM:
         self.cpu.set_output_callback(lambda port, val: None)
 
     def addr(self, symbol: str) -> int:
+        """Return the 16-bit memory address for an exported Z80 symbol."""
         return self.symbols[symbol]
 
     def write_u8(self, addr: int, val: int) -> None:
+        """Write an unsigned 8-bit value to Z80 RAM."""
         self.cpu.memory[addr & 0xFFFF] = val & 0xFF
 
     def read_u8(self, addr: int) -> int:
+        """Read an unsigned 8-bit value from Z80 RAM."""
         return self.cpu.memory[addr & 0xFFFF]
 
     def write_bytes(self, addr: int, data: bytes | list[int]) -> None:
+        """Write a contiguous sequence of bytes into Z80 RAM."""
         self.cpu.set_memory_block(addr & 0xFFFF, bytes(data))
 
     def read_bytes(self, addr: int, length: int) -> bytes:
+        """Read a contiguous sequence of bytes from Z80 RAM."""
         base = addr & 0xFFFF
         return bytes(self.cpu.memory[base : base + length])
 
     def write_entity(self, addr: int, x: int, w: int, y: int, h: int, lx: int | None = None, ly: int | None = None) -> None:
+        """Write the 6-byte entity spatial header: [x, w, last_x, y, h, last_y]."""
         lx = x if lx is None else lx
         ly = y if ly is None else ly
         self.write_bytes(addr, [x & 0xFF, w & 0xFF, lx & 0xFF, y & 0xFF, h & 0xFF, ly & 0xFF])
@@ -57,6 +64,7 @@ class TradAmsVM:
     def call(self, symbol: str, max_ticks: int = 2_000_000, **regs: int) -> int:
         """Call a Z80 routine by symbol name, verify clean stack return, return T-states used."""
         target = self.addr(symbol)
+        # Push SENTINEL_RET below STACK_TOP so RET lands at 0xFFFF and balances SP
         sp = STACK_TOP - 2
         self.cpu.memory[sp] = SENTINEL_RET & 0xFF
         self.cpu.memory[sp + 1] = (SENTINEL_RET >> 8) & 0xFF

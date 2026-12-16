@@ -1,3 +1,28 @@
+;; ============================================================================
+;; room.s - Room Descriptors, Wall/Door Rendering & Room Lookup
+;;
+;; Responsibilities:
+;;   - Stores generated room descriptors in generated_rooms (26+4-byte slots
+;;     plus actual_room and initValues) and tracks NUMBER_OF_GENERATED_ROOMS.
+;;   - Renders perimeter walls (TRADAMS_TILE_SET) once per level/screen clear
+;;     and patches only the 4 door wall slots on subsequent room entries.
+;;   - Draws active room doors (draw_connection_room) and syncs EXISTING_DOORS.
+;;   - Provides room creation, connection-bitmask encoding, lookup, and reset.
+;;
+;; Key Data Layouts:
+;;   - Room Descriptor (4 bytes):
+;;       +0: grid index (0..63 in 8x8 LEVEL_MATRIX; 0xFE = glitch room)
+;;       +1: connection/door bitmask:
+;;           bits 7..4 = DOWN(128), UP(64), RIGHT(32), LEFT(16) door exists
+;;           bits 3..0 = DOWN(8), UP(4), RIGHT(2), LEFT(1) door open
+;;       +2: room type ID (1=CONNECTOR .. 10=INITIAL)
+;;       +3: finished flag (0 = unvisited/uncleared, 1 = cleared/finished)
+;;   - CONNECTS_COMPARATOR: (+8, -8, +1, -1) grid deltas for D, U, R, L.
+;;
+;; Engine Integration:
+;;   - Called by map.s during level generation and by room_flow.s / main loop.
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -331,12 +356,8 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl select_palette_colour
 .globl glitch_room_active
 .globl frame_redraw_dirty
-.globl floor_heal_needed
 .globl dirty_groups
-.globl player_position
-.globl player_dirty_after
-.globl check_floor_decor_overlap_asm
-.globl mark_enemies_dirty_for_floor_mask_asm
+.globl draw_room_floor_art
 .globl draw_secret_wall_crack_asm
 INITIAL_ROOM = #10
 .globl reset_objects_asm
@@ -387,7 +408,9 @@ palette_size 	= #4		  ;; Number of Colors
 
 .area _CODE 
 ;;===============================================================================
-;; FUNCTION SET_INITIAL_ROOM:
+;; FUNCTION SET_INITIAL_ROOM
+;; Copies the first descriptor from generated_rooms into actual_room (with
+;; finished = 0), zeroes room_obstacles_count, and sets the room palette.
 ;;===============================================================================
 set_initial_room::
 	ld de , #generated_rooms	;; pointer to generated rooms
@@ -434,10 +457,10 @@ _loop_room_loop_hl:
 	djnz _loop_room_loop_hl
 ret 
 ;;===============================================================================
-;; FUNCTION GENERATE_NEW_ROOM:
-;;
-;; Input parameters :  A = INDEX
-;;					   B = TYPE ROOM
+;; FUNCTION GENERATE_NEW_ROOM
+;; Appends a non-connector room descriptor to generated_rooms, sets its
+;; connection bitmask toward DE, marks all doors open, and stores type B.
+;; Input:  A = grid index, B = room type ID, DE = pointer to neighbor index
 ;;===============================================================================
 generate_new_room::
 	push bc 							;; Save BC Values
@@ -472,11 +495,10 @@ room_id_generator:
 	ld (hl) , b						;; HL = Type Room
 ret
 ;;===============================================================================
-;; FUNCTION CONNECTION_ROOM:
-;;
-;; Input parameters :  A = Index 
-;;					   HL = Pointer to Room Generated Connect 
-;;					   DE = Index to Comparate                    
+;; FUNCTION CONNECTION_ROOM
+;; Computes (*DE) - A and matches CONNECTS_COMPARATOR (+8, -8, +1, -1) to
+;; add the corresponding CONNECTION_VALUES bit into (HL).
+;; Input:  A = room index, HL = ptr to connection byte, DE = ptr to neighbor idx
 ;;===============================================================================
 connection_room::
 	neg 								;; A = -A
@@ -504,18 +526,21 @@ _next_loop_iteration:
 	pop hl 								;; Recover Pointer to Room Generated Connect 
 ret
 
+;;===============================================================================
+;; FUNCTION ALL_DOOR_OPENED
+;; Sets the lower 4 open-door bits (+0x0F) on the connection byte at (HL).
+;;===============================================================================
 all_door_opened::
 	ld a , (hl)
 	add  #0x0F
 	ld (hl) , a 
 ret
 ;;===============================================================================
-;; FUNCTION GENERATE_NEW_CONNECTOR_ROOM:
-;;
-;; Input parameters :  A = INDEX
-;;					   B = TYPE ROOM                     
-;;					   DE= INDEX HOLE
-;;					   IX= ROOM HOLE
+;; FUNCTION GENERATE_NEW_CONNECTOR_ROOM
+;; Appends a connector room descriptor to generated_rooms, initializes open
+;; doors, encodes neighbor connections via set_connector_connections, and
+;; stores room type B.
+;; Input:  A = grid index, B = room type ID, DE = INDEX_HOLES, IX = ROOM_HOLES
 ;;===============================================================================
 generate_new_connector_room::
 	push bc 							;; Save Type Room(B)
@@ -528,11 +553,11 @@ generate_new_connector_room::
 	call room_id_generator				;; Generate ROOM ID
 ret
 ;;===============================================================================
-;; FUNCTION SET_CONNECTOR_CONNECTIONS:
-;;
-;; Input parameters :  HL = Pointer to Room Connections  
-;;					   DE = INDEX HOLE
-;;					   IX = ROOM HOLE
+;; FUNCTION SET_CONNECTOR_CONNECTIONS
+;; Encodes connection and open-door bits in (HL) from INDEX_HOLES (DE),
+;; ROOM_HOLES (IX), and the parent room (LAST_INDEX / AUX_INDEX).
+;; Doors leading to locked special rooms (non-connector/initial/boss/object)
+;; have their open-door bit cleared.
 ;;===============================================================================
 set_connector_connections::
 	push hl 											;; Save Pointer to Room Generated Connect 
@@ -581,11 +606,9 @@ _next_iteration_connector_connections:
 	ld  (hl) , a 										;; HL = Room Connect(A) + Connection Value(C)
 ret
 ;;===============================================================================
-;; FUNCTION DRAW_ROOM_TILE:
-;;
-;; Input parameters :  B  = Y Position
-;;					   C  = X Position
-;;					   HL = TILE  
+;; FUNCTION DRAW_ROOM_TILE
+;; Draws a 4x16 tile sprite at screen coordinates C = X, B = Y.
+;; Input:  B = Y, C = X, HL = tile sprite pointer
 ;;===============================================================================
 draw_room_tile::
 
@@ -601,7 +624,11 @@ draw_room_tile::
 	call cpct_drawSprite_asm		;; Draw Sprite
 ret
 ;;===============================================================================
-;; FUNCTION DRAW_ROOM:
+;; FUNCTION DRAW_ROOM_ASM
+;; Renders the room perimeter walls (full draw if room_walls_drawn == 0,
+;; otherwise patches only the 4 door wall slots), then draws doors, floor
+;; art, obstacles, and glitch-room artifact bars (if glitch_room_active != 0).
+;; Sets frame_redraw_dirty = 1.
 ;;===============================================================================
 draw_room_asm::
 	ld hl , #room_walls_drawn
@@ -691,331 +718,10 @@ _dr_glitch_bar:
 	jp cpct_drawSolidBox_asm
 
 ;;===============================================================================
-;; MOTHERBOARD 2.5D FLOOR ART (DROP-SHADOWS, PCB TRACES & ROOM EMBLEMS)
-;;===============================================================================
-PCB_CORNER_TL:
-	.db #0xF0, #0xF0, #0xF0, #0x80
-	.db #0xF0, #0x60, #0x00, #0x00
-	.db #0xF0, #0x00, #0x00, #0x00
-	.db #0xF0, #0x00, #0x00, #0x00
-	.db #0xF0, #0x00, #0x00, #0x00
-	.db #0x80, #0x00, #0x00, #0x00
-	.db #0x80, #0x00, #0x00, #0x00
-	.db #0x00, #0x00, #0x00, #0x00
-
-PCB_CORNER_TR:
-	.db #0x10, #0xF0, #0xF0, #0xF0
-	.db #0x00, #0x00, #0x60, #0xF0
-	.db #0x00, #0x00, #0x00, #0xF0
-	.db #0x00, #0x00, #0x00, #0xF0
-	.db #0x00, #0x00, #0x00, #0xF0
-	.db #0x00, #0x00, #0x00, #0x10
-	.db #0x00, #0x00, #0x00, #0x10
-	.db #0x00, #0x00, #0x00, #0x00
-
-;; 6x12 subtle CPU socket emblem
-EMBLEM_CPU_SOCKET:
-	.db #0x00, #0x80, #0x80, #0x80, #0x80, #0x00
-	.db #0x00, #0xF0, #0x60, #0x60, #0xF0, #0x00
-	.db #0xF0, #0x80, #0x00, #0x00, #0x10, #0xF0
-	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
-	.db #0xF0, #0x80, #0x60, #0x60, #0x10, #0xF0
-	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
-	.db #0xF0, #0x80, #0x00, #0x00, #0x10, #0xF0
-	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
-	.db #0xF0, #0x80, #0x60, #0x60, #0x10, #0xF0
-	.db #0x00, #0x80, #0x00, #0x00, #0x10, #0x00
-	.db #0x00, #0xF0, #0xF0, #0xF0, #0xF0, #0x00
-	.db #0x00, #0x80, #0x80, #0x80, #0x80, #0x00
-
-;; 4x12 Boss room skull / danger emblem
-EMBLEM_BOSS_SKULL:
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x70, #0xF0, #0xF0, #0xE0
-	.db #0xF0, #0xF0, #0xF0, #0xF0
-	.db #0xF0, #0x0F, #0x0F, #0xF0
-	.db #0xF0, #0x0F, #0x0F, #0xF0
-	.db #0x70, #0xF0, #0xF0, #0xE0
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x00, #0xA0, #0x50, #0x00
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x70, #0x00, #0x00, #0xE0
-	.db #0x00, #0x70, #0xE0, #0x00
-	.db #0x00, #0x00, #0x00, #0x00
-
-;; 6x6 Object room pedestal under (40, 72) item
-EMBLEM_PEDESTAL:
-	.db #0x77, #0xFF, #0xFF, #0xFF, #0xFF, #0xEE
-	.db #0xFF, #0x0F, #0x0F, #0x0F, #0x0F, #0xFF
-	.db #0xF0, #0xF0, #0xF0, #0xF0, #0xF0, #0xF0
-	.db #0x00, #0xF0, #0x80, #0x10, #0xF0, #0x00
-	.db #0x00, #0xF0, #0xF0, #0xF0, #0xF0, #0x00
-	.db #0x00, #0x77, #0xFF, #0xFF, #0xEE, #0x00
-
-;; Living Amstrad hardware wall LED panels (4x16 Mode 1)
-wall_anim_tick:: .db #0
-WALL_LED_SLOTS:
-	.db #12, #24, #20, #24, #56, #24, #64, #24
-	.db #12, #184, #20, #184, #56, #184, #64, #184
-
-WALL_LED_ON:
-	.db #0x0F, #0x0F, #0x0F, #0x0F
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0x0F, #0x0F, #0x01
-	.db #0x08, #0xF0, #0xF0, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0xFF, #0x6F, #0x01
-	.db #0x08, #0xF6, #0xFF, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0x6F, #0xF6, #0x01
-	.db #0x08, #0xFF, #0xFF, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0xF0, #0xF0, #0x01
-	.db #0x08, #0x0F, #0x0F, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x0F, #0x0F, #0x0F, #0x0F
-
-WALL_LED_OFF:
-	.db #0x0F, #0x0F, #0x0F, #0x0F
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0x0F, #0x0F, #0x01
-	.db #0x08, #0xF0, #0xF0, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0xF0, #0x00, #0x01
-	.db #0x08, #0x00, #0xF0, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0x00, #0xF0, #0x01
-	.db #0x08, #0xF0, #0x00, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0xF0, #0xF0, #0x01
-	.db #0x08, #0x0F, #0x0F, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x08, #0x00, #0x00, #0x01
-	.db #0x0F, #0x0F, #0x0F, #0x0F
-
-floor_heal_cur: .db #0
-
-;; Repaints ONLY the floor decorations flagged in floor_heal_needed (bit per piece)
-redraw_room_floor_art_asm::
-	ld hl , #floor_heal_needed
-	ld a  , (hl)
-	or a
-	ret z
-	ld (hl) , #0
-	ld (floor_heal_cur) , a
-	ld hl , #dirty_groups
-	set 0 , (hl)
-	set 1 , (hl)
-	bit 0 , a
-	call nz , _fa_corner_tl_top
-	ld a  , (floor_heal_cur)
-	bit 1 , a
-	call nz , _fa_corner_tr_top
-	ld a  , (floor_heal_cur)
-	bit 2 , a
-	call nz , _fa_corner_bl
-	ld a  , (floor_heal_cur)
-	bit 3 , a
-	call nz , _fa_corner_br
-	ld a  , (floor_heal_cur)
-	bit 4 , a
-	call nz , _fa_traces_h
-	ld a  , (floor_heal_cur)
-	bit 5 , a
-	call nz , _fa_traces_v
-	ld a  , (floor_heal_cur)
-	bit 6 , a
-	call nz , _fa_emblem
-	ld hl , #player_position
-	call check_floor_decor_overlap_asm
-	ld hl , #floor_heal_cur
-	and (hl)
-	jr z  , _rrfa_chk_enemies
-	ld a  , #1
-	ld (frame_redraw_dirty) , a
-	ld (player_dirty_after) , a
-_rrfa_chk_enemies:
-	ld a  , (floor_heal_cur)
-	jp mark_enemies_dirty_for_floor_mask_asm
-
-draw_room_floor_art:
-	;; 1. Clear previous center emblem & pedestal areas
-	ld c  , #35
-	ld b  , #86
-	ld e  , #10
-	ld d  , #28
-	ld a  , #0
-	call _dr_box
-	;; 2. 2.5D Inner wall drop-shadows (top & left) - unreachable by entities, room entry only
-	ld c  , #4
-	ld b  , #40
-	ld e  , #72
-	ld d  , #2
-	ld a  , #0xA0
-	call _dr_box
-	ld c  , #4
-	ld b  , #42
-	ld e  , #1
-	ld d  , #141
-	ld a  , #0x80
-	call _dr_box
-	call _fa_corner_tl_top
-	call _fa_corner_tr_top
-	call _fa_corner_bl
-	call _fa_corner_br
-	call _fa_traces_h
-	call _fa_traces_v
-	jp _fa_emblem
-
-_fa_corner_tl_top:
-	ld c  , #6
-	ld b  , #44
-	ld e  , #4
-	ld d  , #8
-	ld hl , #PCB_CORNER_TL
-	call _dr_spr
-ret
-_fa_corner_tr_top:
-	ld c  , #70
-	ld b  , #44
-	ld e  , #4
-	ld d  , #8
-	ld hl , #PCB_CORNER_TR
-	call _dr_spr
-ret
-_fa_corner_bl:
-	ld c  , #6
-	ld b  , #170
-	ld e  , #4
-	ld d  , #8
-	ld hl , #PCB_CORNER_TL
-	call _dr_spr
-ret
-_fa_corner_br:
-	ld c  , #70
-	ld b  , #170
-	ld e  , #4
-	ld d  , #8
-	ld hl , #PCB_CORNER_TR
-	call _dr_spr
-ret
-_fa_traces_h:
-	ld c  , #10
-	ld b  , #108
-	ld e  , #10
-	ld d  , #1
-	ld a  , #0xF0
-	call _dr_box
-	ld c  , #60
-	ld b  , #108
-	ld e  , #10
-	ld d  , #1
-	ld a  , #0xF0
-	call _dr_box
-ret
-_fa_traces_v:
-	ld c  , #39
-	ld b  , #46
-	ld e  , #1
-	ld d  , #14
-	ld a  , #0x80
-	call _dr_box
-	ld c  , #39
-	ld b  , #154
-	ld e  , #1
-	ld d  , #14
-	ld a  , #0x80
-	call _dr_box
-ret
-.globl set_stairs
-
-_fa_emblem:
-	ld a  , (set_stairs)
-	or a
-	ret nz
-	ld hl , #actual_room + 2
-	ld a  , (hl)
-	cp #OBJECT_ROOM
-	jr z  , _fa_object
-	cp #BOSSES_ROOM
-	jr z  , _fa_boss
-	ld c  , #37
-	ld b  , #100
-	ld e  , #6
-	ld d  , #12
-	ld hl , #EMBLEM_CPU_SOCKET
-	call _dr_spr
-ret
-_fa_object:
-	ld c  , #39
-	ld b  , #88
-	ld e  , #6
-	ld d  , #6
-	ld hl , #EMBLEM_PEDESTAL
-	call _dr_spr
-ret
-_fa_boss:
-	ld c  , #38
-	ld b  , #100
-	ld e  , #4
-	ld d  , #12
-	ld hl , #EMBLEM_BOSS_SKULL
-	call _dr_spr
-ret
-
-_dr_box:
-	push af
-	push de
-	ld de , #Screen_Start
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop bc
-	pop af
-	call cpct_drawSolidBox_asm
-ret
-
-_dr_spr:
-	push hl
-	push de
-	ld de , #Screen_Start
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop bc
-	pop hl
-	call cpct_drawSprite_asm
-ret
-
-update_wall_hardware_asm::
-	ld hl , #wall_anim_tick
-	inc (hl)
-	ld a  , (hl)
-	cp #32
-	ret c
-	ld (hl) , #0
-	call cpct_getRandom_xsp40_u8_asm
-	push af
-	and #7
-	add a
-	ld hl , #WALL_LED_SLOTS
-	ld e  , a
-	ld d  , #0
-	add hl , de
-	ld c  , (hl)
-	inc hl
-	ld b  , (hl)
-	pop af
-	bit 3 , a
-	ld hl , #WALL_LED_ON
-	jr nz , _uwh_draw
-	ld hl , #WALL_LED_OFF
-_uwh_draw:
-	call draw_room_tile
-ret
-;;===============================================================================
-;; FUNCTION DRAW_CONNECTION_ROOM:
-;;
-;; 	Input parameters :  
+;; FUNCTION DRAW_CONNECTION_ROOM
+;; Resets EXISTING_DOORS to -1, evaluates actual_room+1 for each of the 4
+;; directions, updates EXISTING_DOORS (1=open, 0=closed if combat-locked or
+;; key-locked), draws each door via draw_door_room, and draws any secret crack.
 ;;===============================================================================
 draw_connection_room::
 	ld ix , #EXISTING_DOORS
@@ -1148,7 +854,10 @@ STORE_ROOM          = #6       ;; ID 6
 BET_ROOM            = #7       ;; ID 7
 OBJECT_ROOM         = #8       ;; ID 8
 BOSSES_ROOM         = #9       ;; ID 9 
+;;===============================================================================
 ;; FUNCTION RESET_GENERATED_ROOMS_ASM
+;; Clears NUMBER_OF_GENERATED_ROOMS to 0 and zeroes all previously used
+;; 4-byte descriptors in generated_rooms.
 ;;===============================================================================
 reset_generated_rooms_asm::
 	ld hl , #NUMBER_OF_GENERATED_ROOMS
@@ -1171,8 +880,10 @@ _reset_generated_rooms_loop_2:
 ret
 ;;===============================================================================
 ;; FUNCTION FIND_ROOM_BY_ID
-;;	Input Parameters:		A = ID ROOM
-;;	Output Parameters:		HL = Pointer to Room
+;; Linearly searches generated_rooms for a descriptor with index byte == A.
+;; Input:  A = room grid index
+;; Output: Z set & HL = pointer to 4-byte room descriptor if found;
+;;         NZ (A = 1) if not found
 ;;===============================================================================
 find_room_by_id::
 	ld hl , #NUMBER_OF_GENERATED_ROOMS		;; Number of Generated Rooms

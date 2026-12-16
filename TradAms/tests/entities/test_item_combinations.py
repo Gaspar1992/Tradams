@@ -1,9 +1,12 @@
+"""Tests for shot-flag combinations (pierce/parabolic/bounce), stat stacking clamps, and room variants."""
+
 import pytest
 from z80_harness import TradAmsVM
 
 
 @pytest.mark.parametrize("flags", range(8))
 def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
+    """Verify obstacle and enemy-collision behavior across all 8 combinations of shot flags 0..7."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -75,6 +78,7 @@ def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
 def test_full_synergy_bounce_all_four_directions(
     vm: TradAmsVM, direction: int, speed: int, x: int, y: int
 ) -> None:
+    """Verify SHOT_BOUNCE reverses direction and negates speed on all 4 room walls."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_attacks_asm")
@@ -94,6 +98,7 @@ def test_full_synergy_bounce_all_four_directions(
 
 
 def test_extreme_stat_item_stacking_clamps_safely(vm: TradAmsVM) -> None:
+    """Verify stacking fire-rate, bullet-speed, damage, and max-life items clamps within safe bounds."""
     vm.call("initialize_player_asm")
     vm.call("reset_objects_asm")
     pos_hl = vm.addr("all_position_objects")
@@ -121,6 +126,7 @@ def test_extreme_stat_item_stacking_clamps_safely(vm: TradAmsVM) -> None:
 
 
 def test_shot_relics_ignore_double_effect_room_variant(vm: TradAmsVM) -> None:
+    """Verify OVAR_DOUBLE_EFFECT does not alter shot-flag bitmasks granted by boss relics."""
     vm.write_u8(vm.addr("object_room_variant"), 1)  # OVAR_DOUBLE_EFFECT
     pos_hl = vm.addr("all_position_objects")
     for obj_id, expected in ((25, 0x01), (26, 0x02), (27, 0x04), (31, 0x05), (32, 0x03)):

@@ -1,3 +1,5 @@
+"""UI tests for biome tier palettes, boss HP bar dirty-checking, and run stats screens."""
+
 import pytest
 from z80_harness import TradAmsVM
 
@@ -18,6 +20,7 @@ from z80_harness import TradAmsVM
 def test_biome_tier_palettes_by_level(
     vm: TradAmsVM, level: int, expected_tier: int, expected_sym: str
 ) -> None:
+    """Verify get_biome_palette_hl and select_palette_colour map levels 1..16 to biome palettes."""
     vm.write_u8(vm.addr("actual_level"), level)
     vm.call("get_biome_palette_hl")
     assert vm.cpu.a == expected_tier
@@ -36,6 +39,7 @@ def test_biome_tier_palettes_by_level(
 
 
 def test_boss_hp_bar_draw_dirty_skip_and_enrage(vm: TradAmsVM) -> None:
+    """Verify hud_draw_boss_bar_asm draws fill widths, skips unchanged frames, and tracks enrage."""
     vm.write_u8(vm.addr("actual_level"), 8)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call("set_overlord_boss_asm")
@@ -78,6 +82,7 @@ def test_boss_hp_bar_draw_dirty_skip_and_enrage(vm: TradAmsVM) -> None:
 
 
 def test_boss_hp_bar_snake_sums_body_segments(vm: TradAmsVM) -> None:
+    """Verify Snake boss HP bar aggregates remaining HP across active body segments."""
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call("set_snake_boss_asm")
@@ -97,6 +102,7 @@ def test_boss_hp_bar_snake_sums_body_segments(vm: TradAmsVM) -> None:
 
 
 def test_run_stats_screens_render_cleanly(vm: TradAmsVM) -> None:
+    """Verify Game Over/Victory screens render within budget and run_rooms_cleared saturates at 99."""
     vm.write_u8(vm.addr("actual_level"), 12)
     vm.write_u8(vm.addr("run_rooms_cleared"), 27)
     vm.write_u8(vm.addr("run_items_collected"), 9)

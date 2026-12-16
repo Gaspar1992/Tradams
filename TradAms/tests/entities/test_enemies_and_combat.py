@@ -1,3 +1,5 @@
+"""Tests for enemy spawning, flyweight archetypes, dirty-mask rendering, and combat hazards."""
+
 from z80_harness import TradAmsVM
 
 
@@ -15,6 +17,7 @@ def test_puzzle_wave_positions_every_enemy(vm):
 
 
 def test_enemy_spawn_avoids_duplicate_positions(vm: TradAmsVM) -> None:
+    """Verify spawn_puzzle_wave_asm separates enemy boxes even when clamped near a corner."""
     vm.call("reset_enemies_room_asm")
     # Corner (x=8, y=44) where puzzle wave offsets (-8, 0) and (0, -16) clamp to the same coords
     vm.call("spawn_puzzle_wave_asm", bc=(44 << 8) | 8)
@@ -37,6 +40,7 @@ def test_enemy_spawn_avoids_duplicate_positions(vm: TradAmsVM) -> None:
 
 
 def test_set_enemies_room_never_spawns_overlapping_enemies() -> None:
+    """Verify set_enemies_room_asm spawns non-overlapping enemies within room bounds across seeds."""
     for seed_adv in range(4):
         vm = TradAmsVM()
         vm.write_u8(vm.addr("actual_level"), 3)
@@ -66,6 +70,7 @@ def test_set_enemies_room_never_spawns_overlapping_enemies() -> None:
 
 
 def test_enemy_dirty_mask_skips_stationary_enemies(vm: TradAmsVM) -> None:
+    """Verify draw_all_enemies_asm early-exits when clean and re-marks overlapping dirty bits."""
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("all_defined_enemies"), 1)
     vm.write_u8(vm.addr("all_defined_enemies") + 5, 1)
@@ -86,6 +91,7 @@ def test_enemy_dirty_mask_skips_stationary_enemies(vm: TradAmsVM) -> None:
 
 
 def test_eight_enemies_supported_and_drawn_within_budget(vm: TradAmsVM) -> None:
+    """Verify drawing 8 dirty enemies or 4 staggered enemies stays within T-state budgets."""
     vm.call("init_mask_lut_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("sr_mode"), 0)
@@ -119,6 +125,7 @@ def test_eight_enemies_supported_and_drawn_within_budget(vm: TradAmsVM) -> None:
 
 
 def test_get_enemy_skills_o1_all_eight_slots(vm: TradAmsVM) -> None:
+    """Verify get_enemy_skills computes slot * 8 in O(1) (<100T) for all 8 enemy slots."""
     base = vm.addr("all_enemy_skills")
     for c in range(8):
         t = vm.call("get_enemy_skills", c=c)
@@ -127,6 +134,7 @@ def test_get_enemy_skills_o1_all_eight_slots(vm: TradAmsVM) -> None:
 
 
 def test_enemy_flyweight_archetypes_and_variants(vm: TradAmsVM) -> None:
+    """Verify flyweight archetype dimensions/flags and apply_enemy_variant_asm stat modifiers."""
     expected = [
         (0, 2, 8, 0x02),   # ENEMY_BOMBER: solid
         (1, 4, 16, 0x01),  # ENEMY_ROBOT: contact dmg
@@ -151,6 +159,7 @@ def test_enemy_flyweight_archetypes_and_variants(vm: TradAmsVM) -> None:
 
 
 def test_object_variants_discount_and_double_effect(vm: TradAmsVM) -> None:
+    """Verify OVAR_STORE_DISCOUNT (clamped >= 1) and OVAR_DOUBLE_EFFECT stat doubling."""
     vm.call("initialize_player_asm")
     vm.call("reset_objects_asm")
     vm.write_u8(vm.addr("actual_room"), 1)
@@ -172,6 +181,7 @@ def test_object_variants_discount_and_double_effect(vm: TradAmsVM) -> None:
 
 
 def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
+    """Verify rebuild_active_enemies_asm updates active_enemy_count when enemies are added/removed."""
     vm.call("reset_enemies_room_asm")
     assert vm.read_u8(vm.addr("active_enemy_count")) == 0
 
@@ -186,6 +196,7 @@ def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
 
 
 def test_enemy_hazard_bullet_spawns_hits_player_and_resets(vm: TradAmsVM) -> None:
+    """Verify enemy hazard bullets damage the player and stop after reset_enemy_hazards_asm."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemy_hazards_asm")
@@ -211,6 +222,7 @@ def test_enemy_hazard_bullet_spawns_hits_player_and_resets(vm: TradAmsVM) -> Non
 
 
 def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
+    """Verify check_other_enemy_collision_asm, mark_enemies_dirty_if_overlap_asm, and clean_moved_enemies_asm."""
     vm.call("reset_enemies_room_asm")
     vm.call("reset_player_mines_asm")
 
@@ -241,6 +253,7 @@ def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
 
 
 def test_precalculated_enemy_spawns_never_overlap_each_other(vm: TradAmsVM) -> None:
+    """Verify precalculated enemy spawn patterns never produce overlapping bounding boxes."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_level"), 4)
     for seed in range(1, 11):
@@ -264,6 +277,7 @@ def test_precalculated_enemy_spawns_never_overlap_each_other(vm: TradAmsVM) -> N
 
 
 def test_reset_enemies_room_clears_all_8_slot_timers(vm: TradAmsVM) -> None:
+    """Verify reset_enemies_room_asm zeroes all 8-slot flash, AI, stun, attack, and variant arrays."""
     for sym in ("enemy_hit_flash", "enemy_ai_timer", "enemy_stun_timer", "enemy_variant_mask"):
         vm.write_bytes(vm.addr(sym), [0x55] * 8)
     vm.write_bytes(vm.addr("enemy_stun_timer") + 8, [0x55] * 8)  # enemy_attack_timer
@@ -276,6 +290,7 @@ def test_reset_enemies_room_clears_all_8_slot_timers(vm: TradAmsVM) -> None:
 
 
 def test_stationary_robot_sprite_change_cleans_vram_and_marks_dirty(vm: TradAmsVM) -> None:
+    """Verify stationary sprite toggle defers VRAM clean to PASS 3 without pre-VSYNC flicker."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")

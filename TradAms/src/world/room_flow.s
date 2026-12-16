@@ -1,3 +1,21 @@
+;; ============================================================================
+;; room_flow.s - Room Transitions, Palettes, Room Setup & Combat Clear
+;;
+;; Responsibilities:
+;;   - Executes room transitions (change_room_asm), including saving current
+;;     room state, resetting transient entities, entering/exiting the hidden
+;;     glitch room, and placing the player at the opposite entry door.
+;;   - Selects 4-color CPC palettes by room type or biome tier
+;;     (get_biome_palette_hl, select_palette_colour).
+;;   - Dispatches room-specific initialization (set_specific_setting_room) and
+;;     handles combat room-clear rewards, boss drops, and stairs spawning
+;;     (check_room_clear_asm).
+;;
+;; Engine Integration:
+;;   - Coordinates room.s, door.s, obstacles.s, special_rooms.s, exitlevel.s,
+;;     enemies, projectiles, HUD, and music themes.
+;; ============================================================================
+
 .area _DATA
 
 CONNECTOR_ROOM      = #1
@@ -78,6 +96,14 @@ down_initial_pos:   .db #0x24 , #0xA0
 
 INITIAL_ROOM        = #10      ;; ID 10
 
+;;===============================================================================
+;; FUNCTION CHANGE_ROOM_ASM
+;; Executes a pending room transition when change_room != 0.
+;; Resets transient room state (boss bar, objects, hazards, mines, attacks,
+;; blast FX, obstacles), handles CHANGE_ROOM_GLITCH or normal room lookup
+;; via find_room_by_id, and delegates to update_actual_room.
+;; Output: NZ (A = 1) if transition occurred; Z (A = 0) if no transition
+;;===============================================================================
 change_room_asm::
 	ld hl , #change_room			;; HL = Change Room Flag Pointer
     ld a , (hl)         			;; A = Flag Value
@@ -111,6 +137,14 @@ _cr_skip_save:
 	xor a
 	ld (change_room) , a
 ret
+;;===============================================================================
+;; FUNCTION UPDATE_ACTUAL_ROOM
+;; Copies the 4-byte room descriptor at HL into actual_room (IX), applies
+;; its palette, positions the player at the entry door, and initializes
+;; room-specific settings.
+;; Input:  HL = pointer to 4-byte room descriptor, IX = &actual_room
+;; Output: NZ (A = 1)
+;;===============================================================================
 update_actual_room::
 	push hl 						;; Save HL Values
 	pop iy 							;; Recover HL Values into IY
@@ -250,7 +284,12 @@ BIOME_TIER_PALETTES::
 	.dw palette_BIOME_MAGENTA
 	.dw palette_BIOME_CRIMSON
 
-;; Output: HL = biome palette ptr for (actual_level), A = tier (0..3)
+;;===============================================================================
+;; FUNCTION GET_BIOME_PALETTE_HL
+;; Maps actual_level to a biome tier (1-4->0, 5-8->1, 9-12->2, 13+->3)
+;; and looks up the palette pointer in BIOME_TIER_PALETTES.
+;; Output: HL = biome palette pointer, A = tier (0..3)
+;;===============================================================================
 get_biome_palette_hl::
 	ld a  , (actual_level)
 	cp #5
@@ -281,6 +320,13 @@ _gbp_lookup:
 	pop af
 ret
 
+;;===============================================================================
+;; FUNCTION SELECT_PALETTE_COLOUR
+;; Sets the 4-color CPC palette via cpct_setPalette_asm for room IX.
+;; Uses get_biome_palette_hl for CONNECTOR_ROOM / INITIAL_ROOM, or
+;; ALL_ID_ROOMS -> ALL_PALETTES for special rooms.
+;; Input:  IX = pointer to 4-byte room descriptor
+;;===============================================================================
 select_palette_colour::
 	ld a  , 2(ix)
 	cp #CONNECTOR_ROOM
@@ -359,6 +405,13 @@ ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_r
 					.dw bet_room_settings		, object_room_settings , bosses_room_settings
 					.dw initial_room_settings
 
+;;===============================================================================
+;; FUNCTION SET_SPECIFIC_SETTING_ROOM
+;; Initializes a newly entered room: sets music theme, clears stairs/enemies,
+;; sets up obstacles, special rooms, and spikes. If actual_room[3] (finished)
+;; is non-zero, restores stairs (boss), store banner (store), or spawns a
+;; breach wave if breached_room_hard != 0; otherwise dispatches by room type.
+;;===============================================================================
 set_specific_setting_room::
 	call music_room_theme_asm
 	call unset_stairs_asm
@@ -497,6 +550,14 @@ ret
 ROOM_CLEAR_DROP_TABLE:
 	.db #1 , #2 , #3 , #4 , #5 , #2 , #3 , #4
 
+;;===============================================================================
+;; FUNCTION CHECK_ROOM_CLEAR_ASM
+;; Polls combat completion when room_combat_locked != 0 (excluding PUZZLE_ROOM).
+;; When active enemies == 0: unlocks doors, marks room finished, increments
+;; run_rooms_cleared (cap 99), redraws doors on VSYNC, spawns a boss item or
+;; random drop from ROOM_CLEAR_DROP_TABLE, and for BOSSES_ROOM resets the
+;; boss bar, spawns stairs, and fades music to the normal theme.
+;;===============================================================================
 check_room_clear_asm::
 	ld hl , #actual_room
 	inc hl

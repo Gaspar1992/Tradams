@@ -1,3 +1,5 @@
+"""Tests for procedural floor generation, door sprites/locks, floor healing, stores, stairs, and rooms."""
+
 from z80_harness import TradAmsVM
 
 
@@ -5,6 +7,7 @@ FRAME_BUDGET = 79_000
 
 
 def test_generate_new_level_has_boss_and_special_rooms(vm: TradAmsVM) -> None:
+    """Verify generate_new_level_asm always places INITIAL, BOSSES, STORE, and PUZZLE rooms."""
     vm.call("generate_new_level_asm")
     rooms_raw = vm.read_bytes(vm.addr("generated_rooms"), 25 * 4)
     room_ids = [rooms_raw[i * 4 + 2] for i in range(25) if rooms_raw[i * 4] != 0 or rooms_raw[i * 4 + 2] != 0]
@@ -15,6 +18,7 @@ def test_generate_new_level_has_boss_and_special_rooms(vm: TradAmsVM) -> None:
 
 
 def test_progressive_level_size_by_actual_level(vm: TradAmsVM) -> None:
+    """Verify special room count scales progressively with actual_level (4, 6, 7, 8)."""
     for lvl, expected_special in ((1, 4), (3, 6), (5, 7), (9, 8)):
         vm.write_u8(vm.addr("actual_level"), lvl)
         vm.call("generate_new_level_asm")
@@ -29,6 +33,7 @@ def test_progressive_level_size_by_actual_level(vm: TradAmsVM) -> None:
 
 
 def test_door_sprites_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
+    """Verify init_doors_sprites_asm decrunches door sprites into High-RAM buffers (0x8900, 0x8E00)."""
     vm.write_u8(vm.addr("doors_sprites_ready"), 0)
     vm.write_bytes(0x8900, [0] * 32)
     vm.call("init_doors_sprites_asm")
@@ -38,6 +43,7 @@ def test_door_sprites_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
 
 
 def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:
+    """Verify doors_collision_asm prevents room transitions while room_combat_locked is set."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("door_entry_cd"), 0)
     vm.write_u8(vm.addr("actual_action"), 0x0F)
@@ -77,6 +83,7 @@ def test_set_stairs_avoids_obstacle(vm):
 
 
 def test_perf_wall_hardware_budget(vm):
+    """Verify update_wall_hardware_asm stays idle (<100T) and active (<8% frame budget)."""
     vm.write_u8(vm.addr("wall_anim_tick"), 0)
     idle = vm.call("update_wall_hardware_asm")
     assert idle < 100
@@ -87,12 +94,14 @@ def test_perf_wall_hardware_budget(vm):
 
 
 def test_perf_floor_heal_idle_is_free(vm):
+    """Verify redraw_room_floor_art_asm early-exits in <100T when floor_heal_needed is 0."""
     vm.write_u8(vm.addr("floor_heal_needed"), 0)
     ticks = vm.call("redraw_room_floor_art_asm")
     assert ticks < 100, f"idle floor repaint costs {ticks} T-states"
 
 
 def test_perf_floor_heal_paint_budget(vm):
+    """Verify redraw_room_floor_art_asm clears floor_heal_needed and repaints single pieces in <2,500T."""
     vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
     worst = vm.call("redraw_room_floor_art_asm")
     print(f"floor heal ALL pieces: {worst} T-states")
@@ -105,6 +114,7 @@ def test_perf_floor_heal_paint_budget(vm):
 
 
 def test_clean_marks_floor_heal_only_near_decor(vm):
+    """Verify clean_last_position_entity sets floor_heal_needed bits only when overlapping floor decor."""
     ent = 0x9000
     flag = vm.addr("floor_heal_needed")
     # Far from any decor (x=20, y=70) -> no heal
@@ -119,6 +129,7 @@ def test_clean_marks_floor_heal_only_near_decor(vm):
 
 
 def test_floor_heal_re_marks_objects_dirty(vm: TradAmsVM) -> None:
+    """Verify center emblem floor healing re-marks dirty_groups bits 0-1 for special room and objects."""
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_u8(vm.addr("floor_heal_needed"), 0x40)  # center CPU chip
     vm.call("redraw_room_floor_art_asm")
@@ -126,6 +137,7 @@ def test_floor_heal_re_marks_objects_dirty(vm: TradAmsVM) -> None:
 
 
 def test_store_purchase_checks_bits_and_marks_objects_dirty(vm: TradAmsVM) -> None:
+    """Verify store purchase deducts bits, consumes the item, and marks dirty_groups bit 1."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_room"), 1)
     vm.call("reset_objects_asm")
@@ -148,6 +160,7 @@ def test_store_purchase_checks_bits_and_marks_objects_dirty(vm: TradAmsVM) -> No
 
 
 def test_room_clear_spawns_one_reward_object(vm: TradAmsVM) -> None:
+    """Verify clearing a locked CONNECTOR_ROOM spawns exactly one reward object in the room."""
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM
     vm.call("reset_objects_asm")
     vm.call("reset_enemies_room_asm")
@@ -162,6 +175,7 @@ def test_room_clear_spawns_one_reward_object(vm: TradAmsVM) -> None:
 
 
 def test_stairs_collision_increments_change_level_only_when_active(vm: TradAmsVM) -> None:
+    """Verify stairs_collision_asm sets change_level=1 only when set_stairs is active."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("change_level"), 0)
     vm.write_u8(vm.addr("set_stairs"), 0)
@@ -178,6 +192,7 @@ def test_stairs_collision_increments_change_level_only_when_active(vm: TradAmsVM
 
 
 def test_temple_and_bet_room_setup_modes(vm: TradAmsVM) -> None:
+    """Verify setup_temple_room_asm and setup_bet_room_asm set sr_mode (2/3) and dirty_groups bit 0."""
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.call("setup_temple_room_asm")
     assert vm.read_u8(vm.addr("sr_mode")) == 2
@@ -190,6 +205,7 @@ def test_temple_and_bet_room_setup_modes(vm: TradAmsVM) -> None:
 
 
 def test_multilevel_map_generation_has_zero_dangling_doors(vm: TradAmsVM) -> None:
+    """Verify generated room graphs across 20 seeds and 5 levels have no dangling door connections."""
     for seed in range(1, 21):
         vm.write_u8(vm.addr("SEED"), seed)
         for lvl in (1, 2, 3, 5, 9):
@@ -207,6 +223,7 @@ def test_multilevel_map_generation_has_zero_dangling_doors(vm: TradAmsVM) -> Non
 
 
 def test_select_palette_and_change_room_guard_invalid_room(vm: TradAmsVM) -> None:
+    """Verify change_room_asm rejects invalid room deltas and select_palette_colour handles type 0."""
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("generate_new_level_asm")
     vm.write_bytes(vm.addr("actual_room"), [0, 0x80, 10, 0])
@@ -223,6 +240,7 @@ def test_select_palette_and_change_room_guard_invalid_room(vm: TradAmsVM) -> Non
 
 
 def test_floor_heal_skips_center_emblem_when_stairs_active(vm: TradAmsVM) -> None:
+    """Verify redraw_room_floor_art_asm does not overwrite active stairs with the center emblem."""
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 1])  # BOSSES_ROOM
     vm.write_u8(vm.addr("set_stairs"), 1)
     vm.write_u8(vm.addr("floor_heal_needed"), 0x40)  # bit 6 = center emblem
@@ -236,6 +254,7 @@ def test_floor_heal_skips_center_emblem_when_stairs_active(vm: TradAmsVM) -> Non
 
 
 def test_all_room_types_settings_dispatch_cleanly(vm: TradAmsVM) -> None:
+    """Verify set_specific_setting_room completes cleanly for all room types 1..10."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_level"), 1)
     for rtype in range(1, 11):
@@ -247,6 +266,7 @@ def test_all_room_types_settings_dispatch_cleanly(vm: TradAmsVM) -> None:
 
 
 def test_spikes_setup_and_collision_damage(vm: TradAmsVM) -> None:
+    """Verify setup_room_spikes_asm and check_spike_collision_asm execute without crashing."""
     vm.call("initialize_player_asm")
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
     vm.call("setup_room_spikes_asm")
@@ -256,6 +276,7 @@ def test_spikes_setup_and_collision_damage(vm: TradAmsVM) -> None:
 
 
 def test_stairs_draw_unset_and_secret_wall_crack(vm: TradAmsVM) -> None:
+    """Verify stairs draw/unset, secret wall crack rendering, find_room_by_id, and room reset."""
     vm.call("clear_room_obstacles_asm")
     vm.call("set_stairs_asm")
     assert vm.read_u8(vm.addr("set_stairs")) == 1

@@ -1,3 +1,5 @@
+"""End-to-end multi-floor and multi-run integration tests on TradAmsVM."""
+
 from collections import deque
 from z80_harness import TradAmsVM
 
@@ -12,6 +14,7 @@ BOSS_BY_LEVEL_MOD3 = {1: 3, 2: 4, 0: 5}  # 1=Jumper, 2=Burrower, 0=Snake Head
 
 
 def _step_room_frames(vm: TradAmsVM, frames: int = 2) -> None:
+    """Draw the current room and step combat/hazard/special-room updates."""
     vm.write_u8(vm.addr("dirty_groups"), 0xFF)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
     vm.call("draw_room_asm", max_ticks=500_000)
@@ -27,6 +30,7 @@ def _step_room_frames(vm: TradAmsVM, frames: int = 2) -> None:
 
 
 def _enter_and_exit_glitch_room(vm: TradAmsVM, origin_room: int) -> None:
+    """Blast the secret wall, enter the Glitch Room via door collision, step, and exit back."""
     sw_dir = vm.read_u8(vm.addr("secret_wall_dir"))
     vm.write_u8(vm.addr("room_combat_locked"), 0)
     vm.call("draw_connection_room")
@@ -66,6 +70,7 @@ def _enter_and_exit_glitch_room(vm: TradAmsVM, origin_room: int) -> None:
 
 
 def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
+    """Generate a floor, traverse all connected rooms, defeat the boss, and descend stairs."""
     vm.write_u8(vm.addr("actual_level"), level)
     vm.write_u8(vm.addr("change_level"), 0)
     vm.call("reset_objects_asm")
@@ -112,6 +117,7 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
     _step_room_frames(vm, frames=1)
 
     def walk_to(src: int, dst: int) -> int:
+        """Traverse room-graph doors from src to dst via shortest path through room 0."""
         if src == dst:
             return dst
         # Path from src -> 0 -> dst using parent pointers
@@ -171,6 +177,7 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
 
 
 def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
+    """Verify two back-to-back runs unlock Tier 1, reset run state, and clear Lv 1-3 bosses."""
     vm.call("init_mask_lut_asm")
     vm.call("init_doors_sprites_asm")
     vm.call("init_extra_objects_sprites_asm")
@@ -203,6 +210,7 @@ def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
 
 
 def test_milestone_overlord_floors_lv8_and_lv16_e2e(vm: TradAmsVM) -> None:
+    """Verify Lv 8 and Lv 16 Overlord floors complete end-to-end and unlock Tier 3/cap Tier 4."""
     vm.call("init_mask_lut_asm")
     vm.call("init_doors_sprites_asm")
     vm.call("init_extra_objects_sprites_asm")

@@ -1,3 +1,14 @@
+;; ============================================================================
+;; item_pools.s - Item Definitions, Tier Pools & Boss Relic Shuffle
+;;
+;; Responsibilities:
+;;   - Defines all 40 collectible/upgrade object descriptors (8-byte stride
+;;     records in defined_objects_id: id, sprite, size, affects, objective, value).
+;;   - Provides O(1) ID lookup (get_object_by_id), tier-gated random item
+;;     selection (pick_unlocked_item_id_asm), and a Fisher-Yates shuffled
+;;     non-repeating boss relic pool (init_run_boss_pool_asm, pick_boss_item_id_asm).
+;; ============================================================================
+
 .area _DATA
 
 .macro defineObjectAction name , id , sprite , size , affects , objective , value  

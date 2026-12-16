@@ -1,3 +1,21 @@
+;; ============================================================================
+;; Module: bosses/burrower.s
+;; Description:
+;;   AI state machine for the Burrower boss (enemy type 4, 12x48 in slot 0).
+;;   Alternates between diving underground (hidden and invulnerable),
+;;   telegraphing at the player's clamped position, and emerging to strike.
+;;   Missing the player transitions into a vulnerable STUN phase.
+;;
+;; Data Layouts:
+;;   - burrower_phase (0..5): INTRO, DIVE, UNDER, TELEGRAPH, EMERGE, STUN.
+;;   - burrower_hidden / burrower_stunned: flags checked by render/collision.
+;;   - Scaled parameters: burrower_telegraph_len, burrower_stun_len,
+;;     burrower_under_len, burrower_dmg (configured in bosses.s).
+;;
+;; Engine Integration:
+;;   - Called on enemy AI stagger ticks; updates sprite via
+;;     set_enemy_sprite_cleanly_asm and damages player on emerge overlap.
+;; ============================================================================
 .area _DATA
 
 .globl get_enemy_position
@@ -49,9 +67,14 @@ burrower_dmg::           .db #2
 
 .area _CODE
 
-;;===============================================================================
-;; BURROWER_RESET_ASM
-;;===============================================================================
+;; ============================================================================
+;; burrower_reset_asm
+;;   Resets Burrower phase, hidden/stunned flags, and initializes the intro
+;;   timer to BURROWER_INTRO_TICKS.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
 burrower_reset_asm::
     xor a
     ld (burrower_phase)   , a
@@ -61,9 +84,14 @@ burrower_reset_asm::
     ld (burrower_timer)   , a
 ret
 
-;;===============================================================================
-;; BURROWER_STATE_MACHINE (boss is always enemy slot 0)
-;;===============================================================================
+;; ============================================================================
+;; burrower_state_machine
+;;   Advances the Burrower boss state machine in slot 0 across INTRO, DIVE,
+;;   UNDER, TELEGRAPH, EMERGE, and STUN phases.
+;; Inputs: None (reads enemy slot 0 position and player_position).
+;; Outputs: Updates boss position, sprite, dirty flags, and player HP on hit.
+;; Preserves: None (clobbers A, BC, DE, HL, IX, IY).
+;; ============================================================================
 burrower_state_machine::
     ld c  , #0
     call get_enemy_position

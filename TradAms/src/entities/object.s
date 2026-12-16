@@ -1,3 +1,18 @@
+;; ============================================================================
+;; object.s - Room Objects, Pickups, Shop Items & Relic Effects
+;;
+;; Responsibilities:
+;;   - Stores built-in 16x16 item sprites (IDs 6..16) and the 10-slot room
+;;     object pool (all_objects, all_objects_room, all_objects_price).
+;;   - Spawns free and priced shop items safely clear of obstacles/doors
+;;     (set_object_screen_asm, set_priced_object_screen_asm) with optional
+;;     room-variant discount (OVAR_STORE_DISCOUNT) and double effect
+;;     (OVAR_DOUBLE_EFFECT).
+;;   - Handles object rendering (draw_objects_asm), player pickup/purchase
+;;     collision (objects_collision_asm, use_object_asm), room transitions
+;;     (hide_room_objects_asm, reset_objects_asm), and overlap dirtying.
+;; ============================================================================
+
 .area _DATA
 
 TradamsLife::
@@ -280,10 +295,11 @@ _loop_object_void:
     djnz _loop_object_void
 ret
 ;;=============================================================
-;; FUNCTION SET OBJECT SCREEN ASM
-;; 
-;;  Input Parameters :  D = id
-;;                     BC = Screen Position (B = Y , C = X)
+;; FUNCTION SET_OBJECT_SCREEN_ASM
+;; Allocates a free slot in all_objects for item ID D, binds it to actual_room,
+;; nudges it clear of walls/obstacles if needed, and sets dirty_groups bit 1.
+;; Input:  D = object ID, BC = screen position (B = Y, C = X)
+;; Output: None (updates last_obj_slot; 0xFF if pool full)
 ;;=============================================================
 set_object_screen_asm::
     ld hl , #dirty_groups
@@ -394,8 +410,11 @@ _nudge_found:
 ret
 
 ;;=============================================================
-;; FUNCTION SET PRICED OBJECT SCREEN ASM
-;;  Input Parameters :  D = id, BC = Screen Pos (B=Y, C=X), A = price
+;; FUNCTION SET_PRICED_OBJECT_SCREEN_ASM
+;; Spawns an object via set_object_screen_asm and assigns its coin price A
+;; (applying a -1 coin discount if OVAR_STORE_DISCOUNT is active and A >= 2).
+;; Input:  D = object ID, BC = screen pos (B = Y, C = X), A = price
+;; Output: None
 ;;=============================================================
 set_priced_object_screen_asm::
     push af
@@ -444,6 +463,10 @@ ret
 
 ;;=============================================================
 ;; FUNCTION RESET_OBJECTS_ASM
+;; Clears all 10 object slots, room bindings (0xFF), and prices (0), and sets
+;; dirty_groups bit 1.
+;; Input:  None
+;; Output: None
 ;;=============================================================
 reset_objects_asm::
     ld hl , #all_objects        ;; HL = Pointer to Array Objects
@@ -471,6 +494,10 @@ ret
 
 ;;=============================================================
 ;; FUNCTION HIDE_ROOM_OBJECTS_ASM
+;; Erases sprites (and price tags) of all active objects belonging to
+;; actual_room without deactivating them, for room transitions.
+;; Input:  None
+;; Output: None
 ;;=============================================================
 hide_room_objects_asm::
     ld hl , #dirty_groups
@@ -527,10 +554,13 @@ _next_hide_object:
 ret
 ;;=============================================================
 ;; FUNCTION USE OBJECT ASM
-;; 
-;;  Input Parameters :  D = ID
-;;                      C = Array Pos
-;;                     HL = Object Position
+;;=============================================================
+;; FUNCTION USE_OBJECT_ASM
+;; Erases and consumes an object slot, increments run_items_collected (capped at
+;; 99), and applies its skill, consumable bag, or shot-flag effect (doubling
+;; positive values when OVAR_DOUBLE_EFFECT is active).
+;; Input:  D = object ID, C = array slot (0..9), HL = object position pointer
+;; Output: None
 ;;=============================================================
 use_object_asm::
     ld e , c                        ;; E = Array Pos
@@ -576,6 +606,10 @@ _player_shot_flag:
 
 ;;=============================================================
 ;; FUNCTION DRAW_OBJECTS_ASM
+;; Renders all active objects belonging to actual_room (and their coin price
+;; tags) when dirty_groups bit 1 is set, decompressing extended sprites first.
+;; Input:  None
+;; Output: None (clears dirty_groups bit 1)
 ;;=============================================================
 draw_objects_asm::
     ld hl , #dirty_groups
@@ -662,6 +696,10 @@ _draw_obj_no_price:
 ret
 ;;=============================================================
 ;; FUNCTION OBJECTS_COLLISION_ASM
+;; Checks player_position against all active objects in actual_room and
+;; triggers pickup or shop purchase (if player_bag[0] >= price).
+;; Input:  None
+;; Output: None
 ;;=============================================================
 objects_collision_asm::
     ld hl , #all_objects        ;; HL = Pointer to Array Objects

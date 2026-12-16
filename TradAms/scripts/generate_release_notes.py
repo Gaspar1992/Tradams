@@ -9,6 +9,7 @@ import sys
 
 
 def parse_release_md(path: Path) -> tuple[dict[str, object], str]:
+    """Parse YAML frontmatter metadata and Markdown body from a release document."""
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n"):
         return {}, text.strip()
@@ -51,6 +52,7 @@ def parse_release_md(path: Path) -> tuple[dict[str, object], str]:
 
 
 def _fmt_int(val: object) -> str:
+    """Format an integer-like value with thousands separators, falling back to str."""
     try:
         return f"{int(str(val)):,}"
     except ValueError:
@@ -58,6 +60,7 @@ def _fmt_int(val: object) -> str:
 
 
 def render_benchmarks_section(bench_path: Path) -> str:
+    """Render Markdown benchmark tables from benchmarks.json."""
     data = json.loads(bench_path.read_text(encoding="utf-8"))
     lines = ["## Z80 Benchmarks (Amstrad CPC 4 MHz)", ""]
 
@@ -111,6 +114,7 @@ def render_benchmarks_section(bench_path: Path) -> str:
 
 
 def build_release_title(tag: str, meta: dict[str, object]) -> str:
+    """Build the GitHub Release title from the version tag and optional frontmatter title."""
     version = str(meta.get("version") or tag)
     title = str(meta.get("title") or "").strip()
     return f"TradAms {version} — {title}" if title else f"TradAms {version}"
@@ -123,6 +127,7 @@ def build_release_body(
     bench_path: Path | None,
     prev_tag: str | None,
 ) -> str:
+    """Assemble the complete GitHub Release Markdown body with metrics and benchmarks."""
     version = str(meta.get("version") or tag)
     commit = str(meta.get("commit") or "").strip()
     header = f"### Milestone {version} (`{commit}`)" if commit else f"### Milestone {version}"
@@ -167,6 +172,7 @@ def build_release_body(
 
 
 def main() -> int:
+    """CLI entry point for generating release titles or Markdown release bodies."""
     parser = argparse.ArgumentParser(description="Generate GitHub release title/notes for TradAms.")
     parser.add_argument("tag", help="Release tag, e.g. v1.2.1")
     parser.add_argument("--release-md", type=Path, default=None, help="Path to web release markdown")

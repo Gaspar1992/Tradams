@@ -1,3 +1,26 @@
+;; ============================================================================
+;; map.s - Procedural 8x8 Dungeon Map & Level Generator
+;;
+;; Responsibilities:
+;;   - Generates a connected room layout on an 8x8 grid (LEVEL_MATRIX, 64 bytes)
+;;     starting from FIRST_ROOM_POSITION (0) with INITIAL_ROOM_ID (10).
+;;   - Scales the active special-room pool (LEVEL_ROOMS / NUMBER_OF_ROOMS)
+;;     by actual_level via TIER_ROOMS_L1_2 .. TIER_ROOMS_L9_16.
+;;   - Expands outward from connector rooms into empty orthogonal neighbors
+;;     (INDEX_HOLES / ROOM_HOLES) until all required rooms are placed.
+;;
+;; Key Data Layouts:
+;;   - LEVEL_MATRIX: 8x8 byte grid (0 = empty, 1 = connector, 2..9 = special,
+;;     10 = initial room).
+;;   - INDEX_HOLES / ROOM_HOLES: 4-slot arrays for DOWN, UP, RIGHT, LEFT
+;;     candidate grid indices (-1 = invalid/occupied) and assigned room IDs.
+;;
+;; Engine Integration:
+;;   - Calls room.s (reset_generated_rooms_asm, generate_new_room,
+;;     generate_new_connector_room, set_initial_room) and door.s
+;;     (init_secret_wall_asm).
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -84,6 +107,12 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 
 ;;===============================================================================
 ;; FUNCTION GENERATE_NEW_LEVEL_ASM
+;; Generates a complete level in LEVEL_MATRIX and generated_rooms:
+;;   1. Resets generator state, room counts, matrix, and LCG PRNG seed.
+;;   2. Places INITIAL_ROOM_ID at FIRST_ROOM_POSITION.
+;;   3. Iteratively expands neighbors, assigns rooms/connectors, commits
+;;      to LEVEL_MATRIX, and builds room descriptors until NUMBER_OF_ROOMS == 0.
+;;   4. Finalizes initial room state and places the secret glitch wall.
 ;;===============================================================================
 generate_new_level_asm::
     ;; STEP 1
@@ -344,6 +373,8 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION INSERT_ROOMS_INTO_MATRIX
+;; Writes each valid (>= 0) entry in INDEX_HOLES with its corresponding
+;; room ID from ROOM_HOLES into LEVEL_MATRIX.
 ;;===============================================================================
 insert_rooms_into_matrix::
     ld hl , #INDEX_HOLES                    ;; HL = Pointer to Index Hole
@@ -369,12 +400,15 @@ _next_iteration_2:
 ret
 ;;===============================================================================
 ;; FUNCTION FINALIZE_MATRIX_CONSTRUCT
+;; Finalizes level generation by loading the initial room into actual_room
+;; via set_initial_room.
 ;;===============================================================================
 finalize_matrix_construct::
     call set_initial_room
 ret
 ;;===============================================================================
 ;; FUNCTION RESET_CONSTR_VALUES
+;; Resets the 4 INDEX_HOLES entries to -1 and ROOM_HOLES entries to 0.
 ;;===============================================================================
 reset_constr_values::
     ld hl , #INDEX_HOLES
@@ -402,7 +436,9 @@ _loop_reset_matrix_value:
 ret
 ;;===============================================================================
 ;; FUNCTION GET_LEVEL_ROOM
-;;          Output Parameters : A = ID ROOM
+;; Picks a random remaining special room type from LEVEL_ROOMS (wrapping
+;; across NUMBER_OF_TYPE_ROOMS), decrements its count, and returns its ID.
+;; Output: A = room type ID (2..9)
 ;;===============================================================================
 get_level_room::
     call cpct_getRandom_lcg_u8_asm  ;; A = Random Number

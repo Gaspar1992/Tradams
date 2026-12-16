@@ -1,3 +1,21 @@
+;; ============================================================================
+;; Module: bosses/overlord.s
+;; Description:
+;;   AI state machine and death cleanup for the Mainframe Overlord final boss
+;;   (enemy type 7, 12x48 in slot 0, spawned on levels 8, 12, and 16).
+;;   Cycles through BARRAGE (armored patrol + bullet spreads), SUMMON (spawns
+;;   support Robot in slot 1 or 2), and VULNERABLE (exposed core).
+;;   Enrages at <= 50% HP for 2x patrol speed and 3-way bullet barrages.
+;;
+;; Data Layouts:
+;;   - overlord_phase (0..2): BARRAGE, SUMMON, VULNERABLE.
+;;   - overlord_vulnerable / overlord_enraged: combat state flags.
+;;   - Scaled parameters: overlord_vuln_len, overlord_barrage_cd.
+;;
+;; Engine Integration:
+;;   - Spawns bullets via spawn_enemy_bullet_asm and support Robots into
+;;     slots 1..2; clears remaining minions on death via overlord_on_death_asm.
+;; ============================================================================
 .area _DATA
 
 .globl get_enemy_position
@@ -47,9 +65,14 @@ overlord_cycles::     .db #0
 
 .area _CODE
 
-;;===============================================================================
-;; OVERLORD_RESET_ASM
-;;===============================================================================
+;; ============================================================================
+;; overlord_reset_asm
+;;   Resets Overlord phase, vulnerability, enrage, and cycle counters, and
+;;   initializes patrol direction, shot cooldown, and barrage timer.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
 overlord_reset_asm::
     xor a
     ld (overlord_phase)      , a
@@ -64,9 +87,14 @@ overlord_reset_asm::
     ld (overlord_timer)      , a
 ret
 
-;;===============================================================================
-;; OVERLORD_STATE_MACHINE (boss is always enemy slot 0)
-;;===============================================================================
+;; ============================================================================
+;; overlord_state_machine
+;;   Checks <= 50% HP enrage threshold and dispatches slot 0 through BARRAGE,
+;;   SUMMON, and VULNERABLE phases.
+;; Inputs: None (reads enemy slot 0 position and skills).
+;; Outputs: Updates patrol, spawns bullets/minions, and toggles core sprite.
+;; Preserves: None (clobbers A, BC, DE, HL, IX, IY).
+;; ============================================================================
 overlord_state_machine::
     ld c  , #0
     call get_enemy_position
@@ -274,10 +302,14 @@ _otsm_pos_set:
     call mark_enemy_c_dirty_asm
     jp rebuild_active_enemies_asm
 
-;;===============================================================================
-;; OVERLORD_ON_DEATH_ASM
-;; Clears any remaining support minions (slots 1..2) when Overlord dies.
-;;===============================================================================
+;; ============================================================================
+;; overlord_on_death_asm
+;;   Deactivates and cleans up any remaining support minions in enemy slots
+;;   1 and 2 when the Overlord is defeated, then rebuilds active enemies.
+;; Inputs: None.
+;; Outputs: Tail-calls rebuild_active_enemies_asm.
+;; Preserves: None (clobbers A, BC, DE, HL).
+;; ============================================================================
 overlord_on_death_asm::
     ld b  , #2
     ld c  , #1

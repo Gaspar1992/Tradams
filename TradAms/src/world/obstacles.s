@@ -1,3 +1,22 @@
+;; ============================================================================
+;; obstacles.s - Tactical Room Obstacles & Door-Safe Layout System
+;;
+;; Responsibilities:
+;;   - Manages up to MAX_ROOM_OBSTACLES (8) solid/hazard obstacles per room.
+;;   - Each obstacle entry occupies 6 bytes in room_obstacles (48 bytes total).
+;;   - Selects from 16 deterministic 10-byte tactical templates
+;;     (TACTICAL_ROOM_TEMPLATES) scaled by level/room type, mapping slot indices
+;;     into 24 pre-validated SAFE_OBSTACLE_SLOTS.
+;;
+;; Safety & Gameplay Invariants:
+;;   - All 24 SAFE_OBSTACLE_SLOTS keep clear margins around N/S/E/W doors and
+;;     default player/enemy spawn zones so rooms never soft-lock movement.
+;;   - Templates 0..15 form distinct restrictive arenas (corridors, pillars,
+;;     chokepoints, crosses, and spike/block combinations).
+;;   - check_obstacle_collision_asm provides AABB collision queries shared by
+;;     player movement, projectiles, and enemy AI (e.g. Mole obstacle avoidance).
+;; ============================================================================
+
 .area _DATA
 
 CONNECTOR_ROOM = #1
@@ -12,9 +31,9 @@ BOSSES_ROOM    = #9
 .globl draw_room_tile
 .globl frame_redraw_dirty
 
-MAX_ROOM_OBSTACLES = 4
+MAX_ROOM_OBSTACLES = 8
 room_obstacles_count:: .db #0
-room_obstacles:: .ds 24
+room_obstacles:: .ds 48
 active_room_tier::      .db #0
 active_room_template::  .db #0
 active_room_enemy_cap:: .db #0
@@ -32,30 +51,42 @@ SAFE_OBSTACLE_SLOTS:
 	.db 48 , 72
 	.db 28 , 124
 	.db 48 , 124
+	.db 28 , 88
+	.db 48 , 88
+	.db 28 , 108
+	.db 48 , 108
+	.db 34 , 64
+	.db 42 , 64
+	.db 34 , 132
+	.db 42 , 132
+	.db 22 , 82
+	.db 54 , 82
+	.db 22 , 114
+	.db 54 , 114
 
-;; 16 precalculated tactical room templates x 6 bytes:
-;; [obs_count, slot0, slot1, slot2, slot3, enemy_cap]
+;; 16 precalculated tactical room templates x 10 bytes:
+;; [obs_count, s0, s1, s2, s3, s4, s5, s6, s7, enemy_cap]
 TACTICAL_ROOM_TEMPLATES::
-	;; Tier 0 (levels 1-2): 2 obstacles, 2 enemies
-	.db 2 , 4 , 5 , 0 , 0 , 2
-	.db 2 , 6 , 7 , 0 , 0 , 2
-	.db 2 , 0 , 3 , 0 , 0 , 2
-	.db 2 , 1 , 2 , 0 , 0 , 2
-	;; Tier 1 (levels 3-4): 3 obstacles, 3 enemies
-	.db 3 , 0 , 1 , 7 , 0 , 3
-	.db 3 , 2 , 3 , 6 , 0 , 3
-	.db 3 , 4 , 6 , 11 , 0 , 3
-	.db 3 , 5 , 7 , 8 , 0 , 3
-	;; Tier 2 (levels 5-8): 4 obstacles, 3 enemies
-	.db 4 , 0 , 1 , 2 , 3 , 3
-	.db 4 , 4 , 5 , 6 , 7 , 3
-	.db 4 , 8 , 9 , 10 , 11 , 3
-	.db 4 , 0 , 3 , 9 , 10 , 3
-	;; Tier 3 (levels 9-16): 4 obstacles, 4 enemies
-	.db 4 , 0 , 1 , 10 , 11 , 4
-	.db 4 , 2 , 3 , 8 , 9 , 4
-	.db 4 , 4 , 5 , 8 , 11 , 4
-	.db 4 , 4 , 5 , 9 , 10 , 4
+	;; Tier 0 (levels 1-2): 3-4 obstacles, 2 enemies
+	.db 4 , 4 , 20 , 5 , 21 , 0 , 0 , 0 , 0 , 2
+	.db 4 , 16 , 17 , 18 , 19 , 0 , 0 , 0 , 0 , 2
+	.db 3 , 16 , 6 , 17 , 0 , 0 , 0 , 0 , 0 , 2
+	.db 4 , 8 , 12 , 11 , 15 , 0 , 0 , 0 , 0 , 2
+	;; Tier 1 (levels 3-4): 5-6 obstacles, 3 enemies
+	.db 5 , 16 , 6 , 17 , 2 , 3 , 0 , 0 , 0 , 3
+	.db 6 , 8 , 12 , 10 , 9 , 13 , 11 , 0 , 0 , 3
+	.db 6 , 16 , 6 , 17 , 18 , 7 , 19 , 0 , 0 , 3
+	.db 5 , 20 , 4 , 22 , 9 , 13 , 0 , 0 , 0 , 3
+	;; Tier 2 (levels 5-8): 6-8 obstacles, 3 enemies
+	.db 6 , 20 , 4 , 22 , 21 , 5 , 23 , 0 , 0 , 3
+	.db 8 , 8 , 12 , 14 , 10 , 9 , 13 , 15 , 11 , 3
+	.db 8 , 16 , 6 , 17 , 18 , 7 , 19 , 4 , 5 , 3
+	.db 7 , 16 , 6 , 17 , 12 , 14 , 18 , 7 , 0 , 3
+	;; Tier 3 (levels 9-16): 7-8 obstacles, 4 enemies
+	.db 8 , 16 , 6 , 17 , 18 , 7 , 19 , 4 , 5 , 4
+	.db 8 , 8 , 12 , 14 , 10 , 9 , 13 , 15 , 11 , 4
+	.db 8 , 20 , 4 , 22 , 21 , 5 , 23 , 6 , 7 , 4
+	.db 7 , 16 , 6 , 17 , 20 , 22 , 21 , 23 , 0 , 4
 
 Tradams_Obstacle_Tile:
 	.db #0xFF, #0xFF, #0xFF, #0xFF
@@ -100,12 +131,12 @@ Tradams_Obstacle_Chip:
 ;;===============================================================================
 ;; ROOM OBSTACLES (PATTERNS + DETERMINISTIC SAFE MIX)
 ;;===============================================================================
-;; Input: A = slot index (0..11), IY = destination TEntity in room_obstacles
+;; Input: A = slot index (0..23), IY = destination TEntity in room_obstacles
 add_obstacle_slot:
 _aos_mod:
-	cp #12
+	cp #24
 	jr c , _aos_ok
-	sub #12
+	sub #24
 	jr _aos_mod
 _aos_ok:
 	add a
@@ -122,6 +153,13 @@ _aos_ok:
 	ld 5(iy) , a
 ret
 
+;;===============================================================================
+;; SETUP_ROOM_OBSTACLES
+;; Populates room_obstacles and active_room_enemy_cap for CONNECTOR_ROOM (1)
+;; and SURVIVE_ROOM (4) rooms; clears count to 0 for all other room types.
+;; Selects tier 0..3 from actual_level and template (0..15) deterministically
+;; from (actual_room[0] + actual_level) & 3.
+;;===============================================================================
 setup_room_obstacles::
 	xor a
 	ld (room_obstacles_count) , a
@@ -165,10 +203,11 @@ _obs_tier_ok:
 	and #3
 	or b                            ;; A = template_idx (0..15)
 	ld (active_room_template) , a
+	add a                           ;; A = template_idx * 2
 	ld b  , a
-	add a
-	add b
-	add a                           ;; A = template_idx * 6
+	add a                           ;; * 4
+	add a                           ;; * 8
+	add b                           ;; * 10
 	ld hl , #TACTICAL_ROOM_TEMPLATES
 	call simple_loop_inc_hl
 	push hl                         ;; Save template base ptr
@@ -192,12 +231,17 @@ _obs_pat_loop:
 	djnz _obs_pat_loop
 _obs_cap_only:
 	pop hl
-	ld de , #5
+	ld de , #9
 	add hl , de
 	ld a  , (hl)
 	ld (active_room_enemy_cap) , a
 ret
 
+;;===============================================================================
+;; CLEAR_ROOM_OBSTACLES_ASM
+;; Erases all active obstacles from VRAM via clean_last_position_entity and
+;; resets room_obstacles_count to 0. Preserves BC, DE, HL, IX.
+;;===============================================================================
 clear_room_obstacles_asm::
 	push bc
 	push de
@@ -226,6 +270,12 @@ _done_clear_obs:
 	pop bc
 ret
 
+;;===============================================================================
+;; DRAW_ROOM_OBSTACLES_ASM
+;; Draws all active room_obstacles via draw_room_tile, alternating between
+;; Tradams_Obstacle_Tile and Tradams_Obstacle_Chip by IX bit 0.
+;; Preserves BC, DE, HL, IX, IY.
+;;===============================================================================
 draw_room_obstacles_asm::
 	push bc
 	push de

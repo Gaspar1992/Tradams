@@ -1,3 +1,20 @@
+;; ============================================================================
+;; Module: core/game.s
+;; Description:
+;;   Top-level game state machine, level/tier progression, secret code entry
+;;   menu, pause loop, and VSYNC-synchronized 3-pass frame rendering loop.
+;;
+;; Data Layouts:
+;;   - TIER_LEVEL_CAPS: 5-byte table [2, 4, 8, 12, 16] indexed by
+;;     max_unlocked_tier (0..4).
+;;   - SECRET_CODES_TABLE: 4 entries of (4 CharSet indices + 1 tier byte).
+;;   - CODE_KEY_MAP: (cpctelera keycode dw, CharSet index db) terminated by 0.
+;;
+;; Engine Integration:
+;;   - Installs interruption_function at 300Hz via cpct_setInterruptHandler_asm.
+;;   - Frame loop runs entity/collision updates, waits VSYNC, then executes
+;;     Pass 1 (player), Pass 2 (static/floor), Pass 3 (enemies/attacks/HUD).
+;; ============================================================================
 .include "src/build_mode.inc"
 
 .area _DATA
@@ -207,6 +224,14 @@ CODE_KEY_MAP:
 
 .area _CODE 
 
+;; ============================================================================
+;; main_game_bucle
+;;   Installs the 300Hz interrupt handler and loops indefinitely between
+;;   main_menu and game_bucle across runs.
+;; Inputs: None.
+;; Outputs: None (infinite loop).
+;; Preserves: None.
+;; ============================================================================
 main_game_bucle::
     ld hl , #interruption_function	 ;; Set Interruption Function
 	call cpct_setInterruptHandler_asm;; |
@@ -216,10 +241,13 @@ come_back:
     jp come_back
 ret
 
-;;===============================================================================
-;; FUNCTION GET_MAX_LEVEL_CAP_ASM
-;; Output: A = current level cap (2, 4, 8, 12, or 16)
-;;===============================================================================
+;; ============================================================================
+;; get_max_level_cap_asm
+;;   Looks up the level cap for max_unlocked_tier (clamped to index 4).
+;; Inputs: None (reads max_unlocked_tier).
+;; Outputs: A = current level cap (2, 4, 8, 12, or 16).
+;; Preserves: BC, DE, IX, IY (clobbers A, HL).
+;; ============================================================================
 get_max_level_cap_asm::
     ld a  , (max_unlocked_tier)
     cp #5
@@ -231,10 +259,14 @@ _gmlc_ok:
     ld a  , (hl)
 ret
 
-;;===============================================================================
-;; FUNCTION CHECK_LEVEL_MILESTONE_ASM
-;; Output: A = 1 (NZ) if actual_level >= cap (unlocks next tier), 0 (Z) else
-;;===============================================================================
+;; ============================================================================
+;; check_level_milestone_asm
+;;   Compares actual_level against the current tier cap. If reached, unlocks
+;;   the next tier (up to 4) and signals run completion.
+;; Inputs: None (reads actual_level, max_unlocked_tier).
+;; Outputs: A = 1 (NZ) if milestone reached, 0 (Z) otherwise.
+;; Preserves: DE, IX, IY (clobbers A, B, HL).
+;; ============================================================================
 check_level_milestone_asm::
     call get_max_level_cap_asm
     ld b  , a                       ;; B = cap
@@ -254,14 +286,14 @@ _clm_not_reached:
     xor a
 ret
 
-;;=============================================================
-;; FUNCTION SET OBJECT SCREEN ASM
-;; 
-;;  Input Parameters :  D = id
-;;                     BC = Screen Position (B = Y , C = X)
-;;=============================================================
-
-
+;; ============================================================================
+;; main_menu
+;;   Stops music, draws the main menu (plus dev tier banner in DEBUG_BUILD),
+;;   handles 'C' to open the secret codes screen, and starts a run on any key.
+;; Inputs: None.
+;; Outputs: Initializes player state before returning to game_bucle.
+;; Preserves: None.
+;; ============================================================================
 main_menu::
     call music_stop_asm
     call cpct_waitVSYNC_asm
@@ -296,11 +328,14 @@ _mm_open_codes:
     call codes_menu_bucle
     jp main_menu
 
-;;===============================================================================
-;; APPLY_SECRET_CODE_ASM
-;; Checks 4-byte code_input_buf against SECRET_CODES_TABLE.
-;; Output: A = 1 (NZ) if valid and tier updated, 0 (Z) if invalid.
-;;===============================================================================
+;; ============================================================================
+;; apply_secret_code_asm
+;;   Validates the 4-byte code_input_buf against SECRET_CODES_TABLE and
+;;   upgrades max_unlocked_tier if the matched tier exceeds the current one.
+;; Inputs: None (reads code_input_buf).
+;; Outputs: A = 1 (NZ) if valid code matched, 0 (Z) if invalid.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
 apply_secret_code_asm::
     ld hl , #SECRET_CODES_TABLE
     ld b  , #4

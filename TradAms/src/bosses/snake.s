@@ -1,3 +1,21 @@
+;; ============================================================================
+;; Module: bosses/snake.s
+;; Description:
+;;   AI state machine, trail ring-buffer, self-eat easter egg, and tail-inward
+;;   damage routing for the Snake boss (Head = type 5 in slot 0, Body/Tail =
+;;   type 6 in slots 1..5).
+;;
+;; Data Layouts:
+;;   - snake_trail_x / snake_trail_y: 32-entry circular position ring buffer
+;;     indexed by snake_trail_head (masked with 0x1F); body segment k samples
+;;     head - 1 - k * 3.
+;;   - snake_tail_slot: active farthest segment index (5 down to 0).
+;;
+;; Engine Integration:
+;;   - Head moves on dynamic cooldown (faster as segments are destroyed).
+;;   - snake_damage_tail_asm redirects body hits to snake_tail_slot and
+;;     promotes the next segment to SNAKE_SPRITE_TAIL when one is destroyed.
+;; ============================================================================
 .area _DATA
 
 .globl all_defined_enemies
@@ -56,9 +74,14 @@ MSG_SNAKE_SELF_EAT: .asciz "SNAKE SELF EAT"
 
 .area _CODE
 
-;;===============================================================================
-;; SNAKE_RESET_ASM
-;;===============================================================================
+;; ============================================================================
+;; snake_reset_asm
+;;   Resets Snake segment count, direction, timers, and seeds indices 0..15
+;;   of the 32-entry position trail buffer along Y=92, X=6..36.
+;; Inputs: None (reads snake_turn_base).
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, B, DE, HL).
+;; ============================================================================
 snake_reset_asm::
 	ld a  , #SNAKE_INIT_SEGMENTS
 	ld (snake_tail_slot) , a
@@ -90,10 +113,16 @@ _sr_seed_loop:
 	djnz _sr_seed_loop
 ret
 
-;;===============================================================================
-;; SNAKE_HEAD_STATE_MACHINE
-;; Moves Head (slot 0), records trail, and drags active body slots 1..tail_slot.
-;;===============================================================================
+;; ============================================================================
+;; snake_head_state_machine
+;;   Advances the Snake head (slot 0) using segment-count dynamic cooldown,
+;;   steers toward the player while avoiding walls and body segments, appends
+;;   unique positions to the trail ring buffer, drags slots 1..snake_tail_slot,
+;;   and checks for self-collision instant kill.
+;; Inputs: None (reads slot 0 position and player_position).
+;; Outputs: Updates head and body segment coordinates.
+;; Preserves: None (clobbers A, BC, DE, HL, IY).
+;; ============================================================================
 snake_head_state_machine::
 	;; Space-Invaders dynamic speed-up: fewer segments -> faster ticks
 	ld hl , #snake_move_cd
@@ -337,8 +366,14 @@ _spd_commit:
 	ld (snake_dir) , a
 ret
 
-;; Public reusable wall-check helper (Input: A = dir 0..3, IY = TEntity | Output: Z if blocked, NZ if open)
-;; Preserves: BC, DE, HL, IX, IY
+;; ============================================================================
+;; is_dir_wall_blocked_asm
+;;   Public wrapper checking whether moving one step in candidate direction A
+;;   would exceed the Snake arena bounds (SNAKE_X_MIN..MAX, SNAKE_Y_MIN..MAX).
+;; Inputs: A = direction (0=DOWN, 1=UP, 2=RIGHT, 3=LEFT), IY = TEntity ptr.
+;; Outputs: Z flag set if blocked by wall, NZ if clear.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
 is_dir_wall_blocked_asm::
 	push de
 	ld e  , a
@@ -553,17 +588,26 @@ _sse_kill_head:
 	call hud_show_msg_asm
 	jp _sdt_kill_head
 
-;;===============================================================================
-;; SNAKE_BODY_STATE_MACHINE (driven by snake_head_state_machine)
-;;===============================================================================
+;; ============================================================================
+;; snake_body_state_machine
+;;   No-op AI entry point for Snake body segments (slots 1..5); their
+;;   positions are updated directly by snake_head_state_machine.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: All registers.
+;; ============================================================================
 snake_body_state_machine::
 ret
 
-;;===============================================================================
-;; SNAKE_DAMAGE_TAIL_ASM
-;; Redirects any hit on a body segment to the farthest active tail segment.
-;; Input: A = damage amount
-;;===============================================================================
+;; ============================================================================
+;; snake_damage_tail_asm
+;;   Routes damage dealt to any Snake body segment to the current tail slot
+;;   (snake_tail_slot). Deactivates killed segments, promotes the new tail
+;;   sprite, and destroys the head when no segments remain.
+;; Inputs: A = damage amount.
+;; Outputs: Tail-calls rebuild_active_enemies_asm when a segment dies.
+;; Preserves: None (clobbers A, BC, DE, HL, IX).
+;; ============================================================================
 snake_damage_tail_asm::
 	ld d  , a                       ;; D = damage
 	ld a  , (snake_tail_slot)

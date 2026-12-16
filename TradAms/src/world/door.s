@@ -1,3 +1,25 @@
+;; ============================================================================
+;; door.s - Room Door Rendering, Collision, Unlocking & Secret Glitch Wall
+;;
+;; Responsibilities:
+;;   - Decompresses ZX7B-packed door sprites (DOOR_PACK_ZX7B) once into
+;;     0x8900..0x907F (15 frames: 5 DOWN, 5 RIGHT, 5 LEFT; UP uses V-flipped DOWN).
+;;   - Handles player-door collision, key consumption, mine-breached locked doors,
+;;     and room-transition trigger setup (change_room).
+;;   - Manages the per-level destructible secret wall (secret_wall_room /
+;;     secret_wall_dir) that opens a portal to/from the hidden glitch room.
+;;
+;; Key Data Layouts:
+;;   - DOORS_POSITIONS (4 x 2 bytes): Screen (X, Y) byte coordinates for
+;;     0=DOWN (0xB824), 1=UP (0x1824), 2=RIGHT (0x584C), 3=LEFT (0x5800).
+;;   - EXISTING_DOORS (4 bytes): -1 = no door, 0 = key-locked, 1 = open.
+;;   - door_entry_cd: Frame cooldown after entering a room to prevent bounce-back.
+;;
+;; Engine Integration:
+;;   - Called by room.s (draw_door_room) and main/collision loops
+;;     (doors_collision_asm, try_blast_locked_doors_asm).
+;; ============================================================================
+
 .area _DATA
 
 ;;===============================================================================
@@ -172,6 +194,12 @@ glitch_return_dir::   .db #0
 
 ;;================================================================
 ;; DOORS_COLLISION_ASM
+;; Checks player collision against the 4 room doors and triggers
+;; unlocking (via key) or room transition (change_room).
+;;   - Skips checks while door_entry_cd > 0 (decrements it) or
+;;     room_combat_locked != 0.
+;;   - Loops over B = 4..1 with IX = &EXISTING_DOORS[0..3]; ignores
+;;     slots where (IX) < 0 (-1 = no door).
 ;;================================================================
 doors_collision_asm::
 	ld hl , #door_entry_cd
@@ -274,7 +302,13 @@ _pc_normal:
 	pop hl 							;; Recover HL
 ret
 ;;======================================================================================
-;;		FUNCTION CHECK DOOR CHANGES
+;; FUNCTION CHECK_DOOR_CHANGES
+;; Unlocks a closed door (IX -> 1) if player_bag[1] (keys) > 0:
+;;   - Consumes 1 key via player_add_consumables_values_asm.
+;;   - Redraws the door open via draw_door_room (B = B-1, C = 1).
+;;   - Sets the open-door bit from CONNECTIONS_OPENED in actual_room+1.
+;; Input:  IX = &EXISTING_DOORS[4-B], B = loop counter (4..1)
+;; Output: IX = &actual_room (on unlock)
 ;;======================================================================================
 check_door_changes::
 	ld iy , #player_bag						;; IX = PLAYER BAG
@@ -340,6 +374,12 @@ _ids_done:
 	pop af
 ret
 
+;;===============================================================================
+;; FUNCTION DRAW_DOOR_ROOM
+;; Draws a door sprite at its fixed screen slot (UP door uses V-flip).
+;; Input:  B = door index (0 = DOWN, 1 = UP, 2 = RIGHT, 3 = LEFT)
+;;         C = door state (0 = Closed, 1 = Open)
+;;===============================================================================
 draw_door_room::
 	call init_doors_sprites_asm
     ld hl , #DOORS_WIDTH    ;; HL = Pointer to Doors Width
