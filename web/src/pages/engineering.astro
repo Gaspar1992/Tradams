@@ -26,7 +26,7 @@ const micro = benchmarks.micro_optimizations ?? [];
     <article class="stat-card">
       <span class="stat-label">Techo del binario</span>
       <strong class="stat-value">0x9100</strong>
-      <span class="stat-sub">~4.3 KB libres tras reubicar High-RAM</span>
+      <span class="stat-sub">~4.1 KB libres tras reubicar High-RAM</span>
     </article>
     <article class="stat-card">
       <span class="stat-label">Suite Z80 verificada</span>
@@ -55,8 +55,8 @@ const micro = benchmarks.micro_optimizations ?? [];
         <strong>Estrategia:</strong> Reubicar los buffers temporales y LUTs hacia High-RAM alta dejando 1 KB de margen
         para el stack bajo <code>0xC000</code>:
       </p>
-      <pre><code>0x0100 – 0x7FB9  Binario (_CODE + _DATA) · ~32 KB
-0x7FBA – 0x90FF  Margen libre para código y datos (~4,422 B)
+      <pre><code>0x0100 – 0x807A  Binario (_CODE + _DATA) · ~32.6 KB
+0x807B – 0x90FF  Margen libre para código y datos (~4,229 B)
 0x9100 – 0x96FF  Sprites extendidos de ítems 17..40 (ZX7B -&gt; RAM)
 0x9700 – 0x97FF  MASK_LUT alineada a página de 256 B (antes 0x7F00)
 0x9800 – 0x99C7  VRAM_ROW_LUT (direcciones de las 200 líneas)
@@ -118,24 +118,27 @@ add c                   ; + X</code></pre>
     <article class="tech-card">
       <div class="tech-header">
         <span class="badge">04 · ALGORITMIA Z80</span>
-        <h2>Eliminación de recorridos O(N²) en solapamiento de enemigos</h2>
+        <h2>Eliminación de recorridos O(N²) y bucles AABB con punteros (HL)</h2>
       </div>
       <p>
-        <strong>Problema:</strong> Al moverse un enemigo, <code>clean_moved_enemies_asm</code> ejecutaba hasta 3 bucles
-        de 8 slots llamando a <code>get_enemy_position</code> y <code>collision_entities_asm</code> con registros
-        indexados (<code>IX</code>/<code>IY</code> a 19T por lectura), gastando <strong>7,704T</strong> solo en comprobar
-        solapamientos (más de 3× lo que cuesta dibujar un sprite).
+        <strong>Problema:</strong> Los bucles calientes de colisión y solapamiento (<code>clean_moved_enemies_asm</code>,
+        <code>check_obstacle_collision_asm</code>, <code>player_enemies_collision_asm</code> y
+        <code>redraw_player_if_enemy_overlap_asm</code>) llamaban en cada iteración a <code>get_enemy_position</code> y
+        <code>collision_entities_asm</code> usando registros indexados (<code>IX</code>/<code>IY</code> a 19T por
+        lectura) y recalculando los mismos límites del jugador o entidad hasta 8 veces por llamada.
       </p>
       <p>
-        <strong>Estrategia:</strong> En <code>enemy_render.s</code> se precalculan los límites AABB <code>[x, x+w, y, y+h]</code>
-        una sola vez antes del bucle, se recorren <code>all_defined_enemies</code> (+5) y <code>all_enemy_position</code> (+6)
-        en paralelo con puntero <code>(HL)</code> (7T) y se fusionan detección y marcado de dirty bits en una única pasada
-        (<code>_check_and_dirty_other_enemies_asm</code>).
+        <strong>Estrategia:</strong> Precalcular <code>[x, x+w, y, y+h]</code> una sola vez antes del bucle,
+        recorrer las tablas paralelas (+5 / +6) con puntero directo <code>(HL)</code> (7T), fusionar detección y dirty
+        bits en una única pasada (<code>_check_and_dirty_other_enemies_asm</code>) y rechazar por AABB antes de
+        consultar arquetipos o intangibilidad.
       </p>
       <p class="impact">
-        <strong>Impacto medido:</strong> <code>mark_enemies_dirty_if_overlap_asm</code> bajó de <code>3,325T</code> a
-        <strong>1,855T</strong> (-44%) y <code>check_other_enemy_collision_asm</code> de <code>4,379T</code> a
-        <strong>&lt; 1,950T</strong> (&gt;55% más rápido).
+        <strong>Impacto medido:</strong> <code>mark_enemies_dirty_if_overlap_asm</code> bajó a <strong>1,855T</strong>,
+        <code>check_obstacle_collision_asm</code> (8 obstáculos) de <code>3,412T</code> a <strong>&lt; 1,300T</strong>,
+        <code>player_enemies_collision_asm</code> de <code>5,388T</code> a <strong>&lt; 2,000T</strong> y
+        <code>redraw_player_if_enemy_overlap_asm</code> de <code>5,040T</code> a <strong>&lt; 2,000T</strong>.
+        El escenario <em>Bloque C+ Chaos</em> (8 enemigos modulares) alcanzó <strong>79,840T (~50.0 FPS)</strong>.
       </p>
     </article>
 
@@ -161,8 +164,8 @@ add c                   ; + X</code></pre>
           jefe cachea ancho y estado <em>enrage</em>, bajando de <code>9,379T</code> a <strong>1,915T</strong> cuando no cambia.</li>
       </ul>
       <p class="impact">
-        <strong>Impacto medido:</strong> En escenario <em>Bullet Hell</em> (6 balas + 3 minas + 4 enemigos), el coste medio
-        bajó de <code>133,700T</code> a <strong>120,067T</strong> (~33.3 FPS).
+        <strong>Impacto medido:</strong> En escenario <em>Bullet Hell</em> (6 balas + 3 minas + 4 enemigos), junto con
+        los bucles AABB rápidos el coste medio bajó de <code>133,700T</code> a <strong>98,208T (~40.7 FPS)</strong>.
       </p>
     </article>
 

@@ -37,6 +37,8 @@ room_obstacles:: .ds 48
 active_room_tier::      .db #0
 active_room_template::  .db #0
 active_room_enemy_cap:: .db #0
+_obs_y1: .db #0
+_obs_y2: .db #0
 
 SAFE_OBSTACLE_SLOTS:
 	.db 18 , 58
@@ -321,24 +323,57 @@ check_obstacle_collision_asm::
 	push hl
 	push ix
 	push iy
-	ld hl , #room_obstacles_count
-	ld a  , (hl)
+	ld a  , (room_obstacles_count)
 	or a
-	jr z , _obs_no_collision
+	jr z  , _obs_no_collision
 	ld b  , a
-	ld ix , #room_obstacles
+	;; Precompute entity AABB: [D=x, E=x+w, _obs_y1=y, _obs_y2=y+h]
+	ld d  , 0(iy)
+	ld a  , d
+	add 1(iy)
+	ld e  , a
+	ld a  , 3(iy)
+	ld (_obs_y1) , a
+	add 4(iy)
+	ld (_obs_y2) , a
+	ld hl , #room_obstacles
 _loop_chk_obs:
-	push bc
-	push ix
-	push iy
-	call collision_entities_asm
-	pop iy
-	pop ix
-	pop bc
-	or a
-	jr nz , _obs_collided
-	ld de , #6
-	add ix , de
+	;; X overlap: ox < x+w && ox+ow > x
+	ld a  , (hl)
+	cp e
+	jr nc , _obs_skip_0
+	inc hl
+	add (hl)
+	cp d
+	jr c  , _obs_skip_1
+	jr z  , _obs_skip_1
+	;; Y overlap: y+h > oy && oy+oh > y
+	inc hl
+	inc hl
+	ld a  , (_obs_y2)
+	cp (hl)
+	jr c  , _obs_skip_3
+	jr z  , _obs_skip_3
+	ld a  , (hl)
+	inc hl
+	add (hl)
+	push hl
+	ld hl , #_obs_y1
+	cp (hl)
+	pop hl
+	jr c  , _obs_skip_4
+	jr z  , _obs_skip_4
+	jr _obs_collided
+_obs_skip_0:
+	inc hl
+_obs_skip_1:
+	inc hl
+	inc hl
+_obs_skip_3:
+	inc hl
+_obs_skip_4:
+	inc hl
+	inc hl
 	djnz _loop_chk_obs
 _obs_no_collision:
 	xor a

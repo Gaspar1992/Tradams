@@ -24,6 +24,7 @@ defined_enemy_params = #5
 states_filter = #0x03
 
 .globl all_defined_enemies
+.globl all_enemy_position
 .globl rebuild_active_enemies_asm
 .globl active_enemy_count
 .globl active_enemy_list
@@ -33,6 +34,9 @@ states_filter = #0x03
 .globl get_enemy_archetype_asm
 .globl get_indexed_ptr_asm
 .globl revert_entity_pos_asm
+
+_pec_y1: .db #0
+_pec_y2: .db #0
 .globl simple_loop_inc_hl
 .globl collision_entities_asm
 .globl move_entity_safe_asm
@@ -251,15 +255,84 @@ player_enemies_collision_asm::
 	ld a , (hl)							;;  A = Value
 	or a 								;; Active Flags
 	ret nz 								;; Return if Cooldown != 0
-	ld hl , #all_defined_enemies		;; HL = Pointer to All defined enemies
-	ld  b , #max_enemies_by_room		;;  B = Max enemies by room Pointer
-	ld  c , #0							;;  C = Array Position
+	;; Precompute player AABB: [D=px, E=px+pw, _pec_y1=py, _pec_y2=py+ph]
+	ld hl , #player_position
+	ld d  , (hl)
+	inc hl
+	ld a  , d
+	add (hl)
+	ld e  , a
+	inc hl
+	inc hl
+	ld a  , (hl)
+	ld (_pec_y1) , a
+	inc hl
+	add (hl)
+	ld (_pec_y2) , a
+
+	ld ix , #all_defined_enemies
+	ld hl , #all_enemy_position
+	ld bc , #(max_enemies_by_room << 8) | 0
 _loop_player_enemies_collision:
-	push bc 							;; Save BC Values
-	push hl 							;; Save HL Values
-	ld a , (hl) 						;; A = Active Enemy
-	or a 								;; Active Flags
-	jp z , _next_PE_collision
+	ld a  , 0(ix)
+	or a
+	jr z  , _pec_skip_0
+	;; Fast inline AABB reject before archetype/intangibility calls
+	ld a  , (hl)
+	cp e
+	jr nc , _pec_skip_0
+	inc hl
+	add (hl)
+	cp d
+	jr c  , _pec_skip_1
+	jr z  , _pec_skip_1
+	inc hl
+	inc hl
+	ld a  , (_pec_y2)
+	cp (hl)
+	jr c  , _pec_skip_3
+	jr z  , _pec_skip_3
+	ld a  , (hl)
+	inc hl
+	add (hl)
+	push hl
+	ld hl , #_pec_y1
+	cp (hl)
+	pop hl
+	jr c  , _pec_skip_4
+	jr z  , _pec_skip_4
+	jp _pec_on_hit
+_pec_skip_0:
+	inc hl
+_pec_skip_1:
+	inc hl
+	inc hl
+_pec_skip_3:
+	inc hl
+_pec_skip_4:
+	inc hl
+	inc hl
+_pec_advance_ix:
+	push de
+	ld de , #defined_enemy_params
+	add ix , de
+	pop de
+	inc c
+	dec b
+	jp nz , _loop_player_enemies_collision
+ret
+
+_pec_on_hit:
+	;; Overlap confirmed -> advance HL to next slot (+2) and run full hit handler
+	inc hl
+	inc hl
+	push hl
+	push ix
+	push bc
+	push ix
+	pop hl
+	push bc
+	push hl
 	call _is_burrower_intangible
 	jp nz , _next_PE_collision
 	push hl
@@ -275,14 +348,6 @@ _loop_player_enemies_collision:
 	inc hl
 	bit 0 , (hl)						;; EFLAG_CONTACT_DMG
 	jp z , _next_PE_collision
-_pe_type_ok:
-	call get_enemy_position 			;; HL = Position Enemy Pointer
-	push hl 							;; Save HL Values
-	pop  ix 							;; Recover HL Values into IX
-	ld iy , #player_position			;; IY = Player Position
-	call collision_entities_asm 		;; Check Collision
-	or a 								;; Active Flags
-	jp z , _next_PE_collision 			;; Jump if no collision
 	pop hl 								;; Recover HL Values
 	pop bc 								;; Recover BC Values
 	push bc 							;; Save BC Values
@@ -361,14 +426,22 @@ _kb_other_done:
 	pop ix
 	ld 4(ix) , a
 _next_PE_collision:
-	ld a , #defined_enemy_params
-	pop hl 								;; Recover HL Values
-	call simple_loop_inc_hl
-	pop bc 								;; Recover BC Values
-	inc c
-	dec b
-	jp nz , _loop_player_enemies_collision
-ret
+	pop hl
+	pop bc
+_pec_hit_cleanup:
+	pop bc
+	pop ix
+	pop hl
+	;; Reload D=px, E=px+pw after hit path
+	push hl
+	ld hl , #player_position
+	ld d  , (hl)
+	inc hl
+	ld a  , d
+	add (hl)
+	ld e  , a
+	pop hl
+	jp _pec_advance_ix
 
 ;;===============================================================================
 ;; FUNCTION MINE_CHECK_ENEMY_CONTACT_ASM

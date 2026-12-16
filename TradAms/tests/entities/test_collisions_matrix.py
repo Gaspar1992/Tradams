@@ -378,3 +378,53 @@ def test_normal_enemies_never_spawn_on_player_entry_door(
         ex = vm.read_u8(epos)
         ey = vm.read_u8(epos + 3)
         assert not (abs(ex - px) < 16 and abs(ey - py) < 36)
+
+
+def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: TradAmsVM) -> None:
+    """Verify fast AABB obstacle/player-enemy loops preserve registers, exact bounds, and T-state budgets."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Populate all 8 obstacles (slot 7 at x=60..64, y=140..152)
+    obs_addr = vm.addr("room_obstacles")
+    vm.write_u8(vm.addr("room_obstacles_count"), 8)
+    for idx in range(8):
+        ox = 12 + idx * 6 if idx < 7 else 60
+        oy = 60 if idx < 7 else 140
+        vm.write_bytes(obs_addr + idx * 6, [ox, 4, ox, oy, 12, oy])
+
+    probe = 0x7000
+    # Exact adjacency on obstacle 7 -> no collision, preserves BC, DE, HL, IX, IY, SP
+    vm.write_entity(probe, x=64, w=4, y=140, h=16, lx=64, ly=140)
+    t_obs = vm.call(
+        "check_obstacle_collision_asm",
+        bc=0x1122,
+        de=0x3344,
+        hl=0x5566,
+        ix=0x7788,
+        iy=probe,
+    )
+    assert vm.cpu.a == 0
+    assert vm.cpu.bc == 0x1122 and vm.cpu.de == 0x3344 and vm.cpu.hl == 0x5566
+    assert vm.cpu.ix == 0x7788 and vm.cpu.iy == probe
+    assert t_obs < 1_300, f"check_obstacle_collision_asm too slow: {t_obs}T"
+
+    # 1-byte overlap on obstacle 7 -> collision (A == 1)
+    vm.write_entity(probe, x=63, w=4, y=151, h=16, lx=63, ly=151)
+    vm.call("check_obstacle_collision_asm", iy=probe)
+    assert vm.cpu.a == 1
+
+    # Populate all 8 active enemies away from player (12, 60) -> fast reject budgets
+    spr0 = vm.addr("Tradams_Robot_0")
+    def_base = vm.addr("all_defined_enemies")
+    pos_base = vm.addr("all_enemy_position")
+    for slot in range(8):
+        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=24 + slot * 6, w=4, y=100, h=16, lx=24 + slot * 6, ly=100)
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=60, h=16, lx=10, ly=60)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+
+    t_pec = vm.call("player_enemies_collision_asm")
+    t_rpo = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert t_pec < 2_000, f"player_enemies_collision_asm too slow: {t_pec}T"
+    assert t_rpo < 2_000, f"redraw_player_if_enemy_overlap_asm too slow: {t_rpo}T"

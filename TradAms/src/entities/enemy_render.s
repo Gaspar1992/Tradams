@@ -65,30 +65,91 @@ _ovl_self: .db #0
 ;; drawn afterwards, so repaint the player on top only if one of them overlaps it.
 ;;===============================================================================
 redraw_player_if_enemy_overlap_asm::
-	ld  b , #max_enemies_by_room
-	ld  c , #0
+	;; Precompute player AABB: [D=px, E=px+pw, _ovl_ly=py, _ovl_ly2=py+ph]
+	ld hl , #player_position
+	ld d  , (hl)
+	inc hl
+	ld a  , d
+	add (hl)
+	ld e  , a
+	inc hl
+	inc hl
+	ld a  , (hl)
+	ld (_ovl_ly) , a
+	inc hl
+	add (hl)
+	ld (_ovl_ly2) , a
+
+	ld ix , #all_defined_enemies
+	ld hl , #all_enemy_position
+	ld bc , #0x0100             ;; B = slot mask (0x01..0x80), C = dirty_accum
 _rpo_loop:
-	push bc
-	call get_enemy_def_ptr_asm
-	ld  a , (hl)
-	or  a
-	jr  z , _rpo_next
-	call ai_is_slot_hidden_asm
-	jr  nz , _rpo_next
-	call get_enemy_position
+	ld a  , 0(ix)
+	or a
+	jr z  , _rpo_skip_0
+	ld a  , (enemy_hidden_mask)
+	and b
+	jr nz , _rpo_skip_0
+	;; X overlap: ex < E && ex+ew > D
+	ld a  , (hl)
+	cp e
+	jr nc , _rpo_skip_0
+	inc hl
+	add (hl)
+	cp d
+	jr c  , _rpo_skip_1
+	jr z  , _rpo_skip_1
+	;; Y overlap: _ovl_ly2 > ey && ey+eh > _ovl_ly
+	inc hl
+	inc hl
+	ld a  , (_ovl_ly2)
+	cp (hl)
+	jr c  , _rpo_skip_3
+	jr z  , _rpo_skip_3
+	ld a  , (hl)
+	inc hl
+	add (hl)
 	push hl
-	pop iy
-	ld  ix , #player_position
-	call collision_entities_asm
-	or  a
-	jr  z , _rpo_next
-	call _mark_enemy_c_dirty
-	ld  a , #1
-	ld  (player_dirty_after) , a
+	ld hl , #_ovl_ly
+	cp (hl)
+	pop hl
+	jr c  , _rpo_skip_4
+	jr z  , _rpo_skip_4
+	ld a  , c
+	or b
+	ld c  , a
+	ld a  , #1
+	ld (player_dirty_after) , a
+_rpo_skip_4:
+	inc hl
+	inc hl
+	jr _rpo_next
+_rpo_skip_0:
+	inc hl
+_rpo_skip_1:
+	inc hl
+	inc hl
+_rpo_skip_3:
+	inc hl
+	inc hl
+	inc hl
 _rpo_next:
+	push bc
+	ld bc , #defined_enemy_params
+	add ix , bc
 	pop bc
-	inc c
-	djnz _rpo_loop
+	sla b
+	jr nz , _rpo_loop
+
+	ld a  , c
+	or a
+	jr z  , _rpo_chk_player
+	ld hl , #enemy_dirty_mask
+	or (hl)
+	ld (hl) , a
+	ld hl , #dirty_groups
+	set 2 , (hl)
+_rpo_chk_player:
 	ld  a , (player_dirty_after)
 	or  a
 	jr  nz , _rpo_force_draw
