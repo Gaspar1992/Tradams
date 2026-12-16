@@ -51,9 +51,9 @@ def test_boss_rotation_three_way(vm: TradAmsVM) -> None:
 def test_snake_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
     """Verify Snake ZX7B sprites decompress into VRAM buffers without overflow."""
     vm.call("set_snake_boss_asm")
-    head = vm.read_bytes(0x8000, 96)
-    body = vm.read_bytes(0x8060, 64)
-    tail = vm.read_bytes(0x80A0, 64)
+    head = vm.read_bytes(0x9D00, 96)
+    body = vm.read_bytes(0x9D60, 64)
+    tail = vm.read_bytes(0x9DA0, 64)
     assert any(head) and any(body) and any(tail)
     assert body != tail and head[:64] != body
 
@@ -98,7 +98,7 @@ def test_snake_body_destroys_from_tail_inward(vm: TradAmsVM) -> None:
             # Sprite pointer (big-endian in all_defined_enemies: +1 hi, +2 lo) == SNAKE_SPRITE_TAIL (0x80A0)
             spr_hi = vm.read_u8(base + new_tail * 5 + 1)
             spr_lo = vm.read_u8(base + new_tail * 5 + 2)
-            assert (spr_hi << 8) | spr_lo == 0x80A0
+            assert (spr_hi << 8) | spr_lo == 0x9DA0
 
     # When slot 1 dies, Head (slot 0) must die too
     assert vm.read_u8(vm.addr("snake_tail_slot")) == 0

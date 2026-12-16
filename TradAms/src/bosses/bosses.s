@@ -11,7 +11,7 @@
 ;;   - Bosses always occupy enemy slot 0 (Snake also uses slots 1..5 for body).
 ;;
 ;; Engine Integration:
-;;   - Decompresses the selected boss ZX7B sprite pack into 0x8000+ high RAM.
+;;   - Decompresses the selected boss ZX7B sprite pack into 0x9D00+ high RAM.
 ;;   - Configures all_defined_enemies, positions, skills, boss_bar_max_hp,
 ;;     room_combat_locked, dirty flags, and calls rebuild_active_enemies_asm.
 ;; ============================================================================
@@ -121,7 +121,7 @@ _sbr_mod_done:
 ;; ============================================================================
 set_jumper_boss_asm::
 	ld hl , #JUMPER_PACK_ZX7B_END
-	ld de , #0x847F
+	ld de , #0xA17F
 	call cpct_zx7b_decrunch_s_asm
 	ld hl , #JUMPER_SPRITE_NORMAL
 	ld a  , #ENEMY_JUMPER
@@ -169,7 +169,7 @@ ret
 ;; ============================================================================
 set_burrower_boss_asm::
 	ld hl , #BURROWER_PACK_ZX7B_END
-	ld de , #0x86BF
+	ld de , #0xA3BF
 	call cpct_zx7b_decrunch_s_asm
 	ld hl , #BURROWER_SPRITE_NORMAL
 	ld a  , #ENEMY_BURROWER
@@ -227,7 +227,7 @@ ret
 ;; ============================================================================
 set_overlord_boss_asm::
 	ld hl , #OVERLORD_PACK_ZX7B_END
-	ld de , #0x847F
+	ld de , #0xA17F
 	call cpct_zx7b_decrunch_s_asm
 	ld hl , #OVERLORD_SPRITE_SHIELD
 	ld a  , #ENEMY_OVERLORD
@@ -279,7 +279,7 @@ ret
 ;; ============================================================================
 set_snake_boss_asm::
 	ld hl , #SNAKE_PACK_ZX7B_END
-	ld de , #0x80DF
+	ld de , #0x9DDF
 	call cpct_zx7b_decrunch_s_asm
 
 	;; Slot 0: Immune Head (6x16) at (36, 92)

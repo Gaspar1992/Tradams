@@ -3,7 +3,7 @@
 ;;
 ;; Responsibilities:
 ;;   - Decompresses ZX7B-packed door sprites (DOOR_PACK_ZX7B) once into
-;;     0x8900..0x907F (15 frames: 5 DOWN, 5 RIGHT, 5 LEFT; UP uses V-flipped DOWN).
+;;     0xA600..0xAD7F (15 frames: 5 DOWN, 5 RIGHT, 5 LEFT; UP uses V-flipped DOWN).
 ;;   - Handles player-door collision, key consumption, mine-breached locked doors,
 ;;     and room-transition trigger setup (change_room).
 ;;   - Manages the per-level destructible secret wall (secret_wall_room /
@@ -52,23 +52,23 @@ TRADAMS_LEFT_DOOR_TILESET:
 TRADAMS_LEFT_DOOR_WIDTH = #4
 TRADAMS_LEFT_DOOR_HEIGHT = #32
 
-;; Door sprites (ZX7B compressed, decompressed once to 0x8900..0x907F)
+;; Door sprites (ZX7B compressed, decompressed once to 0xA600..0xAD7F)
 doors_sprites_ready:: .db #0
-TRADAMS_DOWN_DOOR_1 == #0x8900
-TRADAMS_DOWN_DOOR_2 == #0x8980
-TRADAMS_DOWN_DOOR_3 == #0x8A00
-TRADAMS_DOWN_DOOR_4 == #0x8A80
-TRADAMS_DOWN_DOOR_5 == #0x8B00
-TRADAMS_RIGHT_DOOR_1 == #0x8B80
-TRADAMS_RIGHT_DOOR_2 == #0x8C00
-TRADAMS_RIGHT_DOOR_3 == #0x8C80
-TRADAMS_RIGHT_DOOR_4 == #0x8D00
-TRADAMS_RIGHT_DOOR_5 == #0x8D80
-TRADAMS_LEFT_DOOR_1 == #0x8E00
-TRADAMS_LEFT_DOOR_2 == #0x8E80
-TRADAMS_LEFT_DOOR_3 == #0x8F00
-TRADAMS_LEFT_DOOR_4 == #0x8F80
-TRADAMS_LEFT_DOOR_5 == #0x9000
+TRADAMS_DOWN_DOOR_1 == #0xA600
+TRADAMS_DOWN_DOOR_2 == #0xA680
+TRADAMS_DOWN_DOOR_3 == #0xA700
+TRADAMS_DOWN_DOOR_4 == #0xA780
+TRADAMS_DOWN_DOOR_5 == #0xA800
+TRADAMS_RIGHT_DOOR_1 == #0xA880
+TRADAMS_RIGHT_DOOR_2 == #0xA900
+TRADAMS_RIGHT_DOOR_3 == #0xA980
+TRADAMS_RIGHT_DOOR_4 == #0xAA00
+TRADAMS_RIGHT_DOOR_5 == #0xAA80
+TRADAMS_LEFT_DOOR_1 == #0xAB00
+TRADAMS_LEFT_DOOR_2 == #0xAB80
+TRADAMS_LEFT_DOOR_3 == #0xAC00
+TRADAMS_LEFT_DOOR_4 == #0xAC80
+TRADAMS_LEFT_DOOR_5 == #0xAD00
 
 DOOR_PACK_ZX7B::
 	.db #0xC0 , #0xAA , #0x7F , #0x6A , #0xF9 , #0xF9 , #0x7F , #0xB2 , #0x00 , #0x7F , #0xBB , #0x1F
@@ -348,7 +348,7 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION INIT_DOORS_SPRITES_ASM
-;; Decompresses door sprites once into 0x8900..0x907F. Preserves all regs.
+;; Decompresses door sprites once into 0xA600..0xAD7F. Preserves all regs.
 ;;===============================================================================
 init_doors_sprites_asm::
 	push af
@@ -363,7 +363,7 @@ init_doors_sprites_asm::
 	ld a  , #1
 	ld (doors_sprites_ready) , a
 	ld hl , #DOOR_PACK_ZX7B_END
-	ld de , #0x907F
+	ld de , #0xAD7F
 	call cpct_zx7b_decrunch_s_asm
 	pop iy
 	pop ix

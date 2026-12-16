@@ -190,7 +190,7 @@ def main() -> None:
     t_bar_draw = vm.call("hud_draw_boss_bar_asm")
     t_bar_skip = vm.call("hud_draw_boss_bar_asm")
 
-    t_zx7b = vm.call("cpct_zx7b_decrunch_s_asm", hl=vm.addr("JUMPER_PACK_ZX7B_END"), de=0x847F)
+    t_zx7b = vm.call("cpct_zx7b_decrunch_s_asm", hl=vm.addr("JUMPER_PACK_ZX7B_END"), de=0xA17F)
 
     micro = [
         {
@@ -212,7 +212,7 @@ def main() -> None:
             "speedup": f"{round(t_bar_draw / max(1, t_bar_skip), 1)}x",
         },
         {
-            "name": "Descompresion ZX7B Jefe 3x1 (Jumper -> 0x847F)",
+            "name": "Descompresion ZX7B Jefe 3x1 (Jumper -> 0xA17F)",
             "optimizedT": t_zx7b,
             "baselineT": None,
             "speedup": "1.15 frames al entrar",

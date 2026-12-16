@@ -152,3 +152,93 @@ def test_mines_stay_solid_visible_without_blinking_and_explode_at_2_5s(vm: TradA
         assert mine_pixels(emx, emy) > 0, f"enemy mine blinked/vanished at tick {tick}"
     vm.call("update_enemy_hazards_asm")
     assert vm.read_u8(hz) == 0  # explodes on 125th tick
+
+
+def test_static_mines_skip_redundant_redraws_and_repaint_on_overlap(vm: TradAmsVM) -> None:
+    """Verify static mines skip idle redraws, preserve registers, repaint on overlap, and erase on blast."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    def mine_pixels(x: int, y: int) -> int:
+        return sum(1 for yy in range(y, y + 8) for b in vm.read_bytes(cpc_vram_addr(x, yy), 2) if b != 0)
+
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    for y in range(40, 184):
+        vm.write_bytes(cpc_vram_addr(4, y), b"\x00" * 72)
+
+    # Spawn 1 player mine at (25, 94) and 1 enemy mine at (40, 100)
+    vm.write_entity(vm.addr("player_position"), x=24, w=4, y=90, h=16, lx=24, ly=90)
+    vm.call("spawn_player_mine_asm")
+    assert vm.read_u8(vm.addr("player_mines_active")) == 1
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0x01
+
+    miner = 0x7000
+    vm.write_entity(miner, x=40, w=4, y=100, h=16, lx=40, ly=100)
+    vm.call("spawn_enemy_mine_asm", iy=miner)
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 1
+
+    # First draw paints both mines and clears dirty flags
+    vm.call("draw_player_mines_asm")
+    vm.call("draw_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
+    assert vm.read_u8(vm.addr("enemy_hazards") + 1) == 0
+    assert mine_pixels(25, 94) > 0
+    assert mine_pixels(40, 100) > 0
+
+    # Idle second draw skips sprite blits (~28T player mines, ~574T enemy hazards) while pixels stay
+    t_pm_idle = vm.call("draw_player_mines_asm")
+    t_eh_idle = vm.call("draw_enemy_hazards_asm")
+    assert t_pm_idle < 100, f"draw_player_mines_asm not skipped when clean: {t_pm_idle}T"
+    assert t_eh_idle < 650, f"draw_enemy_hazards_asm not skipped when clean: {t_eh_idle}T"
+    assert mine_pixels(25, 94) > 0 and mine_pixels(40, 100) > 0
+
+    # Verify mark_mines_dirty_if_overlap_asm preserves AF, BC, DE, HL, IX, IY, SP
+    probe = 0x7020
+    vm.write_entity(probe, x=24, w=4, y=92, h=16, lx=24, ly=92)
+    vm.call(
+        "mark_mines_dirty_if_overlap_asm",
+        af=0x3C55,
+        bc=0x1122,
+        de=0x3344,
+        hl=probe,
+        ix=0x5566,
+        iy=0x7788,
+    )
+    assert vm.cpu.af == 0x3C55
+    assert vm.cpu.bc == 0x1122
+    assert vm.cpu.de == 0x3344
+    assert vm.cpu.hl == probe
+    assert vm.cpu.ix == 0x5566
+    assert vm.cpu.iy == 0x7788
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0x01
+    vm.call("draw_player_mines_asm")
+
+    # Simulate entities erasing across both mines via clean_last_position_entity -> must repaint both!
+    vm.write_entity(probe, x=24, w=4, y=92, h=16, lx=24, ly=92)
+    vm.call("clean_last_position_entity", hl=probe)
+    assert mine_pixels(25, 94) == 0  # erased by moving entity
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0x01
+
+    vm.write_entity(probe, x=39, w=4, y=98, h=16, lx=39, ly=98)
+    vm.call("clean_last_position_entity", hl=probe)
+    assert mine_pixels(40, 100) == 0
+    assert vm.read_u8(vm.addr("enemy_hazards") + 1) == 1
+
+    vm.call("draw_player_mines_asm")
+    vm.call("draw_enemy_hazards_asm")
+    assert mine_pixels(25, 94) > 0
+    assert mine_pixels(40, 100) > 0
+
+    # Detonate both mines -> active counters drop to 0 and VRAM is erased cleanly
+    vm.write_u8(vm.addr("player_mines") + 1, 1)
+    vm.call("update_player_mines_asm")
+    vm.write_u8(vm.addr("enemy_hazards") + 3, 1)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_mines_active")) == 0
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 0
+    assert mine_pixels(25, 94) == 0
+    assert mine_pixels(40, 100) == 0

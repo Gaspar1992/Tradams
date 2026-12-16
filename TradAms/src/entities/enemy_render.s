@@ -23,11 +23,17 @@ max_enemies_by_room  = #8
 defined_enemy_params = #5
 
 .globl all_defined_enemies
+.globl all_enemy_position
 .globl enemy_draw_order
 .globl _dae_draw_count
 .globl enemy_hit_flash
 .globl enemy_dirty_mask
 .globl enemy_clean_mask
+
+;; Scratch bytes for fast inline AABB overlap checks (non-reentrant, single-threaded)
+_ovl_ly:   .db #0
+_ovl_ly2:  .db #0
+_ovl_self: .db #0
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
 .globl enemy_hidden_mask
@@ -189,10 +195,9 @@ _cme_chk_flash:
 	pop hl
 	jr _cme_fast_draw
 _cme_chk_other:
-	call check_other_enemy_collision_asm
+	call _check_and_dirty_other_enemies_asm
 	or a
 	jr z  , _cme_fast_draw
-	call _dirty_overlapped_enemies_asm
 	jr _cme_defer_dirty
 _cme_fast_draw:
 	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
@@ -454,44 +459,78 @@ check_other_enemy_collision_asm::
 	push hl
 	push ix
 	push iy
-	ld d  , c
-	ld e  , #0
-	ld b  , #max_enemies_by_room
-	ld hl , #all_defined_enemies
-_loop_chk_other_enemy:
-	ld a  , e
-	cp d
-	jr z , _next_chk_other_enemy
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
 	ld a  , (hl)
+	ld (_ovl_self) , a          ;; self slot bitmask to exclude
+
+	;; Precompute moved enemy AABB bounds [D=x, E=x+w, _ovl_ly=y, _ovl_ly2=y+h]
+	ld d  , 0(iy)
+	ld a  , d
+	add 1(iy)
+	ld e  , a
+	ld a  , 3(iy)
+	ld (_ovl_ly) , a
+	add 4(iy)
+	ld (_ovl_ly2) , a
+
+	ld ix , #all_defined_enemies
+	ld hl , #all_enemy_position
+	ld b  , #0x01
+_loop_chk_other_enemy:
+	ld a  , (_ovl_self)
+	cp b
+	jr z  , _chk_skip_0
+	ld a  , 0(ix)
 	or a
-	jr z , _next_chk_other_enemy
-	push bc
-	push de
+	jr z  , _chk_skip_0
+	;; X overlap: ex < x+w && ex+ew > x
+	ld a  , (hl)
+	cp e
+	jr nc , _chk_skip_0
+	inc hl
+	add (hl)
+	cp d
+	jr c  , _chk_skip_1
+	jr z  , _chk_skip_1
+	;; Y overlap: y+h > ey && ey+eh > y
+	inc hl
+	inc hl
+	ld a  , (_ovl_ly2)
+	cp (hl)
+	jr c  , _chk_skip_3
+	jr z  , _chk_skip_3
+	ld a  , (hl)
+	inc hl
+	add (hl)
 	push hl
-	ld c  , e
-	call get_enemy_position
-	push hl
-	pop ix
-	push iy
-	call collision_entities_asm
-	pop iy
+	ld hl , #_ovl_ly
+	cp (hl)
 	pop hl
-	pop de
-	pop bc
+	jr c  , _chk_skip_4
+	jr z  , _chk_skip_4
+	;; First overlap found -> return A=1 (NZ)
+	ld a  , #1
 	or a
-	jr nz , _other_enemy_hit
-_next_chk_other_enemy:
+	jr _other_enemy_done
+_chk_skip_0:
+	inc hl
+_chk_skip_1:
+	inc hl
+	inc hl
+_chk_skip_3:
+	inc hl
+_chk_skip_4:
+	inc hl
+	inc hl
 	push bc
 	ld bc , #defined_enemy_params
-	add hl , bc
+	add ix , bc
 	pop bc
-	inc e
-	djnz _loop_chk_other_enemy
+	sla b
+	jr nz , _loop_chk_other_enemy
 	xor a
-	jr _other_enemy_done
-_other_enemy_hit:
-	ld a , #1
-	or a
 _other_enemy_done:
 	pop iy
 	pop ix
@@ -500,51 +539,102 @@ _other_enemy_done:
 	pop bc
 	ret
 
-;; Input: C = moved slot, IY = moved enemy TEntity.
-;; Marks every overlapping active enemy slot dirty so stationary enemies repaint same-frame.
-_dirty_overlapped_enemies_asm:
+;; Input: C = moved slot (0..7), IY = moved enemy TEntity.
+;; Output: A = bitmask of overlapping active enemies (0 if none); sets
+;;         enemy_dirty_mask and dirty_groups bit 2 in a single pass.
+;; Preserves: BC, DE, HL, IX, IY.
+_check_and_dirty_other_enemies_asm:
 	push bc
 	push de
 	push hl
 	push ix
 	push iy
-	ld d  , c
-	ld e  , #0
-	ld b  , #max_enemies_by_room
-	ld hl , #all_defined_enemies
-_loop_doe:
-	ld a  , e
-	cp d
-	jr z  , _next_doe
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
 	ld a  , (hl)
+	ld (_ovl_self) , a
+
+	;; Precompute moved enemy AABB bounds [D=x, E=x+w, _ovl_ly=y, _ovl_ly2=y+h]
+	ld d  , 0(iy)
+	ld a  , d
+	add 1(iy)
+	ld e  , a
+	ld a  , 3(iy)
+	ld (_ovl_ly) , a
+	add 4(iy)
+	ld (_ovl_ly2) , a
+
+	ld ix , #all_defined_enemies
+	ld hl , #all_enemy_position
+	ld bc , #0x0100             ;; B = slot mask (0x01..0x80), C = hit mask
+_loop_doe:
+	ld a  , (_ovl_self)
+	cp b
+	jr z  , _doe_skip_0
+	ld a  , 0(ix)
 	or a
-	jr z  , _next_doe
-	push bc
-	push de
+	jr z  , _doe_skip_0
+	;; X overlap
+	ld a  , (hl)
+	cp e
+	jr nc , _doe_skip_0
+	inc hl
+	add (hl)
+	cp d
+	jr c  , _doe_skip_1
+	jr z  , _doe_skip_1
+	;; Y overlap
+	inc hl
+	inc hl
+	ld a  , (_ovl_ly2)
+	cp (hl)
+	jr c  , _doe_skip_3
+	jr z  , _doe_skip_3
+	ld a  , (hl)
+	inc hl
+	add (hl)
 	push hl
-	ld c  , e
-	call get_enemy_position
-	push hl
-	pop ix
-	push iy
-	call collision_entities_asm
-	pop iy
+	ld hl , #_ovl_ly
+	cp (hl)
 	pop hl
-	pop de
-	pop bc
-	or a
-	jr z  , _next_doe
-	push bc
-	ld c  , e
-	call _mark_enemy_c_dirty
-	pop bc
-_next_doe:
+	jr c  , _doe_skip_4
+	jr z  , _doe_skip_4
+	ld a  , c
+	or b
+	ld c  , a
+_doe_skip_4:
+	inc hl
+	inc hl
+	jr _doe_next
+_doe_skip_0:
+	inc hl
+_doe_skip_1:
+	inc hl
+	inc hl
+_doe_skip_3:
+	inc hl
+	inc hl
+	inc hl
+_doe_next:
 	push bc
 	ld bc , #defined_enemy_params
-	add hl , bc
+	add ix , bc
 	pop bc
-	inc e
-	djnz _loop_doe
+	sla b
+	jr nz , _loop_doe
+
+	ld a  , c
+	or a
+	jr z  , _doe_done
+	ld hl , #enemy_dirty_mask
+	or (hl)
+	ld (hl) , a
+	ld hl , #dirty_groups
+	set 2 , (hl)
+	ld a  , c
+	or a
+_doe_done:
 	pop iy
 	pop ix
 	pop hl
@@ -590,50 +680,88 @@ mark_enemies_dirty_if_overlap_asm::
 	push hl
 	push ix
 	push iy
-	push hl
-	pop ix                      ;; IX = cleaned TEntity
-	ld hl , #all_defined_enemies
-	ld b  , #max_enemies_by_room
-	ld c  , #0
+	;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _ovl_ly=ly, _ovl_ly2=ly+h]
+	inc hl                      ;; +1 = w
+	ld b  , (hl)                ;; B = w
+	inc hl                      ;; +2 = lx
+	ld d  , (hl)                ;; D = lx
+	ld a  , d
+	add b
+	ld e  , a                   ;; E = lx + w
+	inc hl                      ;; +3 = y
+	inc hl                      ;; +4 = h
+	ld b  , (hl)                ;; B = h
+	inc hl                      ;; +5 = ly
+	ld a  , (hl)                ;; A = ly
+	ld (_ovl_ly) , a
+	add b
+	ld (_ovl_ly2) , a           ;; _ovl_ly2 = ly + h
+
+	ld ix , #all_defined_enemies
+	ld hl , #all_enemy_position
+	ld bc , #0x0100             ;; B = slot mask (0x01..0x80), C = dirty accumulator
 _med_loop:
-	push bc
-	push hl
-	ld a  , (hl)
+	ld a  , 0(ix)
 	or a
-	jr z  , _med_next
-	call get_enemy_position
+	jr z  , _med_skip_0
+	;; X overlap: ex < lx+w && ex+ew > lx
+	ld a  , (hl)                ;; ex
+	cp e
+	jr nc , _med_skip_0
+	inc hl                      ;; +1 = ew
+	add (hl)                    ;; ex + ew
+	cp d
+	jr c  , _med_skip_1
+	jr z  , _med_skip_1
+	;; Y overlap: ly+h > ey && ey+eh > ly
+	inc hl
+	inc hl                      ;; +3 = ey
+	ld a  , (_ovl_ly2)
+	cp (hl)
+	jr c  , _med_skip_3
+	jr z  , _med_skip_3
+	ld a  , (hl)                ;; ey
+	inc hl                      ;; +4 = eh
+	add (hl)                    ;; ey + eh
 	push hl
-	pop iy                      ;; IY = enemy TEntity
-	;; X overlap: lx < ex+ew && ex < lx+w
-	ld a  , 0(iy)
-	add 1(iy)
-	dec a
-	cp 2(ix)
-	jr c  , _med_next
-	ld a  , 2(ix)
-	add 1(ix)
-	dec a
-	cp 0(iy)
-	jr c  , _med_next
-	;; Y overlap: ly < ey+eh && ey < ly+h
-	ld a  , 3(iy)
-	add 4(iy)
-	dec a
-	cp 5(ix)
-	jr c  , _med_next
-	ld a  , 5(ix)
-	add 4(ix)
-	dec a
-	cp 3(iy)
-	jr c  , _med_next
-	call _mark_enemy_c_dirty
-_med_next:
+	ld hl , #_ovl_ly
+	cp (hl)
 	pop hl
-	ld de , #defined_enemy_params
-	add hl , de
+	jr c  , _med_skip_4
+	jr z  , _med_skip_4
+	ld a  , c
+	or b
+	ld c  , a
+_med_skip_4:
+	inc hl
+	inc hl
+	jr _med_next
+_med_skip_0:
+	inc hl
+_med_skip_1:
+	inc hl
+	inc hl
+_med_skip_3:
+	inc hl
+	inc hl
+	inc hl
+_med_next:
+	push bc
+	ld bc , #defined_enemy_params
+	add ix , bc
 	pop bc
-	inc c
-	djnz _med_loop
+	sla b
+	jr nz , _med_loop
+
+	ld a  , c
+	or a
+	jr z  , _med_done
+	ld hl , #enemy_dirty_mask
+	or (hl)
+	ld (hl) , a
+	ld hl , #dirty_groups
+	set 2 , (hl)
+_med_done:
 	pop iy
 	pop ix
 	pop hl

@@ -384,7 +384,7 @@ def test_perf_micro_optimizations_impact(vm: TradAmsVM) -> None:
     t_zx7b = vm.call(
         "cpct_zx7b_decrunch_s_asm",
         hl=vm.addr("JUMPER_PACK_ZX7B_END"),
-        de=0x847F,
+        de=0xA17F,
     )
 
     print(

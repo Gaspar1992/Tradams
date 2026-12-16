@@ -30,10 +30,10 @@ def test_draw_sprite_masked_transparent_black(vm: TradAmsVM) -> None:
 
 
 def test_mask_lut_matches_mode1_formula(vm: TradAmsVM) -> None:
-    """Verify init_mask_lut_asm populates the 256-byte Mode 1 transparency LUT at 0x7F00."""
+    """Verify init_mask_lut_asm populates the 256-byte Mode 1 transparency LUT at 0x9700."""
     vm.call("init_mask_lut_asm")
     assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
-    lut = vm.read_bytes(0x7F00, 256)
+    lut = vm.read_bytes(0x9700, 256)
     for b in range(256):
         expected = (~(b | ((b >> 4) | ((b & 0x0F) << 4)))) & 0xFF
         assert lut[b] == expected, f"LUT mismatch at {b:#04x}"

@@ -31,8 +31,8 @@ def test_overlord_sprites_decompress_cleanly(vm: TradAmsVM) -> None:
     """Verify Overlord ZX7B sprites decompress cleanly without buffer overrun."""
     vm.write_u8(vm.addr("actual_level"), 16)
     vm.call("set_overlord_boss_asm")
-    shield = vm.read_bytes(0x8000, 576)
-    core = vm.read_bytes(0x8240, 576)
+    shield = vm.read_bytes(0x9D00, 576)
+    core = vm.read_bytes(0x9F40, 576)
     assert any(shield) and any(core)
     assert shield != core
 

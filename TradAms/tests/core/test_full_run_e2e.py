@@ -173,7 +173,7 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
     vm.write_entity(vm.addr("player_position"), x=ex, w=4, y=ey, h=16)
     vm.call("stairs_collision_asm")
     assert vm.read_u8(vm.addr("change_level")) == 1
-    assert vm.read_bytes(0x7F00, 256) == mask_snapshot
+    assert vm.read_bytes(0x9700, 256) == mask_snapshot
 
 
 def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
@@ -181,7 +181,7 @@ def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
     vm.call("init_mask_lut_asm")
     vm.call("init_doors_sprites_asm")
     vm.call("init_extra_objects_sprites_asm")
-    mask_snapshot = vm.read_bytes(0x7F00, 256)
+    mask_snapshot = vm.read_bytes(0x9700, 256)
 
     # Run 1 (Tier 0 -> cap = 2): complete Lv 1 & Lv 2 -> unlocks Tier 1
     vm.write_u8(vm.addr("max_unlocked_tier"), 0)
@@ -206,7 +206,7 @@ def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
         vm.call("check_level_milestone_asm")
         assert vm.cpu.a == 0
 
-    assert vm.read_bytes(0x7F00, 256) == mask_snapshot
+    assert vm.read_bytes(0x9700, 256) == mask_snapshot
 
 
 def test_milestone_overlord_floors_lv8_and_lv16_e2e(vm: TradAmsVM) -> None:
@@ -214,7 +214,7 @@ def test_milestone_overlord_floors_lv8_and_lv16_e2e(vm: TradAmsVM) -> None:
     vm.call("init_mask_lut_asm")
     vm.call("init_doors_sprites_asm")
     vm.call("init_extra_objects_sprites_asm")
-    mask_snapshot = vm.read_bytes(0x7F00, 256)
+    mask_snapshot = vm.read_bytes(0x9700, 256)
 
     vm.write_u8(vm.addr("max_unlocked_tier"), 2)  # cap = 8
     vm.call("initialize_player_asm")

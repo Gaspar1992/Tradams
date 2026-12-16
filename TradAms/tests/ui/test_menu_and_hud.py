@@ -22,11 +22,11 @@ def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
 
 
 def test_main_menu_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
-    """Verify draw_main_menu decrunches ZX7B menu assets into 0x8000 and 0x8400 buffers."""
-    vm.write_bytes(0x8000, [0] * 16)
+    """Verify draw_main_menu decrunches ZX7B menu assets into 0x9D00 and 0xA100 buffers."""
+    vm.write_bytes(0x9D00, [0] * 16)
     vm.call("draw_main_menu")
-    assert any(vm.read_bytes(0x8000, 64))
-    assert any(vm.read_bytes(0x8400, 64))
+    assert any(vm.read_bytes(0x9D00, 64))
+    assert any(vm.read_bytes(0xA100, 64))
 
 
 def test_hud_sticky_msg_persists_until_cleared(vm: TradAmsVM) -> None:

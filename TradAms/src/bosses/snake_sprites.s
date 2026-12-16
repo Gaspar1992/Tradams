@@ -3,12 +3,12 @@
 ;; Description:
 ;;   ZX7B-compressed sprite pack for the Snake boss (head, body segment, and
 ;;   tail segment sprites). Decompressed on demand into high-RAM scratch space
-;;   (0x8000..0x80DF) via cpct_zx7b_decrunch_s_asm when entering the boss room.
+;;   (0x9D00..0x9DDF) via cpct_zx7b_decrunch_s_asm when entering the boss room.
 ;; ============================================================================
-;; Snake boss sprites (ZX7B compressed, decompressed to 0x8000..0x80DF)
-SNAKE_SPRITE_HEAD == #0x8000
-SNAKE_SPRITE_BODY == #0x8060
-SNAKE_SPRITE_TAIL == #0x80A0
+;; Snake boss sprites (ZX7B compressed, decompressed to 0x9D00..0x9DDF)
+SNAKE_SPRITE_HEAD == #0x9D00
+SNAKE_SPRITE_BODY == #0x9D60
+SNAKE_SPRITE_TAIL == #0x9DA0
 
 .area _DATA
 

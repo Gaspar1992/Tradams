@@ -3,12 +3,12 @@
 ;; Description:
 ;;   ZX7B-compressed sprite pack for the Burrower boss (normal, dig/telegraph,
 ;;   and stunned states). Decompressed on demand into high-RAM scratch space
-;;   (0x8000..0x86BF) via cpct_zx7b_decrunch_s_asm when entering the boss room.
+;;   (0x9D00..0xA3BF) via cpct_zx7b_decrunch_s_asm when entering the boss room.
 ;; ============================================================================
-;; Burrower boss sprites (ZX7B compressed, decompressed to 0x8000..0x86BF)
-BURROWER_SPRITE_NORMAL == #0x8000
-BURROWER_SPRITE_DIG == #0x8240
-BURROWER_SPRITE_STUN == #0x8480
+;; Burrower boss sprites (ZX7B compressed, decompressed to 0x9D00..0xA3BF)
+BURROWER_SPRITE_NORMAL == #0x9D00
+BURROWER_SPRITE_DIG == #0x9F40
+BURROWER_SPRITE_STUN == #0xA180
 
 .area _DATA
 

@@ -8,7 +8,7 @@
 ;; Data Layouts:
 ;;   - TEntity (6 bytes): +0 x, +1 width, +2 last_x, +3 y, +4 height, +5 last_y.
 ;;   - High-RAM LUTs (initialized by init_mask_lut_asm):
-;;       * 0x7F00..0x7FFF: 256-byte Mode-1 transparent-black pixel mask LUT.
+;;       * 0x9700..0x97FF: 256-byte Mode-1 transparent-black pixel mask LUT.
 ;;       * 0x9800..0x98C7 / 0x9900..0x99C7: 200-entry VRAM row lo/hi LUTs.
 ;;
 ;; Engine Integration:
@@ -33,7 +33,7 @@ frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
 dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: enemies
-MODE1_MASK_LUT_HI = #0x7F       ;; 256-byte aligned mask LUT at 0x7F00..0x7FFF
+MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 VRAM_ROW_HI_HI    = #0x99       ;; High-RAM VRAM row high bytes (0x9900..0x99C7)
 mask_lut_ready:: .db #0
@@ -48,6 +48,7 @@ mask_lut_ready:: .db #0
 .globl mark_special_dirty_if_overlap_asm
 .globl mark_objects_dirty_if_overlap_asm
 .globl mark_enemies_dirty_if_overlap_asm
+.globl mark_mines_dirty_if_overlap_asm
 .globl player_position
 
 .area _CODE 
@@ -161,6 +162,7 @@ clean_last_position_entity::
     call mark_objects_dirty_if_overlap_asm
     call mark_enemies_dirty_if_overlap_asm
     call mark_player_dirty_if_overlap_asm
+    call mark_mines_dirty_if_overlap_asm
     inc hl              ;; Next Position Width
     ld c , (hl)         ;; C = Entity Width
     inc hl              ;; Next Position Last X Pos
@@ -787,7 +789,7 @@ ret
 
 ;; ============================================================================
 ;; init_mask_lut_asm
-;;   Populates the 256-byte Mode-1 transparent-black mask LUT at 0x7F00..0x7FFF
+;;   Populates the 256-byte Mode-1 transparent-black mask LUT at 0x9700..0x97FF
 ;;   and the 200-entry VRAM row address LUT at 0x9800/0x9900, then sets
 ;;   mask_lut_ready = 1.
 ;; Inputs: None.
@@ -799,7 +801,7 @@ init_mask_lut_asm::
     push bc
     push de
     push hl
-    ld hl , #0x7F00
+    ld hl , #0x9700
 _iml_loop:
     ld a  , l
     ld c  , a
@@ -872,7 +874,7 @@ _fgsp_fallback:
 
 ;; ============================================================================
 ;; draw_sprite_masked_at_asm
-;;   Blits a Mode 1 sprite with transparent ink-0 pixels using the 0x7F00 mask
+;;   Blits a Mode 1 sprite with transparent ink-0 pixels using the 0x9700 mask
 ;;   LUT, dispatching to specialized loops for width==4, width%4==0, or generic.
 ;; Inputs: C = X (bytes), B = Y (lines), E = width (bytes), D = height (lines),
 ;;         HL = sprite ptr.

@@ -3,18 +3,18 @@
 ;;
 ;; Responsibilities:
 ;;   - Stores ZX7B-compressed title banner and player HQ artwork
-;;     (MAIN_MENU_PACK_ZX7B), decompressed on demand to 0x8000..0x8829.
+;;     (MAIN_MENU_PACK_ZX7B), decompressed on demand to 0x9D00..0xA529.
 ;;   - Renders the main menu screen (draw_main_menu) and erases menu sprites
 ;;     and text while restoring the green gameplay palette (clear_main_menu).
 ;; ============================================================================
 
 .area _DATA
 
-;; MainMenu sprites (ZX7B compressed, decompressed on demand to 0x8000..0x8829)
-Title_sprite_0 == #0x8000
-Title_sprite_1 == #0x8200
-Player_HQ_sprite_0 == #0x8400
-Player_HQ_sprite_1 == #0x8615
+;; MainMenu sprites (ZX7B compressed, decompressed on demand to 0x9D00..0xA529)
+Title_sprite_0 == #0x9D00
+Title_sprite_1 == #0x9F00
+Player_HQ_sprite_0 == #0xA100
+Player_HQ_sprite_1 == #0xA315
 
 MAIN_MENU_PACK_ZX7B::
 	.db #0x58 , #0x55 , #0xCF , #0x8D , #0xF7 , #0x8D , #0xCD , #0x23 , #0x98 , #0x77 , #0x8C , #0x65
@@ -162,14 +162,14 @@ palette_size 	= #4
 
 ;;===============================================================================
 ;; FUNCTION DRAW_MAIN_MENU
-;; Decompresses title/HQ sprites to 0x8000..0x8829, draws all four menu
+;; Decompresses title/HQ sprites to 0x9D00..0xA529, draws all four menu
 ;; sprite blocks, and renders the main menu option sentences.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 draw_main_menu::
 	ld hl , #MAIN_MENU_PACK_ZX7B_END
-	ld de , #0x8829
+	ld de , #0xA529
 	call cpct_zx7b_decrunch_s_asm
     ld hl , #title_0_position
     ld de , #Title_sprite_0

@@ -3,11 +3,11 @@
 ;; Description:
 ;;   ZX7B-compressed sprite pack for the Jumper boss (normal and tired
 ;;   states). Decompressed on demand into high-RAM scratch space
-;;   (0x8000..0x847F) via cpct_zx7b_decrunch_s_asm when entering the boss room.
+;;   (0x9D00..0xA17F) via cpct_zx7b_decrunch_s_asm when entering the boss room.
 ;; ============================================================================
-;; Jumper boss sprites (ZX7B compressed, decompressed to 0x8000..0x847F)
-JUMPER_SPRITE_NORMAL == #0x8000
-JUMPER_SPRITE_TIRED == #0x8240
+;; Jumper boss sprites (ZX7B compressed, decompressed to 0x9D00..0xA17F)
+JUMPER_SPRITE_NORMAL == #0x9D00
+JUMPER_SPRITE_TIRED == #0x9F40
 
 .area _DATA
 

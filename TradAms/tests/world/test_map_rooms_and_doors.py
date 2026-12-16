@@ -34,13 +34,13 @@ def test_progressive_level_size_by_actual_level(vm: TradAmsVM) -> None:
 
 
 def test_door_sprites_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
-    """Verify init_doors_sprites_asm decrunches door sprites into High-RAM buffers (0x8900, 0x8E00)."""
+    """Verify init_doors_sprites_asm decrunches door sprites into High-RAM buffers (0xA600, 0xAB00)."""
     vm.write_u8(vm.addr("doors_sprites_ready"), 0)
-    vm.write_bytes(0x8900, [0] * 32)
+    vm.write_bytes(0xA600, [0] * 32)
     vm.call("init_doors_sprites_asm")
     assert vm.read_u8(vm.addr("doors_sprites_ready")) == 1
-    assert any(vm.read_bytes(0x8900, 128))
-    assert any(vm.read_bytes(0x8E00, 128))
+    assert any(vm.read_bytes(0xA600, 128))
+    assert any(vm.read_bytes(0xAB00, 128))
 
 
 def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:

@@ -21,6 +21,7 @@
 .globl draw_sprite_masked_at_asm
 .globl active_enemy_count
 .globl active_enemy_list
+.globl enemy_draw_order
 .globl get_enemy_position
 .globl _dae_draw_count
 .globl sfx_play_explosion_asm
@@ -39,6 +40,12 @@ MAX_PLAYER_MINES  = 3
 MINE_STRIDE       = 8
 player_mines::
     .ds MAX_PLAYER_MINES * MINE_STRIDE
+
+enemy_mines_active::     .db #0
+player_mines_active::    .db #0
+player_mine_dirty_mask:: .db #0
+_mh_ly:                  .db #0
+_mh_ly2:                 .db #0
 
 blast_fx_timer: .db #0
 blast_fx_x:     .db #0
@@ -75,6 +82,8 @@ mine_oct_segments:
 ;; Output: None
 ;;===============================================================================
 reset_enemy_hazards_asm::
+    xor a
+    ld (enemy_mines_active) , a
     ld b  , #MAX_ENEMY_HAZARDS
     ld hl , #enemy_hazards
 _loop_reset_eh:
@@ -190,8 +199,10 @@ spawn_enemy_mine_asm::
     push hl
     pop ix
     ld 0(ix) , #2
-    ld 1(ix) , #0
+    ld 1(ix) , #1                   ;; Dirty on spawn so first draw paints it
     ld 2(ix) , #0
+    ld hl , #enemy_mines_active
+    inc (hl)
     ;; Fuse = 125 ticks (2.5s at 50Hz); mine stays solidly visible (no blink) until detonation
     ld 3(ix) , #125
     ld a , 0(iy)
@@ -292,6 +303,18 @@ _eh_check_player:
 _eh_expire:
     ld a  , 0(ix)
     ld 0(ix) , #0
+    cp #2
+    jr nz , _eh_exp_not_mine
+    ld 1(ix) , #0
+    ld hl , #enemy_mines_active
+    ld c  , a
+    ld a  , (hl)
+    or a
+    jr z  , _eh_exp_cnt_ok
+    dec (hl)
+_eh_exp_cnt_ok:
+    ld a  , c
+_eh_exp_not_mine:
     push bc
     push ix
     push af
@@ -393,6 +416,10 @@ _eh_b_draw:
     jr _eh_draw_done
 _draw_eh_mine:
 _draw_eh_mine_sprite:
+    ld a  , 1(ix)
+    or a
+    jr z  , _eh_draw_done
+    ld 1(ix) , #0
     ld c  , 4(ix)
     ld b  , 7(ix)
     ld e  , #2
@@ -419,6 +446,9 @@ ret
 ;; Output: None
 ;;===============================================================================
 reset_player_mines_asm::
+    xor a
+    ld (player_mines_active) , a
+    ld (player_mine_dirty_mask) , a
     ld b  , #MAX_PLAYER_MINES
     ld hl , #player_mines
 _loop_reset_pm:
@@ -446,7 +476,7 @@ ret
 ;; Output: A = 1 if spawned, 0 if pool is full
 ;;===============================================================================
 spawn_player_mine_asm::
-    ld b  , #MAX_PLAYER_MINES
+    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld hl , #player_mines
 _loop_find_pm:
     ld a  , (hl)
@@ -454,12 +484,19 @@ _loop_find_pm:
     jr z , _pm_slot_found
     ld de , #MINE_STRIDE
     add hl , de
+    sla c
     djnz _loop_find_pm
     xor a
     ret
 _pm_slot_found:
     push hl
     pop ix
+    ld hl , #player_mine_dirty_mask
+    ld a  , (hl)
+    or c
+    ld (hl) , a
+    ld hl , #player_mines_active
+    inc (hl)
     ld iy , #player_position
     ld 0(ix) , #1
     ;; Fuse = 125 ticks (2.5s at 50Hz); player mine stays solidly visible until detonation
@@ -485,7 +522,7 @@ ret
 ;; Output: None
 ;;===============================================================================
 update_player_mines_asm::
-    ld b  , #MAX_PLAYER_MINES
+    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _loop_pm_update:
     ld a  , 0(ix)
@@ -508,6 +545,17 @@ _loop_pm_update:
     jr z , _next_pm_update
 _detonate_pm:
     ld 0(ix) , #0
+    ld a  , c
+    cpl
+    ld hl , #player_mine_dirty_mask
+    and (hl)
+    ld (hl) , a
+    ld hl , #player_mines_active
+    ld a  , (hl)
+    or a
+    jr z  , _det_pm_cnt_ok
+    dec (hl)
+_det_pm_cnt_ok:
     push bc
     push ix
     push ix
@@ -527,23 +575,31 @@ _detonate_pm:
 _next_pm_update:
     ld de , #MINE_STRIDE
     add ix , de
+    sla c
     dec b
     jp nz , _loop_pm_update
 ret
 
 ;;===============================================================================
 ;; DRAW_PLAYER_MINES_ASM
-;; Renders all active player mines using masked 2x8 sprite draws.
+;; Renders dirty active player mines using masked 2x8 sprite draws, then clears
+;; player_mine_dirty_mask. Early-exits in ~28T when no player mine is dirty.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 draw_player_mines_asm::
-    ld b  , #MAX_PLAYER_MINES
+    ld a  , (player_mine_dirty_mask)
+    or a
+    ret z
+    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _loop_pm_draw:
+    ld a  , (player_mine_dirty_mask)
+    and c
+    jr z  , _next_pm_draw
     ld a  , 0(ix)
     or a
-    jr z , _next_pm_draw
+    jr z  , _next_pm_draw
     push bc
     push ix
 _draw_pm_sprite:
@@ -559,8 +615,10 @@ _pm_draw_done:
 _next_pm_draw:
     ld de , #MINE_STRIDE
     add ix , de
-    dec b
-    jp nz , _loop_pm_draw
+    sla c
+    djnz _loop_pm_draw
+    xor a
+    ld (player_mine_dirty_mask) , a
 ret
 
 ;;===============================================================================
@@ -571,12 +629,19 @@ ret
 ;; Output: None
 ;;===============================================================================
 draw_front_mines_asm::
+    ld a  , (enemy_mines_active)
+    ld hl , #player_mines_active
+    or (hl)
+    ret z
     ld a  , (active_enemy_count)
     or a
     ret z
     ld a  , (_dae_draw_count)
     or a
     ret z
+    ld a  , (enemy_mines_active)
+    or a
+    jr z  , _fm_check_pm
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_fm_eh:
@@ -604,6 +669,10 @@ _next_fm_eh:
     ld de , #HAZARD_STRIDE
     add ix , de
     djnz _loop_fm_eh
+_fm_check_pm:
+    ld a  , (player_mines_active)
+    or a
+    ret z
     ld b  , #MAX_PLAYER_MINES
     ld ix , #player_mines
 _loop_fm_pm:
@@ -633,13 +702,13 @@ _next_fm_pm:
     djnz _loop_fm_pm
 ret
 
-;; Input: D = mine_y, E = mine_x | Output: A = 1 (NZ) if active enemy overlaps near mine, 0 (Z)
+;; Input: D = mine_y, E = mine_x | Output: A = 1 (NZ) if a drawn enemy overlaps near mine, 0 (Z)
 _is_mine_near_enemy_xy:
-    ld a  , (active_enemy_count)
+    ld a  , (_dae_draw_count)
     or a
     ret z
     ld b  , a
-    ld hl , #active_enemy_list
+    ld hl , #enemy_draw_order
 _imn_loop:
     ld c  , (hl)
     push bc
@@ -677,6 +746,132 @@ _imn_next:
     pop bc
     djnz _imn_loop
     xor a
+ret
+
+;;===============================================================================
+;; MARK_MINES_DIRTY_IF_OVERLAP_ASM
+;; Marks any active enemy or player mine dirty when a cleaned TEntity's last
+;; position overlaps its 2x8 footprint, so stationary mines repaint same-frame.
+;; Input:  HL = cleaned TEntity [x, w, lx, y, h, ly]
+;; Output: None
+;; Preserves: AF, BC, DE, HL, IX, IY
+;;===============================================================================
+mark_mines_dirty_if_overlap_asm::
+    push af
+    ld a  , (enemy_mines_active)
+    push hl
+    ld hl , #player_mines_active
+    or (hl)
+    pop hl
+    jr nz , _mm_active
+    pop af
+    ret
+_mm_active:
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    ;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _mh_ly=ly, _mh_ly2=ly+h]
+    inc hl                          ;; +1 = w
+    ld b  , (hl)
+    inc hl                          ;; +2 = lx
+    ld d  , (hl)
+    ld a  , d
+    add b
+    ld e  , a                       ;; E = lx + w
+    inc hl                          ;; +3 = y
+    inc hl                          ;; +4 = h
+    ld b  , (hl)
+    inc hl                          ;; +5 = ly
+    ld a  , (hl)
+    ld (_mh_ly) , a
+    add b
+    ld (_mh_ly2) , a                ;; _mh_ly2 = ly + h
+
+    ld a  , (enemy_mines_active)
+    or a
+    jr z  , _mm_chk_player
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld ix , #enemy_hazards
+_mm_eh_loop:
+    ld a  , 0(ix)
+    cp #2
+    jr nz , _mm_eh_next
+    ;; X overlap: mx < E && mx+2 > D
+    ld a  , 4(ix)
+    cp e
+    jr nc , _mm_eh_next
+    add #2
+    cp d
+    jr c  , _mm_eh_next
+    jr z  , _mm_eh_next
+    ;; Y overlap: my < _mh_ly2 && my+8 > _mh_ly
+    ld a  , (_mh_ly2)
+    cp 7(ix)
+    jr c  , _mm_eh_next
+    jr z  , _mm_eh_next
+    ld a  , 7(ix)
+    add #8
+    ld hl , #_mh_ly
+    cp (hl)
+    jr c  , _mm_eh_next
+    jr z  , _mm_eh_next
+    ld 1(ix) , #1
+_mm_eh_next:
+    push de
+    ld de , #HAZARD_STRIDE
+    add ix , de
+    pop de
+    djnz _mm_eh_loop
+
+_mm_chk_player:
+    ld a  , (player_mines_active)
+    or a
+    jr z  , _mm_done
+    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
+    ld ix , #player_mines
+_mm_pm_loop:
+    ld a  , 0(ix)
+    or a
+    jr z  , _mm_pm_next
+    ;; X overlap: mx < E && mx+2 > D
+    ld a  , 2(ix)
+    cp e
+    jr nc , _mm_pm_next
+    add #2
+    cp d
+    jr c  , _mm_pm_next
+    jr z  , _mm_pm_next
+    ;; Y overlap: my < _mh_ly2 && my+8 > _mh_ly
+    ld a  , (_mh_ly2)
+    cp 5(ix)
+    jr c  , _mm_pm_next
+    jr z  , _mm_pm_next
+    ld a  , 5(ix)
+    add #8
+    ld hl , #_mh_ly
+    cp (hl)
+    jr c  , _mm_pm_next
+    jr z  , _mm_pm_next
+    ld hl , #player_mine_dirty_mask
+    ld a  , (hl)
+    or c
+    ld (hl) , a
+_mm_pm_next:
+    push de
+    ld de , #MINE_STRIDE
+    add ix , de
+    pop de
+    sla c
+    djnz _mm_pm_loop
+_mm_done:
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    pop af
 ret
 
 ;;===============================================================================

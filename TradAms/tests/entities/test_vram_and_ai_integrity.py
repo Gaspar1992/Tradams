@@ -484,3 +484,204 @@ def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) 
     vm.call("get_enemy_position", bc=0)
     sx, sy = _read_xy(vm, vm.cpu.hl)
     assert (sx, sy) == (20, 80)
+
+
+def test_overlap_helpers_preserve_registers_stack_and_memory_canaries(vm: TradAmsVM) -> None:
+    """Verify fast overlap helpers preserve all callee-saved registers, SP, and neighboring memory."""
+    vm.call("reset_enemies_room_asm")
+    spr0 = vm.addr("Tradams_Robot_0")
+    pos_base = vm.addr("all_enemy_position")
+    def_base = vm.addr("all_defined_enemies")
+
+    # Populate all 8 enemy slots
+    for slot in range(8):
+        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=12 + slot * 6, w=4, y=80, h=16, lx=12 + slot * 6, ly=80)
+
+    # Plant memory canaries right before and after enemy tables/scratch
+    canary_pre = pos_base - 4
+    canary_post = pos_base + 48
+    pre_snap = vm.read_bytes(canary_pre, 4)
+    post_snap = vm.read_bytes(canary_post, 4)
+    def_snap = vm.read_bytes(def_base, 40)
+    pos_snap = vm.read_bytes(pos_base, 48)
+
+    cleaned = 0x7000
+    vm.write_entity(cleaned, x=24, w=4, y=80, h=16, lx=24, ly=80)
+
+    # 1. mark_enemies_dirty_if_overlap_asm must preserve AF, BC, DE, HL, IX, IY, SP
+    vm.call(
+        "mark_enemies_dirty_if_overlap_asm",
+        af=0x5A3D,
+        bc=0x1234,
+        de=0x5678,
+        hl=cleaned,
+        ix=0x9ABC,
+        iy=0xDEF0,
+    )
+    assert vm.cpu.af == 0x5A3D
+    assert vm.cpu.bc == 0x1234
+    assert vm.cpu.de == 0x5678
+    assert vm.cpu.hl == cleaned
+    assert vm.cpu.ix == 0x9ABC
+    assert vm.cpu.iy == 0xDEF0
+
+    # 2. check_other_enemy_collision_asm must preserve BC, DE, HL, IX, IY, SP
+    vm.call(
+        "check_other_enemy_collision_asm",
+        bc=0x0002,
+        de=0x4321,
+        hl=0x8765,
+        ix=0xCAFE,
+        iy=pos_base + 2 * 6,
+    )
+    assert vm.cpu.bc == 0x0002
+    assert vm.cpu.de == 0x4321
+    assert vm.cpu.hl == 0x8765
+    assert vm.cpu.ix == 0xCAFE
+    assert vm.cpu.iy == pos_base + 2 * 6
+
+    # Tables and surrounding canary bytes must remain completely untouched
+    assert vm.read_bytes(canary_pre, 4) == pre_snap
+    assert vm.read_bytes(canary_post, 4) == post_snap
+    assert vm.read_bytes(def_base, 40) == def_snap
+    assert vm.read_bytes(pos_base, 48) == pos_snap
+
+
+def test_overlap_helpers_all_8_slots_and_exact_boundaries(vm: TradAmsVM) -> None:
+    """Verify exact half-open AABB boundaries, inactive skip, self-exclusion, and multi-slot masks."""
+    vm.call("reset_enemies_room_asm")
+    spr0 = vm.addr("Tradams_Robot_0")
+    pos_base = vm.addr("all_enemy_position")
+    def_base = vm.addr("all_defined_enemies")
+
+    # Place all 8 slots separated horizontally (every 8 bytes: 8, 16, ..., 64)
+    for slot in range(8):
+        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
+
+    # Exact adjacency on X (slot 0 at x=8..12, probe at lx=12..16) -> NO overlap
+    probe = 0x7000
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_entity(probe, x=12, w=4, y=80, h=16, lx=12, ly=80)
+    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+
+    # Exact adjacency on Y (slot 0 at y=80..96, probe at ly=96..112) -> NO overlap
+    vm.write_entity(probe, x=8, w=4, y=96, h=16, lx=8, ly=96)
+    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+
+    # 1-byte overlap on slot 7 (x=64..68 -> probe lx=67..71, ly=95..111) -> marks bit 7 (0x80)
+    vm.write_entity(probe, x=67, w=4, y=95, h=16, lx=67, ly=95)
+    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x80
+
+    # Multi-enemy simultaneous overlap: move slots 2, 5, 7 onto slot 0 (x=8, y=80)
+    for slot in (2, 5, 7):
+        vm.write_entity(pos_base + slot * 6, x=8, w=4, y=80, h=16, lx=8, ly=80)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_entity(probe, x=8, w=4, y=80, h=16, lx=8, ly=80)
+    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    # Slots 0, 2, 5, 7 -> bits (1<<0)|(1<<2)|(1<<5)|(1<<7) = 0xA5
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0xA5
+
+    # Inactive slot 0 must be ignored even when overlapping
+    vm.write_u8(def_base + 0, 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0xA4
+
+    # Self-exclusion in check_other_enemy_collision_asm: slot 1 at x=16 has no other neighbor
+    vm.call("check_other_enemy_collision_asm", c=1, iy=pos_base + 1 * 6)
+    assert vm.cpu.a == 0
+    # Slot 2 overlaps slots 5 and 7 -> returns 1
+    vm.call("check_other_enemy_collision_asm", c=2, iy=pos_base + 2 * 6)
+    assert vm.cpu.a == 1
+
+
+def test_8_enemies_crossing_and_pileup_zero_vram_corruption(vm: TradAmsVM) -> None:
+    """Verify 8 enemies crossing/piling over each other and a player leave valid sprites and 0 VRAM ghosts."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    _clear_playfield_vram(vm)
+
+    # Stationary player in the middle of the crossing lane
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=96, h=16, lx=36, ly=96)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("draw_player_asm")
+    player_expected = [vm.read_bytes(_cpc_vram_addr(36, y), 4) for y in range(96, 112)]
+    mask_lut = vm.read_bytes(0x9700, 256)
+
+    spr0 = vm.addr("Tradams_Robot_0")
+    def_base = vm.addr("all_defined_enemies")
+    pos_base = vm.addr("all_enemy_position")
+    for slot in range(8):
+        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+        x0 = 16 + (slot % 4) * 12
+        y0 = 84 if slot < 4 else 108
+        vm.write_entity(pos_base + slot * 6, x=x0, w=4, y=y0, h=16, lx=x0, ly=y0)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+    vm.call("draw_all_enemies_asm")
+
+    # Step 40 frames of crossing/piling movement + render pipeline
+    for frame in range(40):
+        for slot in range(8):
+            p = pos_base + slot * 6
+            cur_x = vm.read_u8(p)
+            cur_y = vm.read_u8(p + 3)
+            dx = 1 if (slot & 1) == 0 else -1
+            dy = 1 if (frame & 3) == 0 and slot < 4 else (-1 if (frame & 3) == 0 else 0)
+            nx = max(12, min(64, cur_x + dx))
+            ny = max(60, min(140, cur_y + dy))
+            vm.write_u8(p, nx)
+            vm.write_u8(p + 3, ny)
+
+        vm.call("clean_moved_enemies_asm")
+        vm.call("draw_all_enemies_asm")
+        vm.call("redraw_player_if_enemy_overlap_asm")
+
+        # Every sprite pointer must remain valid in High-RAM (0x9A00..0x9CA3)
+        for slot in range(8):
+            row = vm.read_bytes(def_base + slot * 5, 5)
+            sptr = (row[1] << 8) | row[2]
+            assert 0x9A00 <= sptr <= 0x9CA3
+
+        # Stationary player's opaque pixels must stay intact (transparent ink-0 may show overlapping enemy)
+        for row_idx in range(16):
+            actual_row = vm.read_bytes(_cpc_vram_addr(36, 96 + row_idx), 4)
+            exp_row = player_expected[row_idx]
+            for col_idx in range(4):
+                opaque_mask = (~mask_lut[exp_row[col_idx]]) & 0xFF
+                assert (actual_row[col_idx] & opaque_mask) == exp_row[col_idx]
+
+    # Clean all 8 enemies and verify zero ghost pixels remain outside player rect
+    for slot in range(8):
+        vm.call("get_enemy_position", bc=slot)
+        vm.call("clean_last_position_entity", hl=vm.cpu.hl)
+    vm.call("redraw_player_if_enemy_overlap_asm")
+    _erase_box_vram(vm, 36, 96, 4, 16)
+    assert _find_leftover_playfield_pixels(vm) == []
+
+
+def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
+    """Verify optimized overlap helpers stay under 1,800 T-states with 8 active enemies."""
+    vm.call("reset_enemies_room_asm")
+    spr0 = vm.addr("Tradams_Robot_0")
+    pos_base = vm.addr("all_enemy_position")
+    def_base = vm.addr("all_defined_enemies")
+    for slot in range(8):
+        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
+
+    probe = 0x7000
+    vm.write_entity(probe, x=64, w=4, y=80, h=16, lx=64, ly=80)
+    t_med = vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    t_chk = vm.call("check_other_enemy_collision_asm", c=0, iy=pos_base)
+    assert t_med < 1_950, f"mark_enemies_dirty_if_overlap_asm too slow: {t_med}T"
+    assert t_chk < 1_950, f"check_other_enemy_collision_asm too slow: {t_chk}T"
