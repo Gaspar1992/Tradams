@@ -85,6 +85,7 @@ const jsonLd = {
         --panel: #0f1720;
         --panel-alt: #131f2b;
         --border: #1e3a2f;
+        --btn-border: #4d9176;
         --accent: #38e54d;
         --cyan: #38bdf8;
         --amber: #facc15;
@@ -103,11 +104,15 @@ const jsonLd = {
         align-items: center;
         padding: 0 16px 48px;
       }
-      a { color: var(--cyan); text-decoration: none; }
-      a:hover { text-decoration: underline; }
-      .nav {
+      a { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; }
+      a:hover,
+      a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+      .site-header {
         width: 100%;
         max-width: 960px;
+      }
+      .nav {
+        width: 100%;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -125,7 +130,12 @@ const jsonLd = {
         font-weight: 800;
         letter-spacing: 0.14em;
         color: var(--accent);
+        text-decoration: none;
         text-shadow: 0 0 10px rgba(56, 229, 77, 0.35);
+      }
+      .brand:hover,
+      .brand:focus-visible {
+        text-decoration: none;
       }
       .brand-icon {
         width: 24px;
@@ -147,9 +157,11 @@ const jsonLd = {
         border-radius: 6px;
         border: 1px solid transparent;
         color: var(--text);
+        text-decoration: none;
       }
       .nav-links a.active,
-      .nav-links a:hover {
+      .nav-links a:hover,
+      .nav-links a:focus-visible {
         border-color: var(--accent);
         color: var(--accent);
         text-decoration: none;
@@ -186,7 +198,7 @@ const jsonLd = {
         min-height: 44px;
         background: var(--panel);
         color: var(--text);
-        border: 1px solid var(--border);
+        border: 1px solid var(--btn-border);
         border-radius: 6px;
         padding: 9px 14px;
         font: inherit;
@@ -205,6 +217,13 @@ const jsonLd = {
         border-color: var(--cyan);
         transform: translateY(-1px);
         text-decoration: none;
+      }
+      .btn:focus-visible {
+        text-decoration: none;
+      }
+      tbody th[scope="row"] {
+        color: var(--text);
+        font-weight: 700;
       }
       kbd {
         background: #1e293b;
@@ -236,8 +255,10 @@ const jsonLd = {
         font-weight: 800;
         padding: 10px 16px;
         border-radius: 6px;
+        text-decoration: none;
       }
-      .skip-link:focus {
+      .skip-link:focus,
+      .skip-link:focus-visible {
         left: 12px;
         text-decoration: none;
       }
@@ -273,19 +294,21 @@ const jsonLd = {
   </head>
   <body>
     <a href="#main-content" class="skip-link">Saltar al contenido principal</a>
-    <nav class="nav" aria-label="Navegación principal">
-      <a href={`${base}/`} class="brand">
-        <img src={`${base}/favicon.svg`} alt="" width="24" height="24" class="brand-icon" />
-        <span>TRADAMS</span>
-      </a>
-      <div class="nav-links">
-        <a href={`${base}/`} class={!isReleases && !isTesting && !isEngineering ? 'active' : ''} aria-current={!isReleases && !isTesting && !isEngineering ? 'page' : undefined}>Jugar CPC 6128</a>
-        <a href={`${base}/releases`} class={isReleases ? 'active' : ''} aria-current={isReleases ? 'page' : undefined}>Evolutivo &amp; Devlog</a>
-        <a href={`${base}/testing`} class={isTesting ? 'active' : ''} aria-current={isTesting ? 'page' : undefined}>Testing &amp; Benchmarks</a>
-        <a href={`${base}/engineering`} class={isEngineering ? 'active' : ''} aria-current={isEngineering ? 'page' : undefined}>Ingeniería Z80</a>
-        <a href="https://github.com/Gaspar1992/Tradams/releases" target="_blank" rel="noreferrer">GitHub Releases</a>
-      </div>
-    </nav>
+    <header class="site-header">
+      <nav class="nav" aria-label="Navegación principal">
+        <a href={`${base}/`} class="brand">
+          <img src={`${base}/favicon.svg`} alt="" width="24" height="24" class="brand-icon" />
+          <span>TRADAMS</span>
+        </a>
+        <div class="nav-links">
+          <a href={`${base}/`} class={!isReleases && !isTesting && !isEngineering ? 'active' : ''} aria-current={!isReleases && !isTesting && !isEngineering ? 'page' : undefined}>Jugar CPC 6128</a>
+          <a href={`${base}/releases`} class={isReleases ? 'active' : ''} aria-current={isReleases ? 'page' : undefined}>Evolutivo &amp; Devlog</a>
+          <a href={`${base}/testing`} class={isTesting ? 'active' : ''} aria-current={isTesting ? 'page' : undefined}>Testing &amp; Benchmarks</a>
+          <a href={`${base}/engineering`} class={isEngineering ? 'active' : ''} aria-current={isEngineering ? 'page' : undefined}>Ingeniería Z80</a>
+          <a href="https://github.com/Gaspar1992/Tradams/releases" target="_blank" rel="noreferrer">Lanzamientos en GitHub</a>
+        </div>
+      </nav>
+    </header>
     <main id="main-content" tabindex="-1">
       <slot />
     </main>

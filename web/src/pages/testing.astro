@@ -56,7 +56,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
         <tbody>
           {benchmarks.domains.map((d) => (
             <tr>
-              <td><strong>{d.name}</strong></td>
+              <th scope="row">{d.name}</th>
               <td><code>{d.path}</code></td>
               <td>{d.focus}</td>
               <td>{d.realBugCaught}</td>
@@ -93,7 +93,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
             const pct = Math.round((row.steadyMeanT / maxScalingT) * 100);
             return (
               <tr>
-                <td><strong>{row.enemies}</strong></td>
+                <th scope="row">{row.enemies}</th>
                 <td>
                   <div>{row.steadyMeanT.toLocaleString('es-ES')} T</div>
                   <div class="bar-bg" aria-hidden="true"><div class="bar-fill" style={`width:${pct}%`}></div></div>
@@ -131,7 +131,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
         <tbody>
           {benchmarks.hardScenarios.map((s) => (
             <tr>
-              <td><strong>{s.name}</strong></td>
+              <th scope="row">{s.name}</th>
               <td>{s.steadyMeanT.toLocaleString('es-ES')} T</td>
               <td>{s.steadyPeakT.toLocaleString('es-ES')} T</td>
               <td>{s.frame0PeakT.toLocaleString('es-ES')} T</td>
@@ -159,7 +159,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
         <tbody>
           {benchmarks.microOptimizations.map((m) => (
             <tr>
-              <td><strong>{m.name}</strong></td>
+              <th scope="row">{m.name}</th>
               <td><code>{m.optimizedT.toLocaleString('es-ES')} T</code></td>
               <td>{m.baselineT ? `${m.baselineT.toLocaleString('es-ES')} T` : 'Carga única al entrar'}</td>
               <td><span class="badge cyan">{m.speedup}</span></td>
@@ -193,7 +193,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
             const saved = row.beforeT - row.afterT;
             return (
               <tr>
-                <td><strong>{row.scenario}</strong></td>
+                <th scope="row">{row.scenario}</th>
                 <td>{row.beforeT.toLocaleString('es-ES')} T ({row.beforeFps} FPS)</td>
                 <td><strong>{row.afterT.toLocaleString('es-ES')} T</strong> ({row.afterFps} FPS)</td>
                 <td><span class="badge">-{saved.toLocaleString('es-ES')} T</span></td>
@@ -229,7 +229,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; }
+    thead th { color: var(--muted); font-weight: 600; }
     .bar-bg {
       margin-top: 4px;
       width: 96px;
