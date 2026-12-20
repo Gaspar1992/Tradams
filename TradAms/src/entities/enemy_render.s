@@ -215,7 +215,7 @@ _cme_do_clean:
 	call update_entity_position
 	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
 	call ai_is_slot_hidden_asm
-	jr nz , _next_clean_moved_e
+	jp nz , _next_clean_moved_e
 	ld  a , 3(ix)
 	cp #ENEMY_BURROWER
 	jr nz , _cme_chk_flash
@@ -264,6 +264,14 @@ _cme_chk_other:
 	jr _cme_defer_dirty
 _cme_fast_draw:
 	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+	cpl
+	ld hl , #enemy_dirty_mask
+	and (hl)
+	ld (hl) , a
 	ld c  , 0(iy)
 	ld b  , 3(iy)
 	ld e  , 1(iy)
@@ -298,6 +306,8 @@ draw_all_enemies_asm::
 	ld hl , #enemy_dirty_mask
 	ld a  , (hl)
 	ld (hl) , #0
+	or a
+	ret z
 	ld (_dae_draw_mask) , a
 _dae_do_draw:
 	ld ix , #all_defined_enemies
