@@ -98,6 +98,27 @@ const latest = allReleases[0];
       aspect-ratio: 4 / 3;
       background: #000;
     }
+    #cpc-screen :global(.rvmBar) {
+      height: auto;
+      min-height: 34px;
+      padding-block: 4px;
+    }
+    #cpc-screen :global(.rvmBar:focus-within) {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    #cpc-screen :global(input[type="range"]) {
+      height: 24px;
+      min-height: 24px;
+      padding: 10px 0;
+      background-clip: content-box !important;
+      background-origin: content-box !important;
+      cursor: pointer;
+    }
+    #cpc-screen :global(input[type="range"]:focus-visible) {
+      outline: 2px solid var(--amber) !important;
+      outline-offset: 2px;
+    }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -169,24 +190,143 @@ const latest = allReleases[0];
       }
     }
 
+    function setAttrIfChanged(el, name, value) {
+      if (value === null || value === undefined) {
+        if (el.hasAttribute(name)) el.removeAttribute(name);
+        return;
+      }
+      const next = String(value);
+      if (el.getAttribute(name) !== next) {
+        el.setAttribute(name, next);
+      }
+    }
+
+    function identifyEmulatorControl(link) {
+      const pathD = link.querySelector('svg path')?.getAttribute('d') || '';
+      const parent = link.parentElement;
+      const isLeft = parent?.classList.contains('rvmLeft');
+      const isRight = parent?.classList.contains('rvmRight');
+      const siblings = parent ? Array.from(parent.querySelectorAll(':scope > a')) : [];
+      const index = siblings.indexOf(link);
+
+      // Pause/Play control (.rvmLeft index 0)
+      if (pathD.startsWith('M14,19H18V5H14') || pathD.startsWith('M8,5.14V19.14')) {
+        const isPlayIcon = pathD.startsWith('M8,5.14V19.14');
+        const currentPressed = link.getAttribute('aria-pressed');
+        const pressed = isPlayIcon ? 'true' : (currentPressed === 'true' ? 'true' : 'false');
+        return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+      }
+
+      // Mute/Unmute control (.rvmLeft index 1)
+      if (pathD.startsWith('M14,3.23V5.29') || pathD.startsWith('M12,4L9.91,6.09')) {
+        const muted = pathD.startsWith('M12,4L9.91,6.09');
+        return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed: muted ? 'true' : 'false' };
+      }
+
+      // Monitor/CRT control (.rvmRight index 0)
+      if (pathD.startsWith('M21,16H3V4H21') || pathD.startsWith('M8.16,3L6.75,4.41')) {
+        const crtEnabled = pathD.startsWith('M21,16H3V4H21');
+        return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed: crtEnabled ? 'true' : 'false' };
+      }
+
+      // Disk/Menu control (.rvmRight index 1)
+      if (pathD.startsWith('M5 3H19C20.1 3')) {
+        return { kind: 'menu', label: 'Abrir menú de disco', toggle: false, pressed: null };
+      }
+
+      // Fullscreen control (.rvmRight index 2)
+      if (pathD.startsWith('M5,5H10V7H7V10H5V5') || pathD.startsWith('M14,14H19V16H16V19H14V14')) {
+        const isFullscreen = Boolean(document.fullscreenElement) || pathD.startsWith('M14,14H19V16H16V19H14V14');
+        return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+      }
+
+      // Position-based fallbacks if a future CDN update changes SVG paths
+      if (isLeft) {
+        if (index === 0) {
+          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+          return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+        }
+        if (index === 1) {
+          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+          return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed };
+        }
+      }
+      if (isRight) {
+        if (index === 0) {
+          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+          return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
+        }
+        if (index === 1) {
+          return { kind: 'menu', label: 'Abrir menú de disco', toggle: false, pressed: null };
+        }
+        if (index === 2) {
+          const isFullscreen = Boolean(document.fullscreenElement);
+          return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+        }
+      }
+
+      return { kind: 'unknown', label: 'Control del emulador', toggle: false, pressed: null };
+    }
+
     function patchEmulatorA11y(root) {
       if (!root) return;
       root.querySelectorAll('img:not([alt])').forEach((img) => {
-        img.setAttribute('alt', '');
-        img.setAttribute('aria-hidden', 'true');
+        setAttrIfChanged(img, 'alt', '');
+        setAttrIfChanged(img, 'aria-hidden', 'true');
       });
-      root.querySelectorAll('input[type="range"]:not([aria-label])').forEach((input) => {
-        input.setAttribute('aria-label', 'Volumen del emulador Amstrad CPC');
+      root.querySelectorAll('input[type="range"]').forEach((input) => {
+        setAttrIfChanged(input, 'aria-label', 'Volumen del emulador Amstrad CPC');
       });
-      root.querySelectorAll('a:not([href])').forEach((link) => {
-        link.setAttribute('href', '#cpc-screen');
-        link.setAttribute('role', 'button');
-        if (!link.textContent?.trim() && !link.getAttribute('aria-label')) {
-          link.setAttribute('aria-label', 'Control del emulador');
+      root.querySelectorAll('.rvmLeft a, .rvmRight a, a:not([href])').forEach((link) => {
+        const control = identifyEmulatorControl(link);
+        setAttrIfChanged(link, 'href', '#cpc-screen');
+        setAttrIfChanged(link, 'role', 'button');
+        if (!link.textContent?.trim()) {
+          setAttrIfChanged(link, 'aria-label', control.label);
+        }
+        if (control.toggle) {
+          setAttrIfChanged(link, 'aria-pressed', control.pressed);
+        } else {
+          setAttrIfChanged(link, 'aria-pressed', null);
+        }
+        if (link.dataset.a11yKind !== control.kind) {
+          link.dataset.a11yKind = control.kind;
         }
         if (!link.dataset.a11yBound) {
           link.dataset.a11yBound = '1';
-          link.addEventListener('click', (e) => e.preventDefault());
+          link.addEventListener('click', (e) => {
+            e.preventDefault();
+            const kind = link.dataset.a11yKind;
+            if (kind === 'pause') {
+              const nextPressed = link.getAttribute('aria-pressed') === 'true' ? 'false' : 'true';
+              setAttrIfChanged(link, 'aria-pressed', nextPressed);
+              announce(nextPressed === 'true' ? 'Emulador en pausa.' : 'Emulador reanudado.');
+            } else if (kind === 'mute') {
+              setTimeout(() => {
+                patchEmulatorA11y(screenEl);
+                const muted = link.getAttribute('aria-pressed') === 'true';
+                announce(muted ? 'Audio silenciado.' : 'Audio activado.');
+              }, 0);
+            } else if (kind === 'crt') {
+              setTimeout(() => {
+                patchEmulatorA11y(screenEl);
+                const crt = link.getAttribute('aria-pressed') === 'true';
+                announce(crt ? 'Filtro CRT activado.' : 'Filtro CRT desactivado.');
+              }, 0);
+            } else if (kind === 'fullscreen') {
+              setTimeout(() => {
+                patchEmulatorA11y(screenEl);
+                const fs = link.getAttribute('aria-pressed') === 'true';
+                announce(fs ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
+              }, 0);
+            }
+          });
+          link.addEventListener('keydown', (e) => {
+            if (e.key === ' ' || e.key === 'Spacebar') {
+              e.preventDefault();
+              link.click();
+            }
+          });
         }
       });
     }
@@ -195,6 +335,7 @@ const latest = allReleases[0];
     if (screenEl) {
       observer.observe(screenEl, { childList: true, subtree: true });
     }
+    document.addEventListener('fullscreenchange', () => patchEmulatorA11y(screenEl));
 
     function bootEmulator() {
       if (!screenEl) return;
