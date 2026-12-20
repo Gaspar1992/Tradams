@@ -7,8 +7,9 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+
+env:
+  CPCTELERA_COMMIT: 16c0c5580793a3815c9073c67adae6aef87c44af
 
 concurrency:
   group: "pages"
@@ -34,13 +35,15 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/cpctelera
-          key: cpctelera-dev-u2204-v5-${{ runner.os }}
+          key: cpctelera-u2204-${{ env.CPCTELERA_COMMIT }}-${{ runner.os }}
 
       - name: Install CPCtelera (on cache miss)
         if: steps.cache-cpct.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
-          git clone --depth 1 --branch development https://github.com/lronaldo/cpctelera.git ~/cpctelera
+          git init ~/cpctelera
+          git -C ~/cpctelera fetch --depth 1 https://github.com/lronaldo/cpctelera.git "$CPCTELERA_COMMIT"
+          git -C ~/cpctelera checkout --detach FETCH_HEAD
           cd ~/cpctelera
           if ! ./setup.sh -dme </dev/null; then
             tail -n 80 ~/cpctelera/cpctelera/logs/tool_building.log || true
@@ -91,6 +94,9 @@ jobs:
           path: web/dist
 
   deploy:
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

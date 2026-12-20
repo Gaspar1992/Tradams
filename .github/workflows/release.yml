@@ -11,10 +11,13 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  CPCTELERA_COMMIT: 16c0c5580793a3815c9073c67adae6aef87c44af
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-22.04
 
     steps:
@@ -33,13 +36,15 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/cpctelera
-          key: cpctelera-dev-u2204-v5-${{ runner.os }}
+          key: cpctelera-u2204-${{ env.CPCTELERA_COMMIT }}-${{ runner.os }}
 
       - name: Install CPCtelera (on cache miss)
         if: steps.cache-cpct.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
-          git clone --depth 1 --branch development https://github.com/lronaldo/cpctelera.git ~/cpctelera
+          git init ~/cpctelera
+          git -C ~/cpctelera fetch --depth 1 https://github.com/lronaldo/cpctelera.git "$CPCTELERA_COMMIT"
+          git -C ~/cpctelera checkout --detach FETCH_HEAD
           cd ~/cpctelera
           if ! ./setup.sh -dme </dev/null; then
             tail -n 80 ~/cpctelera/cpctelera/logs/tool_building.log || true
@@ -65,6 +70,40 @@ jobs:
           pip install -r tests/requirements.txt
           pytest -q tests
           python3 tests/export_benchmarks.py
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: tradams-release-artifacts
+          if-no-files-found: error
+          path: |
+            TradAms/TradAms.dsk
+            TradAms/TradAms.cdt
+            TradAms/obj/TradAms.bin
+            web/src/data/benchmarks.json
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository (with tags)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: tradams-release-artifacts
+          path: .
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
 
       - name: Publish GitHub Release
         env:
