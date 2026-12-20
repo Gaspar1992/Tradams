@@ -1,0 +1,17 @@
+---
+interface Props {
+  label: string;
+  as?: 'div' | 'pre';
+  class?: string;
+}
+
+const { label, as = 'div', class: className } = Astro.props;
+const Tag = as;
+---
+
+<Tag
+  class:list={['scroll-region', className]}
+  tabindex="0"
+  role="region"
+  aria-label={label}
+><slot /></Tag>

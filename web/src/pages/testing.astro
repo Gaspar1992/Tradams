@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import ScrollRegion from '../components/ScrollRegion.astro';
 import benchmarks from '../data/benchmarks.json';
 
 const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyMeanT));
@@ -42,7 +43,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
       </div>
     </div>
 
-    <div class="table-wrap">
+    <ScrollRegion class="table-wrap" label="Cobertura de los 6 dominios de testing headless Z80 y errores reales detectados">
       <table>
         <caption class="sr-only">Cobertura de los 6 dominios de testing headless Z80 y errores reales detectados</caption>
         <thead>
@@ -64,7 +65,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   </section>
 
   <section class="card block">
@@ -75,7 +76,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
       completo (<em>update + colisiones + 3 pasadas de render + HUD + audio 50 Hz</em>) con 4 obstáculos y balas del jugador.
     </p>
 
-    <div class="table-wrap">
+    <ScrollRegion class="table-wrap" label="Escalado de ciclos Z80 y FPS estimados de 1 a 8 enemigos simultáneos">
       <table>
         <caption class="sr-only">Escalado de ciclos Z80 y FPS estimados de 1 a 8 enemigos simultáneos</caption>
         <thead>
@@ -107,7 +108,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   </section>
 
   <section class="card block">
@@ -116,7 +117,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
       Validación de los casos de estrés máximo: jefe final en <em>Enrage</em>, <em>Snake</em> de 6 entidades,
       <em>Bullet Hell</em> (6 balas enemigas + 3 minas + 4 enemigos + dash) y explosión simultánea de 4 obstáculos.
     </p>
-    <div class="table-wrap">
+    <ScrollRegion class="table-wrap" label="Benchmarks de escenarios de estrés máximo y jefes 3x1 en TradAms">
       <table>
         <caption class="sr-only">Benchmarks de escenarios de estrés máximo y jefes 3x1 en TradAms</caption>
         <thead>
@@ -140,12 +141,12 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   </section>
 
   <section class="card block">
     <h2>4. Impacto medido de las optimizaciones Z80</h2>
-    <div class="table-wrap">
+    <ScrollRegion class="table-wrap" label="Comparativa de ciclos ahorrados gracias a las optimizaciones Z80">
       <table>
         <caption class="sr-only">Comparativa de ciclos ahorrados gracias a las optimizaciones Z80</caption>
         <thead>
@@ -167,7 +168,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   </section>
 
   <section class="card block">
@@ -177,7 +178,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
       (<code>fast_get_screen_ptr_asm</code> en <em>O</em>(1)) y corte temprano cuando no hay balas activas en
       <code>enemies_bullet_collision_asm</code>:
     </p>
-    <div class="table-wrap">
+    <ScrollRegion class="table-wrap" label="Comparativa de T-states y FPS antes y después de optimizar con High-RAM LUT">
       <table>
         <caption class="sr-only">Comparativa de T-states y FPS antes y despues de optimizar con High-RAM LUT</caption>
         <thead>
@@ -202,7 +203,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   </section>
 
   <style>
