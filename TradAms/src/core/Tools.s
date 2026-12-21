@@ -178,6 +178,8 @@ clean_last_position_entity::
     jr z , _feb_3
     cp #2
     jr z , _feb_2
+    cp #12
+    jr z , _feb_12
     xor a               ;; A = Black Pixel
     jp cpct_drawSolidBox_asm
 _feb_4:
@@ -237,6 +239,43 @@ _feb2_loop:
     add hl , de
     pop de
     jr _feb2_loop
+_feb_12:
+    ex de , hl
+    ld de , #0x07F5
+    xor a
+_feb12_loop:
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    dec b
+    ret z
+    add hl , de
+    jr nc , _feb12_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _feb12_loop
 
 ;;===============================================================================
 ;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
@@ -637,6 +676,8 @@ draw_sprite_at_asm::
     jr z , _dsa_3
     cp #2
     jr z , _dsa_2
+    cp #12
+    jr z , _dsa_12
     jp cpct_drawSprite_asm
 _dsa_4:
     ld a , b
@@ -689,6 +730,32 @@ _dsa2_loop:
 _dsa2_nowrap:
     ex de , hl
     jr _dsa2_loop
+_dsa_12:
+    ld a , b
+_dsa12_loop:
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    dec a
+    ret z
+    ex de , hl
+    ld bc , #0x07F4
+    add hl , bc
+    jr nc , _dsa12_nowrap
+    ld bc , #0xC050
+    add hl , bc
+_dsa12_nowrap:
+    ex de , hl
+    jr _dsa12_loop
 
 ;; ============================================================================
 ;; move_entity_safe_asm
