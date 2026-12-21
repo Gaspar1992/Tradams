@@ -11,12 +11,14 @@ const latest = allReleases[0];
   title="TradAms — Amstrad CPC 6128 Roguelike"
   description="Juega a TradAms directamente en tu navegador con el emulador Amstrad CPC 6128 (RVMPlayer): roguelike en ensamblador Z80 con 40 objetos, 4 jefes 3×1, ZX7B y audio AY-3-8912."
 >
+  <link slot="head" rel="preconnect" href="https://cdn.rvmplayer.org" crossorigin />
   <script
     id="rvmplayer-script"
     slot="head"
     src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js"
     integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS"
     crossorigin="anonymous"
+    defer
     is:inline
   ></script>
 
