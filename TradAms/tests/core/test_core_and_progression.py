@@ -293,3 +293,67 @@ def test_fast_erase_and_sprite_blit_exact_vram_match_all_alignments(vm: TradAmsV
             assert vm.read_u8(cpc_vram_addr(x + w, y + row)) == 0xAA
         assert vm.read_bytes(cpc_vram_addr(x - 1, y - 1), w + 2) == b"\xAA" * (w + 2)
         assert vm.read_bytes(cpc_vram_addr(x - 1, y + h), w + 2) == b"\xAA" * (w + 2)
+
+
+def test_keyboard_function_binds_key_p_and_key_esc_to_pause_bit5(vm: TradAmsVM) -> None:
+    """Verify keyboard_function sets action bit 5 for both KEY_P (0x0803) and KEY_ESC (0x0408)."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def press(keycode: int) -> None:
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        matrix[row] &= (~mask) & 0xFF
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    # 1. No keys pressed -> actual_action == 0
+    reset_matrix()
+    vm.call("keyboard_function", ix=0x1234, iy=0x5678)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert vm.cpu.a == 0x00
+    assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
+
+    # 2. KEY_P (0x0803) alone -> bit 5 (0x20)
+    reset_matrix()
+    press(0x0803)
+    vm.call("keyboard_function", ix=0x1234, iy=0x5678)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x20
+    assert vm.cpu.a == 0x20
+    assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
+
+    # 3. KEY_ESC (0x0408) alone -> bit 5 (0x20)
+    reset_matrix()
+    press(0x0408)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x20
+
+    # 4. Both KEY_P and KEY_ESC pressed -> bit 5 (0x20)
+    reset_matrix()
+    press(0x0803)
+    press(0x0408)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x20
+
+    # 5. KEY_P combined with KEY_W (0x0807, bit 1) -> 0x22
+    reset_matrix()
+    press(0x0803)
+    press(0x0807)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x22
+
