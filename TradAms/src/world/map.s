@@ -103,6 +103,7 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 .globl set_initial_room
 .globl actual_level
 .globl init_secret_wall_asm
+.globl secret_wall_room
 
 .area _CODE 
 
@@ -132,11 +133,7 @@ _bucle_generate_new_level_asm:
     call include_new_rooms_into_room_holes
     ;; STEP 5
     call add_connector_rooms
-    jr nc , _gnl_connector_ok
-    pop bc
-    djnz _retry_generate_new_level_asm
-    jr _gnl_finalize
-_gnl_connector_ok:
+    jr c  , _gnl_retry
     ;; STEP 6
     call insert_rooms_into_matrix
     ;; STEP 7
@@ -148,9 +145,17 @@ _gnl_connector_ok:
     ld a  , (hl)                                                ;; A = SPC_ROOMS Value(DE)
     or a
     jr nz , _bucle_generate_new_level_asm                       ;; IF A != 0 THEN JUMP
+    ;; STEP 10 - FINALIZE & ENSURE SECRET WALL CANDIDATE EXISTS
+    call finalize_matrix_construct
+    call init_secret_wall_asm
+    ld a  , (secret_wall_room)
+    inc a                                                       ;; 0xFF -> 0 (no secret wall)
+    jr z  , _gnl_retry
     pop bc
-_gnl_finalize:
-    ;; STEP 9
+ret
+_gnl_retry:
+    pop bc
+    djnz _retry_generate_new_level_asm
     call finalize_matrix_construct
     call init_secret_wall_asm
 ret
@@ -223,6 +228,7 @@ ret
 ;; FUNCTION SELECT_INITIAL_POSITION_AND_INCLUDE_INITIAL_ROOM
 ;;===============================================================================
 select_initial_position_and_include_initial_room::
+    ld l  , #0                      ;; Deterministic LCG entropy byte
     call cpct_getRandom_lcg_u8_asm  ;; A = Random Number
     and #LEVEL_MASK                 ;; A = Random Number(A) and Level Mask (0..63)
     ld hl , #INDEX                  ;; HL = Pointer to Index
@@ -347,6 +353,7 @@ add_connector_rooms::
     ld  a , (hl)                                    ;;  A = Number of Rooms Value
     or  a                                           ;; Active Flags (CF = 0)
     ret z                                           ;; RET IF A == 0 (A = 0, CF = 0)
+    ld l  , #0                                      ;; Deterministic LCG entropy byte
     call cpct_getRandom_lcg_u8_asm                  ;; A = Random Number
     and #SEC_POSI_FILTER                            ;; A = Random Number and SEC_POSI_FILTER
     ld b  , a                                       ;; B = A
@@ -462,6 +469,7 @@ ret
 ;; Output: A = room type ID (2..9)
 ;;===============================================================================
 get_level_room::
+    ld l  , #0                      ;; Deterministic LCG entropy byte
     call cpct_getRandom_lcg_u8_asm  ;; A = Random Number
     and  #SEC_ROOM_FILTER           ;; A = Random Number(A) and Sec Room Filter
     ld  b , a                       ;; B = Random Number(A) and Sec Room Filter(A)

@@ -372,6 +372,9 @@ def test_map_generation_all_256_seeds_all_tiers_clean(vm: TradAmsVM) -> None:
             assert vm.read_u8(vm.addr("NUMBER_OF_ROOMS")) == 0, (
                 f"seed={seed} lvl={lvl} did not place all rooms"
             )
+            assert vm.read_u8(vm.addr("secret_wall_room")) != 0xFF, (
+                f"seed={seed} lvl={lvl} missing secret wall connector room"
+            )
             n = vm.read_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"))
             assert expected_special + 1 <= n <= 25, (
                 f"seed={seed} lvl={lvl} invalid room count {n}"
