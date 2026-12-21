@@ -319,12 +319,24 @@ player_add_consumables_values_asm::
 	inc a 								;; Increment A
 	call simple_loop_inc_hl				;; Simple Loop
 	inc (hl)							;; Increment HL
+	bit 7 , e							;; Negative delta?
+	jr z  , _consumable_pos
+	ld a  , (ix)						;; A = IX
+	add e								;; A = A + E
+	jr nc , _consumable_floor			;; Carry=0 means unsigned borrow (underflow)
+	jr _consumable_store
+_consumable_floor:
+	xor a								;; Clamp to 0
+	jr _consumable_store
+_consumable_pos:
 	ld a , (ix)							;; A = IX
 	add e 								;; A = A + E
-	cp (iy)								;; Compare With Limit Skills
-	jp p , _limit_skill_exceeded
-	ld (ix) , a 						;; IX = New Skill Value
-	ret 
+	jr c  , _limit_skill_exceeded		;; Unsigned overflow (>255)
+	cp (iy)								;; Compare With Limit Bag
+	jr nc , _limit_skill_exceeded
+_consumable_store:
+	ld (ix) , a 						;; IX = New Consumable Value
+	ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_UPDATE_ASM
 ;; Per-frame player update: ticks attack/damage/dash cooldowns and dispatches
