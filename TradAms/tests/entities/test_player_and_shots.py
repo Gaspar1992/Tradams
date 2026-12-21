@@ -288,7 +288,7 @@ def test_bouncing_bullet_clean_marks_player_dirty_and_redraws(vm: TradAmsVM) -> 
 
 
 def test_player_dash_moves_grants_iframes_and_enforces_cooldown(vm: TradAmsVM) -> None:
-    """Verify player dash (bit 7) moves across 4 frames, grants i-frames, and enforces cooldown."""
+    """Verify player dash (bit 7) moves on the trigger frame, grants i-frames, and enforces cooldown."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("room_obstacles_count"), 0)
     vm.write_u8(vm.addr("active_enemy_count"), 0)
@@ -300,19 +300,20 @@ def test_player_dash_moves_grants_iframes_and_enforces_cooldown(vm: TradAmsVM) -
     vm.write_u8(ppos + 5, 90)
     vm.write_u8(vm.addr("player_vision"), 2)  # RIGHT
 
-    # Trigger dash via bit 7 (KEY_Q)
+    # Trigger dash via bit 7 (KEY_Q): executes 1st of 4 boosted steps on the same frame
     vm.write_u8(vm.addr("actual_action"), 0x80)
     vm.call("player_update_asm")
-    assert vm.read_u8(vm.addr("player_dash_timer")) == 4
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 3
     assert vm.read_u8(vm.addr("player_dash_cd")) == 35
     assert vm.read_u8(vm.addr("player_damage_cooldown")) >= 8
+    assert vm.read_u8(ppos + 0) > 30
 
-    # Release keys: dash continues stepping right across 4 frames
+    # Release keys: dash continues stepping right across remaining 3 frames
     vm.write_u8(vm.addr("actual_action"), 0x00)
-    for _ in range(4):
+    for _ in range(3):
         vm.call("player_update_asm")
     assert vm.read_u8(vm.addr("player_dash_timer")) == 0
-    assert vm.read_u8(ppos + 0) > 30
+    assert vm.read_u8(ppos + 0) > 32
 
     # Cannot re-trigger dash while on cooldown
     cd_before = vm.read_u8(vm.addr("player_dash_cd"))
@@ -320,3 +321,48 @@ def test_player_dash_moves_grants_iframes_and_enforces_cooldown(vm: TradAmsVM) -
     vm.write_u8(vm.addr("actual_action"), 0x80)
     vm.call("player_update_asm")
     assert vm.read_u8(vm.addr("player_dash_timer")) == 0
+
+
+def test_player_dash_same_frame_boosted_speed_collision_and_no_damage_blink(vm: TradAmsVM) -> None:
+    """Verify Q-dash moves on the same frame faster than walking, reverts on obstacles, and stays solid."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("room_obstacles_count"), 0)
+    vm.write_u8(vm.addr("active_enemy_count"), 0)
+
+    ppos = vm.addr("player_position")
+    base_spx = vm.read_u8(vm.addr("player_skills"))  # 1 byte/frame
+    assert base_spx == 1
+
+    vm.write_entity(ppos, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.write_u8(vm.addr("player_vision"), 2)  # RIGHT
+
+    # Pressing Q alone moves on the same player_update_asm call at boosted speed (> base_spx)
+    vm.write_u8(vm.addr("actual_action"), 0x80)
+    vm.call("player_update_asm")
+    x_after = vm.read_u8(ppos + 0)
+    assert x_after - 30 > base_spx, f"Expected boosted dash step > {base_spx}, got {x_after - 30}"
+    assert vm.read_u8(vm.addr("player_dash_timer")) > 0
+
+    # While player_dash_timer > 0, draw_player_asm stays solid even when player_damage_cooldown has bit 1 set
+    vm.write_u8(vm.addr("player_damage_cooldown"), 6)  # bit 1 set -> would normally erase on damage blink
+    vm.write_entity(ppos, x=x_after, w=4, y=90, h=16, lx=x_after, ly=90)
+    vm.erase_box_vram(x_after, 90, 4, 16)
+    vm.call("draw_player_asm")
+    assert vm.read_box_nonzero_count(x_after, 90, 4, 16) > 0, "Dashing player must render solid, not blink-erased"
+
+    # Once dash ends (player_dash_timer == 0), damage blink erasure still works when player_damage_cooldown & 2 != 0
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 6)
+    vm.call("draw_player_asm")
+    assert vm.read_box_nonzero_count(x_after, 90, 4, 16) == 0, "Damage invulnerability should still blink-erase"
+
+    # Obstacle collision reversion still blocks boosted dash
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("active_enemy_count"), 0)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=34, w=4, y=90, h=16)
+    vm.write_entity(ppos, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.write_u8(vm.addr("player_vision"), 2)  # RIGHT
+    vm.write_u8(vm.addr("actual_action"), 0x80)
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 0) == 30, "Boosted dash must revert when blocked by an obstacle"

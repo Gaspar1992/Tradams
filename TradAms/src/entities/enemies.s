@@ -314,6 +314,7 @@ _set_enemies_init:
 _loop_enemies_room:
 	push bc 							;; Save BC Values -------------------(0)
 	push hl 							;; Save HL Values -------------------(1)
+	ld l  , #0
 	call cpct_getRandom_lcg_u8_asm
 	and #15
 	ld hl , #COMMON_ENEMY_POOL
