@@ -110,21 +110,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          PREV_TAG=$(git tag --sort=-v:refname | grep -Fx -A1 "$TAG" | tail -n1 || true)
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $TAG (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          PREV_TAG=$(git tag --sort=-v:refname | grep -Fx -A1 -e "$TAG" | tail -n1 || true)
           if [ "$PREV_TAG" = "$TAG" ]; then PREV_TAG=""; fi
-          TITLE=$(python3 TradAms/scripts/generate_release_notes.py "$TAG" --print-title)
-          if python3 TradAms/scripts/generate_release_notes.py "$TAG" --prev-tag "$PREV_TAG" --output /tmp/release_notes.md; then
-            gh release create "$TAG" \
+          TITLE=$(python3 TradAms/scripts/generate_release_notes.py --print-title -- "$TAG")
+          if python3 TradAms/scripts/generate_release_notes.py --prev-tag="$PREV_TAG" --output /tmp/release_notes.md -- "$TAG"; then
+            gh release create \
+              --title "$TITLE" \
+              --notes-file /tmp/release_notes.md \
+              -- "$TAG" \
               TradAms/TradAms.dsk \
               TradAms/TradAms.cdt \
-              TradAms/obj/TradAms.bin \
-              --title "$TITLE" \
-              --notes-file /tmp/release_notes.md
+              TradAms/obj/TradAms.bin
           else
-            gh release create "$TAG" \
+            gh release create \
+              --title "$TITLE" \
+              --generate-notes \
+              -- "$TAG" \
               TradAms/TradAms.dsk \
               TradAms/TradAms.cdt \
-              TradAms/obj/TradAms.bin \
-              --title "$TITLE" \
-              --generate-notes
+              TradAms/obj/TradAms.bin
           fi
