@@ -163,7 +163,6 @@ def _report(label: str, frames: list[dict[str, int]]) -> tuple[int, int, int, in
 
 def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
     """Verify 50Hz music + SFX ISR overhead stays under 4,000 T-states (<5% of a PAL frame)."""
-    vm.write_u8(vm.addr("Music_option"), 0)
     peak_audio = 0
     for theme in (0, 1, 2):
         vm.call("music_set_theme_asm", a=theme)

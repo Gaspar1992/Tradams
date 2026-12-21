@@ -120,7 +120,6 @@ MAIN_MENU_PACK_ZX7B_END::
 .globl PlayerHQ_1_position
 
 .globl draw_main_senteces_menu
-.globl draw_real_main_senteces_menu
 
 .globl clear_main_menu_sentences
 

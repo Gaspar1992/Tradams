@@ -20,8 +20,6 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
-Music_option:: .db #0        ;; Music ON / OFF
-
 actual_action:: .db #0      ;; Actual Action
 
 change_room:: .db #0		;; Change Room Flag
@@ -32,8 +30,6 @@ actual_level:: .db #0		;; Actual Level
 
 run_rooms_cleared::   .db #0
 run_items_collected:: .db #0
-
-init_game_instructions: .db #1 ;; Initial Room
 
 interruption:   .db interruption_value      ;; Wait interruptions
 raster_zone::   .db #0                      ;; 0..5 across 300Hz frame interrupts
@@ -120,7 +116,7 @@ palette_BIOME_CRIMSON::
 ;; interruption_function
 ;;   300Hz CPCtelera interrupt handler. Updates audio (SFX + music) and
 ;;   raster_zone (0..5) every tick, and polls keyboard_function every 6th
-;;   tick (50Hz), clearing init_game_instructions on first key press.
+;;   tick (50Hz).
 ;; Inputs: None.
 ;; Outputs: None.
 ;; Preserves: Registers saved by CPCtelera ISR wrapper.
@@ -142,12 +138,4 @@ _rz_ok:
 	ret nz							;; RETURN IF A != 0 
 	ld (hl) , #interruption_value	;; UPDATE interruption value
 	call keyboard_function			;; KEYBOARD UPDATE
-	call nz , disable_initial_instructions
-ret
-disable_initial_instructions:
-	ld ix , #init_game_instructions	;; IX = INIT Game Inst.. Pointer
-	xor a 							;; XOR A
-	cp (ix)							;; COMPARE IX WITH A
-	ret p 							;; Return CP > 0
-	dec (ix)
 ret

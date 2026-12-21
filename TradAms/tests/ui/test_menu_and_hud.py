@@ -93,9 +93,6 @@ def test_all_ui_screens_render_and_clear_cleanly(vm: TradAmsVM) -> None:
     assert vm.call("clear_pause_screen") < 200_000
     assert vm.call("draw_game_over_screen") < 200_000
     assert vm.call("draw_level_screen") < 200_000
-    assert vm.call("draw_real_main_senteces_menu") < 250_000
-    assert vm.call("draw_initial_senteces") < 250_000
-    assert vm.call("clear_initial_sentences") < 250_000
 
 
 def test_boss_hp_bar_draw_dirty_skip_and_enrage(vm: TradAmsVM) -> None:
