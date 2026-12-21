@@ -685,3 +685,49 @@ def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
     t_chk = vm.call("check_other_enemy_collision_asm", c=0, iy=pos_base)
     assert t_med < 1_950, f"mark_enemies_dirty_if_overlap_asm too slow: {t_med}T"
     assert t_chk < 1_950, f"check_other_enemy_collision_asm too slow: {t_chk}T"
+
+
+def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: TradAmsVM) -> None:
+    """Verify _cme_fast_draw clears only slot c in enemy_dirty_mask and draw_all_enemies_asm exits early when 0."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    _clear_playfield_vram(vm)
+
+    # Keep player far from both enemies and floor decor
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=156, h=16, lx=60, ly=156)
+
+    spr = vm.addr("Tradams_Robot_0")
+    def_base = vm.addr("all_defined_enemies")
+    # Slot 0: stationary enemy at (12, 60)
+    vm.write_bytes(def_base + 0, [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=12, w=4, y=60, h=16, lx=12, ly=60)
+    # Slot 1: non-overlapping moved enemy (54, 60) -> (56, 60) taking _cme_fast_draw
+    vm.write_bytes(def_base + 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=56, w=4, y=60, h=16, lx=54, ly=60)
+
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("clean_moved_enemies_asm")
+
+    # Slot 1 was fast-drawn (bit 1 cleared); slot 0's dirty bit (bit 0) must stay set
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01
+    assert _read_box_nonzero_count(vm, 56, 60, 4, 16) > 0
+
+    # Now move slot 1 again with only bit 1 dirty -> mask becomes 0 and draw_all_enemies_asm early-exits
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=58, w=4, y=60, h=16, lx=56, ly=60)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x02)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x00
+
+    t_dae = vm.call("draw_all_enemies_asm")
+    assert t_dae < 150, f"draw_all_enemies_asm did not early-return on empty mask: {t_dae}T"
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) == 0
+    assert _read_box_nonzero_count(vm, 58, 60, 4, 16) > 0
+    _erase_box_vram(vm, 58, 60, 4, 16)
+    assert _find_leftover_playfield_pixels(vm) == []
+

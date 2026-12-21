@@ -198,3 +198,83 @@ def test_overlord_minion_spawns_with_valid_robot_sprite_ptr(vm: TradAmsVM) -> No
     assert row1[0] == 1
     assert row1[3] == 1  # ENEMY_ROBOT
     assert ((row1[1] << 8) | row1[2]) == vm.addr("Tradams_Robot_0")
+
+
+def _cpc_vram_addr(x: int, y: int) -> int:
+    return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+
+def _clear_playfield_vram(vm: TradAmsVM) -> None:
+    zero_row = b"\x00" * 72
+    for y in range(40, 184):
+        vm.write_bytes(_cpc_vram_addr(4, y), zero_row)
+
+
+def _read_box_nonzero_count(vm: TradAmsVM, x: int, y: int, w: int, h: int) -> int:
+    nz = 0
+    for yy in range(y, y + h):
+        row = vm.read_bytes(_cpc_vram_addr(x, yy), w)
+        nz += sum(1 for b in row if b != 0)
+    return nz
+
+
+def _erase_box_vram(vm: TradAmsVM, x: int, y: int, w: int, h: int) -> None:
+    zero_row = b"\x00" * w
+    for yy in range(y, y + h):
+        vm.write_bytes(_cpc_vram_addr(x, yy), zero_row)
+
+
+def _find_leftover_playfield_pixels(vm: TradAmsVM) -> list[tuple[int, int, int]]:
+    leftovers = []
+    for y in range(40, 184):
+        row = vm.read_bytes(_cpc_vram_addr(4, y), 72)
+        for dx, val in enumerate(row):
+            if val != 0:
+                leftovers.append((4 + dx, y, val))
+                if len(leftovers) >= 8:
+                    return leftovers
+    return leftovers
+
+
+def test_overlord_patrol_clears_dirty_bit_with_clean_vram_and_zero_ghosts(vm: TradAmsVM) -> None:
+    """Verify Overlord patrol tick leaves enemy_dirty_mask bit 0 clear after clean_moved_enemies_asm with zero ghosts."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    _clear_playfield_vram(vm)
+
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.call("set_overlord_boss_asm")
+    # Place player well below boss and boss clear of center floor decor so it uses fast draw
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
+    vm.call("get_enemy_position", bc=0)
+    pos_addr = vm.cpu.hl
+    vm.write_entity(pos_addr, x=46, w=12, y=76, h=48, lx=46, ly=76)
+
+    # Initial draw at (46, 76)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+    assert _read_box_nonzero_count(vm, 46, 76, 12, 48) > 0
+
+    # Patrol tick: _osb_step must not force bit 0 of enemy_dirty_mask
+    vm.write_u8(vm.addr("overlord_dir_x"), 1)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    vm.call("overlord_state_machine")
+    ex = vm.read_u8(pos_addr)
+    ey = vm.read_u8(pos_addr + 3)
+    assert ex == 47 and ey == 76
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    # Even if bit 0 was already set before clean_moved_enemies_asm, _cme_fast_draw clears it
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("clean_moved_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    # Overlord sprite must be rendered at new position with zero ghost pixels left behind
+    assert _read_box_nonzero_count(vm, ex, ey, 12, 48) > 0
+    _erase_box_vram(vm, ex, ey, 12, 48)
+    assert _find_leftover_playfield_pixels(vm) == []
+

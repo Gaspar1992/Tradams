@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import ScrollRegion from '../components/ScrollRegion.astro';
 import benchmarks from '../data/benchmarks.json';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -54,7 +55,7 @@ const scenarios = benchmarks.hardScenarios ?? [];
         <strong>Estrategia:</strong> Reubicar los buffers temporales y LUTs hacia High-RAM alta dejando 1 KB de margen
         para el stack bajo <code>0xC000</code>:
       </p>
-      <pre><code>0x0100 – 0x807A  Binario (_CODE + _DATA) · ~32.6 KB
+      <ScrollRegion as="pre" label="Mapa de memoria High-RAM del Amstrad CPC 6128"><code>0x0100 – 0x807A  Binario (_CODE + _DATA) · ~32.6 KB
 0x807B – 0x90FF  Margen libre para código y datos (~4,229 B)
 0x9100 – 0x96FF  Sprites extendidos de ítems 17..40 (ZX7B -&gt; RAM)
 0x9700 – 0x97FF  MASK_LUT alineada a página de 256 B (antes 0x7F00)
@@ -62,7 +63,7 @@ const scenarios = benchmarks.hardScenarios ?? [];
 0x9A00 – 0x9CA3  Sprites comunes de enemigos (ZX7B -&gt; RAM)
 0x9D00 – 0xA529  Scratch compartido Menú Principal / Bosses (antes 0x8000)
 0xA600 – 0xAD7F  Sprites de puertas (antes 0x8900)
-0xAD80 – 0xBBFF  Libre + Stack bajo 0xC000</code></pre>
+0xAD80 – 0xBBFF  Libre + Stack bajo 0xC000</code></ScrollRegion>
       <p class="note">
         <strong>Reserva hardware CPC:</strong> En modo estándar 80×200 sin scroll CRTC, los 8 bancos de VRAM
         tienen 48 bytes finales invisibles cada uno (<code>0xC7D0..0xC7FF</code>, etc., <strong>384 B</strong> en total)
@@ -101,13 +102,13 @@ const scenarios = benchmarks.hardScenarios ?? [];
         <strong>Estrategia:</strong> Dos tablas alineadas a <code>0xXX00</code> permiten indexar sin sumas de 16 bits
         cargando directamente el byte alto en <code>H</code> y la coordenada en <code>L</code>:
       </p>
-      <pre><code>; fast_get_screen_ptr_asm (B = Y, C = X)
+      <ScrollRegion as="pre" label="Código ensamblador Z80 de fast_get_screen_ptr_asm"><code>; fast_get_screen_ptr_asm (B = Y, C = X)
 ld h, #VRAM_ROW_LO_HI   ; 0x98
 ld l, b                 ; L = Y (0..199)
 ld a, (hl)              ; byte bajo de fila
 inc h                   ; 0x99
 ld h, (hl)              ; byte alto de fila
-add c                   ; + X</code></pre>
+add c                   ; + X</code></ScrollRegion>
       <p>
         La <code>MASK_LUT</code> en <code>0x9700</code> precalcula la máscara AND de transparencia para los 256 posibles
         valores de un byte Mode 1, evitando rotaciones y ramas en el blit enmascarado.
@@ -197,20 +198,20 @@ add c                   ; + X</code></pre>
         <h2>Resultados medidos en emulador Z80</h2>
         <a href={`${base}/testing`} class="link-more">Ver suite completa en Testing &amp; Benchmarks →</a>
       </div>
-      <div class="table-wrap">
+      <ScrollRegion class="table-wrap" label="Resultados medidos en emulador Z80">
         <table>
           <thead>
             <tr>
-              <th>Escenario</th>
-              <th>Media estable</th>
-              <th>Pico</th>
-              <th>FPS est.</th>
+              <th scope="col">Escenario</th>
+              <th scope="col">Media estable</th>
+              <th scope="col">Pico</th>
+              <th scope="col">FPS est.</th>
             </tr>
           </thead>
           <tbody>
             {scenarios.slice(0, 6).map((sc) => (
               <tr>
-                <td>{sc.name}</td>
+                <th scope="row">{sc.name}</th>
                 <td><code>{sc.steadyMeanT?.toLocaleString('en-US')}T</code></td>
                 <td><code>{sc.steadyPeakT?.toLocaleString('en-US')}T</code></td>
                 <td><strong>{sc.estFps}</strong></td>
@@ -218,7 +219,7 @@ add c                   ; + X</code></pre>
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollRegion>
     </section>
   )}
 </BaseLayout>
@@ -318,7 +319,7 @@ add c                   ; + X</code></pre>
     margin: 8px 0;
     padding-left: 20px;
   }
-  .tech-card pre {
+  .tech-card :global(pre) {
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -361,11 +362,7 @@ add c                   ; + X</code></pre>
   }
   .link-more {
     color: var(--cyan);
-    text-decoration: none;
     font-size: 0.88rem;
-  }
-  .link-more:hover {
-    text-decoration: underline;
   }
   .table-wrap {
     overflow-x: auto;
@@ -380,7 +377,7 @@ add c                   ; + X</code></pre>
     padding: 9px 10px;
     border-bottom: 1px solid var(--border);
   }
-  th {
+  thead th {
     color: var(--muted);
     font-weight: 600;
   }

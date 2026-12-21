@@ -11,7 +11,13 @@ const latest = allReleases[0];
   title="TradAms — Amstrad CPC 6128 Roguelike"
   description="Juega a TradAms directamente en tu navegador con el emulador Amstrad CPC 6128 (RVMPlayer): roguelike en ensamblador Z80 con 40 objetos, 4 jefes 3×1, ZX7B y audio AY-3-8912."
 >
-  <script slot="head" src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js" is:inline></script>
+  <script
+    slot="head"
+    src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js"
+    integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS"
+    crossorigin="anonymous"
+    is:inline
+  ></script>
 
   <header class="hero">
     <h1>TRADAMS</h1>
@@ -21,7 +27,13 @@ const latest = allReleases[0];
   </header>
 
   <div class="stage">
-    <div id="cpc-screen" role="region" aria-label="Pantalla del emulador Amstrad CPC 6128"></div>
+    <div
+      id="cpc-screen"
+      role="region"
+      aria-label="Pantalla del emulador Amstrad CPC 6128"
+      data-dsk-url={`${base}/TradAms.dsk`}
+      data-cdt-url={`${base}/TradAms.cdt`}
+    ></div>
   </div>
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
@@ -37,14 +49,14 @@ const latest = allReleases[0];
   {latest && (
     <section class="card telemetry-strip">
       <div class="telemetry-head">
-        <span>Última versión: <strong>{latest.data.version}</strong> — {latest.data.title}</span>
+        <span>Última versión: <strong>{latest.data.version}</strong> — <span lang="en">{latest.data.title}</span></span>
         <a href={`${base}/releases/${latest.id}`}>Leer devlog técnico →</a>
       </div>
       <div class="stats">
         <div><span>Binario (.bin)</span><strong>{(latest.data.binBytes / 1024).toFixed(1)} KB</strong></div>
-        <div><span>Highest Addr</span><strong>{latest.data.highestAddr}</strong></div>
+        <div><span>Dirección máxima</span><strong>{latest.data.highestAddr}</strong></div>
         <div><span>RAM Libre</span><strong>{latest.data.freeRamKb} KB</strong></div>
-        <div><span>Tests Z80</span><strong>{latest.data.testsCount} passed</strong></div>
+        <div><span>Tests Z80</span><strong>{latest.data.testsCount} superados</strong></div>
       </div>
     </section>
   )}
@@ -98,6 +110,27 @@ const latest = allReleases[0];
       aspect-ratio: 4 / 3;
       background: #000;
     }
+    #cpc-screen :global(.rvmBar) {
+      height: auto;
+      min-height: 34px;
+      padding-block: 4px;
+    }
+    #cpc-screen :global(.rvmBar:focus-within) {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    #cpc-screen :global(input[type="range"]) {
+      height: 24px;
+      min-height: 24px;
+      padding: 10px 0;
+      background-clip: content-box !important;
+      background-origin: content-box !important;
+      cursor: pointer;
+    }
+    #cpc-screen :global(input[type="range"]:focus-visible) {
+      outline: 2px solid var(--amber) !important;
+      outline-offset: 2px;
+    }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -149,11 +182,22 @@ const latest = allReleases[0];
     ul { margin: 0; padding-left: 18px; font-size: 0.85rem; line-height: 1.65; }
   </style>
 
-  <script define:vars={{ dskUrl: `${base}/TradAms.dsk`, cdtUrl: `${base}/TradAms.cdt` }}>
+  <script>
+    type RvmPlayerFn = (
+      container: HTMLElement,
+      options: {
+        disk: { type: string; url: string };
+        command: string;
+        warpFrames: number;
+      },
+    ) => void;
+
     const screenEl = document.getElementById('cpc-screen');
     const statusEl = document.getElementById('emu-status');
+    const dskUrl = screenEl?.dataset.dskUrl ?? '';
+    const cdtUrl = screenEl?.dataset.cdtUrl ?? '';
 
-    function announce(msg) {
+    function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
     }
 
@@ -169,24 +213,143 @@ const latest = allReleases[0];
       }
     }
 
-    function patchEmulatorA11y(root) {
+    function setAttrIfChanged(el: Element, name: string, value: string | null | undefined) {
+      if (value === null || value === undefined) {
+        if (el.hasAttribute(name)) el.removeAttribute(name);
+        return;
+      }
+      const next = String(value);
+      if (el.getAttribute(name) !== next) {
+        el.setAttribute(name, next);
+      }
+    }
+
+    function identifyEmulatorControl(link: HTMLAnchorElement) {
+      const pathD = link.querySelector('svg path')?.getAttribute('d') || '';
+      const parent = link.parentElement;
+      const isLeft = parent?.classList.contains('rvmLeft');
+      const isRight = parent?.classList.contains('rvmRight');
+      const siblings = parent ? Array.from(parent.querySelectorAll(':scope > a')) : [];
+      const index = siblings.indexOf(link);
+
+      // Pause/Play control (.rvmLeft index 0)
+      if (pathD.startsWith('M14,19H18V5H14') || pathD.startsWith('M8,5.14V19.14')) {
+        const isPlayIcon = pathD.startsWith('M8,5.14V19.14');
+        const currentPressed = link.getAttribute('aria-pressed');
+        const pressed = isPlayIcon ? 'true' : (currentPressed === 'true' ? 'true' : 'false');
+        return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+      }
+
+      // Mute/Unmute control (.rvmLeft index 1)
+      if (pathD.startsWith('M14,3.23V5.29') || pathD.startsWith('M12,4L9.91,6.09')) {
+        const muted = pathD.startsWith('M12,4L9.91,6.09');
+        return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed: muted ? 'true' : 'false' };
+      }
+
+      // Monitor/CRT control (.rvmRight index 0)
+      if (pathD.startsWith('M21,16H3V4H21') || pathD.startsWith('M8.16,3L6.75,4.41')) {
+        const crtEnabled = pathD.startsWith('M21,16H3V4H21');
+        return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed: crtEnabled ? 'true' : 'false' };
+      }
+
+      // Disk/Menu control (.rvmRight index 1)
+      if (pathD.startsWith('M5 3H19C20.1 3')) {
+        return { kind: 'menu', label: 'Abrir menú de disco', toggle: false, pressed: null };
+      }
+
+      // Fullscreen control (.rvmRight index 2)
+      if (pathD.startsWith('M5,5H10V7H7V10H5V5') || pathD.startsWith('M14,14H19V16H16V19H14V14')) {
+        const isFullscreen = Boolean(document.fullscreenElement) || pathD.startsWith('M14,14H19V16H16V19H14V14');
+        return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+      }
+
+      // Position-based fallbacks if a future CDN update changes SVG paths
+      if (isLeft) {
+        if (index === 0) {
+          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+          return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+        }
+        if (index === 1) {
+          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+          return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed };
+        }
+      }
+      if (isRight) {
+        if (index === 0) {
+          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+          return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
+        }
+        if (index === 1) {
+          return { kind: 'menu', label: 'Abrir menú de disco', toggle: false, pressed: null };
+        }
+        if (index === 2) {
+          const isFullscreen = Boolean(document.fullscreenElement);
+          return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+        }
+      }
+
+      return { kind: 'unknown', label: 'Control del emulador', toggle: false, pressed: null };
+    }
+
+    function patchEmulatorA11y(root: ParentNode | null) {
       if (!root) return;
       root.querySelectorAll('img:not([alt])').forEach((img) => {
-        img.setAttribute('alt', '');
-        img.setAttribute('aria-hidden', 'true');
+        setAttrIfChanged(img, 'alt', '');
+        setAttrIfChanged(img, 'aria-hidden', 'true');
       });
-      root.querySelectorAll('input[type="range"]:not([aria-label])').forEach((input) => {
-        input.setAttribute('aria-label', 'Volumen del emulador Amstrad CPC');
+      root.querySelectorAll('input[type="range"]').forEach((input) => {
+        setAttrIfChanged(input, 'aria-label', 'Volumen del emulador Amstrad CPC');
       });
-      root.querySelectorAll('a:not([href])').forEach((link) => {
-        link.setAttribute('href', '#cpc-screen');
-        link.setAttribute('role', 'button');
-        if (!link.textContent?.trim() && !link.getAttribute('aria-label')) {
-          link.setAttribute('aria-label', 'Control del emulador');
+      root.querySelectorAll<HTMLAnchorElement>('.rvmLeft a, .rvmRight a, a:not([href])').forEach((link) => {
+        const control = identifyEmulatorControl(link);
+        setAttrIfChanged(link, 'href', '#cpc-screen');
+        setAttrIfChanged(link, 'role', 'button');
+        if (!link.textContent?.trim()) {
+          setAttrIfChanged(link, 'aria-label', control.label);
+        }
+        if (control.toggle) {
+          setAttrIfChanged(link, 'aria-pressed', control.pressed);
+        } else {
+          setAttrIfChanged(link, 'aria-pressed', null);
+        }
+        if (link.dataset.a11yKind !== control.kind) {
+          link.dataset.a11yKind = control.kind;
         }
         if (!link.dataset.a11yBound) {
           link.dataset.a11yBound = '1';
-          link.addEventListener('click', (e) => e.preventDefault());
+          link.addEventListener('click', (e) => {
+            e.preventDefault();
+            const kind = link.dataset.a11yKind;
+            if (kind === 'pause') {
+              const nextPressed = link.getAttribute('aria-pressed') === 'true' ? 'false' : 'true';
+              setAttrIfChanged(link, 'aria-pressed', nextPressed);
+              announce(nextPressed === 'true' ? 'Emulador en pausa.' : 'Emulador reanudado.');
+            } else if (kind === 'mute') {
+              setTimeout(() => {
+                patchEmulatorA11y(screenEl);
+                const muted = link.getAttribute('aria-pressed') === 'true';
+                announce(muted ? 'Audio silenciado.' : 'Audio activado.');
+              }, 0);
+            } else if (kind === 'crt') {
+              setTimeout(() => {
+                patchEmulatorA11y(screenEl);
+                const crt = link.getAttribute('aria-pressed') === 'true';
+                announce(crt ? 'Filtro CRT activado.' : 'Filtro CRT desactivado.');
+              }, 0);
+            } else if (kind === 'fullscreen') {
+              setTimeout(() => {
+                patchEmulatorA11y(screenEl);
+                const fs = link.getAttribute('aria-pressed') === 'true';
+                announce(fs ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
+              }, 0);
+            }
+          });
+          link.addEventListener('keydown', (e) => {
+            if (e.key === ' ' || e.key === 'Spacebar') {
+              e.preventDefault();
+              link.click();
+            }
+          });
         }
       });
     }
@@ -195,6 +358,7 @@ const latest = allReleases[0];
     if (screenEl) {
       observer.observe(screenEl, { childList: true, subtree: true });
     }
+    document.addEventListener('fullscreenchange', () => patchEmulatorA11y(screenEl));
 
     function bootEmulator() {
       if (!screenEl) return;
@@ -214,12 +378,13 @@ const latest = allReleases[0];
         announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
         return;
       }
-      if (typeof rvmPlayer_cpc6128 !== 'function') {
+      const rvmPlayer = (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
+      if (typeof rvmPlayer !== 'function') {
         screenEl.innerHTML = '<p style="padding:24px;color:#f87171;">No se pudo cargar RVMPlayer desde cdn.rvmplayer.org.</p>';
         announce('No se pudo cargar el emulador RVMPlayer.');
         return;
       }
-      rvmPlayer_cpc6128(screenEl, {
+      rvmPlayer(screenEl, {
         disk: {
           type: 'dsk',
           url: dskUrl,
@@ -252,6 +417,10 @@ const latest = allReleases[0];
       }
     });
 
-    window.addEventListener('DOMContentLoaded', bootEmulator);
+    if (document.readyState === 'loading') {
+      window.addEventListener('DOMContentLoaded', bootEmulator);
+    } else {
+      bootEmulator();
+    }
   </script>
 </BaseLayout>

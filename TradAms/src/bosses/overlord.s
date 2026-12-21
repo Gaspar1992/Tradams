@@ -150,10 +150,6 @@ _osb_step:
     push iy
     pop hl
     call move_entity_safe_asm
-    ld hl , #enemy_dirty_mask
-    set 0 , (hl)
-    ld hl , #dirty_groups
-    set 2 , (hl)
 
     ;; Bullet barrage
     ld hl , #overlord_shot_cd
