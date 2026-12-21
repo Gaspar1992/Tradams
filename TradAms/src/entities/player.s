@@ -102,7 +102,8 @@ player_sprites:
     .dw sprite_player_1 , sprite_player_2 , sprite_player_3 , sprite_player_4
 actual_sprite: .dw sprite_player_1
 
-player_cooldown: .db #0
+player_cooldown:: .db #0
+player_mine_cooldown:: .db #0
 player_damage_cooldown:: .db #0
 player_shot_flags:: .db #0
 
@@ -182,6 +183,8 @@ _third_init_loop:
 	djnz _third_init_loop
 	xor a
 	ld hl , #player_cooldown
+	ld (hl) , a
+	ld hl , #player_mine_cooldown
 	ld (hl) , a
 	ld hl , #player_damage_cooldown
 	ld (hl) , a
@@ -458,7 +461,7 @@ _dc_up:
 	jp _do_move_axes
 ;;===============================================================================
 ;; FUNCTION COOLDOWN_CONTROL
-;; Decrements player_cooldown by 1 if non-zero.
+;; Decrements player_cooldown and player_mine_cooldown by 1 if non-zero.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
@@ -466,8 +469,14 @@ cooldown_control::
 	ld hl , #player_cooldown		;; HL = Pointer to CoolDown
 	ld a , (hl)						;; A = CoolDown Value
 	or a 							;; Active Flags
-	ret z 							;; Return if cooldown == 0
-	dec (hl)						;; Decrement CoolDown Value
+	jr z , _cc_mine					;; Skip if shot cooldown == 0
+	dec (hl)						;; Decrement shot CoolDown Value
+_cc_mine:
+	ld hl , #player_mine_cooldown	;; HL = Pointer to Mine CoolDown
+	ld a , (hl)						;; A = Mine CoolDown Value
+	or a 							;; Active Flags
+	ret z 							;; Return if mine cooldown == 0
+	dec (hl)						;; Decrement mine CoolDown Value
 ret
 ;;===============================================================================
 ;; FUNCTION DAMAGE_COOLDOWN_CONTROL
@@ -590,13 +599,12 @@ move_player_bitmask:
 	ld d , a					;; D = action bitmask
 	ld b , #0					;; B = dx
 	ld c , #0					;; C = dy
+	ld e , #0xFF				;; E = active horizontal dir (2/3) or 0xFF if none
 	ld hl , #player_skills
 	bit 2 , d					;; D (Right)
 	jr z , _check_bit_left
 	ld b , (hl)
 	ld e , #2
-	ld hl , #player_vision
-	ld (hl) , e
 	jr _check_bit_vert
 _check_bit_left:
 	bit 3 , d					;; A (Left)
@@ -605,27 +613,40 @@ _check_bit_left:
 	neg
 	ld b , a
 	ld e , #3
-	ld hl , #player_vision
-	ld (hl) , e
 _check_bit_vert:
 	ld hl , #player_skills
 	inc hl						;; spY
 	bit 0 , d					;; S (Down)
 	jr z , _check_bit_up
 	ld c , (hl)
-	ld e , #0
-	ld hl , #player_vision
-	ld (hl) , e
-	jr _do_move_axes
+	ld d , #0					;; D = active vertical dir (0=Down)
+	jr _update_vision
 _check_bit_up:
 	bit 1 , d					;; W (Up)
-	jr z , _do_move_axes
+	jr z , _no_vert_dir
 	ld a , (hl)
 	neg
 	ld c , a
-	ld e , #1
-	ld hl , #player_vision
-	ld (hl) , e
+	ld d , #1					;; D = active vertical dir (1=Up)
+	jr _update_vision
+_no_vert_dir:
+	ld a , e
+	cp #0xFF
+	jr z , _do_move_axes		;; Neither axis active -> keep vision
+	ld (player_vision) , a		;; Horizontal only -> update vision immediately
+	jr _do_move_axes
+_update_vision:
+	ld a , e
+	cp #0xFF
+	jr z , _set_vert_vision		;; Vertical only -> update vision immediately
+	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
+	cp e
+	jr z , _do_move_axes
+	cp d
+	jr z , _do_move_axes
+_set_vert_vision:
+	ld a , d
+	ld (player_vision) , a
 _do_move_axes:
 	ld a , b
 	or c
@@ -690,13 +711,13 @@ player_attack::
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_PLACE_MINE
-;; Places a player mine if player_cooldown == 0 and player_bag[2] > 0; sets
-;; cooldown to 20 ticks and decrements mine count by 1.
+;; Places a player mine if player_mine_cooldown == 0 and player_bag[2] > 0; sets
+;; player_mine_cooldown to 20 ticks and decrements mine count by 1.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 player_place_mine::
-	ld hl , #player_cooldown
+	ld hl , #player_mine_cooldown
 	ld a  , (hl)
 	or a
 	ret nz
@@ -709,7 +730,7 @@ player_place_mine::
 	call spawn_player_mine_asm
 	or a
 	ret z
-	ld hl , #player_cooldown
+	ld hl , #player_mine_cooldown
 	ld (hl) , #20
 	ld a  , #2
 	ld e  , #-1

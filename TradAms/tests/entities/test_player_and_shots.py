@@ -411,3 +411,95 @@ def test_player_dash_same_frame_boosted_speed_collision_and_no_damage_blink(vm: 
     vm.write_u8(vm.addr("actual_action"), 0x80)
     vm.call("player_update_asm")
     assert vm.read_u8(ppos + 0) == 30, "Boosted dash must revert when blocked by an obstacle"
+
+
+def test_move_player_sticky_diagonal_facing(vm: TradAmsVM) -> None:
+    """Verify move_player_bitmask preserves current player_vision during diagonal strafing."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+
+    # 1. Hold Right (0x04) -> player_vision == 2
+    vm.write_entity(ppos, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.write_u8(action, 0x04)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2
+    x1, y1 = vm.read_u8(ppos), vm.read_u8(ppos + 3)
+    assert x1 > 30 and y1 == 90
+
+    # 2. Add Down (0x05 = Right + Down) -> moves diagonally while keeping player_vision == 2
+    vm.write_u8(action, 0x05)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2
+    x2, y2 = vm.read_u8(ppos), vm.read_u8(ppos + 3)
+    assert x2 > x1 and y2 > y1
+
+    # 3. Switch vertical to Up (0x06 = Right + Up) -> moves diagonally while keeping player_vision == 2
+    vm.write_u8(action, 0x06)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2
+    x3, y3 = vm.read_u8(ppos), vm.read_u8(ppos + 3)
+    assert x3 > x2 and y3 < y2
+
+    # 4. Hold Down (0x01) -> player_vision == 0, then add Right (0x05) -> keeps player_vision == 0
+    vm.write_entity(ppos, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.write_u8(action, 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 0
+    x4, y4 = vm.read_u8(ppos), vm.read_u8(ppos + 3)
+    assert x4 == 30 and y4 > 90
+
+    vm.write_u8(action, 0x05)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 0
+    assert vm.read_u8(ppos) > x4 and vm.read_u8(ppos + 3) > y4
+
+    # 5. Release Down leaving only Right (0x04) -> immediately switches player_vision to 2
+    vm.write_u8(action, 0x04)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2
+
+
+def test_player_mine_cooldown_independent_from_attack_cooldown(vm: TradAmsVM) -> None:
+    """Verify player_place_mine uses player_mine_cooldown and neither blocks nor is blocked by player_attack."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("reset_player_mines_asm")
+
+    assert vm.read_u8(vm.addr("player_cooldown")) == 0
+    assert vm.read_u8(vm.addr("player_mine_cooldown")) == 0
+
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vm.addr("player_bag") + 2, 3)  # 3 mines available
+
+    # 1. Fire shot -> player_cooldown > 0 while player_mine_cooldown == 0
+    vm.write_u8(vm.addr("actual_action"), 0x10)  # SPACE / Fire1
+    vm.call("player_update_asm")
+    shot_cd = vm.read_u8(vm.addr("player_cooldown"))
+    assert shot_cd > 0
+    assert vm.read_u8(vm.addr("player_mine_cooldown")) == 0
+    assert vm.read_u8(vm.addr("all_attacks")) == 1
+
+    # 2. Place mine immediately while player_cooldown > 0 -> succeeds and sets player_mine_cooldown == 20
+    vm.write_u8(vm.addr("actual_action"), 0x40)  # KEY_E (Mine)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_mines_active")) == 1
+    assert vm.read_u8(vm.addr("player_mine_cooldown")) == 20
+    assert vm.read_u8(vm.addr("player_bag") + 2) == 2
+    assert vm.read_u8(vm.addr("player_cooldown")) == shot_cd - 1
+
+    # 3. Reset player_cooldown to 0 while player_mine_cooldown == 20 -> next tick can still fire!
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x10 | 0x40)  # Fire + Mine together
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("all_attacks")) == 1
+    assert vm.read_u8(vm.addr("player_cooldown")) > 0
+    # Mine was blocked by player_mine_cooldown (decremented 20 -> 19), bag count unchanged
+    assert vm.read_u8(vm.addr("player_mine_cooldown")) == 19
+    assert vm.read_u8(vm.addr("player_bag") + 2) == 2

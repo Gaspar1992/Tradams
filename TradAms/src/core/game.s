@@ -293,9 +293,29 @@ _clm_not_reached:
 ret
 
 ;; ============================================================================
+;; is_any_key_or_joy0_fire_asm
+;;   Returns non-zero (NZ) if Joy0_Fire1 (0x1009), Joy0_Fire2 (0x2009), or any
+;;   keyboard key is pressed in the scanned CPC matrix buffer.
+;; Inputs: None (requires prior cpct_scanKeyboard_asm).
+;; Outputs: A != 0 (NZ) if pressed, A == 0 (Z) if released.
+;; Preserves: IX, IY (clobbers A, BC, D, HL).
+;; ============================================================================
+is_any_key_or_joy0_fire_asm:
+    ld hl , #0x1009                 ;; Joy0_Fire1
+    call cpct_isKeyPressed_asm
+    or a
+    ret nz
+    ld hl , #0x2009                 ;; Joy0_Fire2
+    call cpct_isKeyPressed_asm
+    or a
+    ret nz
+    jp cpct_isAnyKeyPressed_asm
+
+;; ============================================================================
 ;; main_menu
 ;;   Stops music, draws the main menu (plus dev tier banner in DEBUG_BUILD),
-;;   handles 'C' to open the secret codes screen, and starts a run on any key.
+;;   handles 'C' to open the secret codes screen, and starts a run on any key
+;;   or Joystick 0 fire press-and-release.
 ;; Inputs: None.
 ;; Outputs: Initializes player state before returning to game_bucle.
 ;; Preserves: None.
@@ -308,6 +328,11 @@ main_menu::
 .ifne DEBUG_BUILD
     call debug_menu_draw_asm
 .endif
+_mm_wait_release1:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _mm_wait_release1
 menu_bucle:
     call wait_vsync_reset_raster
     ld hl , #menu_entropy_tick
@@ -321,7 +346,7 @@ menu_bucle:
     or a
     jp nz , menu_bucle
 .endif
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jp z , menu_bucle
     ld a  , r
     ld hl , #menu_entropy_tick
@@ -329,6 +354,11 @@ menu_bucle:
     ld hl , #SEED
     xor (hl)
     ld (hl) , a
+_mm_wait_release2:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _mm_wait_release2
     call wait_vsync_reset_raster
     call clear_main_menu
     call initialize_player_asm
@@ -663,7 +693,7 @@ _pause_wait_rel2:
     ld (music_pause_duck) , a
 ret
 
-game_over_bucle:
+game_over_bucle::
     call wait_vsync_reset_raster
     ld a  , (victory_flag)
     or a
@@ -675,17 +705,17 @@ _gob_victory:
 _go_wait_release1:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release1
 _go_wait_press:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr z , _go_wait_press
 _go_wait_release2:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release2
     call wait_vsync_reset_raster
     call clear_screen_asm
