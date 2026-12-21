@@ -22,7 +22,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install CPCtelera build dependencies
         run: |
@@ -33,7 +33,7 @@ jobs:
 
       - name: Cache CPCtelera toolchain
         id: cache-cpct
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/cpctelera
           key: cpctelera-u2204-${{ env.CPCTELERA_COMMIT }}-${{ runner.os }}
@@ -60,7 +60,7 @@ jobs:
           make -C TradAms
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -72,7 +72,7 @@ jobs:
           python3 tests/export_benchmarks.py
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tradams-release-artifacts
           if-no-files-found: error
@@ -90,18 +90,18 @@ jobs:
 
     steps:
       - name: Checkout repository (with tags)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Download release artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tradams-release-artifacts
           path: .
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -110,21 +110,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          PREV_TAG=$(git tag --sort=-v:refname | grep -Fx -A1 "$TAG" | tail -n1 || true)
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $TAG (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          PREV_TAG=$(git tag --sort=-v:refname | grep -Fx -A1 -e "$TAG" | tail -n1 || true)
           if [ "$PREV_TAG" = "$TAG" ]; then PREV_TAG=""; fi
-          TITLE=$(python3 TradAms/scripts/generate_release_notes.py "$TAG" --print-title)
-          if python3 TradAms/scripts/generate_release_notes.py "$TAG" --prev-tag "$PREV_TAG" --output /tmp/release_notes.md; then
-            gh release create "$TAG" \
+          TITLE=$(python3 TradAms/scripts/generate_release_notes.py --print-title -- "$TAG")
+          if python3 TradAms/scripts/generate_release_notes.py --prev-tag="$PREV_TAG" --output /tmp/release_notes.md -- "$TAG"; then
+            gh release create \
+              --title "$TITLE" \
+              --notes-file /tmp/release_notes.md \
+              -- "$TAG" \
               TradAms/TradAms.dsk \
               TradAms/TradAms.cdt \
-              TradAms/obj/TradAms.bin \
-              --title "$TITLE" \
-              --notes-file /tmp/release_notes.md
+              TradAms/obj/TradAms.bin
           else
-            gh release create "$TAG" \
+            gh release create \
+              --title "$TITLE" \
+              --generate-notes \
+              -- "$TAG" \
               TradAms/TradAms.dsk \
               TradAms/TradAms.cdt \
-              TradAms/obj/TradAms.bin \
-              --title "$TITLE" \
-              --generate-notes
+              TradAms/obj/TradAms.bin
           fi

@@ -5,7 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
+
+TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+
+
+def validate_tag(tag: str) -> bool:
+    """Return True if tag matches semantic version format vX.Y.Z."""
+    return TAG_RE.fullmatch(tag) is not None
 
 
 def parse_release_md(path: Path) -> tuple[dict[str, object], str]:
@@ -171,7 +179,7 @@ def build_release_body(
     return "\n".join(parts).rstrip() + "\n"
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entry point for generating release titles or Markdown release bodies."""
     parser = argparse.ArgumentParser(description="Generate GitHub release title/notes for TradAms.")
     parser.add_argument("tag", help="Release tag, e.g. v1.2.1")
@@ -180,7 +188,21 @@ def main() -> int:
     parser.add_argument("--prev-tag", default="", help="Previous tag for Full Changelog link")
     parser.add_argument("--print-title", action="store_true", help="Print release title and exit")
     parser.add_argument("--output", type=Path, default=None, help="Output file path (default: stdout)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    if not validate_tag(args.tag):
+        print(
+            f"Invalid release tag: {args.tag!r} (expected format vX.Y.Z)",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.prev_tag and not validate_tag(args.prev_tag):
+        print(
+            f"Invalid previous tag: {args.prev_tag!r} (expected format vX.Y.Z)",
+            file=sys.stderr,
+        )
+        return 1
 
     slug = args.tag.replace(".", "-")
     md_path = args.release_md or Path(f"web/src/content/releases/{slug}.md")
@@ -197,7 +219,7 @@ def main() -> int:
         return 0
 
     bench_path = args.benchmarks if args.benchmarks and args.benchmarks.is_file() else None
-    rendered = build_release_body(args.tag, meta, body, bench_path, args.prev_tag.strip() or None)
+    rendered = build_release_body(args.tag, meta, body, bench_path, args.prev_tag or None)
     if args.output is not None:
         args.output.write_text(rendered, encoding="utf-8")
     else:

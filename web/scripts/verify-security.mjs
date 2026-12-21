@@ -1,9 +1,11 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const distDir = new URL('../dist', import.meta.url).pathname;
+const defaultDistDir = new URL('../dist', import.meta.url).pathname;
 const sriRegex = /^(sha256|sha384|sha512)-[A-Za-z0-9+/=]+$/;
 const externalSrcRegex = /^(https?:)?\/\//i;
+const unsafeHrefSchemeRegex = /^(?:javascript|data|vbscript):/i;
 
 function collectHtmlFiles(dir) {
   const results = [];
@@ -33,24 +35,37 @@ function parseAttributes(tag) {
   return attrs;
 }
 
-const htmlFiles = collectHtmlFiles(distDir);
-if (htmlFiles.length === 0) {
-  console.error(`No HTML files found in ${distDir}`);
-  process.exit(1);
+function decodeHtmlEntities(value) {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const codePoint = Number.parseInt(hex, 16);
+      return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec) => {
+      const codePoint = Number.parseInt(dec, 10);
+      return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n')
+    .replace(/&amp;/gi, '&');
 }
 
-const indexHtml = join(distDir, 'index.html');
-if (!htmlFiles.includes(indexHtml)) {
-  console.error(`Expected ${indexHtml} to exist`);
-  process.exit(1);
+export function isUnsafeHref(href) {
+  if (typeof href !== 'string') {
+    return false;
+  }
+
+  const decoded = decodeHtmlEntities(href);
+  // Strip ASCII control characters and whitespace before checking the scheme
+  // (browsers strip leading/trailing whitespace and embedded ASCII tab/CR/LF).
+  const normalized = decoded.replace(/[\u0000-\u001f\u007f]/g, '').trimStart();
+  return unsafeHrefSchemeRegex.test(normalized);
 }
 
-const errors = [];
-let externalScriptCount = 0;
-
-for (const filePath of htmlFiles) {
-  const relPath = relative(distDir, filePath);
-  const html = readFileSync(filePath, 'utf8');
+export function verifyHtmlSecurity(html, relPath = 'index.html') {
+  const errors = [];
+  let externalScriptCount = 0;
 
   // 1. Check CSP meta tag
   const metaTags = html.match(/<meta\b[^>]*>/gi) ?? [];
@@ -118,16 +133,77 @@ for (const filePath of htmlFiles) {
       errors.push(`${relPath}: unexpected inline executable <script> tag found (type="${type || 'text/javascript'}")`);
     }
   }
-}
 
-if (errors.length > 0) {
-  console.error('Security verification failed:');
-  for (const err of errors) {
-    console.error(`  - ${err}`);
+  // 3. Check all <a> tags for unsafe href URI schemes
+  const anchorTags = html.match(/<a\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi) ?? [];
+  for (const anchorTag of anchorTags) {
+    const attrs = parseAttributes(anchorTag);
+    if (!attrs.has('href')) {
+      continue;
+    }
+    const href = attrs.get('href') ?? '';
+    if (isUnsafeHref(href)) {
+      errors.push(`${relPath}: anchor tag uses an unsafe href scheme ("${href}")`);
+    }
   }
-  process.exit(1);
+
+  return { errors, externalScriptCount };
 }
 
-console.log(
-  `Security verification passed: ${htmlFiles.length} HTML files checked, ${externalScriptCount} external script(s) pinned with SRI + crossorigin, CSP verified.`,
-);
+export function verifyDistDirectory(distDir = defaultDistDir) {
+  const htmlFiles = collectHtmlFiles(distDir);
+  if (htmlFiles.length === 0) {
+    return {
+      ok: false,
+      htmlFileCount: 0,
+      externalScriptCount: 0,
+      errors: [`No HTML files found in ${distDir}`],
+    };
+  }
+
+  const indexHtml = join(distDir, 'index.html');
+  if (!htmlFiles.includes(indexHtml)) {
+    return {
+      ok: false,
+      htmlFileCount: htmlFiles.length,
+      externalScriptCount: 0,
+      errors: [`Expected ${indexHtml} to exist`],
+    };
+  }
+
+  const errors = [];
+  let externalScriptCount = 0;
+
+  for (const filePath of htmlFiles) {
+    const relPath = relative(distDir, filePath);
+    const html = readFileSync(filePath, 'utf8');
+    const result = verifyHtmlSecurity(html, relPath);
+    errors.push(...result.errors);
+    externalScriptCount += result.externalScriptCount;
+  }
+
+  return {
+    ok: errors.length === 0,
+    htmlFileCount: htmlFiles.length,
+    externalScriptCount,
+    errors,
+  };
+}
+
+const isMainModule =
+  process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1]);
+
+if (isMainModule) {
+  const result = verifyDistDirectory(defaultDistDir);
+  if (!result.ok) {
+    console.error('Security verification failed:');
+    for (const err of result.errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
+  }
+
+  console.log(
+    `Security verification passed: ${result.htmlFileCount} HTML files checked, ${result.externalScriptCount} external script(s) pinned with SRI + crossorigin, CSP and anchor href schemes verified.`,
+  );
+}
