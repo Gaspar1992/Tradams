@@ -100,9 +100,9 @@ const latest = allReleases[0];
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
   <div class="toolbar" role="group" aria-label="Controles del emulador y descargas">
-    <button class="btn primary" id="btn-focus">Activar Audio &amp; Teclado</button>
-    <button class="btn" id="btn-restart">Reiniciar CPC</button>
-    <button class="btn" id="btn-fullscreen">Pantalla Completa</button>
+    <button type="button" class="btn primary" id="btn-focus">Activar Audio &amp; Teclado</button>
+    <button type="button" class="btn" id="btn-restart">Reiniciar CPC</button>
+    <button type="button" class="btn" id="btn-fullscreen" aria-pressed="false">Pantalla Completa</button>
     <a class="btn" href={`${base}/TradAms.dsk`} download>Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download>Descargar .CDT</a>
     <a class="btn" href={`${base}/releases`}>Ver Evolutivo ({allReleases.length} Releases)</a>
@@ -467,6 +467,11 @@ const latest = allReleases[0];
       cursor: wait;
       transform: none;
     }
+    #cpc-screen :global(.rvmLogo:focus-visible),
+    #cpc-screen :global(canvas.rvmCanvas:focus-visible) {
+      outline: 2px solid var(--amber);
+      outline-offset: -4px;
+    }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -594,6 +599,8 @@ const latest = allReleases[0];
     let emulatorState: EmulatorState = 'idle';
     let bootIntervalId: number | null = null;
     let bootFinishTimeoutId: number | null = null;
+    const fullscreenBtn = document.getElementById('btn-fullscreen');
+    let lastFullscreenState = Boolean(document.fullscreenElement);
 
     function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
@@ -762,6 +769,32 @@ const latest = allReleases[0];
       if (!root) return;
       root.querySelectorAll('canvas').forEach((canvas) => {
         setAttrIfChanged(canvas, 'tabindex', '0');
+        setAttrIfChanged(canvas, 'role', 'img');
+        setAttrIfChanged(
+          canvas,
+          'aria-label',
+          'Pantalla interactiva del emulador Amstrad CPC 6128 TradAms',
+        );
+      });
+      root.querySelectorAll<HTMLElement>('.rvmLogo').forEach((logo) => {
+        setAttrIfChanged(logo, 'role', 'button');
+        setAttrIfChanged(logo, 'tabindex', '0');
+        setAttrIfChanged(logo, 'aria-label', 'Iniciar emulador Amstrad CPC 6128');
+        logo.querySelectorAll('p').forEach((p) => {
+          setAttrIfChanged(p, 'lang', 'en');
+        });
+        if (!logo.dataset.a11yBound) {
+          logo.dataset.a11yBound = '1';
+          logo.addEventListener('click', () => {
+            announce('Emulador Amstrad CPC 6128 activado.');
+          });
+          logo.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+              e.preventDefault();
+              logo.click();
+            }
+          });
+        }
       });
       root.querySelectorAll('img:not([alt])').forEach((img) => {
         setAttrIfChanged(img, 'alt', '');
@@ -808,9 +841,7 @@ const latest = allReleases[0];
               }, 0);
             } else if (kind === 'fullscreen') {
               setTimeout(() => {
-                patchEmulatorA11y(screenEl);
-                const fs = link.getAttribute('aria-pressed') === 'true';
-                announce(fs ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
+                syncFullscreenState(false);
               }, 0);
             }
           });
@@ -824,12 +855,26 @@ const latest = allReleases[0];
       });
     }
 
+    function syncFullscreenState(announceChange = false) {
+      const isFullscreen = Boolean(document.fullscreenElement);
+      if (fullscreenBtn) {
+        setAttrIfChanged(fullscreenBtn, 'aria-pressed', isFullscreen ? 'true' : 'false');
+      }
+      patchEmulatorA11y(screenEl);
+      if (announceChange && isFullscreen !== lastFullscreenState) {
+        lastFullscreenState = isFullscreen;
+        announce(isFullscreen ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
+      } else {
+        lastFullscreenState = isFullscreen;
+      }
+    }
+
     const observer = new MutationObserver(() => patchEmulatorA11y(screenEl));
     if (screenEl) {
       observer.observe(screenEl, { childList: true, subtree: true });
     }
     document.addEventListener('fullscreenchange', () => {
-      patchEmulatorA11y(screenEl);
+      syncFullscreenState(true);
       if (emulatorState === 'running') {
         requestAnimationFrame(() => {
           focusEmulatorCanvas();
@@ -1363,7 +1408,7 @@ const latest = allReleases[0];
       void startBootSequence({ isRestart: true });
     });
 
-    document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
+    fullscreenBtn?.addEventListener('click', () => {
       if (document.fullscreenElement) {
         Promise.resolve(document.exitFullscreen?.()).catch(() => {});
         return;
