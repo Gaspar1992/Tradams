@@ -409,10 +409,10 @@ def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: T
     assert vm.cpu.ix == 0x7788 and vm.cpu.iy == probe
     assert t_obs < 1_300, f"check_obstacle_collision_asm too slow: {t_obs}T"
 
-    # 1-byte overlap on obstacle 7 -> collision (A == 1)
+    # 1-byte overlap on obstacle 7 -> collision (1-based index A == 8)
     vm.write_entity(probe, x=63, w=4, y=151, h=16, lx=63, ly=151)
     vm.call("check_obstacle_collision_asm", iy=probe)
-    assert vm.cpu.a == 1
+    assert vm.cpu.a == 8
 
     # Populate all 8 active enemies away from player (12, 60) -> fast reject budgets
     spr0 = vm.addr("Tradams_Robot_0")

@@ -13,7 +13,8 @@
 .globl mine_check_enemy_contact_asm
 .globl mine_explode_damage_asm
 .globl check_obstacle_collision_asm
-.globl draw_room_obstacles_asm
+.globl mark_obstacle_dirty_asm
+.globl mark_obstacles_in_blast_dirty_asm
 .globl cpct_drawSolidBox_asm
 .globl cpct_getScreenPtr_asm
 .globl fast_get_screen_ptr_asm
@@ -48,8 +49,8 @@ _mh_ly:                  .db #0
 _mh_ly2:                 .db #0
 
 blast_fx_timer: .db #0
-blast_fx_x:     .db #0
-blast_fx_y:     .db #0
+blast_fx_x::    .db #0
+blast_fx_y::    .db #0
 oct_base_x:     .db #0
 oct_base_y:     .db #0
 oct_color:      .db #0
@@ -261,12 +262,14 @@ _eh_chk_obs:
     ld 0(ix) , #0
     push bc
     push ix
+    push af
     push ix
     pop hl
     ld de , #4
     add hl , de
     call clean_last_position_entity
-    call draw_room_obstacles_asm
+    pop af
+    call mark_obstacle_dirty_asm
     pop ix
     pop bc
     jr _next_eh_update
@@ -953,7 +956,7 @@ update_blast_fx_asm::
     ret nz
     ld a  , #0x00
     call render_blast_fx_boxes
-    call draw_room_obstacles_asm
+    call mark_obstacles_in_blast_dirty_asm
 ret
 
 start_blast_fx:
@@ -963,6 +966,7 @@ start_blast_fx:
     jr z , _sbf_new
     ld a  , #0x00
     call render_blast_fx_boxes
+    call mark_obstacles_in_blast_dirty_asm
 _sbf_new:
     ld hl , #blast_fx_x
     ld a  , 0(iy)

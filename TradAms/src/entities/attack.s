@@ -36,7 +36,7 @@
 .globl mine_check_enemy_contact_asm
 .globl mine_explode_damage_asm
 .globl check_obstacle_collision_asm
-.globl draw_room_obstacles_asm
+.globl mark_obstacle_dirty_asm
 .globl draw_sprite_at_asm
 .globl cpct_drawSolidBox_asm
 .globl cpct_getScreenPtr_asm
@@ -418,11 +418,13 @@ _ua_chk_obs:
     call check_obstacle_collision_asm
     or a
     jr z , _attack_no_obs
+    push af
     call _try_bounce_attack
     jr nz , _ua_bounced_obs
     call disabled_actual_attack
 _ua_bounced_obs:
-    call draw_room_obstacles_asm
+    pop af
+    call mark_obstacle_dirty_asm
     ret
 _attack_no_obs:
     ld a , 3(ix)                            ;; A = Attack Direction

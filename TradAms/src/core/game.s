@@ -109,6 +109,7 @@
 .globl generate_new_level_asm
 .globl draw_room_asm
 .globl draw_room_obstacles_asm
+.globl draw_dirty_obstacles_asm
 .globl draw_objects_asm
 .globl draw_all_enemies_asm
 .globl draw_player_asm
@@ -580,6 +581,7 @@ continue_game_bucle:
     call redraw_room_floor_art_asm
     call draw_player_early_asm
     ;; PASS 2: Static / floor layers (skipped in <30T when clean)
+    call draw_dirty_obstacles_asm
     call draw_stairs_asm
     call draw_special_room_asm
     call draw_objects_asm
