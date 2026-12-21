@@ -16,12 +16,18 @@ def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
         assert vm.read_u8(vm.cpu.hl) != 0, f"Expected non-zero glyph at x={x_pos}, y=132"
         pause_vram.append(vm.cpu.hl)
 
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(148 << 8) | 53)
+    vram_q = vm.cpu.hl
+    assert vm.read_u8(vram_q) != 0
+
     vm2 = TradAmsVM()
     vm2.write_u8(vram_w, 0xAA)
+    vm2.write_u8(vram_q, 0xAA)
     for addr in pause_vram:
         vm2.write_u8(addr, 0xAA)
     vm2.call("clear_main_menu_sentences")
     assert vm2.read_u8(vram_w) == 0
+    assert vm2.read_u8(vram_q) == 0
     for addr in pause_vram:
         assert vm2.read_u8(addr) == 0
 
