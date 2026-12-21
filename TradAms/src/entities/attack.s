@@ -24,29 +24,14 @@
 .globl simple_loop_inc_hl
 .globl draw_entity_asm
 .globl clean_last_position_entity
-.globl collision_entities_asm
 .globl move_entity_asm
 .globl all_attack_position
-.globl number_of_position_parameters
-.globl TradamsMina_0
-.globl player_position
-.globl player_damage_cooldown
-.globl player_add_skills_values_asm
-.globl set_damage_cooldown
-.globl mine_check_enemy_contact_asm
-.globl mine_explode_damage_asm
 .globl check_obstacle_collision_asm
 .globl draw_room_obstacles_asm
-.globl draw_sprite_at_asm
-.globl cpct_drawSolidBox_asm
-.globl cpct_getScreenPtr_asm
 .globl get_indexed_ptr_asm
-.globl draw_merged_box_asm
-.globl draw_sprite_masked_at_asm
 .globl sfx_play_shot_asm
-.globl sfx_play_explosion_asm
-.globl try_blast_locked_doors_asm
 .globl player_shot_flags
+.globl active_attack_count
 
 .include "src/constants.inc"
 
@@ -66,7 +51,6 @@ attack_pierce_cd:: .ds 10
 attack_arc_step::  .ds 10
 attack_bounced::   .ds 10
 _ua_slot:            .db #0
-active_attack_count:: .db #0
 PARABOLIC_ARC_DY:  .db #-3, #-3, #-2, #-2, #-1, #-1, #0, #0, #0, #0, #1, #1, #2, #2, #3, #3
 
 ;; Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****

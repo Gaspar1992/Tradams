@@ -56,7 +56,6 @@
 .globl boss_bar_max_hp
 .globl boss_bar_last_fill
 .globl boss_bar_last_enrage
-.globl cpct_getRandom_lcg_u8_asm
 
 ENEMY_JUMPER     = #3
 ENEMY_BURROWER   = #4

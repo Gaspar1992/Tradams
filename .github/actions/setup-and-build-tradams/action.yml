@@ -1,0 +1,76 @@
+name: Setup CPCtelera, build TradAms, and run Z80 tests
+description: Installs CPCtelera (with caching), builds TradAms, configures Python 3.12, and runs the Z80 pytest suite.
+
+inputs:
+  cpctelera-commit:
+    description: Git commit SHA of lronaldo/cpctelera to fetch on cache miss
+    required: false
+    default: "16c0c5580793a3815c9073c67adae6aef87c44af"
+  pytest-args:
+    description: Extra arguments passed to pytest when running the Z80 test suite
+    required: false
+    default: "-q"
+
+runs:
+  using: composite
+  steps:
+    - name: Install CPCtelera build dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential bison flex libboost-dev libfreeimage-dev \
+          libtinyxml2-dev zlib1g-dev libncurses5-dev mono-runtime git ca-certificates
+
+    - name: Cache CPCtelera toolchain
+      id: cache-cpct
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/cpctelera
+        key: cpctelera-u2204-${{ inputs.cpctelera-commit }}-${{ runner.os }}
+
+    - name: Install CPCtelera (on cache miss)
+      if: steps.cache-cpct.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CPCTELERA_COMMIT: ${{ inputs.cpctelera-commit }}
+      run: |
+        set -o pipefail
+        git init ~/cpctelera
+        git -C ~/cpctelera fetch --depth 1 https://github.com/lronaldo/cpctelera.git "$CPCTELERA_COMMIT"
+        git -C ~/cpctelera checkout --detach FETCH_HEAD
+        cd ~/cpctelera
+        if ! ./setup.sh -dme </dev/null; then
+          tail -n 80 ~/cpctelera/cpctelera/logs/tool_building.log || true
+          exit 1
+        fi
+        test -x "$HOME/cpctelera/cpctelera/tools/sdcc-3.6.8-r9946/bin/sdasz80"
+
+    - name: Build TradAms (Release DEBUG=0)
+      shell: bash
+      run: |
+        export CPCT_PATH="$HOME/cpctelera/cpctelera"
+        export PATH="$CPCT_PATH/tools/scripts:$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
+        make -C TradAms clean
+        make -C TradAms
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+
+    - name: Install Z80 test dependencies
+      shell: bash
+      run: pip install -r TradAms/tests/requirements.txt
+
+    - name: Run Z80 test suite
+      shell: bash
+      working-directory: TradAms
+      env:
+        PYTEST_ARGS: ${{ inputs.pytest-args }}
+      run: |
+        PYTEST_ARGS_ARR=()
+        if [ -n "$PYTEST_ARGS" ]; then
+          read -r -a PYTEST_ARGS_ARR <<< "$PYTEST_ARGS"
+        fi
+        pytest "${PYTEST_ARGS_ARR[@]}" tests

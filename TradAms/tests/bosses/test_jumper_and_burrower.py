@@ -348,16 +348,13 @@ def test_jumper_and_burrower_reset_restore_initial_state(vm: TradAmsVM) -> None:
 
 def test_burrower_surfacing_does_not_erase_player_before_vsync(vm: TradAmsVM) -> None:
     """Verify Burrower surfacing re-dirties an overlapping player so player pixels are preserved."""
-    def vram_addr(x: int, y: int) -> int:
-        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
-
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.call("set_burrower_boss_asm")
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=100, h=16, lx=36, ly=100)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    p_before = [vm.read_bytes(vram_addr(36, y), 4) for y in range(100, 116)]
+    p_before = [vm.read_bytes(vm.cpc_vram_addr(36, y), 4) for y in range(100, 116)]
 
     vm.write_u8(vm.addr("burrower_phase"), 2)  # UNDER
     vm.write_u8(vm.addr("burrower_hidden"), 1)
@@ -366,6 +363,6 @@ def test_burrower_surfacing_does_not_erase_player_before_vsync(vm: TradAmsVM) ->
 
     assert vm.read_u8(vm.addr("burrower_phase")) == 3  # TELEGRAPH
     assert vm.read_u8(vm.addr("burrower_hidden")) == 0
-    p_after = [vm.read_bytes(vram_addr(36, y), 4) for y in range(100, 116)]
+    p_after = [vm.read_bytes(vm.cpc_vram_addr(36, y), 4) for y in range(100, 116)]
     assert p_after == p_before
 

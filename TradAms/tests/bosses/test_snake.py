@@ -282,9 +282,6 @@ def test_snake_accelerates_as_segments_are_destroyed(vm: TradAmsVM) -> None:
 
 def test_snake_head_zero_vram_corruption_over_400_frames(vm: TradAmsVM) -> None:
     """Verify Snake head sprite rotation/redraw leaves zero VRAM corruption over 400 frames."""
-    def vram_addr(x: int, y: int) -> int:
-        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
-
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -302,7 +299,7 @@ def test_snake_head_zero_vram_corruption_over_400_frames(vm: TradAmsVM) -> None:
         vm.call("get_enemy_position", bc=0)
         hx, hw, _, hy, hh, _ = vm.read_bytes(vm.cpu.hl, 6)
         for yy in range(hh):
-            row = vm.read_bytes(vram_addr(hx, hy + yy), hw)
+            row = vm.read_bytes(vm.cpc_vram_addr(hx, hy + yy), hw)
             exp = head_spr[yy * hw : (yy + 1) * hw]
             for a, b in zip(row, exp):
                 for s in (3, 2, 1, 0):

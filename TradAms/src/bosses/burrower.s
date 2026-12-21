@@ -26,7 +26,6 @@
 .globl player_damage_cooldown
 .globl player_add_skills_values_asm
 .globl set_damage_cooldown
-.globl frame_redraw_dirty
 .globl dirty_groups
 .globl enemy_dirty_mask
 .globl BURROWER_SPRITE_NORMAL
@@ -49,7 +48,6 @@ BURROWER_STUN_TICKS      = #60
 BURROWER_CENTER_X        = #4
 BURROWER_CENTER_Y        = #16
 
-BURROWER_PHASE_INTRO     = #0
 BURROWER_PHASE_DIVE      = #1
 BURROWER_PHASE_UNDER     = #2
 BURROWER_PHASE_TELEGRAPH = #3

@@ -1,6 +1,10 @@
 TradAms/obj/
 TradAms/*.cdt
 TradAms/*.dsk
+Arkanoid-ASM/obj/
+Arkanoid-ASM/*.cdt
+Arkanoid-ASM/*.dsk
+.vs/
 
 ~$emoria.docx
 Documento de Autoria*
