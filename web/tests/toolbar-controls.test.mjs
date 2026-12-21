@@ -16,6 +16,6 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /document\.exitFullscreen/, 'Expected document.exitFullscreen() exit path');
     assert.match(source, /fullscreenchange/, 'Expected fullscreenchange listener');
     assert.match(source, /Atajo en pantalla completa:/, 'Expected fullscreen shortcut hint line');
-    assert.match(source, /<kbd>P<\/kbd>\s*\/\s*<kbd>ESC<\/kbd>\s*—\s*Pausa &amp; minimapa/, 'Expected P / ESC in CONTROLES card');
+    assert.match(source, /<kbd>P<\/kbd>\s*\/\s*<kbd(?:\s+data-control-display="pause")?>ESC<\/kbd>\s*—\s*Pausa &amp; minimapa/, 'Expected P / ESC in CONTROLES card');
   });
 });
