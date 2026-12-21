@@ -99,6 +99,119 @@ const latest = allReleases[0];
   </div>
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
+  <section
+    id="virtual-gamepad"
+    class="virtual-gamepad"
+    aria-label="Controles táctiles virtuales"
+    hidden
+  >
+    <div class="virtual-gamepad-layout">
+      <div class="dpad" role="group" aria-label="Cruceta direccional WASD">
+        <div aria-hidden="true"></div>
+        <button
+          type="button"
+          class="gamepad-btn dpad-btn"
+          data-virtual-key="w"
+          aria-label="Arriba (W)"
+        >
+          <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 3l5 6H3l5-6z" />
+          </svg>
+          <span class="gamepad-key">W</span>
+        </button>
+        <div aria-hidden="true"></div>
+
+        <button
+          type="button"
+          class="gamepad-btn dpad-btn"
+          data-virtual-key="a"
+          aria-label="Izquierda (A)"
+        >
+          <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M3 8l6-5v10L3 8z" />
+          </svg>
+          <span class="gamepad-key">A</span>
+        </button>
+        <div class="dpad-center" aria-hidden="true">
+          <span class="dpad-pivot"></span>
+        </div>
+        <button
+          type="button"
+          class="gamepad-btn dpad-btn"
+          data-virtual-key="d"
+          aria-label="Derecha (D)"
+        >
+          <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M13 8l-6 5V3l6 5z" />
+          </svg>
+          <span class="gamepad-key">D</span>
+        </button>
+
+        <div aria-hidden="true"></div>
+        <button
+          type="button"
+          class="gamepad-btn dpad-btn"
+          data-virtual-key="s"
+          aria-label="Abajo (S)"
+        >
+          <span class="gamepad-key">S</span>
+          <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 13L3 7h10l-5 6z" />
+          </svg>
+        </button>
+        <div aria-hidden="true"></div>
+      </div>
+
+      <div class="action-pad" role="group" aria-label="Botones de acción">
+        <button
+          type="button"
+          class="gamepad-btn action-btn primary"
+          data-virtual-key="space"
+          aria-label="Disparar (SPACE)"
+        >
+          <span class="gamepad-key">SPACE</span>
+          <span class="gamepad-sub">Disparar</span>
+        </button>
+        <button
+          type="button"
+          class="gamepad-btn action-btn"
+          data-virtual-key="e"
+          aria-label="Colocar mina (E)"
+        >
+          <span class="gamepad-key">E</span>
+          <span class="gamepad-sub">Mina</span>
+        </button>
+        <button
+          type="button"
+          class="gamepad-btn action-btn"
+          data-virtual-key="q"
+          aria-label="Dash defensivo (Q)"
+        >
+          <span class="gamepad-key">Q</span>
+          <span class="gamepad-sub">Dash</span>
+        </button>
+        <button
+          type="button"
+          class="gamepad-btn action-btn utility"
+          data-virtual-key="escape"
+          aria-label="Pausa y minimapa (ESC)"
+        >
+          <span class="gamepad-key">ESC</span>
+          <span class="gamepad-sub">Pausa</span>
+        </button>
+        <button
+          type="button"
+          class="gamepad-btn action-btn utility action-wide"
+          data-virtual-key="c"
+          aria-label="Introducir código en menú (C)"
+        >
+          <span class="gamepad-key">C</span>
+          <span class="gamepad-sub">Código</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
   <div class="toolbar" role="toolbar" aria-label="Controles del emulador y descargas">
     <button type="button" class="btn primary" id="btn-focus">Activar Audio &amp; Teclado</button>
     <button type="button" class="btn" id="btn-restart">Reiniciar CPC</button>
@@ -121,6 +234,16 @@ const latest = allReleases[0];
     <a class="btn" href={`${base}/TradAms.dsk`} download>Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download>Descargar .CDT</a>
     <a class="btn" href={`${base}/releases`}>Ver Evolutivo ({allReleases.length} Releases)</a>
+    <button
+      class="btn btn-touch-toggle"
+      id="btn-touch-controls"
+      type="button"
+      aria-pressed="false"
+      aria-controls="virtual-gamepad"
+    >
+      <span class="touch-dot" aria-hidden="true"></span>
+      Controles Táctiles
+    </button>
   </div>
   <p class="toolbar-hint">
     Atajo en pantalla completa: <kbd>P</kbd> o <kbd>ESC</kbd> para Pausa &amp; minimapa · El foco vuelve automáticamente al juego
@@ -596,6 +719,175 @@ const latest = allReleases[0];
       font-size: 0.78rem;
       line-height: 1.5;
     }
+    .btn-touch-toggle {
+      gap: 8px;
+    }
+    .btn-touch-toggle[aria-pressed="true"] {
+      background: #123524;
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .touch-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    .btn-touch-toggle[aria-pressed="true"] .touch-dot {
+      background: var(--accent);
+      box-shadow: 0 0 6px rgba(56, 229, 77, 0.8);
+    }
+    .virtual-gamepad {
+      width: 100%;
+      max-width: 820px;
+      margin: 12px auto 0;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      box-shadow: inset 0 1px 0 rgba(56, 229, 77, 0.08);
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .virtual-gamepad[hidden] {
+      display: none;
+    }
+    .virtual-gamepad-layout {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      max-width: 520px;
+      margin: 0 auto;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      width: 144px;
+      flex-shrink: 0;
+    }
+    .dpad-center {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .dpad-pivot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--border);
+    }
+    .action-pad {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      flex: 1;
+      max-width: 210px;
+      min-width: 0;
+    }
+    .gamepad-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 6px 4px;
+      border-radius: 8px;
+      border: 1px solid var(--btn-border);
+      background: var(--panel-alt);
+      color: var(--text);
+      font: inherit;
+      cursor: pointer;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      transition: transform 0.06s ease, background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease;
+    }
+    .dpad-btn {
+      border-radius: 6px;
+      height: 44px;
+      padding: 2px;
+    }
+    .dpad-arrow {
+      width: 14px;
+      height: 14px;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .action-btn {
+      min-height: 54px;
+    }
+    .action-btn.primary {
+      background: #123524;
+      border-color: var(--accent);
+      box-shadow: 0 0 10px rgba(56, 229, 77, 0.14);
+    }
+    .action-btn.primary .gamepad-key {
+      color: var(--accent);
+    }
+    .action-btn.utility {
+      background: var(--bg);
+      border-color: var(--border);
+    }
+    .action-btn.action-wide {
+      grid-column: 1 / -1;
+      flex-direction: row;
+      gap: 8px;
+      min-height: 44px;
+    }
+    .gamepad-key {
+      font-size: 0.78rem;
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: 0.04em;
+      color: var(--text);
+    }
+    .gamepad-sub {
+      font-size: 0.68rem;
+      line-height: 1.1;
+      color: var(--muted);
+    }
+    .action-btn.primary .gamepad-sub {
+      color: var(--text);
+    }
+    .gamepad-btn:active,
+    .gamepad-btn.is-pressed {
+      transform: scale(0.94);
+      background: rgba(56, 229, 77, 0.2);
+      border-color: var(--accent);
+      box-shadow: 0 0 12px rgba(56, 229, 77, 0.35);
+    }
+    @media (max-width: 359px) {
+      .virtual-gamepad {
+        padding: 8px;
+      }
+      .virtual-gamepad-layout {
+        gap: 8px;
+      }
+      .dpad {
+        width: 138px;
+        gap: 3px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .gamepad-btn:active,
+      .gamepad-btn.is-pressed {
+        transform: none;
+      }
+    }
     .telemetry-strip {
       max-width: 820px;
       margin: 0 auto 16px;
@@ -693,6 +985,8 @@ const latest = allReleases[0];
   </style>
 
   <script>
+    import { createVirtualGamepadController } from '../utils/virtualGamepad';
+
     interface RvmController {
       worker?: Worker;
       app?: { gl?: WebGLRenderingContext | WebGL2RenderingContext | null };
@@ -1853,6 +2147,21 @@ const latest = allReleases[0];
 
     window.addEventListener('pagehide', teardownEmulator);
     syncFullscreenButton();
+
+    const virtualGamepadEl = document.getElementById('virtual-gamepad');
+    const touchToggleBtn = document.getElementById('btn-touch-controls');
+    if (virtualGamepadEl) {
+      createVirtualGamepadController({
+        panel: virtualGamepadEl,
+        toggleButton: touchToggleBtn,
+        getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
+        onPressStart: () => {
+          focusEmulatorCanvas({ click: false });
+          markSessionActive();
+        },
+        announce,
+      });
+    }
 
     if (document.readyState === 'loading') {
       window.addEventListener('DOMContentLoaded', initStage);
