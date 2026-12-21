@@ -35,7 +35,6 @@ floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
 dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: enemies
 MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
-VRAM_ROW_HI_HI    = #0x99       ;; High-RAM VRAM row high bytes (0x9900..0x99C7)
 mask_lut_ready:: .db #0
 _dmb_fill:       .db #0
 
