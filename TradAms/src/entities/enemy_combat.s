@@ -42,6 +42,7 @@ _pec_y2: .db #0
 .globl move_entity_safe_asm
 .globl check_other_enemy_collision_asm
 .globl all_attacks
+.globl active_attack_count
 .globl get_attack_position
 .globl max_attack_into_screen_asm
 .globl player_position
@@ -65,7 +66,6 @@ ENEMY_MOLE = #11
 .globl snake_damage_tail_asm
 .globl overlord_vulnerable
 
-active_attack_count: .db #0
 active_attack_list:  .ds 10
 
 .area _CODE
@@ -79,6 +79,9 @@ active_attack_list:  .ds 10
 ;; Output: None
 ;;===============================================================================
 enemies_bullet_collision_asm::
+	ld a  , (active_attack_count)
+	or a
+	ret z
 	call rebuild_active_enemies_asm
 	ret z
 	;; Build compact active_attack_list; early-out if 0 bullets active

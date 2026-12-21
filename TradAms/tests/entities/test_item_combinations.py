@@ -22,6 +22,7 @@ def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
 
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 2, 15, 2, 5])  # RIGHT, speed=2, life=15, dmg=5
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     pos = vm.cpu.hl
     vm.write_entity(pos, x=40, w=2, y=82, h=6)
@@ -51,6 +52,7 @@ def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
     vm.write_u8(vm.cpu.hl + 2, 20)
 
     vm.write_bytes(atk, [1, 2, 10, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
     vm.write_u8(vm.addr("attack_pierce_cd"), 0)
@@ -86,6 +88,7 @@ def test_full_synergy_bounce_all_four_directions(
 
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, speed, 15, direction, 4])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=x, w=2, y=y, h=6)
     vm.write_u8(vm.addr("attack_bounced"), 0)

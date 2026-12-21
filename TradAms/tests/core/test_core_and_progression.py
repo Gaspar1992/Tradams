@@ -240,8 +240,8 @@ def test_fast_erase_and_sprite_blit_exact_vram_match_all_alignments(vm: TradAmsV
     vm.call("reset_player_mines_asm")
     vm.call("reset_objects_asm")
 
-    sprite_buf = 0x7000
-    ent_buf = 0x7100
+    sprite_buf = 0x8E00
+    ent_buf = 0x8F00
 
     # Test widths 2, 3, 4 (fast unrolled) + 6 (fallback), all 8 scanlines, plus right-edge x=75/y=183 wrap
     cases = [(2, 8, 10, 64 + s) for s in range(8)]

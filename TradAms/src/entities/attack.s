@@ -26,9 +26,8 @@
 .globl clean_last_position_entity
 .globl move_entity_asm
 .globl all_attack_position
-.globl number_of_position_parameters
 .globl check_obstacle_collision_asm
-.globl draw_room_obstacles_asm
+.globl mark_obstacle_dirty_asm
 .globl get_indexed_ptr_asm
 .globl sfx_play_shot_asm
 .globl player_shot_flags
@@ -50,7 +49,8 @@ bullet_height = #6
 attack_pierce_cd:: .ds 10
 attack_arc_step::  .ds 10
 attack_bounced::   .ds 10
-_ua_slot:          .db #0
+_ua_slot:            .db #0
+active_attack_count:: .db #0
 PARABOLIC_ARC_DY:  .db #-3, #-3, #-2, #-2, #-1, #-1, #0, #0, #0, #0, #1, #1, #2, #2, #3, #3
 
 ;; Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
@@ -94,19 +94,26 @@ defineEntityAttack aux , 0 , 0 , 0 , 0 , 0   ;; AUXILIAR
 ;; Output: None (draws active bullets via draw_entity_asm)
 ;;===============================================================================
 draw_attack_asm::
+    ld a , (active_attack_count)
+    or a
+    ret z
     ld b , #max_attack_into_screen          ;; B = Max Number of Iterations
     ld c , #0                               ;; C = Array Pos
     ld hl , #all_attacks                    ;; HL = Pointer to All Attacks
+    ld de , #entity_attack_parameters       ;; DE = Stride (5)
 _loop_draw_attacks:
-    push bc                                 ;; Save BC Values
     ld a , (hl)                             ;; A = Active Value (0 = Disabled)
     or a                                    ;; Active Flags
+    jr z , _next_draw_attack
+    push bc                                 ;; Save BC Values
+    push de                                 ;; Save DE Stride
     push hl                                 ;; Save HL Value
-    call nz , draw_attack                   ;; IF Attack Enabled Call
+    call draw_attack                        ;; Attack Enabled -> Draw
     pop hl                                  ;; Recover HL
-    ld a , #entity_attack_parameters        ;; A = entity_attack_parameters
-    call simple_loop_inc_hl                 ;; HL Loop
-    pop  bc                                 ;; Recover BC Values
+    pop de                                  ;; Recover DE Stride
+    pop bc                                  ;; Recover BC Values
+_next_draw_attack:
+    add hl , de                             ;; HL += entity_attack_parameters
     inc c                                   ;; increment C
     djnz _loop_draw_attacks
 ret
@@ -153,6 +160,8 @@ set_attack_into_screen::
     ld (hl) , #0
     pop ix                              ;; Recover HL into IX
     ld 0(ix) , #1                       ;; Attack Active
+    ld hl , #active_attack_count
+    inc (hl)
     push ix
     push iy
     call sfx_play_shot_asm
@@ -262,7 +271,16 @@ _min_y_axis:
 ret
 disabled_new_attack:
     ex de , hl
+    ld a , (hl)
+    or a
+    ret z
     ld (hl) , #0
+_dec_active_attack_count:
+    ld hl , #active_attack_count
+    ld a , (hl)
+    or a
+    ret z
+    dec (hl)
 ret
 ;;===============================================================================
 ;; FUNCTION GET_DISABLED_ATTACK
@@ -288,21 +306,18 @@ _loop_get_disabled_attack:
 ret
 ;;===============================================================================
 ;; FUNCTION GET_ATTACK_POSITION
-;; Input  Parameters   C = Array Pos
-;; Output Parameters: HL = Attack Position by Array pos
+;; Returns a pointer to the 6-byte position block for attack slot C.
+;; Input:  C = attack slot index (0..9)
+;; Output: HL = &all_attack_position[C * 6]
+;; Preserves: BC, DE, IX, IY
 ;;===============================================================================
 get_attack_position::
-    ld hl , #number_of_position_parameters  ;; HL = Number Pos Params
-    ld b , (hl)                             ;; B = Number of Position Parameters
-    ld a , #0                               ;; A = 0
-_loop_attack_pos:
-    add c                                   ;; A = A + C
-    jr z , _prepare_pointer
-    djnz _loop_attack_pos
-_prepare_pointer:
+    ld a , c
+    add a
+    add c
+    add a
     ld hl , #all_attack_position
-    call simple_loop_inc_hl
-ret
+    jp get_indexed_ptr_asm
 ;;===============================================================================
 ;; FUNCTION UPDATE_ATTACKS_ASM
 ;; Advances all active player projectiles (lifetime, movement, parabolic arc,
@@ -311,19 +326,26 @@ ret
 ;; Output: None
 ;;===============================================================================
 update_attacks_asm::
+    ld a , (active_attack_count)
+    or a
+    ret z
     ld b , #max_attack_into_screen          ;; B = Max Number of Iterations
     ld c , #0                               ;; C = Array Pos
     ld hl , #all_attacks                    ;; HL = Pointer to All Attacks
+    ld de , #entity_attack_parameters       ;; DE = Stride (5)
 _loop_update_attacks:
-    push bc                                 ;; Save BC Values
     ld a , (hl)                             ;; A = Active Value (0 = Disabled)
     or a                                    ;; Active Flags
+    jr z , _next_update_attack
+    push bc                                 ;; Save BC Values
+    push de                                 ;; Save DE Stride
     push hl                                 ;; Save HL Value
-    call nz , update_attack                 ;; IF Attack Enabled Call
+    call update_attack                      ;; Attack Enabled -> Update
     pop hl                                  ;; Recover HL
-    ld a , #entity_attack_parameters        ;; A = entity_attack_parameters
-    call simple_loop_inc_hl                 ;; HL Loop
-    pop  bc                                 ;; Recover BC Values
+    pop de                                  ;; Recover DE Stride
+    pop bc                                  ;; Recover BC Values
+_next_update_attack:
+    add hl , de                             ;; HL += entity_attack_parameters
     inc c                                   ;; increment C
     djnz _loop_update_attacks
 ret
@@ -403,11 +425,13 @@ _ua_chk_obs:
     call check_obstacle_collision_asm
     or a
     jr z , _attack_no_obs
+    push af
     call _try_bounce_attack
     jr nz , _ua_bounced_obs
     call disabled_actual_attack
 _ua_bounced_obs:
-    call draw_room_obstacles_asm
+    pop af
+    call mark_obstacle_dirty_asm
     ret
 _attack_no_obs:
     ld a , 3(ix)                            ;; A = Attack Direction
@@ -462,7 +486,12 @@ ret
 ;; Output: None
 ;;===============================================================================
 disabled_actual_attack::
-    dec 0(ix)               ;; Disable Actual Attack
+    ld a , 0(ix)
+    or a
+    jr z , _daa_clean
+    ld 0(ix) , #0           ;; Disable Actual Attack
+    call _dec_active_attack_count
+_daa_clean:
     push iy                 ;; Save IY
     pop hl                  ;; Recover IY into HL
     call clean_last_position_entity
@@ -498,6 +527,7 @@ _next_reset_atk:
     ld hl , #attack_pierce_cd
     ld b  , #30
     xor a
+    ld (active_attack_count) , a
 _loop_reset_atk_flags:
     ld (hl) , a
     inc hl
