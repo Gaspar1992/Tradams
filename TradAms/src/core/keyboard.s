@@ -2,7 +2,7 @@
 ;; Module: core/keyboard.s
 ;; Description:
 ;;   Keyboard matrix scanner and action bitmask builder. Polls 8 bound keys
-;;   (Q=bit7, E=bit6, ESC=bit5, SPACE=bit4, A=bit3, D=bit2, W=bit1, S=bit0)
+;;   (Q=bit7, E=bit6, ESC/P=bit5, SPACE=bit4, A=bit3, D=bit2, W=bit1, S=bit0)
 ;;   via CPCtelera and packs their pressed states into actual_action.
 ;;
 ;; Engine Integration:
@@ -25,6 +25,7 @@ keys:
     .dw #0x1007 ;; KEY_S	| 0
 
 number_actions 	= #8		  ;; Number of Used Keys
+key_p_code      = #0x0803     ;; KEY_P (Pause alias) | 5
 
 
 
@@ -43,8 +44,8 @@ number_actions 	= #8		  ;; Number of Used Keys
 
 ;; ============================================================================
 ;; keyboard_function
-;;   Scans the CPC keyboard matrix and packs the 8 bound action keys into
-;;   actual_action (bit 7..0 = Q, E, ESC, SPACE, A, D, W, S).
+;;   Scans the CPC keyboard matrix and packs the bound action keys into
+;;   actual_action (bit 7..0 = Q, E, ESC/P, SPACE, A, D, W, S).
 ;; Inputs: None.
 ;; Outputs: A = C = actual_action bitmask; Z flag set if no bound key pressed.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
@@ -55,6 +56,14 @@ keyboard_function::
 	ld b , #number_actions		;; Prepare to KeyBoard Function
 	ld c , #0					;; Bitmask accumulator
 	call key_check				;; Check all Keys
+	push bc						;; Save bitmask accumulator in C
+	ld hl , #key_p_code			;; Secondary pause key: KEY_P (0x0803)
+	call cpct_isKeyPressed_asm	;; Check KEY_P
+	pop bc						;; Recover bitmask in C
+	or a						;; Set Z/NZ flags
+	jr z , _key_p_not_pressed
+	set 5 , c					;; OR KEY_P into pause bit 5
+_key_p_not_pressed:
 	ld hl , #actual_action		;; Actual_Action
 	ld (hl) , c					;; Store bitmask
 	ld a , c

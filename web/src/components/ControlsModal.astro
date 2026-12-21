@@ -1,0 +1,495 @@
+---
+import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButton, formatKeyLabel } from '../utils/controlsConfig';
+---
+
+<div
+  id="controls-modal-overlay"
+  class="controls-modal-overlay"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="controls-modal-title"
+  hidden
+>
+  <div class="controls-modal" data-purpose="controls-modal">
+    <div class="controls-modal-header">
+      <h2 id="controls-modal-title">CONFIGURAR CONTROLES</h2>
+      <button
+        type="button"
+        id="controls-close-btn"
+        class="controls-close-btn"
+        aria-label="Cerrar modal"
+      >
+        ×
+      </button>
+    </div>
+
+    <div class="controls-modal-body">
+      <div class="preset-row" role="group" aria-label="Preajustes de teclado">
+        <button type="button" class="preset-btn active" data-preset="qwerty" aria-pressed="true">
+          QWERTY
+        </button>
+        <button type="button" class="preset-btn" data-preset="azerty" aria-pressed="false">
+          AZERTY
+        </button>
+        <button type="button" class="preset-btn" data-preset="flechas" aria-pressed="false">
+          Flechas
+        </button>
+        <button type="button" class="preset-btn" data-preset="personalizado" aria-pressed="false">
+          Personalizado
+        </button>
+      </div>
+
+      <div class="controller-status-bar">
+        <div class="controller-status" id="gamepad-status">
+          <span class="status-dot" id="gamepad-status-dot" aria-hidden="true"></span>
+          <span id="gamepad-status-text">Sin mando conectado</span>
+        </div>
+
+        <div class="input-tabs" role="tablist" aria-label="Modo de entrada">
+          <button
+            type="button"
+            class="input-tab-btn active"
+            id="tab-teclado"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panel-teclado"
+            data-tab="teclado"
+          >
+            Teclado
+          </button>
+          <button
+            type="button"
+            class="input-tab-btn"
+            id="tab-mando"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-mando"
+            data-tab="mando"
+          >
+            Mando (Gamepad)
+          </button>
+        </div>
+      </div>
+
+      <p id="controls-feedback" class="controls-feedback" aria-live="polite" hidden></p>
+
+      <div
+        id="panel-teclado"
+        class="bindings-panel"
+        role="tabpanel"
+        aria-labelledby="tab-teclado"
+      >
+        <div class="bindings-table-wrapper">
+          <table class="bindings-table">
+            <thead>
+              <tr>
+                <th scope="col">Acción</th>
+                <th scope="col" class="col-binding">Tecla asignada</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ACTIONS.map((action) => (
+                <tr data-kb-row={action.id}>
+                  <td>{action.label}</td>
+                  <td class="col-binding">
+                    <button
+                      type="button"
+                      class="keycap-btn"
+                      data-kb-action={action.id}
+                      aria-label={`Cambiar tecla para ${action.label}`}
+                    >
+                      {formatKeyLabel(KEYBOARD_PRESETS.qwerty[action.id])}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div
+        id="panel-mando"
+        class="bindings-panel"
+        role="tabpanel"
+        aria-labelledby="tab-mando"
+        hidden
+      >
+        <div class="deadzone-row">
+          <label for="gamepad-deadzone">Zona muerta stick izquierdo</label>
+          <div class="deadzone-control">
+            <input
+              type="range"
+              id="gamepad-deadzone"
+              min="0.05"
+              max="0.7"
+              step="0.05"
+              value="0.25"
+            />
+            <span id="gamepad-deadzone-value" class="deadzone-value">25%</span>
+          </div>
+        </div>
+
+        <div class="bindings-table-wrapper">
+          <table class="bindings-table">
+            <thead>
+              <tr>
+                <th scope="col">Acción</th>
+                <th scope="col" class="col-binding">Botón asignado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ACTIONS.map((action) => (
+                <tr data-gp-row={action.id}>
+                  <td>{action.label}</td>
+                  <td class="col-binding">
+                    <button
+                      type="button"
+                      class="keycap-btn"
+                      data-gp-action={action.id}
+                      aria-label={`Cambiar botón de mando para ${action.label}`}
+                    >
+                      {formatGamepadButton(DEFAULT_GAMEPAD_BINDINGS[action.id])}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="gamepad-note">
+          El stick izquierdo y la cruceta (D-Pad) controlan el movimiento automáticamente.
+        </p>
+      </div>
+    </div>
+
+    <div class="controls-modal-footer">
+      <button type="button" id="controls-reset-btn" class="modal-btn secondary">
+        Restablecer
+      </button>
+      <button type="button" id="controls-save-btn" class="modal-btn save">
+        Guardar
+      </button>
+    </div>
+  </div>
+</div>
+
+<style>
+  .controls-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(3, 7, 11, 0.72);
+    backdrop-filter: blur(2px);
+  }
+  .controls-modal-overlay[hidden] {
+    display: none;
+  }
+  .controls-modal {
+    width: 100%;
+    max-width: 520px;
+    max-height: calc(100vh - 32px);
+    display: flex;
+    flex-direction: column;
+    background: #0f172a;
+    border: 1px solid rgba(56, 229, 77, 0.45);
+    border-radius: 8px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+    color: var(--text);
+    overflow: hidden;
+  }
+  .controls-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid rgba(56, 229, 77, 0.25);
+    background: rgba(7, 11, 15, 0.6);
+  }
+  .controls-modal-header h2 {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--cyan);
+  }
+  .controls-close-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 1.25rem;
+    line-height: 1;
+    min-width: 32px;
+    min-height: 32px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .controls-close-btn:hover {
+    color: var(--cyan);
+    border-color: rgba(56, 189, 248, 0.4);
+  }
+  .controls-modal-body {
+    padding: 18px 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .preset-btn {
+    padding: 6px 12px;
+    min-height: 34px;
+    border-radius: 5px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #cbd5e1;
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+  }
+  .preset-btn:hover {
+    border-color: var(--btn-border);
+  }
+  .preset-btn.active {
+    border-color: var(--accent);
+    background: rgba(18, 53, 36, 0.7);
+    color: #6ee7b7;
+    font-weight: 700;
+  }
+  .controller-status-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid #334155;
+    background: rgba(7, 11, 15, 0.6);
+    font-size: 0.78rem;
+  }
+  .controller-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  .controller-status.connected {
+    color: #34d399;
+  }
+  #gamepad-status-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #64748b;
+    flex-shrink: 0;
+  }
+  .controller-status.connected .status-dot {
+    background: #34d399;
+    box-shadow: 0 0 6px rgba(52, 211, 153, 0.7);
+  }
+  .input-tabs {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid #334155;
+    border-radius: 5px;
+    background: #0f172a;
+    padding: 2px;
+    gap: 2px;
+  }
+  .input-tab-btn {
+    padding: 5px 10px;
+    min-height: 28px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.74rem;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+  }
+  .input-tab-btn:hover {
+    color: var(--text);
+  }
+  .input-tab-btn.active {
+    background: rgba(16, 185, 129, 0.25);
+    color: #6ee7b7;
+    font-weight: 700;
+  }
+  .controls-feedback {
+    margin: 0;
+    padding: 7px 10px;
+    border-radius: 5px;
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    background: rgba(15, 37, 55, 0.7);
+    color: var(--cyan);
+    font-size: 0.76rem;
+  }
+  .controls-feedback[hidden] {
+    display: none;
+  }
+  .bindings-panel[hidden] {
+    display: none;
+  }
+  .deadzone-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid #334155;
+    background: rgba(7, 11, 15, 0.45);
+    font-size: 0.78rem;
+    color: var(--text);
+  }
+  .deadzone-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .deadzone-control input[type="range"] {
+    width: 120px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .deadzone-value {
+    min-width: 36px;
+    text-align: right;
+    color: #6ee7b7;
+    font-weight: 700;
+  }
+  .bindings-table-wrapper {
+    border: 1px solid #334155;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .bindings-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    text-align: left;
+  }
+  .bindings-table thead {
+    background: rgba(7, 11, 15, 0.8);
+    color: var(--muted);
+    border-bottom: 1px solid #334155;
+  }
+  .bindings-table th,
+  .bindings-table td {
+    padding: 8px 14px;
+  }
+  .bindings-table tbody tr {
+    border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+    transition: background-color 0.12s;
+  }
+  .bindings-table tbody tr:last-child {
+    border-bottom: none;
+  }
+  .bindings-table tbody tr:hover {
+    background: rgba(30, 41, 59, 0.45);
+  }
+  .bindings-table tbody tr.is-highlighted {
+    background: rgba(6, 78, 59, 0.35);
+    box-shadow: inset 2px 0 0 #34d399;
+  }
+  .bindings-table tbody tr.is-highlighted td:first-child {
+    color: #6ee7b7;
+    font-weight: 700;
+  }
+  .col-binding {
+    text-align: right;
+  }
+  .keycap-btn {
+    min-width: 96px;
+    padding: 5px 10px;
+    min-height: 30px;
+    border-radius: 5px;
+    border: 1px solid #475569;
+    background: #1e293b;
+    color: #f1f5f9;
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+  }
+  .keycap-btn:hover {
+    border-color: var(--cyan);
+  }
+  .keycap-btn.is-capturing {
+    border-color: var(--cyan);
+    background: rgba(15, 37, 55, 0.9);
+    color: var(--cyan);
+    box-shadow: 0 0 0 1px var(--cyan);
+  }
+  tr.is-highlighted .keycap-btn:not(.is-capturing) {
+    border-color: #10b981;
+    background: rgba(6, 78, 59, 0.7);
+    color: #6ee7b7;
+    font-weight: 700;
+  }
+  .gamepad-note {
+    margin: 8px 0 0;
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+  .controls-modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-top: 1px solid rgba(56, 229, 77, 0.25);
+    background: rgba(7, 11, 15, 0.6);
+  }
+  .modal-btn {
+    min-height: 36px;
+    padding: 7px 16px;
+    border-radius: 5px;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s;
+  }
+  .modal-btn.secondary {
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #cbd5e1;
+  }
+  .modal-btn.secondary:hover {
+    border-color: #64748b;
+    color: #fff;
+  }
+  .modal-btn.save {
+    border: 1px solid #10b981;
+    background: #10b981;
+    color: #020617;
+    font-weight: 700;
+  }
+  .modal-btn.save:hover {
+    background: #34d399;
+    border-color: #34d399;
+  }
+</style>
