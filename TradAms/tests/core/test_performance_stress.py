@@ -100,6 +100,7 @@ def run_full_game_frame(vm: TradAmsVM) -> dict[str, int]:
         "clean_moved_player_asm",
         "redraw_room_floor_art_asm",
         "draw_player_early_asm",
+        "draw_dirty_obstacles_asm",
         "draw_stairs_asm",
         "draw_special_room_asm",
         "draw_objects_asm",
@@ -491,3 +492,43 @@ def test_perf_hopper_mole_chaos_4v4(vm: TradAmsVM) -> None:
     )
     assert steady_mean < 210_000
     assert steady_peak < 290_000
+
+
+def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -> None:
+    """Verify draw_dirty_obstacles_asm exits in <30T when clean and redraws only 1 hit obstacle out of 8."""
+    _init_playfield(vm, level=16, room_type=1)
+    obs_addr = vm.addr("room_obstacles")
+    vm.write_u8(vm.addr("room_obstacles_count"), 8)
+    coords = (
+        (16, 58),
+        (28, 58),
+        (40, 58),
+        (52, 58),
+        (16, 124),
+        (28, 124),
+        (40, 124),
+        (52, 124),
+    )
+    for idx, (ox, oy) in enumerate(coords):
+        vm.write_entity(obs_addr + idx * 6, x=ox, w=4, y=oy, h=16)
+
+    # Clean fast-path must exit in < 30 T-states
+    vm.write_u8(vm.addr("obstacle_dirty_mask"), 0)
+    t_clean = vm.call("draw_dirty_obstacles_asm")
+    assert t_clean < 30, f"draw_dirty_obstacles_asm clean path took {t_clean}T (expected <30T)"
+
+    # Place 1 enemy bullet at (39, 62) moving right (+1, 0) into obstacle slot 2 at (40, 58)
+    vm.write_bytes(vm.addr("enemy_hazards"), [1, 1, 0, 45, 39, 1, 39, 62, 4, 62])
+    t_upd = vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 2)
+
+    t_one = vm.call("draw_dirty_obstacles_asm")
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
+
+    t_all = vm.call("draw_room_obstacles_asm")
+    print(
+        f"\n[PERF] Dirty obstacles: clean={t_clean}T | 1-hit update={t_upd:,}T | "
+        f"1-dirty redraw={t_one:,}T vs 8-obstacle full={t_all:,}T"
+    )
+    assert t_one * 4 < t_all, f"Expected 1-obstacle redraw ({t_one}T) << 8-obstacle redraw ({t_all}T)"
+

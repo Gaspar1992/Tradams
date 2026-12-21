@@ -27,16 +27,22 @@ BOSSES_ROOM    = #9
 .globl actual_level
 .globl simple_loop_inc_hl
 .globl clean_last_position_entity
-.globl draw_room_tile
+.globl draw_sprite_at_asm
 .globl frame_redraw_dirty
+.globl blast_fx_x
+.globl blast_fx_y
 
 room_obstacles_count:: .db #0
 room_obstacles:: .ds 48
+obstacle_dirty_mask::   .db #0
 active_room_tier::      .db #0
 active_room_template::  .db #0
 active_room_enemy_cap:: .db #0
-_obs_y1: .db #0
-_obs_y2: .db #0
+_obs_y1:      .db #0
+_obs_y2:      .db #0
+_obs_cur_idx: .db #0
+_obs_bit_lut:
+	.db #0x01, #0x02, #0x04, #0x08, #0x10, #0x20, #0x40, #0x80
 
 SAFE_OBSTACLE_SLOTS:
 	.db 18 , 58
@@ -164,6 +170,7 @@ setup_room_obstacles::
 	xor a
 	ld (room_obstacles_count) , a
 	ld (active_room_enemy_cap) , a
+	ld (obstacle_dirty_mask) , a
 	ld hl , #actual_room
 	inc hl
 	inc hl
@@ -247,6 +254,8 @@ clear_room_obstacles_asm::
 	push de
 	push hl
 	push ix
+	xor a
+	ld (obstacle_dirty_mask) , a
 	ld hl , #room_obstacles_count
 	ld a  , (hl)
 	or a
@@ -271,10 +280,29 @@ _done_clear_obs:
 ret
 
 ;;===============================================================================
+;; _DRAW_ONE_OBSTACLE_IX (internal helper)
+;; Draws the 4x16 obstacle at IX via draw_sprite_at_asm, preserving the exact
+;; Tradams_Obstacle_Tile / Tradams_Obstacle_Chip selection by bit 0 of IXH.
+;; Input: IX = obstacle TEntity pointer | Preserves: IX, IY
+;;===============================================================================
+_draw_one_obstacle_ix:
+	ld c  , 0(ix)
+	ld b  , 3(ix)
+	push ix
+	pop af
+	bit 0 , a
+	ld hl , #Tradams_Obstacle_Tile
+	jr z  , _doix_spr
+	ld hl , #Tradams_Obstacle_Chip
+_doix_spr:
+	ld de , #0x1004                 ;; D = 16 (height), E = 4 (width)
+	jp draw_sprite_at_asm
+
+;;===============================================================================
 ;; DRAW_ROOM_OBSTACLES_ASM
-;; Draws all active room_obstacles via draw_room_tile, alternating between
-;; Tradams_Obstacle_Tile and Tradams_Obstacle_Chip by IX bit 0.
-;; Preserves BC, DE, HL, IX, IY.
+;; Draws all active room_obstacles via draw_sprite_at_asm, alternating between
+;; Tradams_Obstacle_Tile and Tradams_Obstacle_Chip by IXH bit 0, and clears
+;; obstacle_dirty_mask. Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 draw_room_obstacles_asm::
 	push bc
@@ -282,6 +310,8 @@ draw_room_obstacles_asm::
 	push hl
 	push ix
 	push iy
+	xor a
+	ld (obstacle_dirty_mask) , a
 	ld hl , #room_obstacles_count
 	ld a  , (hl)
 	or a
@@ -290,18 +320,7 @@ draw_room_obstacles_asm::
 	ld ix , #room_obstacles
 _loop_draw_obs:
 	push bc
-	push ix
-	ld c  , 0(ix)
-	ld b  , 3(ix)
-	pop af
-	push af
-	bit 0 , a
-	ld hl , #Tradams_Obstacle_Tile
-	jr z  , _draw_obs_spr
-	ld hl , #Tradams_Obstacle_Chip
-_draw_obs_spr:
-	call draw_room_tile
-	pop ix
+	call _draw_one_obstacle_ix
 	ld de , #6
 	add ix , de
 	pop bc
@@ -314,7 +333,169 @@ _done_draw_obs:
 	pop bc
 ret
 
-;; Input: IY = entity TEntity | Output: A = 1 if collision, 0 otherwise (preserves BC, DE, HL, IX, IY)
+;;===============================================================================
+;; DRAW_DIRTY_OBSTACLES_ASM
+;; Returns immediately (28 T) if obstacle_dirty_mask == 0; otherwise clears the
+;; mask and redraws only flagged active obstacles via draw_sprite_at_asm.
+;; Preserves BC, DE, HL, IX, IY.
+;;===============================================================================
+draw_dirty_obstacles_asm::
+	ld a  , (obstacle_dirty_mask)   ;; 13 T
+	or a                            ;;  4 T
+	ret z                           ;; 11 T (28 T total when clean)
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld c  , a                       ;; C = dirty bitmask
+	xor a
+	ld (obstacle_dirty_mask) , a
+	ld a  , (room_obstacles_count)
+	or a
+	jr z  , _ddo_done
+	ld b  , a                       ;; B = active obstacle count
+	ld ix , #room_obstacles
+_ddo_loop:
+	srl c                           ;; Bit 0 -> Carry
+	jr nc , _ddo_next
+	push bc
+	call _draw_one_obstacle_ix
+	pop bc
+_ddo_next:
+	ld a  , c
+	or a
+	jr z  , _ddo_done               ;; Early exit when no dirty bits left
+	ld de , #6
+	add ix , de
+	djnz _ddo_loop
+_ddo_done:
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+ret
+
+;;===============================================================================
+;; MARK_OBSTACLE_DIRTY_ASM
+;; Sets the dirty bit in obstacle_dirty_mask for a 1-based obstacle index (1..8).
+;; Input: A = 1-based obstacle index (1..8) | Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+mark_obstacle_dirty_asm::
+	or a
+	ret z
+	cp #MAX_ROOM_OBSTACLES + 1
+	ret nc
+	push hl
+	push de
+	dec a
+	ld hl , #_obs_bit_lut
+	ld e  , a
+	ld d  , #0
+	add hl , de
+	ld a  , (obstacle_dirty_mask)
+	or (hl)
+	ld (obstacle_dirty_mask) , a
+	pop de
+	pop hl
+ret
+
+;;===============================================================================
+;; MARK_OBSTACLES_IN_BLAST_DIRTY_ASM
+;; Sets bits in obstacle_dirty_mask only for active obstacles whose AABB
+;; overlaps the expiring blast octagon bounding box at (blast_fx_x, blast_fx_y).
+;; Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+mark_obstacles_in_blast_dirty_asm::
+	ld a  , (room_obstacles_count)
+	or a
+	ret z
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld b  , a                       ;; B = active obstacle count
+	;; Blast octagon X range: [max(0, bx - 9), min(255, bx + 11))
+	ld a  , (blast_fx_x)
+	sub #9
+	jr nc , _mbd_x1_ok
+	xor a
+_mbd_x1_ok:
+	ld d  , a                       ;; D = x1
+	ld a  , (blast_fx_x)
+	add #11
+	jr nc , _mbd_x2_ok
+	ld a  , #255
+_mbd_x2_ok:
+	ld e  , a                       ;; E = x2
+	;; Blast octagon Y range: [max(0, by - 22), min(255, by + 30))
+	ld a  , (blast_fx_y)
+	sub #22
+	jr nc , _mbd_y1_ok
+	xor a
+_mbd_y1_ok:
+	ld (_obs_y1) , a
+	ld a  , (blast_fx_y)
+	add #30
+	jr nc , _mbd_y2_ok
+	ld a  , #255
+_mbd_y2_ok:
+	ld (_obs_y2) , a
+	ld c  , #0x01                   ;; C = slot bitmask
+	ld hl , #room_obstacles
+_mbd_loop:
+	;; X overlap: ox < x2 && ox+ow > x1
+	ld a  , (hl)
+	cp e
+	jr nc , _mbd_skip_0
+	inc hl
+	add (hl)
+	cp d
+	jr c  , _mbd_skip_1
+	jr z  , _mbd_skip_1
+	;; Y overlap: y2 > oy && oy+oh > y1
+	inc hl
+	inc hl
+	ld a  , (_obs_y2)
+	cp (hl)
+	jr c  , _mbd_skip_3
+	jr z  , _mbd_skip_3
+	ld a  , (hl)
+	inc hl
+	add (hl)
+	push hl
+	ld hl , #_obs_y1
+	cp (hl)
+	pop hl
+	jr c  , _mbd_skip_4
+	jr z  , _mbd_skip_4
+	;; Overlapping obstacle: mark dirty bit C
+	ld a  , (obstacle_dirty_mask)
+	or c
+	ld (obstacle_dirty_mask) , a
+	jr _mbd_skip_4
+_mbd_skip_0:
+	inc hl
+_mbd_skip_1:
+	inc hl
+	inc hl
+_mbd_skip_3:
+	inc hl
+_mbd_skip_4:
+	inc hl
+	inc hl
+	sla c
+	djnz _mbd_loop
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+ret
+
+;; Input: IY = entity TEntity | Output: A = 1..8 (1-based colliding obstacle index) if collision, 0 otherwise (preserves BC, DE, HL, IX, IY)
 check_obstacle_collision_asm::
 	push bc
 	push de
@@ -377,7 +558,9 @@ _obs_no_collision:
 	xor a
 	jr _obs_ret
 _obs_collided:
-	ld a , #1
+	ld a  , (room_obstacles_count)
+	sub b
+	inc a
 	or a
 _obs_ret:
 	pop iy
@@ -399,6 +582,8 @@ destroy_obstacles_near_asm::
 	push ix
 	push iy
 	ld c  , #0                      ;; C = destroyed count
+	xor a
+	ld (_obs_cur_idx) , a
 	ld a  , (room_obstacles_count)
 	or a
 	jr z  , _don_done
@@ -449,6 +634,7 @@ _don_copy:
 	ld bc , #6
 	ldir
 _don_compacted:
+	call _don_remap_dirty_mask
 	pop bc
 	inc c
 	ld a  , #1
@@ -456,6 +642,8 @@ _don_compacted:
 	djnz _don_loop
 	jr _don_done
 _don_next:
+	ld hl , #_obs_cur_idx
+	inc (hl)
 	ld de , #6
 	add ix , de
 	djnz _don_loop
@@ -466,5 +654,51 @@ _don_done:
 	pop hl
 	pop de
 	pop bc
+ret
+
+;; Remap obstacle_dirty_mask after compacting slot (room_obstacles_count) into (_obs_cur_idx)
+;; Clobbers: AF, BC, DE, HL | Preserves: IX, IY
+_don_remap_dirty_mask:
+	ld a  , (room_obstacles_count)  ;; A = last (0..7)
+	ld b  , a                       ;; B = last
+	ld hl , #_obs_bit_lut
+	ld e  , a
+	ld d  , #0
+	add hl , de
+	ld d  , (hl)                    ;; D = bitmask(last)
+	ld a  , (obstacle_dirty_mask)
+	ld e  , a                       ;; E = old mask
+	and d
+	ld c  , a                       ;; C = old_mask & bitmask(last)
+	ld a  , d
+	cpl
+	and e
+	ld e  , a                       ;; E = mask with bit[last] cleared
+	ld a  , (_obs_cur_idx)
+	cp b                            ;; cur_idx == last?
+	jr z  , _don_mask_store
+	ld b  , e                       ;; B = mask with bit[last] cleared
+	ld hl , #_obs_bit_lut
+	ld e  , a
+	ld d  , #0
+	add hl , de
+	ld d  , (hl)                    ;; D = bitmask(cur_idx)
+	ld a  , d
+	cpl
+	and b
+	ld b  , a                       ;; B = mask with bit[cur_idx] cleared
+	ld a  , c
+	or a
+	jr z  , _don_mask_from_b
+	ld a  , b
+	or d                            ;; Set bit[cur_idx] from old bit[last]
+	jr _don_mask_save
+_don_mask_from_b:
+	ld a  , b
+	jr _don_mask_save
+_don_mask_store:
+	ld a  , e
+_don_mask_save:
+	ld (obstacle_dirty_mask) , a
 ret
 

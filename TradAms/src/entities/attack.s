@@ -28,7 +28,7 @@
 .globl all_attack_position
 .globl number_of_position_parameters
 .globl check_obstacle_collision_asm
-.globl draw_room_obstacles_asm
+.globl mark_obstacle_dirty_asm
 .globl get_indexed_ptr_asm
 .globl sfx_play_shot_asm
 .globl player_shot_flags
@@ -403,11 +403,13 @@ _ua_chk_obs:
     call check_obstacle_collision_asm
     or a
     jr z , _attack_no_obs
+    push af
     call _try_bounce_attack
     jr nz , _ua_bounced_obs
     call disabled_actual_attack
 _ua_bounced_obs:
-    call draw_room_obstacles_asm
+    pop af
+    call mark_obstacle_dirty_asm
     ret
 _attack_no_obs:
     ld a , 3(ix)                            ;; A = Attack Direction
