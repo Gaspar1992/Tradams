@@ -142,6 +142,7 @@ SHOT_BOUNCE    = #0x04
 .globl init_mask_lut_asm
 .globl check_solid_enemy_collision_asm
 .globl actual_action
+.globl trigger_border_flash_asm
 
 .globl number_of_bag_parameters
 .globl number_of_position_parameters
@@ -348,6 +349,15 @@ _consumable_store:
 player_update_asm::
 	call cooldown_control
 	call damage_cooldown_control
+	ld hl , #player_dash_cd
+	ld a  , (hl)
+	or a
+	jr z  , _pu_chk_dash_btn
+	dec (hl)
+_pu_chk_dash_btn:
+	ld a  , (actual_action)
+	bit 7 , a
+	call nz , player_try_dash_asm
 	call dash_control_asm
 	ld hl , #actual_action		;; Actual Action Pointer
 	ld a , (hl)					;; Action Bitmask
@@ -362,10 +372,6 @@ player_update_asm::
 	ld a , (hl)
 	bit 6 , a
 	call nz , player_place_mine
-	ld hl , #actual_action
-	ld a , (hl)
-	bit 7 , a
-	call nz , player_try_dash_asm
 ret
 
 ;;===============================================================================
@@ -396,18 +402,13 @@ _ptd_ifr_ok:
 
 ;;===============================================================================
 ;; FUNCTION DASH_CONTROL_ASM
-;; Decrements player_dash_cd and, while player_dash_timer > 0, moves the player
-;; along player_vision using player_skills speed.
+;; While player_dash_timer > 0, moves the player along player_vision at boosted
+;; dash velocity (2x walking speed, X capped at 6 to prevent obstacle tunneling)
+;; while preserving obstacle and solid-enemy collision reversion in _do_move_axes.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 dash_control_asm::
-	ld hl , #player_dash_cd
-	ld a  , (hl)
-	or a
-	jr z  , _dc_chk_active
-	dec (hl)
-_dc_chk_active:
 	ld hl , #player_dash_timer
 	ld a  , (hl)
 	or a
@@ -425,19 +426,33 @@ _dc_chk_active:
 	jr z  , _dc_right
 	;; 3 = LEFT
 	ld a  , (hl)
+	add a
+	cp #7
+	jr c  , _dc_left_ok
+	ld a  , #6
+_dc_left_ok:
 	neg
 	ld b  , a
 	jp _do_move_axes
 _dc_right:
-	ld b  , (hl)
+	ld a  , (hl)
+	add a
+	cp #7
+	jr c  , _dc_right_ok
+	ld a  , #6
+_dc_right_ok:
+	ld b  , a
 	jp _do_move_axes
 _dc_down:
 	inc hl
-	ld c  , (hl)
+	ld a  , (hl)
+	add a
+	ld c  , a
 	jp _do_move_axes
 _dc_up:
 	inc hl
 	ld a  , (hl)
+	add a
 	neg
 	ld c  , a
 	jp _do_move_axes
@@ -533,6 +548,9 @@ ret
 ;; Output: None
 ;;===============================================================================
 draw_player_asm::
+	ld a  , (player_dash_timer)
+	or a
+	jr nz , _draw_player_force
 	ld hl , #player_damage_cooldown
 	ld  a , (hl)
 	or a
@@ -707,7 +725,9 @@ set_damage_cooldown::
 	ld hl , #player_damage_cooldown
 	ld (hl) , #150
 	ld a  , #3
-	jp sfx_play_id_asm
+	call sfx_play_id_asm
+	ld a  , #0x0C
+	jp trigger_border_flash_asm
 ;;===============================================================================
 ;; FUNCTION CLEAR_PLAYER_ASM
 ;; Erases the player's last VRAM position.

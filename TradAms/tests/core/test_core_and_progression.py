@@ -368,3 +368,75 @@ def test_main_relocates_stack_pointer_to_0xc000(vm: TradAmsVM) -> None:
     vm.cpu.run()
     assert vm.cpu.pc == main_addr + 3
     assert vm.cpu.sp == 0xC000
+
+
+def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: TradAmsVM) -> None:
+    """Verify border-flash triggers set timer, emit Gate Array colour, and restore black (#0x1410)."""
+    ga_writes: list[tuple[int, int]] = []
+    selected_pen = -1
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_pen
+        if (port >> 8) == 0x7F:
+            if (val & 0xC0) == 0x00:
+                selected_pen = val & 0x1F
+            elif (val & 0xC0) == 0x40:
+                ga_writes.append((selected_pen, val))
+
+    vm.cpu.set_output_callback(on_out)
+
+    # 1. Player damage trigger (set_damage_cooldown -> red 0x0C, hw byte 0x4C)
+    vm.call("set_damage_cooldown")
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 6
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0C
+
+    ga_writes.clear()
+    for expected_timer in range(5, 0, -1):
+        vm.call("update_border_flash_asm")
+        assert vm.read_u8(vm.addr("border_flash_timer")) == expected_timer
+        assert ga_writes[-1] == (0x10, 0x4C)
+
+    # Expiry frame restores black (#0x1410 -> pen 0x10, hw ink 0x54)
+    vm.call("update_border_flash_asm")
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 0
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x14
+    assert ga_writes[-1] == (0x10, 0x54)
+
+    # Subsequent idle frame performs no Gate Array writes
+    ga_writes.clear()
+    vm.call("update_border_flash_asm")
+    assert ga_writes == []
+
+    # 2. Overlord enrage trigger (<= 50% HP -> yellow 0x0A, hw byte 0x4A)
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+    vm.call("get_enemy_skills", c=0)
+    skills_ptr = vm.cpu.hl
+    max_hp = vm.read_u8(skills_ptr + 3)
+    vm.write_u8(skills_ptr + 2, max_hp // 2)
+    vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("overlord_enraged")) == 1
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 6
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0A
+    vm.call("update_border_flash_asm")
+    assert ga_writes[-1] == (0x10, 0x4A)
+
+    # 3. Room clear trigger (check_room_clear_asm -> green 0x12, hw byte 0x52)
+    vm.call("reset_border_flash_asm")
+    assert ga_writes[-1] == (0x10, 0x54)
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 6
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x12
+    vm.call("update_border_flash_asm")
+    assert ga_writes[-1] == (0x10, 0x52)
+
+    # 4. Transition reset (reset_room_state) cancels active flash and restores black (#0x1410)
+    ga_writes.clear()
+    vm.call("reset_room_state")
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 0
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x14
+    assert (0x10, 0x54) in ga_writes

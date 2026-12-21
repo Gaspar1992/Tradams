@@ -33,6 +33,7 @@
 .globl set_enemy_sprite_cleanly_asm
 .globl OVERLORD_SPRITE_SHIELD
 .globl OVERLORD_SPRITE_CORE
+.globl trigger_border_flash_asm
 
 ;;===============================================================================
 ;; MAINFRAME OVERLORD FINAL BOSS (type 7): 12x48, spawns on milestone levels 8, 12, 16.
@@ -110,6 +111,8 @@ overlord_state_machine::
     jr c  , _osm_dispatch
     ld a  , #1
     ld (overlord_enraged) , a
+    ld a  , #0x0A
+    call trigger_border_flash_asm
 
 _osm_dispatch:
     ld a  , (overlord_phase)
