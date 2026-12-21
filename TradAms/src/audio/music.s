@@ -73,6 +73,7 @@ music_periods:
 
 music_themes:
     .dw music_track_normal , music_track_special , music_track_boss
+    .dw music_track_title , music_track_gameover , music_track_victory
 
 music_track_normal:
     .db #7                      ;; frames per step
@@ -182,6 +183,74 @@ music_track_boss:
     .db #12 , #34
     .db #0xFF
 
+music_track_title:
+    .db #8                      ;; frames per step (32-step heroic title loop)
+    .db #15 , #27
+    .db #0 , #30
+    .db #15 , #34
+    .db #0 , #39
+    .db #15 , #37
+    .db #0 , #34
+    .db #22 , #30
+    .db #0 , #27
+    .db #11 , #35
+    .db #0 , #34
+    .db #11 , #30
+    .db #0 , #27
+    .db #13 , #25
+    .db #0 , #29
+    .db #13 , #32
+    .db #0 , #37
+    .db #15 , #39
+    .db #0 , #37
+    .db #15 , #34
+    .db #0 , #30
+    .db #18 , #30
+    .db #0 , #34
+    .db #18 , #37
+    .db #0 , #42
+    .db #20 , #32
+    .db #0 , #35
+    .db #20 , #39
+    .db #0 , #35
+    .db #22 , #34
+    .db #0 , #32
+    .db #22 , #29
+    .db #0 , #34
+    .db #0xFF
+
+music_track_gameover:
+    .db #10                     ;; frames per step (12-step one-shot)
+    .db #10 , #34
+    .db #0 , #32
+    .db #8 , #30
+    .db #0 , #29
+    .db #6 , #27
+    .db #0 , #25
+    .db #5 , #24
+    .db #0 , #22
+    .db #10 , #22
+    .db #0 , #0
+    .db #10 , #22
+    .db #0 , #0
+    .db #0xFE
+
+music_track_victory:
+    .db #7                      ;; frames per step (12-step one-shot)
+    .db #13 , #25
+    .db #0 , #29
+    .db #13 , #32
+    .db #0 , #37
+    .db #20 , #36
+    .db #0 , #37
+    .db #20 , #39
+    .db #0 , #41
+    .db #25 , #44
+    .db #0 , #49
+    .db #25 , #49
+    .db #0 , #0
+    .db #0xFE
+
 music_theme::     .db #0xFF      ;; Current theme (0xFF = none)
 music_on::        .db #0         ;; 0 = off, 1 = playing, 2 = silence request, 3 = start request
 music_div:       .db #6         ;; 300Hz interrupt -> 50Hz divider
@@ -193,6 +262,7 @@ music_vol_b::     .db #0
 music_vol_c::     .db #0
 music_fade_state::   .db #0     ;; 0 = idle, 1 = fading out, 2 = fading in
 music_fade_vol::     .db #0     ;; 0 = full volume .. 15 = silent
+music_pause_duck::   .db #0     ;; Extra attenuation while paused (0 or 6)
 music_fade_tick:     .db #0
 music_pending_theme:: .db #0xFF
 
@@ -204,6 +274,7 @@ MUSIC_FADE_SPEED = #3           ;; 50Hz ticks per fade step (~0.9s out + ~0.9s i
 
 .globl ay_write_reg
 .globl actual_room
+.globl audio_muted
 
 .area _CODE
 
@@ -376,10 +447,22 @@ ret
 music_update_asm::
     ld hl , #music_on
     ld a  , (hl)
-    or a
-    ret z
     cp #2
     jp z  , _mu_silence
+    ld a  , (audio_muted)
+    or a
+    jr z  , _mu_not_muted
+    ld e  , #0
+    ld a  , #9
+    call ay_write_reg
+    ld e  , #0
+    ld a  , #10
+    call ay_write_reg
+    ret
+_mu_not_muted:
+    ld a  , (hl)
+    or a
+    ret z
     cp #3
     jr nz , _mu_run
     ld (hl) , #1                ;; Start request: set the mixer once
@@ -404,6 +487,11 @@ _mu_run:
     inc hl
     ld d  , (hl)                ;; DE = step pointer
     ld a  , (de)
+    cp #0xFE
+    jr nz , _mu_chk_loop
+    ld hl , #music_on
+    jp _mu_silence              ;; One-shot track end: stop cleanly
+_mu_chk_loop:
     cp #0xFF
     jr nz , _mu_have_step
     ld hl , #music_start        ;; End of track: loop
@@ -430,10 +518,13 @@ _mu_have_step:
     ld d  , #4                  ;; Channel C tone fine register
     call _mu_note
 _mu_decay:
+    ld a  , (music_fade_vol)
+    ld hl , #music_pause_duck
+    add a , (hl)
+    ld c  , a                   ;; C = music_fade_vol + music_pause_duck
     ld hl , #music_vol_b
     call _mu_vol_step
-    ld hl , #music_fade_vol
-    sub (hl)
+    sub c
     jr nc , _mu_vb_ok
     xor a
 _mu_vb_ok:
@@ -442,8 +533,7 @@ _mu_vb_ok:
     call ay_write_reg
     ld hl , #music_vol_c
     call _mu_vol_step
-    ld hl , #music_fade_vol
-    sub (hl)
+    sub c
     jr nc , _mu_vc_ok
     xor a
 _mu_vc_ok:

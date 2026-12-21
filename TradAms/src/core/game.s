@@ -27,8 +27,9 @@
 .globl cpct_isKeyPressed_asm
 .globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
-.globl music_stop_asm
+.globl music_set_theme_asm
 .globl music_room_theme_asm
+.globl music_pause_duck
 .globl cpct_waitVSYNC_asm
 ;; GENERAL
 .globl interruption_function
@@ -288,7 +289,8 @@ ret
 ;; Preserves: None.
 ;; ============================================================================
 main_menu::
-    call music_stop_asm
+    ld a  , #3                      ;; Title theme
+    call music_set_theme_asm
     call wait_vsync_reset_raster
     call draw_main_menu
 .ifne DEBUG_BUILD
@@ -567,7 +569,13 @@ _game_over:
     xor a
     ld (victory_flag) , a
 _end_run_common:
-    call music_stop_asm
+    ld a  , (victory_flag)
+    or a
+    ld a  , #4                      ;; Game-over stinger
+    jr z  , _erc_play_stinger
+    inc a                           ;; 5 = Victory stinger
+_erc_play_stinger:
+    call music_set_theme_asm
     ;; Wait VSYNC
     call wait_vsync_reset_raster
     call reset_room_state
@@ -593,6 +601,8 @@ _level_wait_loop:
 ret
 
 pause_bucle:
+    ld a  , #6
+    ld (music_pause_duck) , a
     call wait_vsync_reset_raster
     call draw_pause_screen
 _pause_wait_rel1:
@@ -625,6 +635,8 @@ _pause_wait_rel2:
     call draw_objects_asm
     call draw_all_enemies_asm
     call draw_player_asm
+    xor a
+    ld (music_pause_duck) , a
 ret
 
 game_over_bucle:
