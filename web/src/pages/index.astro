@@ -11,7 +11,13 @@ const latest = allReleases[0];
   title="TradAms — Amstrad CPC 6128 Roguelike"
   description="Juega a TradAms directamente en tu navegador con el emulador Amstrad CPC 6128 (RVMPlayer): roguelike en ensamblador Z80 con 40 objetos, 4 jefes 3×1, ZX7B y audio AY-3-8912."
 >
-  <script slot="head" src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js" is:inline></script>
+  <script
+    slot="head"
+    src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js"
+    integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS"
+    crossorigin="anonymous"
+    is:inline
+  ></script>
 
   <header class="hero">
     <h1>TRADAMS</h1>
@@ -21,7 +27,13 @@ const latest = allReleases[0];
   </header>
 
   <div class="stage">
-    <div id="cpc-screen" role="region" aria-label="Pantalla del emulador Amstrad CPC 6128"></div>
+    <div
+      id="cpc-screen"
+      role="region"
+      aria-label="Pantalla del emulador Amstrad CPC 6128"
+      data-dsk-url={`${base}/TradAms.dsk`}
+      data-cdt-url={`${base}/TradAms.cdt`}
+    ></div>
   </div>
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
@@ -170,11 +182,22 @@ const latest = allReleases[0];
     ul { margin: 0; padding-left: 18px; font-size: 0.85rem; line-height: 1.65; }
   </style>
 
-  <script define:vars={{ dskUrl: `${base}/TradAms.dsk`, cdtUrl: `${base}/TradAms.cdt` }}>
+  <script>
+    type RvmPlayerFn = (
+      container: HTMLElement,
+      options: {
+        disk: { type: string; url: string };
+        command: string;
+        warpFrames: number;
+      },
+    ) => void;
+
     const screenEl = document.getElementById('cpc-screen');
     const statusEl = document.getElementById('emu-status');
+    const dskUrl = screenEl?.dataset.dskUrl ?? '';
+    const cdtUrl = screenEl?.dataset.cdtUrl ?? '';
 
-    function announce(msg) {
+    function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
     }
 
@@ -190,7 +213,7 @@ const latest = allReleases[0];
       }
     }
 
-    function setAttrIfChanged(el, name, value) {
+    function setAttrIfChanged(el: Element, name: string, value: string | null | undefined) {
       if (value === null || value === undefined) {
         if (el.hasAttribute(name)) el.removeAttribute(name);
         return;
@@ -201,7 +224,7 @@ const latest = allReleases[0];
       }
     }
 
-    function identifyEmulatorControl(link) {
+    function identifyEmulatorControl(link: HTMLAnchorElement) {
       const pathD = link.querySelector('svg path')?.getAttribute('d') || '';
       const parent = link.parentElement;
       const isLeft = parent?.classList.contains('rvmLeft');
@@ -268,7 +291,7 @@ const latest = allReleases[0];
       return { kind: 'unknown', label: 'Control del emulador', toggle: false, pressed: null };
     }
 
-    function patchEmulatorA11y(root) {
+    function patchEmulatorA11y(root: ParentNode | null) {
       if (!root) return;
       root.querySelectorAll('img:not([alt])').forEach((img) => {
         setAttrIfChanged(img, 'alt', '');
@@ -277,7 +300,7 @@ const latest = allReleases[0];
       root.querySelectorAll('input[type="range"]').forEach((input) => {
         setAttrIfChanged(input, 'aria-label', 'Volumen del emulador Amstrad CPC');
       });
-      root.querySelectorAll('.rvmLeft a, .rvmRight a, a:not([href])').forEach((link) => {
+      root.querySelectorAll<HTMLAnchorElement>('.rvmLeft a, .rvmRight a, a:not([href])').forEach((link) => {
         const control = identifyEmulatorControl(link);
         setAttrIfChanged(link, 'href', '#cpc-screen');
         setAttrIfChanged(link, 'role', 'button');
@@ -355,12 +378,13 @@ const latest = allReleases[0];
         announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
         return;
       }
-      if (typeof rvmPlayer_cpc6128 !== 'function') {
+      const rvmPlayer = (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
+      if (typeof rvmPlayer !== 'function') {
         screenEl.innerHTML = '<p style="padding:24px;color:#f87171;">No se pudo cargar RVMPlayer desde cdn.rvmplayer.org.</p>';
         announce('No se pudo cargar el emulador RVMPlayer.');
         return;
       }
-      rvmPlayer_cpc6128(screenEl, {
+      rvmPlayer(screenEl, {
         disk: {
           type: 'dsk',
           url: dskUrl,
@@ -393,6 +417,10 @@ const latest = allReleases[0];
       }
     });
 
-    window.addEventListener('DOMContentLoaded', bootEmulator);
+    if (document.readyState === 'loading') {
+      window.addEventListener('DOMContentLoaded', bootEmulator);
+    } else {
+      bootEmulator();
+    }
   </script>
 </BaseLayout>
