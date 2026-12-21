@@ -204,6 +204,7 @@ MUSIC_FADE_SPEED = #3           ;; 50Hz ticks per fade step (~0.9s out + ~0.9s i
 
 .globl ay_write_reg
 .globl actual_room
+.globl sfx_active
 
 .area _CODE
 
@@ -254,13 +255,14 @@ music_fade_to_theme_asm::
     ld a  , (music_fade_state)
     or a
     jr nz , _mft_chk_pending
+_mft_chk_same:
     ld a  , (music_theme)
     cp b
     ret z
     jr _mft_chk_active
 _mft_chk_pending:
     cp #1
-    jr nz , _mft_chk_active
+    jr nz , _mft_chk_same
     ld a  , (music_pending_theme)
     cp b
     ret z
@@ -383,6 +385,9 @@ music_update_asm::
     cp #3
     jr nz , _mu_run
     ld (hl) , #1                ;; Start request: set the mixer once
+    ld a  , (sfx_active)
+    or a
+    jr nz , _mu_run             ;; Keep Channel A SFX active until _sfx_stop restores 0x39
     ld e  , #MUSIC_MIXER
     ld a  , #7
     call ay_write_reg
@@ -473,6 +478,10 @@ _mu_fade_step:
     cp #0xFF
     jr z  , _mfs_done
     call _music_load_track_di
+    ld a  , #6
+    ld (music_div) , a
+    ld a  , #1
+    ld (music_on) , a
     ld a  , #2
     ld (music_fade_state) , a
     ld a  , #0xFF
