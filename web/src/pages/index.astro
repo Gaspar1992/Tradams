@@ -11,11 +11,14 @@ const latest = allReleases[0];
   title="TradAms — Amstrad CPC 6128 Roguelike"
   description="Juega a TradAms directamente en tu navegador con el emulador Amstrad CPC 6128 (RVMPlayer): roguelike en ensamblador Z80 con 40 objetos, 4 jefes 3×1, ZX7B y audio AY-3-8912."
 >
+  <link slot="head" rel="preconnect" href="https://cdn.rvmplayer.org" crossorigin />
   <script
     slot="head"
+    id="rvmplayer-script"
     src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js"
     integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS"
     crossorigin="anonymous"
+    defer
     is:inline
   ></script>
 
@@ -33,7 +36,28 @@ const latest = allReleases[0];
       aria-label="Pantalla del emulador Amstrad CPC 6128"
       data-dsk-url={`${base}/TradAms.dsk`}
       data-cdt-url={`${base}/TradAms.cdt`}
-    ></div>
+    >
+      <div class="cpc-facade" id="cpc-facade">
+        <span class="badge cpc-facade-badge">AMSTRAD CPC 6128 · 128 KB · MODE 1</span>
+        <p class="cpc-facade-title">TRADAMS.DSK listo para arrancar</p>
+        <button type="button" class="btn primary cpc-play-btn" id="btn-play">
+          <svg
+            class="cpc-play-icon"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M8 5.14v14l11-7-11-7z" />
+          </svg>
+          <span class="cpc-play-label">Iniciar emulador Amstrad CPC 6128</span>
+        </button>
+        <p class="cpc-facade-hint">
+          El emulador RVMPlayer solo se inicia al pulsar para ahorrar CPU, GPU y batería.
+        </p>
+      </div>
+    </div>
   </div>
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
@@ -109,6 +133,57 @@ const latest = allReleases[0];
       width: 100%;
       aspect-ratio: 4 / 3;
       background: #000;
+    }
+    .cpc-facade {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(8px, 2vw, 14px);
+      padding: clamp(14px, 4vw, 28px);
+      text-align: center;
+      background:
+        radial-gradient(circle at center, rgba(56, 229, 77, 0.12) 0%, rgba(7, 11, 15, 0.96) 72%),
+        repeating-linear-gradient(
+          0deg,
+          rgba(56, 229, 77, 0.04) 0px,
+          rgba(56, 229, 77, 0.04) 1px,
+          transparent 1px,
+          transparent 4px
+        );
+    }
+    .cpc-facade-badge {
+      letter-spacing: 0.1em;
+    }
+    .cpc-facade-title {
+      margin: 0;
+      font-size: clamp(1rem, 2.8vw, 1.35rem);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--text);
+    }
+    .cpc-play-btn {
+      min-height: 48px;
+      padding: 12px 20px;
+      gap: 10px;
+      font-size: clamp(0.84rem, 2.2vw, 0.96rem);
+      box-shadow: 0 0 18px rgba(56, 229, 77, 0.18);
+    }
+    .cpc-play-btn:disabled {
+      cursor: wait;
+      opacity: 0.85;
+    }
+    .cpc-play-icon {
+      flex-shrink: 0;
+    }
+    .cpc-facade-hint {
+      margin: 0;
+      max-width: 440px;
+      color: var(--muted);
+      font-size: clamp(0.74rem, 2vw, 0.84rem);
+      line-height: 1.5;
     }
     #cpc-screen :global(.rvmBar) {
       height: auto;
@@ -192,13 +267,60 @@ const latest = allReleases[0];
       },
     ) => void;
 
+    type BootOptions = {
+      focusAfterBoot?: boolean;
+      isRestart?: boolean;
+    };
+
     const screenEl = document.getElementById('cpc-screen');
     const statusEl = document.getElementById('emu-status');
+    const playBtn = document.getElementById('btn-play') as HTMLButtonElement | null;
+    const rvmScript = document.getElementById('rvmplayer-script') as HTMLScriptElement | null;
     const dskUrl = screenEl?.dataset.dskUrl ?? '';
     const cdtUrl = screenEl?.dataset.cdtUrl ?? '';
 
+    function getRvmPlayer(): RvmPlayerFn | undefined {
+      return (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
+    }
+
+    let scriptState: 'pending' | 'loaded' | 'error' =
+      typeof getRvmPlayer() === 'function'
+        ? 'loaded'
+        : !rvmScript || document.readyState === 'complete'
+          ? 'error'
+          : 'pending';
+    let pendingBootOptions: BootOptions | null = null;
+    let pendingCanvasFocus = false;
+
     function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
+    }
+
+    function focusEmulatorCanvas(): boolean {
+      const rvmLogo = screenEl?.querySelector<HTMLElement>('.rvmLogo');
+      if (rvmLogo) {
+        rvmLogo.click();
+      }
+      const canvas = screenEl?.querySelector('canvas');
+      if (!canvas) return false;
+      canvas.setAttribute('tabindex', '0');
+      canvas.focus();
+      canvas.click();
+      return true;
+    }
+
+    function setFacadeLoading() {
+      if (playBtn) {
+        playBtn.disabled = true;
+        playBtn.setAttribute('aria-busy', 'true');
+        const label = playBtn.querySelector('.cpc-play-label');
+        if (label) {
+          label.textContent = 'Cargando emulador RVMPlayer…';
+        } else {
+          playBtn.textContent = 'Cargando emulador RVMPlayer…';
+        }
+      }
+      announce('Cargando emulador RVMPlayer…');
     }
 
     function hasWebGL() {
@@ -354,14 +476,19 @@ const latest = allReleases[0];
       });
     }
 
-    const observer = new MutationObserver(() => patchEmulatorA11y(screenEl));
+    const observer = new MutationObserver(() => {
+      patchEmulatorA11y(screenEl);
+      if (pendingCanvasFocus && focusEmulatorCanvas()) {
+        pendingCanvasFocus = false;
+      }
+    });
     if (screenEl) {
       observer.observe(screenEl, { childList: true, subtree: true });
     }
     document.addEventListener('fullscreenchange', () => patchEmulatorA11y(screenEl));
 
-    function bootEmulator() {
-      if (!screenEl) return;
+    function bootEmulator(options: BootOptions = {}): boolean {
+      if (!screenEl) return false;
       screenEl.innerHTML = '';
       if (!hasWebGL()) {
         screenEl.innerHTML = `
@@ -376,13 +503,13 @@ const latest = allReleases[0];
             </div>
           </div>`;
         announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
-        return;
+        return false;
       }
-      const rvmPlayer = (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
+      const rvmPlayer = getRvmPlayer();
       if (typeof rvmPlayer !== 'function') {
         screenEl.innerHTML = '<p style="padding:24px;color:#f87171;">No se pudo cargar RVMPlayer desde cdn.rvmplayer.org.</p>';
         announce('No se pudo cargar el emulador RVMPlayer.');
-        return;
+        return false;
       }
       rvmPlayer(screenEl, {
         disk: {
@@ -393,22 +520,80 @@ const latest = allReleases[0];
         warpFrames: 50 * 8,
       });
       patchEmulatorA11y(screenEl);
-      announce('Emulador Amstrad CPC 6128 iniciado.');
+      if (options.focusAfterBoot) {
+        if (!focusEmulatorCanvas()) {
+          pendingCanvasFocus = true;
+        }
+      }
+      announce(options.isRestart ? 'Emulador reiniciado.' : 'Emulador Amstrad CPC 6128 iniciado.');
+      return true;
     }
 
-    document.getElementById('btn-focus')?.addEventListener('click', () => {
-      const canvas = screenEl?.querySelector('canvas');
-      if (canvas) {
-        canvas.setAttribute('tabindex', '0');
-        canvas.focus();
-        canvas.click();
-        announce('Teclado y audio del emulador activados.');
+    function flushPendingBoot() {
+      if (!pendingBootOptions) return;
+      const options = pendingBootOptions;
+      pendingBootOptions = null;
+      bootEmulator(options);
+    }
+
+    function requestBoot(options: BootOptions = {}) {
+      if (!hasWebGL()) {
+        pendingBootOptions = null;
+        bootEmulator(options);
+        return;
       }
+      if (typeof getRvmPlayer() === 'function') {
+        scriptState = 'loaded';
+        pendingBootOptions = null;
+        bootEmulator(options);
+        return;
+      }
+      if (scriptState === 'error') {
+        pendingBootOptions = null;
+        bootEmulator(options);
+        return;
+      }
+      pendingBootOptions = {
+        focusAfterBoot: Boolean(pendingBootOptions?.focusAfterBoot || options.focusAfterBoot),
+        isRestart: Boolean(pendingBootOptions?.isRestart || options.isRestart),
+      };
+      setFacadeLoading();
+    }
+
+    if (rvmScript) {
+      rvmScript.addEventListener('load', () => {
+        scriptState = typeof getRvmPlayer() === 'function' ? 'loaded' : 'error';
+        flushPendingBoot();
+      });
+      rvmScript.addEventListener('error', () => {
+        scriptState = 'error';
+        flushPendingBoot();
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (typeof getRvmPlayer() === 'function') {
+        scriptState = 'loaded';
+      } else if (scriptState === 'pending') {
+        scriptState = 'error';
+      }
+      flushPendingBoot();
+    });
+
+    playBtn?.addEventListener('click', () => {
+      requestBoot({ focusAfterBoot: true });
+    });
+
+    document.getElementById('btn-focus')?.addEventListener('click', () => {
+      if (focusEmulatorCanvas()) {
+        announce('Teclado y audio del emulador activados.');
+        return;
+      }
+      requestBoot({ focusAfterBoot: true });
     });
 
     document.getElementById('btn-restart')?.addEventListener('click', () => {
-      bootEmulator();
-      announce('Emulador reiniciado.');
+      requestBoot({ isRestart: true });
     });
 
     document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
@@ -416,11 +601,5 @@ const latest = allReleases[0];
         screenEl.requestFullscreen();
       }
     });
-
-    if (document.readyState === 'loading') {
-      window.addEventListener('DOMContentLoaded', bootEmulator);
-    } else {
-      bootEmulator();
-    }
   </script>
 </BaseLayout>
