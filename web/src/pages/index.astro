@@ -183,6 +183,15 @@ const latest = allReleases[0];
   </style>
 
   <script>
+    interface RvmController {
+      worker?: Worker;
+      app?: { gl?: WebGLRenderingContext | WebGL2RenderingContext | null };
+      audioContext?: AudioContext;
+      port?: MessagePort;
+      render?: () => void;
+      initAudio?: () => void;
+    }
+
     type RvmPlayerFn = (
       container: HTMLElement,
       options: {
@@ -190,7 +199,23 @@ const latest = allReleases[0];
         command: string;
         warpFrames: number;
       },
-    ) => void;
+    ) => RvmController | undefined;
+
+    interface TrackedListener {
+      target: EventTarget;
+      type: string;
+      listener: EventListenerOrEventListenerObject;
+      options?: boolean | AddEventListenerOptions;
+    }
+
+    interface EmulatorSession {
+      controller: RvmController | null;
+      listeners: TrackedListener[];
+      disposed: boolean;
+    }
+
+    let activeController: RvmController | null = null;
+    let activeSession: EmulatorSession | null = null;
 
     const screenEl = document.getElementById('cpc-screen');
     const statusEl = document.getElementById('emu-status');
@@ -203,11 +228,17 @@ const latest = allReleases[0];
 
     function hasWebGL() {
       try {
+        if (!window.WebGLRenderingContext) return false;
         const c = document.createElement('canvas');
-        return Boolean(
-          window.WebGLRenderingContext &&
-            (c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl')),
-        );
+        const gl =
+          (c.getContext('webgl2') as WebGL2RenderingContext | null) ||
+          (c.getContext('webgl') as WebGLRenderingContext | null) ||
+          (c.getContext('experimental-webgl') as WebGLRenderingContext | null);
+        if (gl) {
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+          return true;
+        }
+        return false;
       } catch {
         return false;
       }
@@ -360,8 +391,154 @@ const latest = allReleases[0];
     }
     document.addEventListener('fullscreenchange', () => patchEmulatorA11y(screenEl));
 
+    function captureListeners<T>(target: EventTarget, session: EmulatorSession, fn: () => T): T {
+      const hadOwn = Object.prototype.hasOwnProperty.call(target, 'addEventListener');
+      const origAdd = target.addEventListener;
+      const wrappedAdd: typeof target.addEventListener = function (
+        this: EventTarget,
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (session.disposed) return;
+        if (listener) {
+          session.listeners.push({ target, type, listener, options });
+        }
+        return origAdd.call(this, type, listener, options);
+      };
+      target.addEventListener = wrappedAdd;
+      try {
+        return fn();
+      } finally {
+        if (hadOwn) {
+          target.addEventListener = origAdd;
+        } else {
+          delete (target as { addEventListener?: unknown }).addEventListener;
+        }
+      }
+    }
+
+    function wrapControllerInitAudio(controller: RvmController, session: EmulatorSession) {
+      if (typeof controller.initAudio !== 'function') return;
+      const origInitAudio = controller.initAudio.bind(controller);
+      controller.initAudio = () => {
+        if (session.disposed) return;
+        const audioWorkletProto =
+          typeof AudioWorklet !== 'undefined' ? AudioWorklet.prototype : undefined;
+        const origAddModule = audioWorkletProto?.addModule;
+
+        if (!audioWorkletProto || typeof origAddModule !== 'function') {
+          captureListeners(window, session, () => origInitAudio());
+          return;
+        }
+
+        const wrappedAddModule = function (
+          this: AudioWorklet,
+          moduleURL: string | URL,
+          options?: WorkletOptions,
+        ): Promise<void> {
+          const promise = origAddModule.call(this, moduleURL, options);
+          const origThen = promise.then.bind(promise);
+          promise.then = function <TResult1 = void, TResult2 = never>(
+            onFulfilled?: ((value: void) => TResult1 | PromiseLike<TResult1>) | null,
+            onRejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+          ): Promise<TResult1 | TResult2> {
+            const guardedFulfilled =
+              typeof onFulfilled === 'function'
+                ? (value: void) => {
+                    if (session.disposed) return undefined as unknown as TResult1;
+                    return captureListeners(window, session, () => onFulfilled(value));
+                  }
+                : onFulfilled;
+            const guardedRejected =
+              typeof onRejected === 'function'
+                ? onRejected
+                : (err: unknown) => {
+                    if (session.disposed) return undefined as unknown as TResult2;
+                    throw err;
+                  };
+            return origThen(guardedFulfilled, guardedRejected);
+          } as typeof promise.then;
+          return promise;
+        };
+
+        audioWorkletProto.addModule = wrappedAddModule;
+        try {
+          captureListeners(window, session, () => origInitAudio());
+        } finally {
+          audioWorkletProto.addModule = origAddModule;
+        }
+      };
+    }
+
+    function teardownEmulator() {
+      const session = activeSession;
+      const controller = activeController ?? session?.controller ?? null;
+
+      if (session) {
+        session.disposed = true;
+      }
+
+      if (controller) {
+        // Stop the self-rescheduling requestAnimationFrame render loop.
+        controller.render = () => {};
+        // Block any late audio initialization before terminating the worker.
+        controller.initAudio = () => {};
+
+        try {
+          controller.worker?.terminate();
+        } catch {
+          // Ignore errors from already-terminated workers.
+        }
+
+        try {
+          if (controller.port) {
+            controller.port.onmessage = null;
+            controller.port.close();
+          }
+        } catch {
+          // Ignore errors from already-closed MessagePorts.
+        }
+
+        try {
+          const closeResult = controller.audioContext?.close();
+          if (closeResult && typeof closeResult.catch === 'function') {
+            closeResult.catch(() => {});
+          }
+        } catch {
+          // Ignore errors from already-closed AudioContexts.
+        }
+      }
+
+      try {
+        let gl: WebGLRenderingContext | WebGL2RenderingContext | null | undefined = controller?.app?.gl;
+        if (!gl && screenEl) {
+          const canvas = screenEl.querySelector('canvas');
+          if (canvas) {
+            gl =
+              (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
+              (canvas.getContext('webgl') as WebGLRenderingContext | null);
+          }
+        }
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {
+        // Ignore errors releasing the WebGL context.
+      }
+
+      if (session) {
+        for (const { target, type, listener, options } of session.listeners) {
+          target.removeEventListener(type, listener, options);
+        }
+        session.listeners.length = 0;
+      }
+
+      activeController = null;
+      activeSession = null;
+    }
+
     function bootEmulator() {
       if (!screenEl) return;
+      teardownEmulator();
       screenEl.innerHTML = '';
       if (!hasWebGL()) {
         screenEl.innerHTML = `
@@ -384,14 +561,29 @@ const latest = allReleases[0];
         announce('No se pudo cargar el emulador RVMPlayer.');
         return;
       }
-      rvmPlayer(screenEl, {
-        disk: {
-          type: 'dsk',
-          url: dskUrl,
-        },
-        command: 'run"tradams\n',
-        warpFrames: 50 * 8,
-      });
+      const session: EmulatorSession = {
+        controller: null,
+        listeners: [],
+        disposed: false,
+      };
+      const controller = captureListeners(document, session, () =>
+        captureListeners(window, session, () =>
+          rvmPlayer(screenEl, {
+            disk: {
+              type: 'dsk',
+              url: dskUrl,
+            },
+            command: 'run"tradams\n',
+            warpFrames: 50 * 8,
+          }),
+        ),
+      );
+      session.controller = controller ?? null;
+      activeSession = session;
+      activeController = controller ?? null;
+      if (controller) {
+        wrapControllerInitAudio(controller, session);
+      }
       patchEmulatorA11y(screenEl);
       announce('Emulador Amstrad CPC 6128 iniciado.');
     }
@@ -416,6 +608,8 @@ const latest = allReleases[0];
         screenEl.requestFullscreen();
       }
     });
+
+    window.addEventListener('pagehide', teardownEmulator);
 
     if (document.readyState === 'loading') {
       window.addEventListener('DOMContentLoaded', bootEmulator);
