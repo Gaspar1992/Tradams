@@ -353,3 +353,110 @@ def test_keyboard_function_binds_key_p_and_key_esc_to_pause_bit5(vm: TradAmsVM) 
     press(0x0807)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x22
+
+
+def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -> None:
+    """Verify keyboard_function maps CPC Joystick 0 row-9 inputs into actual_action while preserving IX/IY."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def press(keycode: int) -> None:
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        matrix[row] &= (~mask) & 0xFF
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    joy0_cases = [
+        (0x0109, 0x02),  # Joy0_Up    -> bit 1
+        (0x0209, 0x01),  # Joy0_Down  -> bit 0
+        (0x0409, 0x08),  # Joy0_Left  -> bit 3
+        (0x0809, 0x04),  # Joy0_Right -> bit 2
+        (0x1009, 0x10),  # Joy0_Fire1 -> bit 4
+        (0x2009, 0x80),  # Joy0_Fire2 -> bit 7
+    ]
+    for keycode, expected_bit in joy0_cases:
+        reset_matrix()
+        press(keycode)
+        vm.call("keyboard_function", ix=0x1357, iy=0x2468)
+        assert vm.read_u8(vm.addr("actual_action")) == expected_bit
+        assert vm.cpu.a == expected_bit
+        assert vm.cpu.ix == 0x1357 and vm.cpu.iy == 0x2468
+
+    # Diagonal Joy0 + Fire1 + keyboard Mine (KEY_E 0x0407, bit 6) OR together cleanly
+    reset_matrix()
+    press(0x0809)  # Joy0_Right -> bit 2 (0x04)
+    press(0x0209)  # Joy0_Down  -> bit 0 (0x01)
+    press(0x1009)  # Joy0_Fire1 -> bit 4 (0x10)
+    press(0x0407)  # KEY_E      -> bit 6 (0x40)
+    vm.call("keyboard_function", ix=0xABCD, iy=0xEF01)
+    assert vm.read_u8(vm.addr("actual_action")) == (0x04 | 0x01 | 0x10 | 0x40)
+    assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
+
+
+def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsVM) -> None:
+    """Verify main_menu and game_over_bucle debounce held Joy0_Fire1/Fire2 and advance with rows 0..8 idle."""
+    for entry_symbol, fire_keycode in (
+        ("main_menu", 0x1009),        # Joy0_Fire1
+        ("game_over_bucle", 0x1009),  # Joy0_Fire1
+        ("main_menu", 0x2009),        # Joy0_Fire2
+        ("game_over_bucle", 0x2009),  # Joy0_Fire2
+    ):
+        matrix = [0xFF] * 10
+        selected_row = 0
+        vsync_ticks = 0
+
+        # Scripted frames across VSYNC ticks (rows 0..8 remain 0xFF throughout):
+        #   ticks 1..3: Fire held on entry (must wait in release1 debounce)
+        #   ticks 4..5: Fire released (enters wait-for-press)
+        #   ticks 6..7: Fire pressed (triggers start/restart, enters release2 debounce)
+        #   ticks 8+  : Fire released (exits menu / game-over loop)
+        def update_matrix_for_tick(tick: int, code: int = fire_keycode) -> None:
+            for i in range(10):
+                matrix[i] = 0xFF
+            if tick in (1, 2, 3, 6, 7):
+                row = code & 0xFF
+                mask = (code >> 8) & 0xFF
+                matrix[row] &= (~mask) & 0xFF
+
+        def on_out(port: int, val: int) -> None:
+            nonlocal selected_row
+            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+                selected_row = val & 0x0F
+
+        def on_in(port: int) -> int:
+            nonlocal vsync_ticks
+            hi = port >> 8
+            if hi == 0xF5:
+                vsync_ticks += 1
+                update_matrix_for_tick(vsync_ticks)
+                return 0xFF
+            if hi == 0xF4 and 0 <= selected_row < 10:
+                return matrix[selected_row]
+            return 0xFF
+
+        vm.cpu.set_output_callback(on_out)
+        vm.cpu.set_input_callback(on_in)
+        vm.call(entry_symbol, max_ticks=5_000_000)
+
+        # Must have waited through initial held-fire debounce, press, and post-press release
+        assert vsync_ticks >= 8, (
+            f"{entry_symbol} returned too early on 0x{fire_keycode:04X} (ticks={vsync_ticks})"
+        )
+        # Rows 0..8 were never pressed
+        assert matrix[:9] == [0xFF] * 9
