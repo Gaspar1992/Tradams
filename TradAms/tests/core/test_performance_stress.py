@@ -393,6 +393,8 @@ def test_perf_micro_optimizations_impact(vm: TradAmsVM) -> None:
     )
     assert t_floor_idle < 100
     assert t_obj_skip < 100
+    assert t_obj_draw < 100
+    assert vm.read_u8(vm.addr("ext_obj_sprites_ready")) == 0
     assert t_bar_skip * 4 < t_bar_draw
     assert t_zx7b < 100_000
 

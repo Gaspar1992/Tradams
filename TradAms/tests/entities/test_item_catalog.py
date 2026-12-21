@@ -164,3 +164,69 @@ def test_hide_room_objects_and_overlap_dirty_marking(vm: TradAmsVM) -> None:
     ticks = vm.call("hide_room_objects_asm")
     assert ticks < 50_000
 
+
+def test_lazy_ext_sprites_decompress_only_for_extended_ids(vm: TradAmsVM) -> None:
+    """Verify draw_objects_asm skips ZX7B decrunch for IDs 1..16 and decrunches on first ID 17..40."""
+    vm.call("init_mask_lut_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("reset_objects_asm")
+    vm.write_u8(vm.addr("ext_obj_sprites_ready"), 0)
+    vm.write_bytes(0x9100, [0] * 1536)
+
+    # Spawn basic item (ID 16 = symbol_a, boundary of built-in _DATA sprites)
+    vm.call("set_object_screen_asm", d=16, bc=(80 << 8) | 20)
+    vm.call("draw_objects_asm")
+    assert vm.read_u8(vm.addr("ext_obj_sprites_ready")) == 0
+    assert vm.read_bytes(0x9100, 1536) == bytes(1536)
+
+    # Spawn extended item (ID 17 = cpu_overclock, first extended sprite)
+    vm.call("set_object_screen_asm", d=17, bc=(80 << 8) | 40)
+    vm.call("draw_objects_asm")
+    assert vm.read_u8(vm.addr("ext_obj_sprites_ready")) == 1
+    decompressed = vm.read_bytes(0x9100, 1536)
+    assert any(decompressed)
+    sprites = [decompressed[i * 64 : (i + 1) * 64] for i in range(24)]
+    assert all(any(spr) for spr in sprites)
+    assert len(set(sprites)) == 24
+
+
+def test_active_objects_count_invariant_and_empty_redraw_fast_path(vm: TradAmsVM) -> None:
+    """Verify active_objects_count tracks spawn/consume/reset and empty draw_objects_asm skips decrunch."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.write_u8(vm.addr("ext_obj_sprites_ready"), 0)
+
+    # Reset zeroes counter and clears dirty_groups bit 1
+    vm.write_u8(vm.addr("dirty_groups"), 0x02)
+    vm.call("reset_objects_asm")
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) == 0
+
+    # Empty pool with dirty bit set must return early (<100T) without calling init_extra_objects_sprites_asm
+    vm.write_u8(vm.addr("dirty_groups"), 0x02)
+    t_empty = vm.call("draw_objects_asm")
+    assert t_empty < 100
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) == 0
+    assert vm.read_u8(vm.addr("ext_obj_sprites_ready")) == 0
+
+    # Spawn two objects (free + priced) -> count increments to 2
+    vm.call("set_object_screen_asm", d=6, bc=(80 << 8) | 20)
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+    vm.call("set_priced_object_screen_asm", d=7, bc=(80 << 8) | 40, a=3)
+    assert vm.read_u8(vm.addr("active_objects_count")) == 2
+
+    # Consume both objects -> count decrements back to 0
+    pos_hl = vm.addr("all_position_objects")
+    vm.call("use_object_asm", d=6, c=0, hl=pos_hl)
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+    vm.call("use_object_asm", d=7, c=1, hl=pos_hl + 6)
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+
+    # Spawn again then reset -> count returns to 0
+    vm.call("set_object_screen_asm", d=17, bc=(80 << 8) | 30)
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+    vm.call("reset_objects_asm")
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+
+

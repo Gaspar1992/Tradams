@@ -130,7 +130,15 @@ def test_clean_marks_floor_heal_only_near_decor(vm):
 
 
 def test_floor_heal_re_marks_objects_dirty(vm: TradAmsVM) -> None:
-    """Verify center emblem floor healing re-marks dirty_groups bits 0-1 for special room and objects."""
+    """Verify center emblem floor healing marks dirty_groups bit 0 always and bit 1 only when objects are active."""
+    vm.call("reset_objects_asm")
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)  # center CPU chip
+    vm.call("redraw_room_floor_art_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x03) == 0x01
+
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("set_object_screen_asm", d=6, bc=(92 << 8) | 22)
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_u8(vm.addr("floor_heal_needed"), 0x40)  # center CPU chip
     vm.call("redraw_room_floor_art_asm")
