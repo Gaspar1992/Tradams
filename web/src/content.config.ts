@@ -1,5 +1,6 @@
 import { defineCollection, z } from 'astro:content';
 import { glob } from 'astro/loaders';
+import { ALLOWED_RELEASE_URL_PREFIX, isValidReleaseUrl } from './utils/releaseUrl';
 
 const releases = defineCollection({
   loader: glob({ pattern: '**/*.md', base: './src/content/releases' }),
@@ -17,7 +18,9 @@ const releases = defineCollection({
     testsCount: z.number(),
     techStack: z.array(z.string()),
     highlights: z.array(z.string()),
-    releaseUrl: z.string(),
+    releaseUrl: z.string().refine(isValidReleaseUrl, {
+      message: `releaseUrl must be an HTTPS URL starting with ${ALLOWED_RELEASE_URL_PREFIX}`,
+    }),
   }),
 });
 
