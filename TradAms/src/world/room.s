@@ -254,10 +254,8 @@ Tile_Width      = #4       ;; TileSet Width
 Tile_Height     = #16      ;; TileSet Height
 Screen_Start    = #0xC000  ;; Screen Start
 N_Tile_WIDTH    = #20	   ;; Number of Tiles (Width Screen)
-N_Tile_HEIGHT   = #12	   ;; Number of Tiles (Height Screen)
 
 ;; INITIAL CONSTRUCTION POS (YX)
-C_H_1 = #0x0800
 C_H_2 = #0x1800
 C_H_3 = #0xB800
 C_V_1 = #0x2800
@@ -305,7 +303,6 @@ definedRoom actual
 
 definedRoom initValues
 
-MAX_NUMBER_GENERATED_ROOMS  = #25
 NUMBER_OF_GENERATED_ROOMS:: .db #0
 room_walls_drawn::   .db #0
 breached_room_hard:: .db #0

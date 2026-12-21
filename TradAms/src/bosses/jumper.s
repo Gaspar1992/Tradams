@@ -43,7 +43,6 @@ JUMPER_STEP_Y             = #8      ;; Lines per tick
 JUMPER_CENTER_X           = #4      ;; (boss width - player width) / 2
 JUMPER_CENTER_Y           = #16     ;; (boss height - player height) / 2
 
-JUMPER_PHASE_CROUCH = #0
 JUMPER_PHASE_JUMP   = #1
 JUMPER_PHASE_LAND   = #2
 JUMPER_PHASE_TIRED  = #3

@@ -38,8 +38,6 @@
 ;; Head is permanently immune; player must destroy segments from tail inward.
 ;;===============================================================================
 SNAKE_INIT_SEGMENTS = #5
-SNAKE_TRAIL_LEN     = #32
-SNAKE_TRAIL_STEP    = #3
 
 SNAKE_X_MIN = #6
 SNAKE_X_MAX = #66

@@ -102,13 +102,6 @@ player_sprites:
     .dw sprite_player_1 , sprite_player_2 , sprite_player_3 , sprite_player_4
 actual_sprite: .dw sprite_player_1
 
-MINE_BUTTON     = #7
-SPACE_BUTTON 	= #5
-LEFT_BUTTON 	= #4	
-RIGHT_BUTTON 	= #3						
-UP_BUTTON 		= #2					
-DOWN_BUTTON 	= #1						
-
 player_cooldown: .db #0
 player_damage_cooldown:: .db #0
 player_shot_flags:: .db #0
