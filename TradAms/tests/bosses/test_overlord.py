@@ -243,3 +243,73 @@ def test_overlord_patrol_clears_dirty_bit_with_clean_vram_and_zero_ghosts(vm: Tr
     vm.erase_box_vram(ex, ey, 12, 48)
     assert vm.find_leftover_playfield_pixels() == []
 
+
+def test_overlord_enrage_triggers_explosion_and_border_flash_once(vm: TradAmsVM) -> None:
+    """Verify Overlord triggers explosion SFX and bright red border flash once at <= 50% HP and restores black."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+
+    io_writes: list[tuple[int, int]] = []
+    vm.cpu.set_output_callback(lambda port, val: io_writes.append((port, val)))
+
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    life_addr = vm.addr("all_enemy_skills") + 2
+    vm.write_u8(life_addr, 44)  # 44 <= 88 / 2
+    vm.call("overlord_state_machine")
+
+    assert vm.read_u8(vm.addr("overlord_enraged")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 2  # explosion SFX
+    assert vm.read_u8(vm.addr("overlord_enrage_flash")) == 8
+    ga_vals = [val for port, val in io_writes if (port >> 8) == 0x7F]
+    assert 0x10 in ga_vals and 0x4C in ga_vals  # border pen 0x10 -> bright red 0x4C
+
+    # Subsequent ticks must NOT re-trigger explosion SFX and must restore black border (0x54) on expiry
+    io_writes.clear()
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    for _ in range(8):
+        vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("overlord_enrage_flash")) == 0
+    ga_vals_after = [val for port, val in io_writes if (port >> 8) == 0x7F]
+    assert 0x10 in ga_vals_after and 0x54 in ga_vals_after  # border restored to black
+
+
+def test_overlord_minion_spawn_avoids_player_and_falls_back_or_defers(vm: TradAmsVM) -> None:
+    """Verify Overlord avoids spawning a minion inside player safety box at (18, 120) or (54, 120)."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+
+    # Case 1: Player stands at (18, 120) -> slot 1 must fall back to alternate (54, 120)
+    vm.write_entity(vm.addr("player_position"), x=18, w=4, y=120, h=16)
+    vm.write_u8(vm.addr("overlord_phase"), 1)
+    vm.write_u8(vm.addr("overlord_timer"), 1)
+    vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 5) == 1
+    vm.call("get_enemy_position", bc=1)
+    assert vm.read_u8(vm.cpu.hl) == 54
+    assert vm.read_u8(vm.cpu.hl + 3) == 120
+
+    # Case 2: Slot 1 occupies (54, 120) and player still at (18, 120) -> both coords unsafe, defer slot 2
+    vm.write_u8(vm.addr("overlord_phase"), 1)
+    vm.write_u8(vm.addr("overlord_timer"), 1)
+    vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 10) == 0
+
+    # Case 3: Move slot 1 minion away and put player at (54, 120) -> slot 2 falls back to (18, 120)
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=12, w=4, y=54, h=16)
+    vm.write_entity(vm.addr("player_position"), x=54, w=4, y=120, h=16)
+    vm.write_u8(vm.addr("overlord_phase"), 1)
+    vm.write_u8(vm.addr("overlord_timer"), 1)
+    vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("all_defined_enemies") + 10) == 1
+    vm.call("get_enemy_position", bc=2)
+    assert vm.read_u8(vm.cpu.hl) == 18
+    assert vm.read_u8(vm.cpu.hl + 3) == 120
+
+

@@ -204,3 +204,88 @@ def test_destroy_obstacles_near_mine_compacts_and_clears_collision(vm: TradAmsVM
     # Collision at old spot is gone
     vm.call("check_obstacle_collision_asm", iy=mine_entity)
     assert vm.cpu.a == 0
+
+
+def test_bet_room_third_gamble_preserves_outcome_message(vm: TradAmsVM) -> None:
+    """Verify the third Bet Room gamble keeps its win/loss banner on HUD row 2 instead of SR_MSG_SAC."""
+    def _render_row2(msg_bytes: list[int]) -> list[bytes]:
+        tmp = TradAmsVM()
+        tmp.write_bytes(0x9000, msg_bytes)
+        tmp.call("hud_show_msg_asm", hl=0x9000)
+        return [tmp.read_bytes(tmp.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    sac_vram = _render_row2([19, 1, 3, 18, 9, 6, 9, 3, 5, 0, 15, 11, 99])       # "SACRIFICE OK"
+    valid_outcomes = [
+        _render_row2([23, 9, 14, 0, 31, 0, 2, 9, 20, 19, 99]),                   # "WIN 4 BITS"
+        _render_row2([23, 9, 14, 0, 9, 20, 5, 13, 99]),                          # "WIN ITEM"
+        _render_row2([14, 15, 0, 12, 21, 3, 11, 99]),                            # "NO LUCK"
+    ]
+
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("player_bag"), 10)  # >= 2 bits
+    sr_mode_addr = vm.addr("sr_mode")
+    vm.write_u8(sr_mode_addr, 3)      # sr_mode = BET
+    vm.write_u8(sr_mode_addr + 2, 1)  # sr_uses = 1 (final 3rd gamble)
+    vm.write_u8(sr_mode_addr + 3, 0)  # sr_cooldown = 0
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+
+    vm.call("update_special_room_asm")
+
+    assert vm.read_u8(sr_mode_addr) == 0      # Bet room finished
+    assert vm.read_u8(sr_mode_addr + 2) == 0  # sr_uses decremented to 0
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 != sac_vram, "Third gamble must not overwrite outcome with SACRIFICE OK"
+    assert row2 in valid_outcomes, "Row 2 must preserve WIN 4 BITS, WIN ITEM, or NO LUCK"
+
+
+def test_secret_wall_randomizes_across_rng_seeds_and_draws_multistroke_crack(vm: TradAmsVM) -> None:
+    """Verify init_secret_wall_asm varies eligible connector walls across seeds and draws jagged crack."""
+    # Build a synthetic map with 4 CONNECTOR_ROOMs, each having 3 free walls
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 4)
+    rooms = [
+        1, 0x80, 1, 0,  # room 1: DOWN used, UP/RIGHT/LEFT free
+        2, 0x40, 1, 0,  # room 2: UP used
+        3, 0x20, 1, 0,  # room 3: RIGHT used
+        4, 0x10, 1, 0,  # room 4: LEFT used
+    ]
+    vm.write_bytes(vm.addr("generated_rooms"), rooms)
+    conn_vals = [128, 64, 32, 16]
+
+    placements: set[tuple[int, int]] = set()
+    for _ in range(24):
+        vm.call("init_secret_wall_asm")
+        sw_room = vm.read_u8(vm.addr("secret_wall_room"))
+        sw_dir = vm.read_u8(vm.addr("secret_wall_dir"))
+        assert sw_room in (1, 2, 3, 4)
+        assert 0 <= sw_dir <= 3
+        mask = rooms[(sw_room - 1) * 4 + 1]
+        assert (mask & conn_vals[sw_dir]) == 0
+        placements.add((sw_room, sw_dir))
+    assert len(placements) >= 4, f"Expected randomized secret wall placements, got {placements}"
+
+    # Verify draw_secret_wall_crack_asm renders the high-contrast multi-stroke jagged crack
+    sw_room, sw_dir = next(iter(placements))
+    vm.write_u8(vm.addr("secret_wall_room"), sw_room)
+    vm.write_u8(vm.addr("secret_wall_dir"), sw_dir)
+    vm.write_u8(vm.addr("secret_wall_opened"), 0)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("actual_room"), sw_room)
+
+    dp_addr = vm.addr("DOORS_POSITIONS") + sw_dir * 2
+    bx = vm.read_u8(dp_addr)
+    by = vm.read_u8(dp_addr + 1)
+    # Pre-fill wall area with 0x55 so we can observe dark 0x00 fissure stroke as well as 0xFF/0x0F
+    for y in range(by, by + 16):
+        vm.write_bytes(vm.cpc_vram_addr(bx, y), b"\x55" * 4)
+
+    vm.call("draw_secret_wall_crack_asm")
+
+    # Top bright stroke (bx+1..bx+2, by+2..by+4) = 0xFF
+    assert vm.read_bytes(vm.cpc_vram_addr(bx + 1, by + 2), 2) == b"\xFF\xFF"
+    # Mid dark fissure (bx+2..bx+3, by+5..by+8) = 0x00
+    assert vm.read_bytes(vm.cpc_vram_addr(bx + 2, by + 5), 2) == b"\x00\x00"
+    # Bottom bright stroke (bx+1..bx+2, by+9..by+11) = 0xFF
+    assert vm.read_bytes(vm.cpc_vram_addr(bx + 1, by + 9), 2) == b"\xFF\xFF"
+    # Left glitch accent notch (bx+0, by+6..by+7) = 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(bx, by + 6)) == 0x0F
+
