@@ -215,6 +215,11 @@ const jsonLd = {
         font-size: 0.82rem;
       }
       code { color: var(--accent); }
+      :not(pre) > code { overflow-wrap: anywhere; }
+      .scroll-region {
+        overflow-x: auto;
+        max-width: 100%;
+      }
       .sr-only {
         position: absolute;
         width: 1px;
@@ -259,9 +264,22 @@ const jsonLd = {
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
+        align-items: center;
         gap: 10px;
         font-size: 0.8rem;
         color: var(--muted);
+      }
+      .site-footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+      }
+      .site-footer a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 24px;
+        min-width: 24px;
       }
       @media (prefers-reduced-motion: reduce) {
         * {
@@ -294,8 +312,8 @@ const jsonLd = {
     </main>
     <footer class="site-footer">
       <span>TradAms · Roguelike Z80 para Amstrad CPC 6128</span>
-      <span>
-        <a href="https://github.com/Gaspar1992/Tradams" target="_blank" rel="noreferrer">Repositorio GitHub</a> ·
+      <span class="site-footer-links">
+        <a href="https://github.com/Gaspar1992/Tradams" target="_blank" rel="noreferrer">Repositorio GitHub</a>
         <a href="https://github.com/Gaspar1992/Tradams/blob/master/docs/README.md" target="_blank" rel="noreferrer">Documentación Académica</a>
       </span>
     </footer>
