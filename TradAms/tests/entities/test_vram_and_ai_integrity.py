@@ -265,6 +265,7 @@ def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradA
 
     # Spawn active player bullet inside center emblem moving RIGHT (dir=2, speed=2, life=15)
     vm.write_bytes(vm.addr("all_attacks"), [1, 2, 15, 2, 4])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.write_entity(vm.addr("all_attack_position"), x=40, w=2, y=104, h=4, lx=40, ly=104)
 
     for _ in range(12):

@@ -17,6 +17,7 @@ def _spawn_player_bullet_at(vm: TradAmsVM, x: int, y: int, dmg: int = 10) -> Non
     vm.call("reset_attacks_asm")
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 2, 10, 0, dmg])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     pos = vm.cpu.hl
     vm.write_entity(pos, x=x, w=2, y=y, h=4)

@@ -12,6 +12,7 @@ def _spawn_boss(vm: TradAmsVM) -> int:
 def _fire_bullet_at_boss(vm: TradAmsVM) -> None:
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 1, 5, 2, 4])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=36, w=2, y=84, h=6)
 

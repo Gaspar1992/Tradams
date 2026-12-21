@@ -7,6 +7,7 @@ def _fire_bullet_at_overlord(vm: TradAmsVM, dmg: int = 10) -> None:
     vm.call("reset_attacks_asm")
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 1, 5, 2, dmg])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=36, w=2, y=84, h=6)
 

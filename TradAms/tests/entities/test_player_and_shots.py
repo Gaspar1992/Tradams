@@ -89,6 +89,7 @@ def test_shot_pierce_keeps_bullet_alive_and_uses_cooldown(vm: TradAmsVM) -> None
     # Spawn piercing bullet overlapping enemy
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 2, 10, 2, 5])  # life=10, dir=RIGHT, dmg=5
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
     vm.write_u8(vm.addr("attack_pierce_cd"), 0)
@@ -119,6 +120,7 @@ def test_shot_parabolic_flies_over_obstacles_and_curves_y(vm: TradAmsVM) -> None
     vm.call("player_add_shot_flag_asm", a=0x02)  # SHOT_PARABOLIC
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 2, 15, 2, 4])  # RIGHT, speed=2, life=15
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     pos = vm.cpu.hl
     vm.write_entity(pos, x=40, w=2, y=82, h=6)
@@ -143,6 +145,7 @@ def test_shot_bounce_reverses_once_on_obstacle(vm: TradAmsVM) -> None:
     vm.call("player_add_shot_flag_asm", a=0x04)  # SHOT_BOUNCE
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 2, 15, 2, 4])  # RIGHT (dir=2, speed=2)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
     vm.write_u8(vm.addr("attack_bounced"), 0)
@@ -179,6 +182,7 @@ def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> N
 
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 2, 15, 2, 5])  # RIGHT, speed=2, life=15, dmg=5
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     pos = vm.cpu.hl
     vm.write_entity(pos, x=40, w=2, y=82, h=6)
