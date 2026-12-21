@@ -27,6 +27,7 @@
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
 .globl destroy_obstacles_near_asm
+.globl extract_entity_last_aabb_asm
 
 enemy_bullet_sprite:
     .db #0x66, #0xff, #0xff, #0x66
@@ -773,21 +774,8 @@ _mm_active:
     push ix
     push iy
     ;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _mh_ly=ly, _mh_ly2=ly+h]
-    inc hl                          ;; +1 = w
-    ld b  , (hl)
-    inc hl                          ;; +2 = lx
-    ld d  , (hl)
-    ld a  , d
-    add b
-    ld e  , a                       ;; E = lx + w
-    inc hl                          ;; +3 = y
-    inc hl                          ;; +4 = h
-    ld b  , (hl)
-    inc hl                          ;; +5 = ly
-    ld a  , (hl)
-    ld (_mh_ly) , a
-    add b
-    ld (_mh_ly2) , a                ;; _mh_ly2 = ly + h
+    call extract_entity_last_aabb_asm
+    ld (_mh_ly) , hl
 
     ld a  , (enemy_mines_active)
     or a
