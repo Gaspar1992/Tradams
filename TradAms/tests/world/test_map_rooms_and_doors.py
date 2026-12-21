@@ -484,3 +484,99 @@ def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
     )
     assert any(s != 0x08 for s in observed_seeds)
 
+
+def test_draw_stairs_dirty_skip_and_overlap_repaint(vm: TradAmsVM) -> None:
+    """Verify draw_stairs_asm skips clean frames without floor healing and repaints on overlap."""
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("set_stairs_asm")
+
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0
+
+    exit_addr = vm.addr("exit_position")
+    ex = vm.read_u8(exit_addr)
+    ey = vm.read_u8(exit_addr + 3)
+
+    # First draw blits stairs, clears dirty bit 3, and leaves floor_heal_needed == 0
+    vm.erase_box_vram(ex, ey, 4, 16)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.call("draw_stairs_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert vm.read_box_nonzero_count(ex, ey, 4, 16) > 0
+
+    # Clean frame: early exit, zero VRAM writes, floor_heal_needed stays 0
+    probe_addr = vm.cpc_vram_addr(ex, ey)
+    vm.write_u8(probe_addr, 0x5A)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    t_clean = vm.call("draw_stairs_asm")
+    assert t_clean < 100
+    assert vm.read_u8(probe_addr) == 0x5A
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+
+    # Non-overlapping entity clean does not dirty stairs
+    scratch = 0x9000
+    vm.write_entity(scratch, x=10, w=4, y=50, h=12)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+
+    # Overlapping entity clean erases over exit_position and marks dirty_groups bit 3
+    vm.write_entity(scratch, x=ex, w=4, y=ey, h=16)
+    vm.call("clean_last_position_entity", hl=scratch)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0
+    assert vm.read_box_nonzero_count(ex, ey, 4, 16) == 0
+
+    # Next draw_stairs_asm repaints the trapdoor cleanly without setting floor_heal_needed
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.call("draw_stairs_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert vm.read_box_nonzero_count(ex, ey, 4, 16) > 0
+
+    # unset_stairs_asm erases stairs once and clears set_stairs + dirty bit 3
+    vm.call("unset_stairs_asm")
+    assert vm.read_u8(vm.addr("set_stairs")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+    assert vm.read_box_nonzero_count(ex, ey, 4, 16) == 0
+
+
+def test_dr_patch_doors_matches_initial_room_construction(vm: TradAmsVM) -> None:
+    """Verify _dr_patch_doors writes the exact VRAM bytes produced by initial room construction."""
+    def read_tile(x: int, y: int) -> bytes:
+        return b"".join(vm.read_bytes(vm.cpc_vram_addr(x, y + dy), 4) for dy in range(16))
+
+    # No connections so draw_connection_room does not overwrite the wall door slots
+    vm.write_bytes(vm.addr("actual_room"), [0, 0, 1, 0])
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.call("clear_room_obstacles_asm")
+
+    # Initial full room construction (room_walls_drawn == 0)
+    vm.write_u8(vm.addr("room_walls_drawn"), 0)
+    vm.call("draw_room_asm")
+    assert vm.read_u8(vm.addr("room_walls_drawn")) == 1
+
+    slots = [
+        (0x24, 0x18),
+        (0x28, 0x18),
+        (0x24, 0xB8),
+        (0x28, 0xB8),
+        (0x00, 0x58),
+        (0x00, 0x68),
+        (0x4C, 0x58),
+        (0x4C, 0x68),
+    ]
+    expected = {slot: read_tile(*slot) for slot in slots}
+
+    # Corrupt all 8 door wall slots in VRAM, then run _dr_patch_doors (room_walls_drawn == 1)
+    for x, y in slots:
+        for dy in range(16):
+            vm.write_bytes(vm.cpc_vram_addr(x, y + dy), b"\xAA" * 4)
+
+    vm.call("draw_room_asm")
+    for slot in slots:
+        assert read_tile(*slot) == expected[slot], (
+            f"_dr_patch_doors mismatch at (x=0x{slot[0]:02X}, y=0x{slot[1]:02X})"
+        )
+

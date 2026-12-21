@@ -26,7 +26,7 @@ Sentences_values::
     .db initial_main_text_pos_y;; Y Pos
     .db 0                      ;; Num Setence
 
-First_sentence_x_pos: .db #0
+First_sentence_x_pos:: .db #0
 
 initial_main_text_pos_x = #34
 initial_main_text_pos_y = #100
@@ -214,7 +214,7 @@ space_char:
     ld (hl) , a                 ;; Update HL to next Position
     pop hl                      ;; Recover Sentence Pointer
     inc hl                      ;; Next Char
-    jr draw_sentence            ;; Come back to Function
+    jr _draw_sentence_loop      ;; Continue loop without overwriting First_sentence_x_pos
 
 ;;======================================================
 ;;  RESET VALUES

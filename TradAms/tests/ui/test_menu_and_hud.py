@@ -324,3 +324,16 @@ def test_boss_bar_skips_div_loop_when_hp_and_enrage_unchanged(vm: TradAmsVM) -> 
         vm.call("hud_draw_boss_bar_asm", max_ticks=50_000)
     finally:
         vm.cpu.clear_breakpoint(div_loop_addr)
+
+
+def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsVM) -> None:
+    """Verify space_char advances X without overwriting First_sentence_x_pos."""
+    msg_addr = 0x9000
+    # "A B C" -> 1, 0(space), 2, 0(space), 3, 99(terminator)
+    vm.write_bytes(msg_addr, [1, 0, 2, 0, 3, 99])
+    sv_addr = vm.addr("Sentences_values")
+    vm.write_bytes(sv_addr, [20, 100, 0])
+
+    vm.call("draw_sentence", hl=msg_addr)
+    assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
+    assert vm.read_u8(sv_addr) == 25
