@@ -29,7 +29,7 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
         <tr>
           <th scope="col">Release</th>
           <th scope="col">Commit</th>
-          <th scope="col">Highest Addr</th>
+          <th scope="col">Dirección máxima</th>
           <th scope="col">Binario (.bin)</th>
           <th scope="col">CDT (.cdt)</th>
           <th scope="col">RAM Libre</th>
@@ -42,7 +42,7 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
           const tstPct = Math.round((r.data.testsCount / maxTests) * 100);
           return (
             <tr>
-              <td><a href={`${base}/releases/${r.id}`}><strong>{r.data.version}</strong></a></td>
+              <th scope="row"><a href={`${base}/releases/${r.id}`}>{r.data.version}</a></th>
               <td><code>{r.data.commit}</code></td>
               <td>{r.data.highestAddr}</td>
               <td>
@@ -62,7 +62,8 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
     </table>
   </section>
 
-  <section class="timeline">
+  <section class="timeline" aria-labelledby="timeline-heading">
+    <h2 id="timeline-heading" class="timeline-heading">HISTORIAL DE VERSIONES</h2>
     {newestFirst.map((r) => (
       <article class="card release-card">
         <div class="rc-top">
@@ -77,7 +78,7 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
           </div>
         </div>
 
-        <h3><a href={`${base}/releases/${r.id}`}>{r.data.title}</a></h3>
+        <h3><a href={`${base}/releases/${r.id}`} lang="en">{r.data.title}</a></h3>
 
         <ul class="highlights">
           {r.data.highlights.map((h) => <li>{h}</li>)}
@@ -88,8 +89,8 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
         </div>
 
         <div class="rc-actions">
-          <a class="btn primary" href={`${base}/releases/${r.id}`}>Leer artículo completo</a>
-          <a class="btn" href={r.data.releaseUrl} target="_blank" rel="noreferrer">Descargar en GitHub</a>
+          <a class="btn primary" href={`${base}/releases/${r.id}`} aria-label={`Leer artículo completo de ${r.data.version}`}>Leer artículo completo</a>
+          <a class="btn" href={r.data.releaseUrl} target="_blank" rel="noreferrer" aria-label={`Descargar en GitHub (${r.data.version})`}>Descargar en GitHub</a>
         </div>
       </article>
     ))}
@@ -103,7 +104,7 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
     .table-wrap h2 { margin: 0 0 12px; font-size: 0.95rem; color: var(--cyan); }
     table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; }
+    thead th { color: var(--muted); font-weight: 600; }
     .bar-bg {
       margin-top: 4px;
       width: 90px;
@@ -115,6 +116,7 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
     .bar-fill { height: 100%; background: var(--accent); }
     .bar-fill.cyan { background: var(--cyan); }
     .timeline { display: flex; flex-direction: column; gap: 16px; }
+    .timeline-heading { margin: 0; font-size: 0.95rem; color: var(--cyan); letter-spacing: 0.06em; }
     .rc-top {
       display: flex;
       justify-content: space-between;

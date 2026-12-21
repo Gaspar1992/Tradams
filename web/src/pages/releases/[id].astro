@@ -35,16 +35,16 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
         <span>{entry.data.date}</span>
         <code>{entry.data.commit}</code>
       </div>
-      <h1>{entry.data.title}</h1>
+      <h1 lang="en">{entry.data.title}</h1>
     </header>
 
     <div class="telemetry-grid">
       <div><span>Binario (.bin)</span><strong>{entry.data.binBytes.toLocaleString('es-ES')} B</strong></div>
       <div><span>Cinta (.cdt)</span><strong>{entry.data.cdtBytes.toLocaleString('es-ES')} B</strong></div>
       <div><span>Disco (.dsk)</span><strong>{entry.data.dskBytes.toLocaleString('es-ES')} B</strong></div>
-      <div><span>Highest Addr</span><strong>{entry.data.highestAddr}</strong></div>
+      <div><span>Dirección máxima</span><strong>{entry.data.highestAddr}</strong></div>
       <div><span>RAM Libre</span><strong>{entry.data.freeRamKb} KB</strong></div>
-      <div><span>Tests Z80</span><strong>{entry.data.testsCount} passed</strong></div>
+      <div><span>Tests Z80</span><strong>{entry.data.testsCount} superados</strong></div>
     </div>
 
     <div class="tags">

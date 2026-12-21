@@ -203,16 +203,16 @@ add c                   ; + X</code></ScrollRegion>
         <table>
           <thead>
             <tr>
-              <th>Escenario</th>
-              <th>Media estable</th>
-              <th>Pico</th>
-              <th>FPS est.</th>
+              <th scope="col">Escenario</th>
+              <th scope="col">Media estable</th>
+              <th scope="col">Pico</th>
+              <th scope="col">FPS est.</th>
             </tr>
           </thead>
           <tbody>
             {scenarios.slice(0, 6).map((sc) => (
               <tr>
-                <td>{sc.name}</td>
+                <th scope="row">{sc.name}</th>
                 <td><code>{sc.steady_mean_t?.toLocaleString('en-US')}T</code></td>
                 <td><code>{sc.steady_peak_t?.toLocaleString('en-US')}T</code></td>
                 <td><strong>{sc.fps_est}</strong></td>
@@ -363,11 +363,7 @@ add c                   ; + X</code></ScrollRegion>
   }
   .link-more {
     color: var(--cyan);
-    text-decoration: none;
     font-size: 0.88rem;
-  }
-  .link-more:hover {
-    text-decoration: underline;
   }
   .table-wrap {
     overflow-x: auto;
@@ -382,7 +378,7 @@ add c                   ; + X</code></ScrollRegion>
     padding: 9px 10px;
     border-bottom: 1px solid var(--border);
   }
-  th {
+  thead th {
     color: var(--muted);
     font-weight: 600;
   }

@@ -37,14 +37,14 @@ const latest = allReleases[0];
   {latest && (
     <section class="card telemetry-strip">
       <div class="telemetry-head">
-        <span>Última versión: <strong>{latest.data.version}</strong> — {latest.data.title}</span>
+        <span>Última versión: <strong>{latest.data.version}</strong> — <span lang="en">{latest.data.title}</span></span>
         <a href={`${base}/releases/${latest.id}`}>Leer devlog técnico →</a>
       </div>
       <div class="stats">
         <div><span>Binario (.bin)</span><strong>{(latest.data.binBytes / 1024).toFixed(1)} KB</strong></div>
-        <div><span>Highest Addr</span><strong>{latest.data.highestAddr}</strong></div>
+        <div><span>Dirección máxima</span><strong>{latest.data.highestAddr}</strong></div>
         <div><span>RAM Libre</span><strong>{latest.data.freeRamKb} KB</strong></div>
-        <div><span>Tests Z80</span><strong>{latest.data.testsCount} passed</strong></div>
+        <div><span>Tests Z80</span><strong>{latest.data.testsCount} superados</strong></div>
       </div>
     </section>
   )}
