@@ -23,6 +23,29 @@ jobs:
         with:
           pytest-args: -v
 
+      - name: Verify incremental DEBUG=1 to DEBUG=0 build switch
+        shell: bash
+        run: |
+          export CPCT_PATH="$HOME/cpctelera/cpctelera"
+          export PATH="$CPCT_PATH/tools/scripts:$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
+          make -C TradAms DEBUG=1
+          grep -Fxq "DEBUG_BUILD = 1" TradAms/src/build_mode.inc
+          grep -q "DEF debug_update_asm " TradAms/obj/TradAms.noi
+          make -C TradAms DEBUG=0
+          grep -Fxq "DEBUG_BUILD = 0" TradAms/src/build_mode.inc
+          if grep -q "DEF debug_update_asm " TradAms/obj/TradAms.noi; then
+            echo "ERROR: debug_update_asm remained linked after switching to DEBUG=0 without make clean" >&2
+            exit 1
+          fi
+          mtime_before="$(stat -c %y TradAms/src/build_mode.inc)"
+          sleep 1
+          make -C TradAms DEBUG=0
+          mtime_after="$(stat -c %y TradAms/src/build_mode.inc)"
+          if [ "$mtime_before" != "$mtime_after" ]; then
+            echo "ERROR: src/build_mode.inc mtime changed on unchanged DEBUG=0 rebuild" >&2
+            exit 1
+          fi
+
       - name: Upload DSK & CDT build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
