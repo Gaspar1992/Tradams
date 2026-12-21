@@ -644,3 +644,68 @@ def test_mole_hides_intangible_telegraphs_and_emerges(vm: TradAmsVM) -> None:
     vm.call("enemies_bullet_collision_asm")
     vm.call("enemies_update_asm")
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 0
+
+
+def test_puzzle_wave_spawn_grace_suppresses_contact_damage_and_blinks(vm: TradAmsVM) -> None:
+    """Verify puzzle wave enemies start with spawn grace + blink and deal no contact damage until grace expires."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=150, h=16)
+    vm.call("spawn_puzzle_wave_asm", bc=(90 << 8) | 20)
+
+    # Confirm grace (18 frames) and blink flash (18 frames) are set for spawned wave enemies
+    assert vm.read_u8(vm.addr("all_defined_enemies")) == 1
+    assert 15 <= vm.read_u8(vm.addr("enemy_spawn_grace")) <= 20
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) >= 15
+
+    # Force slot 0 to ENEMY_ROBOT (contact damage) and overlap player directly during grace
+    vm.write_u8(vm.addr("all_defined_enemies") + 3, 1)  # ENEMY_ROBOT
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    ex, ey = vm.read_u8(epos), vm.read_u8(epos + 3)
+    vm.write_entity(vm.addr("player_position"), x=ex, w=4, y=ey, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+
+    # Tick through grace period (18 frames) -> grace expires and contact damage applies
+    for _ in range(18):
+        vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("enemy_spawn_grace")) == 0
+
+    ex, ey = vm.read_u8(epos), vm.read_u8(epos + 3)
+    vm.write_entity(vm.addr("player_position"), x=ex, w=4, y=ey, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) < life_before
+
+
+def test_puzzle_wave_rejects_conflicting_coords_when_all_nudges_fail(vm: TradAmsVM) -> None:
+    """Verify _ensure_enemy_clear_of_map picks a safe fallback or cancels slot instead of keeping conflicting coords."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+
+    # Case 1: Player stands at (38, 100) so all 8 nudge offsets (+/-10 X, +/-20 Y) fail the 16x36 safety check
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=100, h=16)
+    vm.call("spawn_puzzle_wave_asm", bc=(100 << 8) | 38)
+    for slot in range(2):
+        if vm.read_u8(vm.addr("all_defined_enemies") + slot * 5) == 0:
+            continue
+        vm.call("get_enemy_position", bc=slot)
+        ex = vm.read_u8(vm.cpu.hl)
+        ey = vm.read_u8(vm.cpu.hl + 3)
+        assert abs(ex - 38) >= 16 or abs(ey - 100) >= 36, f"slot {slot} kept unsafe coord ({ex}, {ey})"
+
+    # Case 2: Cover the entire playfield with huge obstacles so all 8 nudges AND all 8 fallback slots conflict
+    obs = vm.addr("room_obstacles")
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_bytes(obs, [4, 72, 4, 40, 144, 40])
+    vm.call("spawn_puzzle_wave_asm", bc=(100 << 8) | 38)
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+    for slot in range(3):
+        assert vm.read_u8(vm.addr("all_defined_enemies") + slot * 5) == 0
+

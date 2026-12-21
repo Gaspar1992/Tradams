@@ -552,8 +552,6 @@ _bet_check_done:
     ld hl , #sr_mode
     ld (hl) , a
     call _sr_mark_finished
-    ld hl , #SR_MSG_SAC
-    call hud_show_msg_asm
 ret
 
 ;;===============================================================================

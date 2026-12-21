@@ -150,6 +150,7 @@ enemy_hit_flash::  .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_ai_timer::   .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_stun_timer:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_attack_timer::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
+enemy_spawn_grace::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_dirty_mask:: .db #0xFF
 enemy_clean_mask:: .db #0
 ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
@@ -402,6 +403,13 @@ _next_enemy_setting:
 	call _pick_precalc_spawn_slot
 	call nz , _ensure_enemy_clear_of_map
 	pop ix
+	jr z  , _ser_placed_ok
+	ld 0(ix) , #0
+	pop bc
+	push bc
+	push ix
+	jr _no_breach_buff
+_ser_placed_ok:
 	pop bc 								;; Recover BC Values ----------------(0)
 	push bc 							;; Save BC Values -------------------(4)
 	push ix 							;; Save HL Values -------------------(5)
@@ -527,18 +535,22 @@ _e_nudge_next:
 	pop bc
 	dec e
 	jr nz , _loop_e_nudge
-	ld 0(iy) , c
-	ld 2(iy) , c
-	ld 3(iy) , b
-	ld 5(iy) , b
+	;; All 8 nudges failed: fall back to a conflict-free precalc slot or fail (NZ)
+	call _pick_precalc_spawn_slot
+	ret nz
+	ld a  , 3(iy)
+	ld 5(iy) , a
+	xor a
 ret
 _e_nudge_found:
 	pop de
 	pop bc
+	xor a
 	ret
 
 
 ;; Input: IY = candidate enemy TEntity. Output: A != 0 (NZ) if obstacle or active enemy overlap.
+check_enemy_spawn_conflict_asm::
 _check_enemy_spawn_conflict:
 	call check_obstacle_collision_asm
 	or a
@@ -725,7 +737,7 @@ _next_reset_enemies_iteration:
 	ld hl , #room_combat_locked
 	ld (hl) , #0
 	ld hl , #enemy_hit_flash
-	ld b  , #32
+	ld b  , #40
 _loop_reset_flash:
 	ld (hl) , #0
 	inc hl
@@ -819,6 +831,8 @@ _PUZ_WAVE_OFFSETS:
 spawn_puzzle_wave_asm::
 	push bc						;; Save (B=base_y, C=base_x)
 	call reset_enemies_room_asm
+	ld a  , #4
+	ld (_ser_spawn_idx) , a
 	ld a  , #0xFF
 	ld (enemy_dirty_mask) , a
 	ld hl , #dirty_groups
@@ -930,7 +944,20 @@ _spw_y_ok:
 	push bc
 	push de
 	push ix
+	jr z  , _spw_placed_ok
+	ld 0(ix) , #0
+	jr _spw_next
+_spw_placed_ok:
 	call set_enemy_skills
+	ld a  , c
+	ld hl , #enemy_spawn_grace
+	call get_indexed_ptr_asm
+	ld (hl) , #18
+	ld a  , c
+	ld hl , #enemy_hit_flash
+	call get_indexed_ptr_asm
+	ld (hl) , #18
+_spw_next:
 	pop hl
 	ld de , #defined_enemy_params
 	add hl , de

@@ -164,6 +164,7 @@ glitch_return_dir::   .db #0
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
 .globl cpct_zx7b_decrunch_s_asm
+.globl cpct_getRandom_lcg_u8_asm
 .globl collision_entities_asm
 
 ;; ROOM VALUES
@@ -654,10 +655,26 @@ init_secret_wall_asm::
 	ld a  , (NUMBER_OF_GENERATED_ROOMS)
 	or a
 	ret z
-	ld b  , a
-	ld hl , #generated_rooms
+	ld e  , a						;; E = total room count
+	push de
+	call cpct_getRandom_lcg_u8_asm
+	pop de
+_isw_mod:
+	cp e
+	jr c  , _isw_mod_ok
+	sub e
+	jr _isw_mod
+_isw_mod_ok:
+	ld d  , a						;; D = current room index (random start)
+	ld b  , e						;; B = remaining rooms to check
 _isw_room_loop:
 	push bc
+	push de
+	ld a  , d
+	add a
+	add a
+	ld hl , #generated_rooms
+	call get_indexed_ptr_asm
 	push hl
 	inc hl
 	inc hl
@@ -668,7 +685,11 @@ _isw_room_loop:
 	push hl
 	inc hl
 	ld d  , (hl)					;; D = connections bitmask
-	ld c  , #0						;; C = dir 0..3
+	push de
+	call cpct_getRandom_lcg_u8_asm
+	pop de
+	and #3
+	ld c  , a						;; C = random start dir (0..3)
 	ld b  , #4
 _isw_dir_loop:
 	ld a  , c
@@ -677,12 +698,20 @@ _isw_dir_loop:
 	ld a  , (hl)
 	and d
 	jr z  , _isw_found
-	inc c
+	ld a  , c
+	inc a
+	and #3
+	ld c  , a
 	djnz _isw_dir_loop
 _isw_next_room:
 	pop hl
-	ld de , #4
-	add hl , de
+	pop de
+	inc d
+	ld a  , d
+	cp e
+	jr c  , _isw_idx_ok
+	ld d  , #0
+_isw_idx_ok:
 	pop bc
 	djnz _isw_room_loop
 ret
@@ -692,12 +721,21 @@ _isw_found:
 	ld (secret_wall_room) , a
 	ld a  , c
 	ld (secret_wall_dir) , a
+	pop de
 	pop bc
 ret
 
+;; 4 jagged crack strokes within [base_x..base_x+3] x [base_y..base_y+15]:
+;; (dx, dy, width, height, color_byte)
+_SECRET_CRACK_STROKES:
+	.db #1, #2, #2, #3, #0xFF
+	.db #2, #5, #2, #4, #0x00
+	.db #1, #9, #2, #3, #0xFF
+	.db #0, #6, #1, #2, #0x0F
+
 ;;===============================================================================
 ;; DRAW_SECRET_WALL_CRACK_ASM
-;; Draws a subtle glitched crack on the secret wall (or open door if breached).
+;; Draws a high-contrast jagged crack on the secret wall (or open door if breached).
 ;;===============================================================================
 draw_secret_wall_crack_asm::
 	ld a  , (glitch_room_active)
@@ -724,18 +762,32 @@ _dswc_crack:
 	add a
 	ld hl , #DOORS_POSITIONS
 	call get_indexed_ptr_asm
-	ld c  , (hl)
+	ld e  , (hl)					;; E = base_x
 	inc hl
-	ld b  , (hl)
-	inc c
-	inc b
-	inc b
+	ld d  , (hl)					;; D = base_y
+	ld ix , #_SECRET_CRACK_STROKES
+	ld b  , #4
+_dswc_stroke_loop:
+	push bc
+	push de
+	ld a  , e
+	add 0(ix)
+	ld c  , a						;; C = base_x + dx
+	ld a  , d
+	add 1(ix)
+	ld b  , a						;; B = base_y + dy
 	ld de , #0xC000
 	call cpct_getScreenPtr_asm
 	ex de , hl
-	ld a  , #0xAA
-	ld c  , #2
-	ld b  , #8
-	jp cpct_drawSolidBox_asm
+	ld c  , 2(ix)					;; width
+	ld b  , 3(ix)					;; height
+	ld a  , 4(ix)					;; color byte
+	call cpct_drawSolidBox_asm
+	ld de , #5
+	add ix , de
+	pop de
+	pop bc
+	djnz _dswc_stroke_loop
+ret
 
 

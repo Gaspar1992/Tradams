@@ -16,7 +16,7 @@
 
 .area _DATA
 
-sfx_active:     .db #0          ;; 0 = idle, 1 = shot, 2 = explosion
+sfx_active::    .db #0          ;; 0 = idle, 1 = shot, 2 = explosion
 sfx_timer:      .db #0
 sfx_period_lo:  .db #0
 sfx_period_hi:  .db #0

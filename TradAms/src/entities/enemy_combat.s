@@ -58,6 +58,7 @@ ENEMY_MOLE = #11
 .globl enemy_hit_flash
 .globl enemy_stun_timer
 .globl enemy_ai_timer
+.globl enemy_spawn_grace
 .globl cpct_getRandom_lcg_u8_asm
 .globl jumper_tired
 .globl burrower_hidden
@@ -333,6 +334,14 @@ _pec_on_hit:
 	push ix
 	pop hl
 	push bc
+	push hl
+	ld a  , c
+	ld hl , #enemy_spawn_grace
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jp nz , _next_PE_collision
+	pop hl
 	push hl
 	call _is_burrower_intangible
 	jp nz , _next_PE_collision
