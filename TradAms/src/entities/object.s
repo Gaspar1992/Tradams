@@ -187,6 +187,7 @@ defineObjectValues j , 10   ;; 10
 all_objects_room: .db #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF , #0xFF
 all_objects_price:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 last_obj_slot: .db #0xFF
+active_objects_count:: .db #0
 OVAR_DOUBLE_EFFECT  = #0x01
 OVAR_STORE_DISCOUNT = #0x02
 object_room_variant:: .db #0
@@ -282,6 +283,8 @@ set_object_screen_asm::
     pop bc                  ;; Recover BC
     ret nz                  ;; IF NoT exist Space
     push hl
+    ld hl , #active_objects_count
+    inc (hl)
     ld hl , #last_obj_slot
     ld (hl) , e
     ld a  , e
@@ -433,8 +436,8 @@ ret
 
 ;;=============================================================
 ;; FUNCTION RESET_OBJECTS_ASM
-;; Clears all 10 object slots, room bindings (0xFF), and prices (0), and sets
-;; dirty_groups bit 1.
+;; Clears all 10 object slots, room bindings (0xFF), prices (0), and
+;; active_objects_count (0), and clears dirty_groups bit 1.
 ;; Input:  None
 ;; Output: None
 ;;=============================================================
@@ -458,8 +461,10 @@ _loop_reset_objects_price:
     ld (hl) , #0
     inc hl
     djnz _loop_reset_objects_price
+    xor a
+    ld (active_objects_count) , a
     ld hl , #dirty_groups
-    set 1 , (hl)
+    res 1 , (hl)
 ret
 
 ;;=============================================================
@@ -540,7 +545,16 @@ use_object_asm::
     ld  a , e                       ;; A = Array Pos 
     ld hl , #all_objects            ;; HL = All Objects Pointer
     call simple_loop_inc_hl         ;; HL Loop
+    ld a  , (hl)
+    or a
+    jr z  , _uo_slot_empty
     ld (hl) , #0                    ;; HL = 0
+    ld hl , #active_objects_count
+    ld a  , (hl)
+    or a
+    jr z  , _uo_slot_empty
+    dec (hl)
+_uo_slot_empty:
     ld a  , (run_items_collected)
     cp #99
     jr nc , _uo_ic_ok
@@ -577,7 +591,7 @@ _player_shot_flag:
 ;;=============================================================
 ;; FUNCTION DRAW_OBJECTS_ASM
 ;; Renders all active objects belonging to actual_room (and their coin price
-;; tags) when dirty_groups bit 1 is set, decompressing extended sprites first.
+;; tags) when dirty_groups bit 1 is set, skipping empty pools early.
 ;; Input:  None
 ;; Output: None (clears dirty_groups bit 1)
 ;;=============================================================
@@ -586,7 +600,9 @@ draw_objects_asm::
     bit 1 , (hl)
     ret z
     res 1 , (hl)
-    call init_extra_objects_sprites_asm
+    ld a  , (active_objects_count)
+    or a
+    ret z
     ld hl , #all_objects        ;; HL = Pointer to Array Objects
     ld  b , #number_of_objects  ;; B = Number of Objects
     ld  c , #0                  ;; Array Pos
@@ -623,6 +639,8 @@ ret
 draw_single_object:
     push hl                                     ;; Save HL Values
     push bc                                     ;; Save BC Values
+    cp #17
+    call nc , init_extra_objects_sprites_asm
     ld d , a                                    ;; D = A(ID)
     call get_object_by_id                       ;; Get Object By ID
     push hl                                     ;; Save HL
@@ -783,6 +801,9 @@ mark_objects_dirty_if_overlap_asm::
     ld a  , (dirty_groups)
     bit 1 , a
     jp nz , _mod_ret
+    ld a  , (active_objects_count)
+    or a
+    jp z  , _mod_ret
     push bc
     push de
     push hl

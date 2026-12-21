@@ -30,6 +30,7 @@ BOSSES_ROOM  = #9
 .globl draw_room_tile
 .globl floor_heal_needed
 .globl dirty_groups
+.globl active_objects_count
 .globl frame_redraw_dirty
 .globl player_position
 .globl player_dirty_after
@@ -150,7 +151,8 @@ floor_heal_cur: .db #0
 ;; REDRAW_ROOM_FLOOR_ART_ASM
 ;; Repaints only the floor-art regions flagged in floor_heal_needed
 ;; (bits 0..3 = corners, 4 = H traces, 5 = V traces, 6 = center emblem),
-;; clears floor_heal_needed, sets dirty_groups bits 0..1, and marks the
+;; clears floor_heal_needed, sets dirty_groups bit 0 (and bit 1 only when
+;; active_objects_count is non-zero), and marks the
 ;; player or overlapping enemies dirty so active sprites are not overwritten.
 ;;===============================================================================
 redraw_room_floor_art_asm::
@@ -162,7 +164,12 @@ redraw_room_floor_art_asm::
 	ld (floor_heal_cur) , a
 	ld hl , #dirty_groups
 	set 0 , (hl)
+	ld a  , (active_objects_count)
+	or a
+	jr z  , _rrfa_no_obj
 	set 1 , (hl)
+_rrfa_no_obj:
+	ld a  , (floor_heal_cur)
 	bit 0 , a
 	call nz , _fa_corner_tl_top
 	ld a  , (floor_heal_cur)
