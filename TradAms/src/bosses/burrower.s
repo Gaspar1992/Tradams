@@ -26,7 +26,6 @@
 .globl player_damage_cooldown
 .globl player_add_skills_values_asm
 .globl set_damage_cooldown
-.globl frame_redraw_dirty
 .globl dirty_groups
 .globl enemy_dirty_mask
 .globl BURROWER_SPRITE_NORMAL

@@ -68,7 +68,6 @@
 .globl update_blast_fx_asm
 ;; OBJECTS
 .globl draw_objects_asm
-.globl set_object_screen_asm
 .globl objects_collision_asm
 .globl reset_objects_asm
 .globl reset_special_room_asm
@@ -104,19 +103,12 @@
 .globl reset_enemies_room_asm
 .globl player_enemies_collision_asm
 ;;LEVEL && ROOMS
-.globl change_room
 .globl change_room_asm
 .globl generate_new_level_asm
 .globl draw_room_asm
 .globl draw_room_obstacles_asm
-.globl draw_objects_asm
-.globl draw_all_enemies_asm
-.globl draw_player_asm
-.globl dirty_groups
-.globl enemy_dirty_mask
 .globl frame_redraw_dirty
 .globl doors_collision_asm
-.globl actual_action
 .globl draw_stairs_asm
 .globl check_room_clear_asm
 .globl clear_room_obstacles_asm

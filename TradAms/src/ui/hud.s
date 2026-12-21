@@ -179,7 +179,6 @@ skills: .dw #TradamsDMG , #TradamsFireRate
 .globl int_to_string_asm
 .globl draw_sentence
 .globl Sentences_values
-.globl StringBuffer
 
 .globl simple_loop_inc_hl
 

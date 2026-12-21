@@ -27,13 +27,8 @@
 .globl clean_last_position_entity
 .globl player_position
 .globl enemy_hit_flash
-.globl enemy_dirty_mask
-.globl dirty_groups
 .globl frame_redraw_dirty
-.globl ENEMY_BIT_MASKS
 .globl rebuild_active_enemies_asm
-.globl SNAKE_SPRITE_HEAD
-.globl SNAKE_SPRITE_BODY
 .globl SNAKE_SPRITE_TAIL
 .globl hud_show_msg_asm
 .globl actual_level

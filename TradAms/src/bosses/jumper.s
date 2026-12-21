@@ -22,10 +22,6 @@
 .globl all_defined_enemies
 .globl JUMPER_SPRITE_NORMAL
 .globl JUMPER_SPRITE_TIRED
-.globl clean_last_position_entity
-.globl frame_redraw_dirty
-.globl dirty_groups
-.globl enemy_dirty_mask
 .globl ai_axis_step_asm
 .globl ai_burst_exhaust_advance_asm
 .globl set_enemy_sprite_cleanly_asm
