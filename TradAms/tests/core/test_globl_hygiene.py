@@ -7,6 +7,7 @@ SRC_DIR = Path(__file__).resolve().parents[2] / "src"
 
 _GLOBL_RE = re.compile(r"^\s*\.globl\s+(.+)$", re.IGNORECASE)
 _IDENT_RE = re.compile(r"[A-Za-z_.$][A-Za-z0-9_.$]*")
+_ASCII_DIRECTIVE_RE = re.compile(r"(?:^|[\s:])\.(ascii|asciz)\b", re.IGNORECASE)
 
 
 def strip_asm_comment(line: str) -> str:
@@ -105,3 +106,48 @@ def test_find_globl_issues_detects_comment_only_and_duplicates() -> None:
     duplicates, unreferenced = find_globl_issues(sample)
     assert duplicates == [(3, "used_ext")]
     assert unreferenced == [(4, "commented_only")]
+
+
+def find_ascii_directives(text: str) -> list[tuple[int, str]]:
+    """Return (lineno, directive) pairs for any .ascii/.asciz directive outside comments."""
+    hits: list[tuple[int, str]] = []
+    for lineno, raw_line in enumerate(text.splitlines(), 1):
+        code = strip_asm_comment(raw_line).strip()
+        if not code:
+            continue
+        match = _ASCII_DIRECTIVE_RE.search(code)
+        if match:
+            hits.append((lineno, f".{match.group(1).lower()}"))
+    return hits
+
+
+def test_no_ascii_or_asciz_directives_in_src() -> None:
+    """Source assembly files must use 99-terminated CharSet .db arrays, not .ascii/.asciz."""
+    asm_files = sorted(SRC_DIR.rglob("*.s"))
+    assert asm_files, f"Expected Z80 .s files under {SRC_DIR}"
+
+    failures: list[str] = []
+    for path in asm_files:
+        rel = path.relative_to(SRC_DIR.parent)
+        hits = find_ascii_directives(path.read_text(encoding="utf-8", errors="replace"))
+        for lineno, directive in hits:
+            failures.append(f"{rel}:{lineno}: forbidden {directive} directive")
+
+    assert not failures, (
+        f"Found {len(failures)} forbidden .ascii/.asciz directive(s) in source assembly:\n"
+        + "\n".join(failures)
+    )
+
+
+def test_find_ascii_directives_detects_ascii_and_ignores_comments() -> None:
+    """Detect .ascii/.asciz directives with or without labels, while ignoring comments."""
+    sample = "\n".join(
+        [
+            'MSG_A: .asciz "HELLO"',
+            '  .ASCII "WORLD"',
+            '; .asciz "COMMENTED OUT"',
+            'MSG_OK:: .db #1, #2, #99 ; not .ascii',
+        ]
+    )
+    assert find_ascii_directives(sample) == [(1, ".asciz"), (2, ".ascii")]
+
