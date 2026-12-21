@@ -126,13 +126,6 @@ MAIN_MENU_PACK_ZX7B_END::
 .globl clean_last_position_entity
 
 .globl palette_GREEN
-.globl palette_WHITE
-.globl palette_RED
-.globl palette_YELLOW
-.globl palette_BLUEP
-.globl palette_ORANGE
-.globl palette_BLACK
-.globl palette_MAUVE
 .globl cpct_setPalette_asm
 .globl cpct_zx7b_decrunch_s_asm
 

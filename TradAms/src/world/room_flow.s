@@ -373,32 +373,15 @@ ret
 .globl setup_bet_room_asm
 .globl enter_store_banner_asm
 .globl setup_room_spikes_asm
-.globl frame_redraw_dirty
-.globl floor_heal_needed
 .globl door_entry_cd
 .globl actual_action
-.globl clean_last_position_entity
-.globl get_indexed_ptr_asm
 .globl spawn_puzzle_wave_asm
 .globl music_room_theme_asm
 .globl music_fade_to_theme_asm
-.globl dirty_groups
-.globl CHANGE_ROOM_GLITCH
-.globl glitch_room_active
-.globl glitch_room_cleared
-.globl glitch_return_room
-.globl glitch_return_dir
-.globl secret_wall_dir
-.globl draw_secret_wall_crack_asm
-.globl GLITCH_ROOM_BANNER
-.globl player_add_shot_flag_asm
 .globl hud_show_sticky_msg_asm
 .globl hud_reset_boss_bar_asm
-.globl hud_draw_boss_bar_asm
 .globl hud_clear_msg_asm
 .globl run_rooms_cleared
-.globl pick_unlocked_item_id_asm
-.globl pick_boss_item_id_asm
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings

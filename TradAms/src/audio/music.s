@@ -19,10 +19,6 @@
 
 .area _DATA
 
-MUSIC_THEME_NORMAL  = #0
-MUSIC_THEME_SPECIAL = #1
-MUSIC_THEME_BOSS    = #2
-
 music_periods:
     .dw #0                      ;; note 0 = rest
     .dw #956                  ;;  1 C2

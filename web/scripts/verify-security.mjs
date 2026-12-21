@@ -66,6 +66,7 @@ export function isUnsafeHref(href) {
 export function verifyHtmlSecurity(html, relPath = 'index.html') {
   const errors = [];
   let externalScriptCount = 0;
+  let jsonLdScriptCount = 0;
 
   // 1. Check CSP meta tag
   const metaTags = html.match(/<meta\b[^>]*>/gi) ?? [];
@@ -111,8 +112,11 @@ export function verifyHtmlSecurity(html, relPath = 'index.html') {
   }
 
   // 2. Check all <script> tags
-  const scriptTags = html.match(/<script\b[^>]*>/gi) ?? [];
-  for (const scriptTag of scriptTags) {
+  const scriptOpenRegex = /<script\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+  const scriptCloseRegex = /<\/script\b[^>]*>/gi;
+  let scriptMatch;
+  while ((scriptMatch = scriptOpenRegex.exec(html)) !== null) {
+    const scriptTag = scriptMatch[0];
     const attrs = parseAttributes(scriptTag);
     const src = attrs.get('src');
     const type = (attrs.get('type') ?? '').toLowerCase();
@@ -131,6 +135,26 @@ export function verifyHtmlSecurity(html, relPath = 'index.html') {
       }
     } else if (type !== 'application/ld+json') {
       errors.push(`${relPath}: unexpected inline executable <script> tag found (type="${type || 'text/javascript'}")`);
+    } else {
+      jsonLdScriptCount += 1;
+      const bodyStart = scriptMatch.index + scriptTag.length;
+      scriptCloseRegex.lastIndex = bodyStart;
+      const closeMatch = scriptCloseRegex.exec(html);
+
+      if (!closeMatch) {
+        errors.push(`${relPath}: unclosed <script type="application/ld+json"> tag`);
+      } else {
+        const body = html.slice(bodyStart, closeMatch.index);
+        if (body.includes('<')) {
+          errors.push(`${relPath}: JSON-LD script block contains raw "<" character`);
+        }
+        try {
+          JSON.parse(body);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          errors.push(`${relPath}: JSON-LD script block contains invalid JSON (${message})`);
+        }
+      }
     }
   }
 
@@ -147,7 +171,7 @@ export function verifyHtmlSecurity(html, relPath = 'index.html') {
     }
   }
 
-  return { errors, externalScriptCount };
+  return { errors, externalScriptCount, jsonLdScriptCount };
 }
 
 export function verifyDistDirectory(distDir = defaultDistDir) {
@@ -157,6 +181,7 @@ export function verifyDistDirectory(distDir = defaultDistDir) {
       ok: false,
       htmlFileCount: 0,
       externalScriptCount: 0,
+      jsonLdScriptCount: 0,
       errors: [`No HTML files found in ${distDir}`],
     };
   }
@@ -167,12 +192,14 @@ export function verifyDistDirectory(distDir = defaultDistDir) {
       ok: false,
       htmlFileCount: htmlFiles.length,
       externalScriptCount: 0,
+      jsonLdScriptCount: 0,
       errors: [`Expected ${indexHtml} to exist`],
     };
   }
 
   const errors = [];
   let externalScriptCount = 0;
+  let jsonLdScriptCount = 0;
 
   for (const filePath of htmlFiles) {
     const relPath = relative(distDir, filePath);
@@ -180,12 +207,14 @@ export function verifyDistDirectory(distDir = defaultDistDir) {
     const result = verifyHtmlSecurity(html, relPath);
     errors.push(...result.errors);
     externalScriptCount += result.externalScriptCount;
+    jsonLdScriptCount += result.jsonLdScriptCount;
   }
 
   return {
     ok: errors.length === 0,
     htmlFileCount: htmlFiles.length,
     externalScriptCount,
+    jsonLdScriptCount,
     errors,
   };
 }
@@ -204,6 +233,6 @@ if (isMainModule) {
   }
 
   console.log(
-    `Security verification passed: ${result.htmlFileCount} HTML files checked, ${result.externalScriptCount} external script(s) pinned with SRI + crossorigin, CSP and anchor href schemes verified.`,
+    `Security verification passed: ${result.htmlFileCount} HTML files checked, ${result.externalScriptCount} external script(s) pinned with SRI + crossorigin, ${result.jsonLdScriptCount} JSON-LD block(s) validated, CSP and anchor href schemes verified.`,
   );
 }

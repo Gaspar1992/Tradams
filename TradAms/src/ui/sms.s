@@ -130,16 +130,6 @@ CharSet::
 .globl actual_room
 .globl generated_rooms
 .globl NUMBER_OF_GENERATED_ROOMS
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSolidBox_asm
-.globl run_rooms_cleared
-.globl run_items_collected
-.globl actual_level
-.globl actual_room
-.globl generated_rooms
-.globl NUMBER_OF_GENERATED_ROOMS
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSolidBox_asm
 .globl run_rooms_cleared
 .globl run_items_collected
 

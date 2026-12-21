@@ -20,14 +20,10 @@
 
 .globl get_enemy_position
 .globl get_enemy_skills
-.globl get_indexed_ptr_asm
 .globl move_entity_safe_asm
 .globl all_defined_enemies
 .globl clean_last_position_entity
 .globl frame_redraw_dirty
-.globl dirty_groups
-.globl enemy_dirty_mask
-.globl ENEMY_BIT_MASKS
 .globl mark_enemy_c_dirty_asm
 .globl get_enemy_def_ptr_asm
 .globl rebuild_active_enemies_asm
@@ -46,7 +42,6 @@
 ENEMY_ROBOT    = #1
 ENEMY_OVERLORD = #7
 
-OVERLORD_PHASE_BARRAGE    = #0
 OVERLORD_PHASE_SUMMON     = #1
 OVERLORD_PHASE_VULNERABLE = #2
 

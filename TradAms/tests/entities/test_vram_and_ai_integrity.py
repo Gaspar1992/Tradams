@@ -4,45 +4,9 @@ import pytest
 from z80_harness import TradAmsVM
 
 
-def _cpc_vram_addr(x: int, y: int) -> int:
-    return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
-
-
-def _clear_playfield_vram(vm: TradAmsVM) -> None:
-    zero_row = b"\x00" * 72
-    for y in range(40, 184):
-        vm.write_bytes(_cpc_vram_addr(4, y), zero_row)
-
-
 def _read_xy(vm: TradAmsVM, addr: int) -> tuple[int, int]:
     b = vm.read_bytes(addr, 6)
     return b[0], b[3]
-
-
-def _read_box_nonzero_count(vm: TradAmsVM, x: int, y: int, w: int, h: int) -> int:
-    nz = 0
-    for yy in range(y, y + h):
-        row = vm.read_bytes(_cpc_vram_addr(x, yy), w)
-        nz += sum(1 for b in row if b != 0)
-    return nz
-
-
-def _erase_box_vram(vm: TradAmsVM, x: int, y: int, w: int, h: int) -> None:
-    zero_row = b"\x00" * w
-    for yy in range(y, y + h):
-        vm.write_bytes(_cpc_vram_addr(x, yy), zero_row)
-
-
-def _find_leftover_playfield_pixels(vm: TradAmsVM) -> list[tuple[int, int, int]]:
-    leftovers = []
-    for y in range(40, 184):
-        row = vm.read_bytes(_cpc_vram_addr(4, y), 72)
-        for dx, val in enumerate(row):
-            if val != 0:
-                leftovers.append((4 + dx, y, val))
-                if len(leftovers) >= 8:
-                    return leftovers
-    return leftovers
 
 
 @pytest.mark.parametrize(
@@ -61,7 +25,7 @@ def test_zero_ghost_trails_all_moving_archetypes(
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     spr = vm.addr(spr_sym)
     vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr >> 8) & 0xFF, spr & 0xFF, etype, 0])
@@ -81,9 +45,9 @@ def test_zero_ghost_trails_all_moving_archetypes(
 
     vm.call("get_enemy_position", bc=0)
     ex, ey = _read_xy(vm, vm.cpu.hl)
-    assert _read_box_nonzero_count(vm, ex, ey, w, h) > 0
-    _erase_box_vram(vm, ex, ey, w, h)
-    assert _find_leftover_playfield_pixels(vm) == []
+    assert vm.read_box_nonzero_count(ex, ey, w, h) > 0
+    vm.erase_box_vram(ex, ey, w, h)
+    assert vm.find_leftover_playfield_pixels() == []
 
 
 def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) -> None:
@@ -91,7 +55,7 @@ def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) ->
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     # Slot 0: stationary Hopper at (40, 100)
     hspr = vm.addr("Tradams_Hopper_0")
@@ -120,7 +84,7 @@ def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) ->
     vm.call("draw_all_enemies_asm")
 
     # Stationary Hopper at (40, 100) MUST still be visible in VRAM (not erased!)
-    assert _read_box_nonzero_count(vm, 40, 100, 3, 12) > 0
+    assert vm.read_box_nonzero_count(40, 100, 3, 12) > 0
 
 
 def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> None:
@@ -148,7 +112,7 @@ def test_mole_telegraph_is_visible_and_deals_zero_contact_damage(vm: TradAmsVM) 
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     spr0 = vm.addr("Tradams_Mole_0")
     spr1 = vm.addr("Tradams_Mole_1")
@@ -177,7 +141,7 @@ def test_mole_telegraph_is_visible_and_deals_zero_contact_damage(vm: TradAmsVM) 
     # During telegraph: Mole mound MUST be drawn in VRAM AND deal zero contact damage
     vm.call("get_enemy_position", bc=0)
     mx, my = _read_xy(vm, vm.cpu.hl)
-    assert _read_box_nonzero_count(vm, mx, my, 3, 12) > 0
+    assert vm.read_box_nonzero_count(mx, my, 3, 12) > 0
     vm.call("player_enemies_collision_asm")
     assert vm.read_u8(vm.addr("player_skills") + 2) == hp_before
 
@@ -201,7 +165,7 @@ def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     spr0 = vm.addr("Tradams_Hopper_0")
     spr1 = vm.addr("Tradams_Hopper_1")
@@ -233,9 +197,9 @@ def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
     assert saw_tired and saw_recovered
     vm.call("get_enemy_position", bc=0)
     hx, hy = _read_xy(vm, vm.cpu.hl)
-    assert _read_box_nonzero_count(vm, hx, hy, 3, 12) > 0
-    _erase_box_vram(vm, hx, hy, 3, 12)
-    assert _find_leftover_playfield_pixels(vm) == []
+    assert vm.read_box_nonzero_count(hx, hy, 3, 12) > 0
+    vm.erase_box_vram(hx, hy, 3, 12)
+    assert vm.find_leftover_playfield_pixels() == []
 
 
 def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradAmsVM) -> None:
@@ -244,7 +208,7 @@ def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradA
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
     vm.call("reset_attacks_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     # Paint center emblem (EMBLEM_CPU_SOCKET at 37..43, 100..112) and stationary player at (40, 100)
     vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
@@ -252,7 +216,7 @@ def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradA
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=40, ly=100)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    expected = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+    expected = [vm.read_bytes(vm.cpc_vram_addr(40, y), 4) for y in range(100, 116)]
 
     # Verify PASS 3 floor heal marks player_dirty_after=1 and restores stationary player
     vm.write_u8(vm.addr("frame_redraw_dirty"), 0)
@@ -261,7 +225,7 @@ def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradA
     vm.call("redraw_room_floor_art_asm")
     assert vm.read_u8(vm.addr("player_dirty_after")) == 1
     vm.call("redraw_player_if_enemy_overlap_asm")
-    assert [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)] == expected
+    assert [vm.read_bytes(vm.cpc_vram_addr(40, y), 4) for y in range(100, 116)] == expected
 
     # Spawn active player bullet inside center emblem moving RIGHT (dir=2, speed=2, life=15)
     vm.write_bytes(vm.addr("all_attacks"), [1, 2, 15, 2, 4])
@@ -283,7 +247,7 @@ def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradA
     bx = vm.read_u8(vm.addr("all_attack_position"))
     active = vm.read_u8(vm.addr("all_attacks"))
     assert active == 0 or bx >= 44
-    actual = [vm.read_bytes(_cpc_vram_addr(40, y), 4) for y in range(100, 116)]
+    actual = [vm.read_bytes(vm.cpc_vram_addr(40, y), 4) for y in range(100, 116)]
     assert actual == expected
 
 
@@ -292,7 +256,7 @@ def test_floor_redraw_preserves_stationary_enemy_over_decor(vm: TradAmsVM) -> No
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     # Place stationary Turret over EMBLEM_CPU_SOCKET (37..43, 100..112)
     tspr = vm.addr("Tradams_Turret_0")
@@ -310,7 +274,7 @@ def test_floor_redraw_preserves_stationary_enemy_over_decor(vm: TradAmsVM) -> No
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
     vm.call("draw_all_enemies_asm")
-    assert _read_box_nonzero_count(vm, 38, 100, 3, 12) > 0
+    assert vm.read_box_nonzero_count(38, 100, 3, 12) > 0
 
 
 def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) -> None:
@@ -318,7 +282,7 @@ def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) 
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     spr0 = vm.addr("Tradams_Mole_0")
     spr1 = vm.addr("Tradams_Mole_1")
@@ -331,7 +295,7 @@ def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) 
     vm.write_entity(vm.addr("player_position"), x=50, w=4, y=110, h=16, lx=50, ly=110)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    player_before = [vm.read_bytes(_cpc_vram_addr(50, y), 4) for y in range(110, 126)]
+    player_before = [vm.read_bytes(vm.cpc_vram_addr(50, y), 4) for y in range(110, 126)]
     vm.call("rebuild_active_enemies_asm")
     vm.write_u8(vm.addr("enemy_hit_flash") + 24, 30)
 
@@ -364,7 +328,7 @@ def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) 
     assert surfaced
 
     # Player VRAM at (50, 110) must NOT have been punched black by surfacing!
-    player_after = [vm.read_bytes(_cpc_vram_addr(50, y), 4) for y in range(110, 126)]
+    player_after = [vm.read_bytes(vm.cpc_vram_addr(50, y), 4) for y in range(110, 126)]
     assert player_after == player_before
 
     # Surfaced Mole must not overlap the obstacle at (50, 108, 4x12)
@@ -422,7 +386,7 @@ def test_bloque_c_enemy_overlapping_other_enemy_draws_masked(vm: TradAmsVM) -> N
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     # Slot 0: Turret at (40, 100); Slot 1: Charger at (40, 101) overlapping Turret
     # Charger_0 row 0 has transparent 0x00 in bytes 1..2; Turret_0 row 1 has 0xFF at (41, 101)
@@ -438,7 +402,7 @@ def test_bloque_c_enemy_overlapping_other_enemy_draws_masked(vm: TradAmsVM) -> N
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
 
-    assert vm.read_u8(_cpc_vram_addr(41, 101)) == 0xFF
+    assert vm.read_u8(vm.cpc_vram_addr(41, 101)) == 0xFF
 
 
 def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) -> None:
@@ -605,13 +569,13 @@ def test_8_enemies_crossing_and_pileup_zero_vram_corruption(vm: TradAmsVM) -> No
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     # Stationary player in the middle of the crossing lane
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=96, h=16, lx=36, ly=96)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    player_expected = [vm.read_bytes(_cpc_vram_addr(36, y), 4) for y in range(96, 112)]
+    player_expected = [vm.read_bytes(vm.cpc_vram_addr(36, y), 4) for y in range(96, 112)]
     mask_lut = vm.read_bytes(0x9700, 256)
 
     spr0 = vm.addr("Tradams_Robot_0")
@@ -654,7 +618,7 @@ def test_8_enemies_crossing_and_pileup_zero_vram_corruption(vm: TradAmsVM) -> No
 
         # Stationary player's opaque pixels must stay intact (transparent ink-0 may show overlapping enemy)
         for row_idx in range(16):
-            actual_row = vm.read_bytes(_cpc_vram_addr(36, 96 + row_idx), 4)
+            actual_row = vm.read_bytes(vm.cpc_vram_addr(36, 96 + row_idx), 4)
             exp_row = player_expected[row_idx]
             for col_idx in range(4):
                 opaque_mask = (~mask_lut[exp_row[col_idx]]) & 0xFF
@@ -665,8 +629,8 @@ def test_8_enemies_crossing_and_pileup_zero_vram_corruption(vm: TradAmsVM) -> No
         vm.call("get_enemy_position", bc=slot)
         vm.call("clean_last_position_entity", hl=vm.cpu.hl)
     vm.call("redraw_player_if_enemy_overlap_asm")
-    _erase_box_vram(vm, 36, 96, 4, 16)
-    assert _find_leftover_playfield_pixels(vm) == []
+    vm.erase_box_vram(36, 96, 4, 16)
+    assert vm.find_leftover_playfield_pixels() == []
 
 
 def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
@@ -692,7 +656,7 @@ def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: Tra
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     # Keep player far from both enemies and floor decor
     vm.write_entity(vm.addr("player_position"), x=60, w=4, y=156, h=16, lx=60, ly=156)
@@ -714,7 +678,7 @@ def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: Tra
 
     # Slot 1 was fast-drawn (bit 1 cleared); slot 0's dirty bit (bit 0) must stay set
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01
-    assert _read_box_nonzero_count(vm, 56, 60, 4, 16) > 0
+    assert vm.read_box_nonzero_count(56, 60, 4, 16) > 0
 
     # Now move slot 1 again with only bit 1 dirty -> mask becomes 0 and draw_all_enemies_asm early-exits
     vm.call("get_enemy_position", bc=1)
@@ -727,7 +691,7 @@ def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: Tra
     t_dae = vm.call("draw_all_enemies_asm")
     assert t_dae < 150, f"draw_all_enemies_asm did not early-return on empty mask: {t_dae}T"
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) == 0
-    assert _read_box_nonzero_count(vm, 58, 60, 4, 16) > 0
-    _erase_box_vram(vm, 58, 60, 4, 16)
-    assert _find_leftover_playfield_pixels(vm) == []
+    assert vm.read_box_nonzero_count(58, 60, 4, 16) > 0
+    vm.erase_box_vram(58, 60, 4, 16)
+    assert vm.find_leftover_playfield_pixels() == []
 

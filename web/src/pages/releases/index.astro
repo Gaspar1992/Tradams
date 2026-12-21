@@ -1,6 +1,7 @@
 ---
 import { getCollection } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import ScrollRegion from '../../components/ScrollRegion.astro';
 import { assertValidReleaseUrl } from '../../utils/releaseUrl';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -22,45 +23,47 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
     </p>
   </header>
 
-  <section class="card table-wrap">
+  <section class="card releases-table-card">
     <h2>TABLA COMPARATIVA DE RELEASES</h2>
-    <table>
-      <caption class="sr-only">Tabla comparativa de tamaño binario, RAM libre y tests Z80 por versión de TradAms</caption>
-      <thead>
-        <tr>
-          <th scope="col">Release</th>
-          <th scope="col">Commit</th>
-          <th scope="col">Dirección máxima</th>
-          <th scope="col">Binario (.bin)</th>
-          <th scope="col">CDT (.cdt)</th>
-          <th scope="col">RAM Libre</th>
-          <th scope="col">Tests Z80</th>
-        </tr>
-      </thead>
-      <tbody>
-        {releases.map((r) => {
-          const binPct = Math.round((r.data.binBytes / maxBin) * 100);
-          const tstPct = Math.round((r.data.testsCount / maxTests) * 100);
-          return (
-            <tr>
-              <th scope="row"><a href={`${base}/releases/${r.id}`}>{r.data.version}</a></th>
-              <td><code>{r.data.commit}</code></td>
-              <td>{r.data.highestAddr}</td>
-              <td>
-                <div>{r.data.binBytes.toLocaleString('es-ES')} B</div>
-                <div class="bar-bg" aria-hidden="true"><div class="bar-fill" style={`width:${binPct}%`}></div></div>
-              </td>
-              <td>{r.data.cdtBytes.toLocaleString('es-ES')} B</td>
-              <td>{r.data.freeRamKb} KB</td>
-              <td>
-                <div>{r.data.testsCount}</div>
-                <div class="bar-bg" aria-hidden="true"><div class="bar-fill cyan" style={`width:${tstPct}%`}></div></div>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <ScrollRegion class="table-wrap" label="Tabla comparativa de tamaño binario, RAM libre y tests Z80 por versión de TradAms">
+      <table>
+        <caption class="sr-only">Tabla comparativa de tamaño binario, RAM libre y tests Z80 por versión de TradAms</caption>
+        <thead>
+          <tr>
+            <th scope="col">Release</th>
+            <th scope="col">Commit</th>
+            <th scope="col">Dirección máxima</th>
+            <th scope="col">Binario (.bin)</th>
+            <th scope="col">CDT (.cdt)</th>
+            <th scope="col">RAM Libre</th>
+            <th scope="col">Tests Z80</th>
+          </tr>
+        </thead>
+        <tbody>
+          {releases.map((r) => {
+            const binPct = Math.round((r.data.binBytes / maxBin) * 100);
+            const tstPct = Math.round((r.data.testsCount / maxTests) * 100);
+            return (
+              <tr>
+                <th scope="row"><a href={`${base}/releases/${r.id}`}>{r.data.version}</a></th>
+                <td><code>{r.data.commit}</code></td>
+                <td>{r.data.highestAddr}</td>
+                <td>
+                  <div>{r.data.binBytes.toLocaleString('es-ES')} B</div>
+                  <div class="bar-bg" aria-hidden="true"><div class="bar-fill" style={`width:${binPct}%`}></div></div>
+                </td>
+                <td>{r.data.cdtBytes.toLocaleString('es-ES')} B</td>
+                <td>{r.data.freeRamKb} KB</td>
+                <td>
+                  <div>{r.data.testsCount}</div>
+                  <div class="bar-bg" aria-hidden="true"><div class="bar-fill cyan" style={`width:${tstPct}%`}></div></div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </ScrollRegion>
   </section>
 
   <section class="timeline" aria-labelledby="timeline-heading">
@@ -101,8 +104,9 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
     .page-head { margin-bottom: 20px; }
     .page-head h1 { margin: 0 0 6px; color: var(--accent); letter-spacing: 0.08em; }
     .page-head p { margin: 0; color: var(--muted); font-size: 0.9rem; }
-    .table-wrap { overflow-x: auto; margin-bottom: 24px; }
-    .table-wrap h2 { margin: 0 0 12px; font-size: 0.95rem; color: var(--cyan); }
+    .releases-table-card { margin-bottom: 24px; max-width: 100%; min-width: 0; }
+    .releases-table-card h2 { margin: 0 0 12px; font-size: 0.95rem; color: var(--cyan); }
+    .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
     thead th { color: var(--muted); font-weight: 600; }
@@ -129,8 +133,9 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
     .date { margin-left: 8px; color: var(--muted); font-size: 0.8rem; }
     .rc-metrics { display: flex; gap: 12px; font-size: 0.82rem; color: var(--muted); }
     .rc-metrics strong { color: var(--text); }
-    .release-card h3 { margin: 4px 0 10px; font-size: 1.15rem; }
-    .highlights { margin: 0 0 12px; padding-left: 18px; font-size: 0.86rem; line-height: 1.55; }
+    .release-card { max-width: 100%; min-width: 0; }
+    .release-card h3 { margin: 4px 0 10px; font-size: 1.15rem; overflow-wrap: anywhere; }
+    .highlights { margin: 0 0 12px; padding-left: 18px; font-size: 0.86rem; line-height: 1.55; overflow-wrap: anywhere; }
     .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
     .rc-actions { display: flex; flex-wrap: wrap; gap: 10px; }
   </style>

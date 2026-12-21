@@ -45,36 +45,10 @@ MOLE_HEIGHT = #12
 .globl ENEMY_TURRET_SPRITE
 .globl ENEMY_CHARGER_SPRITE
 .globl ENEMY_SENTINEL_SPRITE
-.globl Tradams_Robot_0
-.globl Tradams_Robot_1
-.globl Tradams_Robot_2
-.globl Tradams_Robot_3
-.globl Tradams_Turret_0
-.globl Tradams_Turret_1
-.globl Tradams_Turret_2
-.globl Tradams_Turret_3
-.globl Tradams_Charger_0
-.globl Tradams_Charger_1
-.globl Tradams_Sentinel_0
-.globl Tradams_Sentinel_1
 .globl ENEMY_HOPPER_SPRITE
 .globl ENEMY_MOLE_SPRITE
-.globl Tradams_Hopper_0
-.globl Tradams_Hopper_1
-.globl Tradams_Mole_0
-.globl Tradams_Mole_1
-.globl Tradams_Mole_2
 .globl enemy_hidden_mask
 .globl enemy_phase
-.globl enemy_subcount
-.globl ai_check_stun_asm
-.globl ai_axis_step_asm
-.globl ai_clamp_target_to_room_asm
-.globl ai_burst_exhaust_advance_asm
-.globl ai_set_hidden_slot_asm
-.globl ai_clear_hidden_slot_asm
-.globl ai_is_slot_hidden_asm
-.globl ai_step_snake_patrol_asm
 .globl init_enemy_sprites_asm
 .globl miner_state_machine
 .globl robot_state_machine
@@ -83,47 +57,21 @@ MOLE_HEIGHT = #12
 .globl sentinel_state_machine
 .globl hopper_state_machine
 .globl mole_state_machine
-.globl Tradams_miner_0
-.globl Tradams_miner_1
-.globl max_attack_into_screen_asm
-.globl spawn_enemy_bullet_asm
-.globl spawn_enemy_mine_asm
-.globl is_dir_wall_blocked_asm
 .globl check_obstacle_collision_asm
 .globl get_indexed_ptr_asm
-.globl revert_entity_pos_asm
-.globl move_entity_safe_asm
-.globl check_mine_collision_asm
-.globl check_spike_collision_asm
 
 .globl cpct_getRandom_lcg_u8_asm
 .globl player_position
-.globl draw_player_asm
-.globl player_dirty_after
-.globl player_add_skills_values_asm
 .globl all_enemy_position
 .globl all_enemy_skills
 .globl enemy_skills
 .globl simple_loop_inc_hl
-.globl draw_entity_asm
 .globl clean_last_position_entity
 .globl collision_entities_asm
-.globl move_entity_asm
-.globl number_of_position_parameters
 .globl number_of_skill_parameters
-.globl all_attacks
-.globl all_attack_position
-.globl get_attack_position
 .globl actual_level
-.globl check_sprite_draw
-.globl set_damage_cooldown
-.globl player_damage_cooldown
-.globl set_object_screen_asm
-.globl cpct_getRandom_xsp40_u8_asm
 .globl jumper_state_machine
-.globl jumper_tired
 .globl burrower_state_machine
-.globl burrower_phase
 .globl burrower_hidden
 .globl burrower_stunned
 .globl dirty_groups
@@ -131,14 +79,10 @@ MOLE_HEIGHT = #12
 .globl BURROWER_SPRITE_NORMAL
 .globl snake_head_state_machine
 .globl snake_body_state_machine
-.globl snake_damage_tail_asm
 .globl SNAKE_SPRITE_HEAD
 .globl SNAKE_SPRITE_BODY
 .globl overlord_state_machine
-.globl overlord_on_death_asm
 .globl OVERLORD_SPRITE_SHIELD
-.globl player_shot_flags
-.globl attack_pierce_cd
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
@@ -167,8 +111,6 @@ X_MIN_ENEMY_POS = #4
 
 Y_MIN_ENEMY_POS = #40
 Y_MAX_ENEMY_POS = #88
-
-ACTUAL_DEFINED_ENEMY = #2
 
 ;; 					Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
 .macro defineEnemy name
@@ -216,12 +158,7 @@ DIR_TO_ROBOT_STATE::.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE
 
 EFLAG_CONTACT_DMG   = #0x01
 EFLAG_SOLID         = #0x02
-EFLAG_NO_KNOCKBACK  = #0x04
-EFLAG_ARMORED_TIRED = #0x08
 
-EVAR_OVERCLOCK = #0x01
-EVAR_ARMORED   = #0x02
-EVAR_OVERDRIVE = #0x04
 EVAR_BREACHED  = #0x06
 
 ;; Flyweight enemy archetype contract (8 bytes per type: 0..3)
@@ -314,15 +251,9 @@ ENEMY_SPAWN_SLOTS:
 	.db #50 , #134
 _ser_spawn_idx: .db #0
 
-.globl draw_sprite_masked_at_asm
-.globl draw_sprite_at_asm
-.globl check_floor_decor_overlap_asm
-.globl sr_mode
-.globl update_entity_position
 .globl frame_redraw_dirty
 .globl draw_connection_room
 .globl cpct_waitVSYNC_asm
-.globl actual_room
 .globl breached_room_hard
 .globl active_room_enemy_cap
 
