@@ -1,4 +1,6 @@
 ---
+import { serializeJsonLd } from '../utils/jsonLd';
+
 interface Props {
   title: string;
   description?: string;
@@ -81,7 +83,7 @@ const jsonLd = {
     <meta name="twitter:image:alt" content="TradAms — Roguelike en ensamblador Z80 para Amstrad CPC 6128" />
 
     <title>{title}</title>
-    <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+    <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />
     <slot name="head" />
     <style is:global>
       :root {
