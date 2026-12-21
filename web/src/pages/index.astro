@@ -1,6 +1,7 @@
 ---
 import { getCollection } from 'astro:content';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import ControlsModal from '../components/ControlsModal.astro';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const allReleases = (await getCollection('releases')).sort((a, b) => b.data.order - a.data.order);
@@ -38,9 +39,10 @@ const latest = allReleases[0];
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
   <div class="toolbar" role="group" aria-label="Controles del emulador y descargas">
-    <button class="btn primary" id="btn-focus">Activar Audio &amp; Teclado</button>
-    <button class="btn" id="btn-restart">Reiniciar CPC</button>
-    <button class="btn" id="btn-fullscreen">Pantalla Completa</button>
+    <button class="btn primary" id="btn-focus" type="button">Activar Audio &amp; Teclado</button>
+    <button class="btn" id="btn-controls" type="button">Configurar Controles</button>
+    <button class="btn" id="btn-restart" type="button">Reiniciar CPC</button>
+    <button class="btn" id="btn-fullscreen" type="button">Pantalla Completa</button>
     <a class="btn" href={`${base}/TradAms.dsk`} download>Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download>Descargar .CDT</a>
     <a class="btn" href={`${base}/releases`}>Ver Evolutivo ({allReleases.length} Releases)</a>
@@ -62,14 +64,19 @@ const latest = allReleases[0];
   )}
 
   <section class="grid">
-    <div class="card">
+    <div class="card" id="controls-card">
       <h2>CONTROLES</h2>
       <ul>
-        <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> — Moverse</li>
-        <li><kbd>SPACE</kbd> — Disparar</li>
-        <li><kbd>E</kbd> — Colocar mina</li>
-        <li><kbd>Q</kbd> — Dash defensivo</li>
-        <li><kbd>ESC</kbd> — Pausa &amp; minimapa</li>
+        <li>
+          <kbd data-control-display="up">W</kbd>
+          <kbd data-control-display="left">A</kbd>
+          <kbd data-control-display="down">S</kbd>
+          <kbd data-control-display="right">D</kbd> — Moverse
+        </li>
+        <li><kbd data-control-display="shoot">SPACE</kbd> — Disparar</li>
+        <li><kbd data-control-display="mine">E</kbd> — Colocar mina</li>
+        <li><kbd data-control-display="dash">Q</kbd> — Dash defensivo</li>
+        <li><kbd data-control-display="pause">ESC</kbd> — Pausa &amp; minimapa</li>
         <li><kbd>C</kbd> (en menú) — Introducir código</li>
       </ul>
     </div>
@@ -83,6 +90,8 @@ const latest = allReleases[0];
       </ul>
     </div>
   </section>
+
+  <ControlsModal />
 
   <style>
     .hero { text-align: center; margin-bottom: 16px; }
@@ -183,6 +192,29 @@ const latest = allReleases[0];
   </style>
 
   <script>
+    import {
+      ACTION_BY_ID,
+      ACTIONS,
+      STORAGE_KEY,
+      applyKeyboardPreset,
+      assignGamepadBinding,
+      assignKeyboardBinding,
+      clampDeadzone,
+      createDefaultControlsConfig,
+      detectPreset,
+      evaluateGamepadActions,
+      formatGamepadButton,
+      formatKeyLabel,
+      normalizeKeyboardKey,
+      parseControlsConfig,
+      resolveKeyboardTranslation,
+      serializeControlsConfig,
+      type ActionId,
+      type BuiltinPresetName,
+      type ControlsConfig,
+      type EmulatorKeySpec,
+    } from '../utils/controlsConfig';
+
     type RvmPlayerFn = (
       container: HTMLElement,
       options: {
@@ -416,6 +448,553 @@ const latest = allReleases[0];
         screenEl.requestFullscreen();
       }
     });
+
+    // =========================================================================
+    // Controls Configuration, Keyboard Remapping & Gamepad API Bridge
+    // =========================================================================
+    const controlsBtn = document.getElementById('btn-controls') as HTMLButtonElement | null;
+    const modalOverlay = document.getElementById('controls-modal-overlay') as HTMLElement | null;
+    const closeModalBtn = document.getElementById('controls-close-btn') as HTMLButtonElement | null;
+    const resetModalBtn = document.getElementById('controls-reset-btn') as HTMLButtonElement | null;
+    const saveModalBtn = document.getElementById('controls-save-btn') as HTMLButtonElement | null;
+    const feedbackEl = document.getElementById('controls-feedback') as HTMLElement | null;
+    const gamepadStatusEl = document.getElementById('gamepad-status') as HTMLElement | null;
+    const gamepadStatusText = document.getElementById('gamepad-status-text') as HTMLElement | null;
+    const deadzoneInput = document.getElementById('gamepad-deadzone') as HTMLInputElement | null;
+    const deadzoneValueEl = document.getElementById('gamepad-deadzone-value') as HTMLElement | null;
+    const panelTeclado = document.getElementById('panel-teclado') as HTMLElement | null;
+    const panelMando = document.getElementById('panel-mando') as HTMLElement | null;
+    const presetButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.preset-btn'));
+    const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.input-tab-btn'));
+    const kbButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-kb-action]'));
+    const gpButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-gp-action]'));
+
+    function loadControlsConfig(): ControlsConfig {
+      try {
+        return parseControlsConfig(window.localStorage.getItem(STORAGE_KEY));
+      } catch {
+        return createDefaultControlsConfig();
+      }
+    }
+
+    function saveControlsConfig(next: ControlsConfig) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, serializeControlsConfig(next));
+      } catch {
+        // Ignore storage quota or private-mode errors
+      }
+    }
+
+    let config: ControlsConfig = loadControlsConfig();
+    let isModalOpen = false;
+    let activeTab: 'teclado' | 'mando' = 'teclado';
+    let capturingKbAction: ActionId | null = null;
+    let capturingGpAction: ActionId | null = null;
+    let highlightedAction: ActionId | null = null;
+    let lastFocusedBeforeModal: HTMLElement | null = null;
+
+    const syntheticEvents = new WeakSet<Event>();
+    const heldKeyboardActions = new Map<string, ActionId>();
+    const heldGamepadActions = new Set<ActionId>();
+    let gamepadRafId: number | null = null;
+    let gpCapturePrevButtons: boolean[] = [];
+
+    function getEmulatorDispatchTarget(): EventTarget {
+      return screenEl?.querySelector('canvas') ?? screenEl ?? window;
+    }
+
+    function dispatchEmulatorKey(type: 'keydown' | 'keyup', targetSpec: EmulatorKeySpec) {
+      const event = new KeyboardEvent(type, {
+        key: targetSpec.key,
+        code: targetSpec.code,
+        keyCode: targetSpec.keyCode,
+        which: targetSpec.keyCode,
+        bubbles: true,
+        cancelable: true,
+      });
+      if (event.keyCode !== targetSpec.keyCode) {
+        Object.defineProperty(event, 'keyCode', { value: targetSpec.keyCode });
+      }
+      if (event.which !== targetSpec.keyCode) {
+        Object.defineProperty(event, 'which', { value: targetSpec.keyCode });
+      }
+      syntheticEvents.add(event);
+      getEmulatorDispatchTarget().dispatchEvent(event);
+    }
+
+    function releaseAllSyntheticKeys() {
+      for (const actionId of heldKeyboardActions.values()) {
+        dispatchEmulatorKey('keyup', ACTION_BY_ID[actionId].target);
+      }
+      heldKeyboardActions.clear();
+
+      for (const actionId of heldGamepadActions.values()) {
+        dispatchEmulatorKey('keyup', ACTION_BY_ID[actionId].target);
+      }
+      heldGamepadActions.clear();
+    }
+
+    function updateControlsCard() {
+      for (const action of ACTIONS) {
+        const el = document.querySelector<HTMLElement>(`[data-control-display="${action.id}"]`);
+        if (el) {
+          el.textContent = formatKeyLabel(config.keyboard[action.id]);
+        }
+      }
+    }
+
+    function setFeedback(message: string | null) {
+      if (!feedbackEl) return;
+      if (!message) {
+        feedbackEl.textContent = '';
+        feedbackEl.hidden = true;
+      } else {
+        feedbackEl.textContent = message;
+        feedbackEl.hidden = false;
+      }
+    }
+
+    function renderModalState() {
+      presetButtons.forEach((btn) => {
+        const isActive = btn.dataset.preset === config.preset;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+
+      kbButtons.forEach((btn) => {
+        const actionId = btn.dataset.kbAction as ActionId | undefined;
+        if (!actionId) return;
+        const isCapturing = capturingKbAction === actionId;
+        btn.classList.toggle('is-capturing', isCapturing);
+        btn.textContent = isCapturing ? 'Pulsa tecla...' : formatKeyLabel(config.keyboard[actionId]);
+        const row = btn.closest('tr');
+        row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
+      });
+
+      gpButtons.forEach((btn) => {
+        const actionId = btn.dataset.gpAction as ActionId | undefined;
+        if (!actionId) return;
+        const isCapturing = capturingGpAction === actionId;
+        btn.classList.toggle('is-capturing', isCapturing);
+        btn.textContent = isCapturing ? 'Pulsa botón...' : formatGamepadButton(config.gamepad[actionId]);
+        const row = btn.closest('tr');
+        row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
+      });
+
+      if (deadzoneInput) {
+        deadzoneInput.value = String(config.deadzone);
+      }
+      if (deadzoneValueEl) {
+        deadzoneValueEl.textContent = `${Math.round(config.deadzone * 100)}%`;
+      }
+    }
+
+    function switchTab(nextTab: 'teclado' | 'mando') {
+      activeTab = nextTab;
+      capturingKbAction = null;
+      capturingGpAction = null;
+      setFeedback(null);
+
+      tabButtons.forEach((btn) => {
+        const isSelected = btn.dataset.tab === nextTab;
+        btn.classList.toggle('active', isSelected);
+        btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      });
+
+      if (panelTeclado) panelTeclado.hidden = nextTab !== 'teclado';
+      if (panelMando) panelMando.hidden = nextTab !== 'mando';
+      renderModalState();
+    }
+
+    function getConnectedGamepad(): Gamepad | null {
+      if (typeof navigator.getGamepads !== 'function') return null;
+      const pads = navigator.getGamepads();
+      if (!pads) return null;
+      for (let i = 0; i < pads.length; i += 1) {
+        const pad = pads[i];
+        if (pad && pad.connected !== false) {
+          return pad;
+        }
+      }
+      return null;
+    }
+
+    function updateGamepadStatusUI() {
+      const pad = getConnectedGamepad();
+      if (!gamepadStatusEl || !gamepadStatusText) return;
+      if (pad) {
+        gamepadStatusEl.classList.add('connected');
+        const label = pad.id ? pad.id.trim() : 'Standard Gamepad';
+        const fullText = `Mando detectado: ${label}`;
+        gamepadStatusText.textContent = fullText;
+        gamepadStatusText.title = fullText;
+      } else {
+        gamepadStatusEl.classList.remove('connected');
+        gamepadStatusText.textContent = 'Sin mando conectado';
+        gamepadStatusText.removeAttribute('title');
+      }
+    }
+
+    function getModalFocusableElements(): HTMLElement[] {
+      if (!modalOverlay) return [];
+      const candidates = Array.from(
+        modalOverlay.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      return candidates.filter((el) => !el.hidden && el.offsetParent !== null);
+    }
+
+    function openControlsModal() {
+      if (!modalOverlay || isModalOpen) return;
+      releaseAllSyntheticKeys();
+      lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
+      isModalOpen = true;
+      capturingKbAction = null;
+      capturingGpAction = null;
+      highlightedAction = null;
+      setFeedback(null);
+      updateGamepadStatusUI();
+      renderModalState();
+      modalOverlay.hidden = false;
+      const firstFocusable = getModalFocusableElements()[0] ?? closeModalBtn;
+      firstFocusable?.focus();
+      announce('Modal de configuración de controles abierto.');
+    }
+
+    function closeControlsModal(announceClose = false) {
+      if (!modalOverlay || !isModalOpen) return;
+      isModalOpen = false;
+      capturingKbAction = null;
+      capturingGpAction = null;
+      setFeedback(null);
+      modalOverlay.hidden = true;
+      if (announceClose) {
+        announce('Configuración de controles guardada.');
+      }
+      (lastFocusedBeforeModal ?? controlsBtn)?.focus();
+    }
+
+    controlsBtn?.addEventListener('click', openControlsModal);
+    closeModalBtn?.addEventListener('click', () => closeControlsModal(false));
+    saveModalBtn?.addEventListener('click', () => {
+      saveControlsConfig(config);
+      updateControlsCard();
+      closeControlsModal(true);
+    });
+
+    modalOverlay?.addEventListener('click', (e) => {
+      if (e.target === modalOverlay) {
+        closeControlsModal(false);
+      }
+    });
+
+    resetModalBtn?.addEventListener('click', () => {
+      config = createDefaultControlsConfig();
+      capturingKbAction = null;
+      capturingGpAction = null;
+      highlightedAction = null;
+      saveControlsConfig(config);
+      updateControlsCard();
+      renderModalState();
+      setFeedback('Controles restablecidos a los valores por defecto (QWERTY).');
+      announce('Controles restablecidos a QWERTY por defecto.');
+    });
+
+    presetButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.preset;
+        if (preset === 'qwerty' || preset === 'azerty' || preset === 'flechas') {
+          config = applyKeyboardPreset(config, preset as BuiltinPresetName);
+          capturingKbAction = null;
+          highlightedAction = null;
+          saveControlsConfig(config);
+          updateControlsCard();
+          renderModalState();
+          const label = btn.textContent?.trim() ?? preset;
+          setFeedback(`Preajuste ${label} aplicado.`);
+          announce(`Preajuste de teclado ${label} aplicado.`);
+        }
+      });
+    });
+
+    tabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab === 'mando' ? 'mando' : 'teclado';
+        switchTab(tab);
+      });
+    });
+
+    kbButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const actionId = btn.dataset.kbAction as ActionId | undefined;
+        if (!actionId) return;
+        if (capturingKbAction === actionId) {
+          capturingKbAction = null;
+          setFeedback(null);
+        } else {
+          capturingKbAction = actionId;
+          capturingGpAction = null;
+          setFeedback(`Pulsa una tecla para "${ACTION_BY_ID[actionId].label}"...`);
+        }
+        renderModalState();
+      });
+    });
+
+    gpButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const actionId = btn.dataset.gpAction as ActionId | undefined;
+        if (!actionId) return;
+        const pad = getConnectedGamepad();
+        if (!pad) {
+          setFeedback('Conecta un mando y pulsa un botón para reasignar.');
+          announce('No hay ningún mando conectado.');
+          return;
+        }
+        if (capturingGpAction === actionId) {
+          capturingGpAction = null;
+          setFeedback(null);
+        } else {
+          capturingGpAction = actionId;
+          capturingKbAction = null;
+          gpCapturePrevButtons = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.5));
+          setFeedback(`Pulsa un botón del mando para "${ACTION_BY_ID[actionId].label}"...`);
+          ensureGamepadLoop();
+        }
+        renderModalState();
+      });
+    });
+
+    deadzoneInput?.addEventListener('input', () => {
+      config = {
+        ...config,
+        deadzone: clampDeadzone(Number.parseFloat(deadzoneInput.value)),
+      };
+      saveControlsConfig(config);
+      renderModalState();
+      announce(`Zona muerta ajustada al ${Math.round(config.deadzone * 100)}%.`);
+    });
+
+    function isEditableElement(el: Element | null): boolean {
+      if (!el) return false;
+      const tag = el.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        (el instanceof HTMLElement && el.isContentEditable)
+      );
+    }
+
+    function isEmulatorStageFocused(target: EventTarget | null): boolean {
+      if (!screenEl) return false;
+      const active = document.activeElement;
+      if (isEditableElement(active)) return false;
+      if (active && screenEl.contains(active)) return true;
+      if (target instanceof Node && screenEl.contains(target) && !(target instanceof Element && isEditableElement(target))) {
+        return true;
+      }
+      return false;
+    }
+
+    // Capture-phase keyboard handler: handles modal focus-trap / key-capture AND emulator translation
+    window.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        if (syntheticEvents.has(e)) return;
+
+        if (isModalOpen) {
+          if (capturingKbAction) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const normalized = normalizeKeyboardKey(e.key);
+            if (!normalized) return;
+            const targetAction = capturingKbAction;
+            const { keyboard, swappedWith } = assignKeyboardBinding(config.keyboard, targetAction, normalized);
+            config = {
+              ...config,
+              keyboard,
+              preset: detectPreset(keyboard),
+            };
+            capturingKbAction = null;
+            highlightedAction = targetAction;
+            saveControlsConfig(config);
+            updateControlsCard();
+            renderModalState();
+            const keyLabel = formatKeyLabel(normalized);
+            const actionLabel = ACTION_BY_ID[targetAction].label;
+            const msg = swappedWith
+              ? `${actionLabel} asignado a ${keyLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
+              : `${actionLabel} asignado a ${keyLabel}.`;
+            setFeedback(msg);
+            announce(msg);
+            return;
+          }
+
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeControlsModal(false);
+            return;
+          }
+
+          if (e.key === 'Tab') {
+            const focusables = getModalFocusableElements();
+            if (focusables.length === 0) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+              e.preventDefault();
+              last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+              e.preventDefault();
+              first.focus();
+            }
+          }
+          return;
+        }
+
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!isEmulatorStageFocused(e.target)) return;
+
+        const normalized = normalizeKeyboardKey(e.key);
+        if (!normalized) return;
+
+        const resolution = resolveKeyboardTranslation(config.keyboard, normalized);
+        if (resolution.mode === 'passthrough') return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        if (resolution.mode === 'block') return;
+
+        if (!heldKeyboardActions.has(normalized)) {
+          heldKeyboardActions.set(normalized, resolution.action);
+          dispatchEmulatorKey('keydown', resolution.target);
+        }
+      },
+      true,
+    );
+
+    window.addEventListener(
+      'keyup',
+      (e: KeyboardEvent) => {
+        if (syntheticEvents.has(e)) return;
+
+        const normalized = normalizeKeyboardKey(e.key);
+        if (!normalized) return;
+
+        const heldAction = heldKeyboardActions.get(normalized);
+        if (heldAction) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          heldKeyboardActions.delete(normalized);
+          dispatchEmulatorKey('keyup', ACTION_BY_ID[heldAction].target);
+          return;
+        }
+
+        if (isModalOpen) return;
+        if (!isEmulatorStageFocused(e.target)) return;
+
+        const resolution = resolveKeyboardTranslation(config.keyboard, normalized);
+        if (resolution.mode === 'block') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      },
+      true,
+    );
+
+    function pollGamepadFrame() {
+      const pad = getConnectedGamepad();
+      if (!pad) {
+        gamepadRafId = null;
+        releaseAllSyntheticKeys();
+        updateGamepadStatusUI();
+        return;
+      }
+
+      if (isModalOpen) {
+        if (capturingGpAction) {
+          const pressedNow = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.5));
+          for (let idx = 0; idx < pressedNow.length; idx += 1) {
+            if (pressedNow[idx] && !gpCapturePrevButtons[idx]) {
+              const targetAction = capturingGpAction;
+              const { gamepad, swappedWith } = assignGamepadBinding(config.gamepad, targetAction, idx);
+              config = { ...config, gamepad };
+              capturingGpAction = null;
+              highlightedAction = targetAction;
+              saveControlsConfig(config);
+              renderModalState();
+              const btnLabel = formatGamepadButton(idx);
+              const actionLabel = ACTION_BY_ID[targetAction].label;
+              const msg = swappedWith
+                ? `${actionLabel} asignado a ${btnLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
+                : `${actionLabel} asignado a ${btnLabel}.`;
+              setFeedback(msg);
+              announce(msg);
+              break;
+            }
+          }
+          gpCapturePrevButtons = pressedNow;
+        }
+      } else {
+        const nextPressed = evaluateGamepadActions(pad, config.gamepad, config.deadzone);
+        for (const actionId of nextPressed) {
+          if (!heldGamepadActions.has(actionId)) {
+            heldGamepadActions.add(actionId);
+            dispatchEmulatorKey('keydown', ACTION_BY_ID[actionId].target);
+          }
+        }
+        for (const actionId of Array.from(heldGamepadActions)) {
+          if (!nextPressed.has(actionId)) {
+            heldGamepadActions.delete(actionId);
+            dispatchEmulatorKey('keyup', ACTION_BY_ID[actionId].target);
+          }
+        }
+      }
+
+      gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
+    }
+
+    function ensureGamepadLoop() {
+      if (gamepadRafId === null && getConnectedGamepad()) {
+        gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
+      }
+    }
+
+    window.addEventListener('gamepadconnected', () => {
+      updateGamepadStatusUI();
+      ensureGamepadLoop();
+      const pad = getConnectedGamepad();
+      if (pad) {
+        announce(`Mando conectado: ${pad.id || 'Standard Gamepad'}.`);
+      }
+    });
+
+    window.addEventListener('gamepaddisconnected', () => {
+      releaseAllSyntheticKeys();
+      updateGamepadStatusUI();
+      if (!getConnectedGamepad() && gamepadRafId !== null) {
+        window.cancelAnimationFrame(gamepadRafId);
+        gamepadRafId = null;
+      }
+      announce('Mando desconectado.');
+    });
+
+    window.addEventListener('blur', () => {
+      releaseAllSyntheticKeys();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        releaseAllSyntheticKeys();
+      }
+    });
+
+    updateControlsCard();
+    updateGamepadStatusUI();
+    renderModalState();
+    ensureGamepadLoop();
 
     if (document.readyState === 'loading') {
       window.addEventListener('DOMContentLoaded', bootEmulator);

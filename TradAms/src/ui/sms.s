@@ -95,10 +95,12 @@ CharSet::
     KEY_D:       .db 4  , 99
     KEY_SPACE:   .db 19 , 16 , 1 , 3 , 5 , 99
     KEY_E:       .db 5  , 99
+    KEY_Q:       .db 17 , 99
     KEY_ESC:     .db 5  , 19 , 3 , 99
     LBL_MOVE:    .db 13 , 15 , 22 , 5 , 99
     LBL_SHOOT:   .db 19 , 8  , 15 , 15 , 20 , 99
     LBL_MINE:    .db 13 , 9  , 14 , 5 , 99
+    LBL_DASH:    .db 4  , 1  , 19 , 8 , 99
     LBL_PAUSE:   .db 16 , 1  , 21 , 19 , 5 , 99
     KEY_C:       .db 3  , 99
     LBL_CODES:   .db 3  , 15 , 4  , 5  , 19 , 99
@@ -369,7 +371,7 @@ ret
 
 ;;======================================================
 ;;  DRAW_MAIN_SENTECES_MENU
-;;  Draws the "PRESS ANY KEY" prompt and the WASD / SPACE / E / ESC / C
+;;  Draws the "PRESS ANY KEY" prompt and the WASD / SPACE / E / ESC / Q / C
 ;;  keycap control legend on the main menu.
 ;;  Input:  None
 ;;  Output: None
@@ -444,6 +446,18 @@ draw_main_senteces_menu::
     ld 1(ix) , #132
     ld 2(ix) , #0
     ld hl , #LBL_PAUSE
+    call draw_sentence
+    ;; Q + DASH (right column below ESC)
+    ld c  , #53
+    ld b  , #148
+    ld e  , #1
+    ld hl , #KEY_Q
+    call draw_keycap_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #57
+    ld 1(ix) , #148
+    ld 2(ix) , #0
+    ld hl , #LBL_DASH
     call draw_sentence
     ;; C + CODES (centered below)
     ld c  , #34

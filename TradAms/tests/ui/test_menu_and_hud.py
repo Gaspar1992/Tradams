@@ -10,10 +10,16 @@ def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
     vram_w = vm.cpu.hl
     assert vm.read_u8(vram_w) != 0
 
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(148 << 8) | 53)
+    vram_q = vm.cpu.hl
+    assert vm.read_u8(vram_q) != 0
+
     vm2 = TradAmsVM()
     vm2.write_u8(vram_w, 0xAA)
+    vm2.write_u8(vram_q, 0xAA)
     vm2.call("clear_main_menu_sentences")
     assert vm2.read_u8(vram_w) == 0
+    assert vm2.read_u8(vram_q) == 0
 
     assert vm.call("draw_codes_screen_asm") < 200_000
     assert vm.call("draw_codes_input_asm", hl=vm.addr("code_input_buf")) < 100_000
