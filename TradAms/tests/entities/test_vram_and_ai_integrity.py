@@ -744,6 +744,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     # 2. Player bullet hits obstacle slot 2 at (52, 80) (no bounce) -> marks only slot 2 and restores pixel-identically
     vm.write_u8(vm.addr("player_shot_flags"), 0)
     vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2])  # active=1, speed=+2, life=10, dir=2 (right)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.write_entity(vm.addr("all_attack_position"), x=50, w=2, y=84, h=8, lx=50, ly=84)
     vm.call("draw_attack_asm")
     vm.call("update_attacks_asm")
@@ -763,7 +764,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
     # 4. Mine compaction in destroy_obstacles_near_asm remaps bit 3 -> bit 0 and clears bit 3
     vm.write_u8(vm.addr("obstacle_dirty_mask"), (1 << 0) | (1 << 3))
-    mine_probe = 0x7000
+    mine_probe = 0x8F00
     vm.write_entity(mine_probe, x=18, w=2, y=64, h=8, lx=18, ly=64)
     vm.call("destroy_obstacles_near_asm", iy=mine_probe)
     assert vm.cpu.a == 1
@@ -773,7 +774,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     # Destroyed slot 0 at (16, 60) must be erased from VRAM
     assert vm.read_box_nonzero_count(16, 60, 4, 16) == 0
     # Redrawing dirty obstacles restores moved slot 0 at (60, 140) cleanly without touching other slots
-    _erase_box_vram(vm, 60, 140, 4, 16)
+    vm.erase_box_vram(60, 140, 4, 16)
     vm.call("draw_dirty_obstacles_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
     assert vm.read_box_nonzero_count(60, 140, 4, 16) > 0
