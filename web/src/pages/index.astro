@@ -38,13 +38,32 @@ const latest = allReleases[0];
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
 
   <div class="toolbar" role="group" aria-label="Controles del emulador y descargas">
-    <button class="btn primary" id="btn-focus">Activar Audio &amp; Teclado</button>
-    <button class="btn" id="btn-restart">Reiniciar CPC</button>
-    <button class="btn" id="btn-fullscreen">Pantalla Completa</button>
+    <button class="btn primary" id="btn-focus" type="button">Activar Audio &amp; Teclado</button>
+    <button class="btn" id="btn-restart" type="button">Reiniciar CPC</button>
+    <button class="btn" id="btn-fullscreen" type="button">Pantalla Completa</button>
     <a class="btn" href={`${base}/TradAms.dsk`} download>Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download>Descargar .CDT</a>
     <a class="btn" href={`${base}/releases`}>Ver Evolutivo ({allReleases.length} Releases)</a>
   </div>
+
+  <dialog
+    id="restart-confirm-dialog"
+    class="restart-dialog"
+    aria-labelledby="restart-dialog-title"
+    aria-describedby="restart-dialog-desc restart-dialog-hint"
+  >
+    <h2 id="restart-dialog-title">¿Reiniciar el Amstrad CPC?</h2>
+    <p id="restart-dialog-desc" class="restart-dialog-body">
+      Se perderá la partida actual y el progreso de tiers desbloqueados en memoria RAM.
+    </p>
+    <p id="restart-dialog-hint" class="restart-dialog-hint">
+      Pulsa Escape o Cancelar para volver al teclado del emulador.
+    </p>
+    <div class="restart-dialog-actions">
+      <button class="btn primary" id="btn-restart-cancel" type="button" autofocus>Cancelar</button>
+      <button class="btn danger" id="btn-restart-confirm" type="button">Confirmar reinicio</button>
+    </div>
+  </dialog>
 
   {latest && (
     <section class="card telemetry-strip">
@@ -180,6 +199,58 @@ const latest = allReleases[0];
       letter-spacing: 0.06em;
     }
     ul { margin: 0; padding-left: 18px; font-size: 0.85rem; line-height: 1.65; }
+    .restart-dialog {
+      width: calc(100% - 2rem);
+      max-width: 28rem;
+      padding: 24px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--panel);
+      color: var(--text);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+    }
+    .restart-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(2px);
+    }
+    .restart-dialog h2 {
+      margin: 0 0 12px;
+      font-size: 1.12rem;
+      color: var(--accent);
+      letter-spacing: 0.01em;
+    }
+    .restart-dialog-body {
+      margin: 0 0 12px;
+      color: var(--text);
+      font-size: 0.9rem;
+      line-height: 1.6;
+    }
+    .restart-dialog-hint {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 0.78rem;
+      line-height: 1.55;
+    }
+    .restart-dialog-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 12px;
+    }
+    .restart-dialog .btn.danger {
+      background: var(--panel-alt);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fde68a;
+    }
+    .restart-dialog .btn.danger:hover {
+      background: rgba(127, 29, 29, 0.35);
+      border-color: rgba(248, 113, 113, 0.8);
+    }
+    .restart-dialog .btn:focus,
+    .restart-dialog .btn:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 2px;
+    }
   </style>
 
   <script>
@@ -194,11 +265,31 @@ const latest = allReleases[0];
 
     const screenEl = document.getElementById('cpc-screen');
     const statusEl = document.getElementById('emu-status');
+    const restartDialog = document.getElementById('restart-confirm-dialog') as HTMLDialogElement | null;
+    const restartCancelBtn = document.getElementById('btn-restart-cancel') as HTMLButtonElement | null;
+    const restartConfirmBtn = document.getElementById('btn-restart-confirm') as HTMLButtonElement | null;
     const dskUrl = screenEl?.dataset.dskUrl ?? '';
     const cdtUrl = screenEl?.dataset.cdtUrl ?? '';
+    let sessionActive = false;
+    let emulatorReady = false;
+    let pendingCanvasFocus = false;
 
     function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
+    }
+
+    function focusEmulatorCanvas(): boolean {
+      const canvas = screenEl?.querySelector('canvas');
+      if (!canvas) return false;
+      canvas.setAttribute('tabindex', '0');
+      canvas.focus();
+      return true;
+    }
+
+    function markSessionActive() {
+      if (emulatorReady && screenEl?.querySelector('canvas')) {
+        sessionActive = true;
+      }
     }
 
     function hasWebGL() {
@@ -354,16 +445,25 @@ const latest = allReleases[0];
       });
     }
 
-    const observer = new MutationObserver(() => patchEmulatorA11y(screenEl));
+    const observer = new MutationObserver(() => {
+      patchEmulatorA11y(screenEl);
+      if (pendingCanvasFocus && focusEmulatorCanvas()) {
+        pendingCanvasFocus = false;
+      }
+    });
     if (screenEl) {
       observer.observe(screenEl, { childList: true, subtree: true });
+      screenEl.addEventListener('pointerdown', markSessionActive);
+      screenEl.addEventListener('keydown', markSessionActive);
     }
     document.addEventListener('fullscreenchange', () => patchEmulatorA11y(screenEl));
 
-    function bootEmulator() {
-      if (!screenEl) return;
+    function bootEmulator(): boolean {
+      if (!screenEl) return false;
+      emulatorReady = false;
       screenEl.innerHTML = '';
       if (!hasWebGL()) {
+        sessionActive = false;
         screenEl.innerHTML = `
           <div style="padding:28px;color:#e2e8f0;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:12px;">
             <strong style="color:#38e54d;font-size:1rem;">WebGL no disponible en este navegador</strong>
@@ -376,13 +476,14 @@ const latest = allReleases[0];
             </div>
           </div>`;
         announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
-        return;
+        return false;
       }
       const rvmPlayer = (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
       if (typeof rvmPlayer !== 'function') {
+        sessionActive = false;
         screenEl.innerHTML = '<p style="padding:24px;color:#f87171;">No se pudo cargar RVMPlayer desde cdn.rvmplayer.org.</p>';
         announce('No se pudo cargar el emulador RVMPlayer.');
-        return;
+        return false;
       }
       rvmPlayer(screenEl, {
         disk: {
@@ -392,23 +493,81 @@ const latest = allReleases[0];
         command: 'run"tradams\n',
         warpFrames: 50 * 8,
       });
+      emulatorReady = true;
       patchEmulatorA11y(screenEl);
       announce('Emulador Amstrad CPC 6128 iniciado.');
+      return true;
+    }
+
+    function executeRestart() {
+      sessionActive = false;
+      pendingCanvasFocus = true;
+      const booted = bootEmulator();
+      if (!booted) {
+        pendingCanvasFocus = false;
+        return;
+      }
+      announce('Emulador reiniciado.');
+      if (focusEmulatorCanvas()) {
+        pendingCanvasFocus = false;
+      }
+    }
+
+    function cancelRestart() {
+      announce('Reinicio cancelado.');
+      focusEmulatorCanvas();
     }
 
     document.getElementById('btn-focus')?.addEventListener('click', () => {
       const canvas = screenEl?.querySelector('canvas');
-      if (canvas) {
-        canvas.setAttribute('tabindex', '0');
-        canvas.focus();
+      if (canvas && focusEmulatorCanvas()) {
         canvas.click();
+        markSessionActive();
         announce('Teclado y audio del emulador activados.');
       }
     });
 
     document.getElementById('btn-restart')?.addEventListener('click', () => {
-      bootEmulator();
-      announce('Emulador reiniciado.');
+      if (!sessionActive) {
+        executeRestart();
+        return;
+      }
+      if (restartDialog && typeof restartDialog.showModal === 'function') {
+        restartDialog.returnValue = '';
+        restartDialog.showModal();
+        restartCancelBtn?.focus();
+      } else {
+        const confirmed = window.confirm(
+          '¿Reiniciar el Amstrad CPC?\n\nSe perderá la partida actual y el progreso de tiers desbloqueados en memoria RAM.',
+        );
+        if (confirmed) {
+          executeRestart();
+        } else {
+          cancelRestart();
+        }
+      }
+    });
+
+    restartCancelBtn?.addEventListener('click', () => {
+      restartDialog?.close('cancel');
+    });
+
+    restartConfirmBtn?.addEventListener('click', () => {
+      restartDialog?.close('confirm');
+    });
+
+    restartDialog?.addEventListener('close', () => {
+      if (restartDialog.returnValue === 'confirm') {
+        executeRestart();
+      } else {
+        cancelRestart();
+      }
+    });
+
+    window.addEventListener('beforeunload', (event) => {
+      if (!sessionActive) return;
+      event.preventDefault();
+      event.returnValue = '';
     });
 
     document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
