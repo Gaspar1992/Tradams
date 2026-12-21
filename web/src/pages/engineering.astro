@@ -4,8 +4,7 @@ import ScrollRegion from '../components/ScrollRegion.astro';
 import benchmarks from '../data/benchmarks.json';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const scenarios = benchmarks.scenarios ?? [];
-const micro = benchmarks.micro_optimizations ?? [];
+const scenarios = benchmarks.hardScenarios ?? [];
 ---
 
 <BaseLayout
@@ -31,7 +30,7 @@ const micro = benchmarks.micro_optimizations ?? [];
     </article>
     <article class="stat-card">
       <span class="stat-label">Suite Z80 verificada</span>
-      <strong class="stat-value">{benchmarks.total_tests ?? 259} tests</strong>
+      <strong class="stat-value">{benchmarks.totalTests ?? 259} tests</strong>
       <span class="stat-sub">Alineación VRAM, registros, IA y estrés</span>
     </article>
     <article class="stat-card">
@@ -213,9 +212,9 @@ add c                   ; + X</code></ScrollRegion>
             {scenarios.slice(0, 6).map((sc) => (
               <tr>
                 <th scope="row">{sc.name}</th>
-                <td><code>{sc.steady_mean_t?.toLocaleString('en-US')}T</code></td>
-                <td><code>{sc.steady_peak_t?.toLocaleString('en-US')}T</code></td>
-                <td><strong>{sc.fps_est}</strong></td>
+                <td><code>{sc.steadyMeanT?.toLocaleString('en-US')}T</code></td>
+                <td><code>{sc.steadyPeakT?.toLocaleString('en-US')}T</code></td>
+                <td><strong>{sc.estFps}</strong></td>
               </tr>
             ))}
           </tbody>

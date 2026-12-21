@@ -31,9 +31,6 @@ First_sentence_x_pos: .db #0
 initial_main_text_pos_x = #34
 initial_main_text_pos_y = #100
 
-game_instruction_text_pos_x = #10
-game_instruction_text_pos_y = #120
-
 pause_text_pos_x     = #34
 pause_text_pos_y     = #46
 gameover_text_pos_x  = #35
@@ -87,31 +84,11 @@ CharSet::
         Char_QU:    .db #0x06,#0x09,#0x02,#0x02,#0x00,#0x02 ;; 39
 
 
-                ;;   N    E   W    _   G   A   M    E   FN
-    New_Game:    .db 14 , 5 , 23 , 0 , 7 , 1 , 13 , 5 , 99
                 ;;   G   A   M    E   _   P    A   U    S    E   D   FN
     Game_Paused: .db 7 , 1 , 13 , 5 , 0 , 16 , 1 , 21 , 19 , 5 , 4 , 99
     Pause_Map_Label: .db 13 , 1 , 16 , 99
-                ;;   C   O    N    T    I   N    U    E   FN
-    Continue:    .db 3 , 15 , 14 , 20 , 9 , 14 , 21 , 5 , 99 
-                ;;   C   O    D   E   S
-    Codes:       .db 3 , 15 , 4 , 5 , 19 , 99
-                ;;   M    U    S    I   C   _   O    N    FN
-    Music_ON:    .db 13 , 21 , 19 , 9 , 3 , 0 , 15 , 14 , 99
-                ;;   M    U    S    I   C   _   O    F   F   FN
-    Music_OFF:   .db 13 , 21 , 19 , 9 , 3 , 0 , 15 , 6 , 6 , 99
-                ;;   W    .    U    P    _   _   S    .    D    O   W    N    _     
-    Controlls:   .db 16 , 38 , 21 , 16 , 0 , 0 , 19 , 38 , 4 , 15 , 23 , 14 , 0
-                ;;   _   A    .    L    E    F   T    _   _   D   .    R    I   G   H   T     
-                 .db 0 , 1 , 37 , 12 ,  5 ,  6 , 20 , 0 , 0 , 4 , 39 , 18 , 9 , 7 , 8 , 20
-                ;;   _   _    S    P    A    C   E    .   A   T    T    A   C   K    FN        
-                 .db 0 , 0 , 19 , 16 ,  1 ,  3 , 5 , 39 , 1 , 20 , 20 , 1 , 3 , 11 , 99 
                 ;;   P    R    E    S   S    _   A   N    Y    _   K    E   Y    FN
     Press_any:   .db 16 , 18 , 5 , 19 , 19 , 0 , 1 , 14 , 25 , 0 , 11 , 5 , 25 , 99
-                ;;   W   A  S   D  _  M   O   V   E  _  _  S   P   A  C  E  _  S   H  O   O   T   FN
-    Menu_Ctrl_1: .db 23, 1, 19, 4, 0, 13, 15, 22, 5, 0, 0, 19, 16, 1, 3, 5, 0, 19, 8, 15, 15, 20, 99
-                ;;   M   _  M   I  N   E  _  _  E  S   C  _  P   A  U   S   E   FN
-    Menu_Ctrl_2: .db 13, 0, 13, 9, 14, 5, 0, 0, 5, 19, 3, 0, 16, 1, 21, 19, 5, 99
     KEY_W:       .db 23 , 99
     KEY_A:       .db 1  , 99
     KEY_S:       .db 19 , 99
@@ -144,12 +121,8 @@ CharSet::
                         ;;   0    0    FN
     StringBuffer::      .db 27 , 27  , 99
 
-Music:
-    .dw Music_OFF , Music_ON
-
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
-.globl Music_option
 .globl cpct_drawSolidBox_asm
 .globl int_to_string_asm
 .globl actual_level
@@ -250,22 +223,6 @@ space_char:
     inc hl                      ;; Next Char
     jr draw_sentence            ;; Come back to Function
 
-;;======================================================
-;;  NEXT LINE
-;;======================================================
-next_line:
-    ld hl , #Sentences_values   ;; Pointer to Sentences Values
-    ld ix , #First_sentence_x_pos;; First Sentence X Pos
-    ld a , (ix)                 ;; A = First..
-    ld (hl) , a                 ;; HL (X Pos) = A
-    inc hl                      ;; Next Position Y Pos
-    ld a , (hl)                 ;; A = Y Pos
-    add #Chars_Height           ;; A = Y Pos(A) + Chars_Height(HL)
-    add #Chars_Height           ;; A = Y Pos(A) + 2*Chars_Height(HL|A)
-    ld (hl) , a                 ;; HL(Y Pos) = A
-    inc hl                      ;; Next Position Num Sentences
-    inc (hl)                    ;; Num Sentences++
-ret
 ;;======================================================
 ;;  RESET VALUES
 ;;======================================================
@@ -567,61 +524,6 @@ _dcs_draw:
     ld 1(ix) , #110
     ld 2(ix) , #0
     call draw_sentence
-    call reset_values
-ret
-
-;;======================================================
-;;  DRAW_REAL_MAIN_SENTECES_MENU
-;;  Draws the New Game / Continue / Codes menu option list.
-;;  Input:  None
-;;  Output: None
-;;======================================================
-draw_real_main_senteces_menu::
-    ld hl , #Sentences_values
-    ld (hl) , #initial_main_text_pos_x
-    inc hl 
-    ld (hl) , #initial_main_text_pos_y
-    inc hl 
-    ld (hl) , #0
-    ld hl , #New_Game
-    call draw_sentence          ;; Draw Sentences
-    call next_line
-    ld hl , #Continue
-    call draw_sentence          ;; Draw Sentences
-    call next_line
-    ld hl , #Codes
-    call draw_sentence          ;; Draw Sentences
-
-ret
-
-;;======================================================
-;;  CLEAR_INITIAL_SENTENCES
-;;  Erases the initial-room control instructions text.
-;;  Input:  None
-;;  Output: None
-;;======================================================
-clear_initial_sentences::
-    ld ix , #Sentences_values
-    ld 0(ix) , #game_instruction_text_pos_x
-    ld 1(ix) , #game_instruction_text_pos_x
-    ld 2(ix) , #0
-    ld hl , #Controlls
-    call clear_sentence
-    call reset_values
-ret
-;;======================================================
-;;  DRAW_INITIAL_SENTECES
-;;  Draws the initial-room control instructions text.
-;;  Input:  None
-;;  Output: None
-;;======================================================
-draw_initial_senteces::
-    ld ix , #Sentences_values
-    ld 0(ix) , #game_instruction_text_pos_x
-    ld 1(ix) , #game_instruction_text_pos_x
-    ld 2(ix) , #0
-    ld hl , #Controlls
-    call draw_sentence          ;; Draw Sentences
     call reset_values
 ret
 
