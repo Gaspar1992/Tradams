@@ -622,6 +622,7 @@ _pause_wait_rel2:
     ld a  , #0xFF
     ld (enemy_dirty_mask) , a
     call draw_room_obstacles_asm
+    call draw_stairs_asm
     call draw_objects_asm
     call draw_all_enemies_asm
     call draw_player_asm

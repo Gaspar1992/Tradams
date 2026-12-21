@@ -237,3 +237,17 @@ def test_pause_minimap_draws_and_clears_cleanly(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.cpu.hl) == 0x00
     vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(98 << 8) | 36)
     assert vm.read_u8(vm.cpu.hl) == 0x00
+
+
+def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsVM) -> None:
+    """Verify space_char advances X without overwriting First_sentence_x_pos."""
+    msg_addr = 0x9000
+    # "A B C" -> 1, 0(space), 2, 0(space), 3, 99(terminator)
+    vm.write_bytes(msg_addr, [1, 0, 2, 0, 3, 99])
+    sv_addr = vm.addr("Sentences_values")
+    vm.write_bytes(sv_addr, [20, 100, 0])
+
+    vm.call("draw_sentence", hl=msg_addr)
+    assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
+    assert vm.read_u8(sv_addr) == 25
+

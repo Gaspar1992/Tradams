@@ -353,3 +353,17 @@ def test_keyboard_function_binds_key_p_and_key_esc_to_pause_bit5(vm: TradAmsVM) 
     press(0x0807)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x22
+
+
+def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> None:
+    """Verify clear_screen_asm zeroes 0xC000..0xFFFF fast without mutating dirty_groups or floor_heal_needed."""
+    vm.write_bytes(0xC000, b"\xA5" * 0x4000)
+    vm.write_u8(vm.addr("dirty_groups"), 0x05)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x12)
+
+    ticks = vm.call("clear_screen_asm")
+    assert ticks < 400_000, f"clear_screen_asm too slow: {ticks} T-states"
+    assert vm.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
+    assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12
+
