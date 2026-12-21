@@ -394,8 +394,6 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
-	call check_floor_decor_overlap_asm
-	jr nz , _use_masked_e
 	push ix
 	push iy
 	ld ix , #player_position
@@ -405,11 +403,14 @@ _draw_sorted_sprite_e:
 	or a
 	jr nz , _use_masked_e
 	ld a  , 3(ix)
+	cp #ENEMY_OVERLORD
+	jr z  , _dse_fast_draw
+	call check_floor_decor_overlap_asm
+	jr nz , _use_masked_e
+	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
 	jr z  , _use_masked_e
 	cp #ENEMY_SNAKE_BODY
-	jr z  , _dse_fast_draw
-	cp #ENEMY_OVERLORD
 	jr z  , _dse_fast_draw
 	call check_other_enemy_collision_asm
 	or a
