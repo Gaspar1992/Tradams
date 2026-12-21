@@ -113,6 +113,7 @@ SHOT_BOUNCE    = #0x04
 
 ;; ENTITIES
 .globl player_position
+.globl sfx_play_id_asm
 .globl player_ini_position
 .globl player_skills
 .globl player_ini_skills
@@ -390,7 +391,8 @@ player_try_dash_asm::
 _ptd_ifr_ok:
 	ld a  , #1
 	ld (frame_redraw_dirty) , a
-ret
+	ld a  , #4
+	jp sfx_play_id_asm
 
 ;;===============================================================================
 ;; FUNCTION DASH_CONTROL_ASM
@@ -704,7 +706,8 @@ ret
 set_damage_cooldown::
 	ld hl , #player_damage_cooldown
 	ld (hl) , #150
-ret
+	ld a  , #3
+	jp sfx_play_id_asm
 ;;===============================================================================
 ;; FUNCTION CLEAR_PLAYER_ASM
 ;; Erases the player's last VRAM position.
