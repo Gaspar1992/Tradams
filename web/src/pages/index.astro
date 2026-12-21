@@ -12,6 +12,7 @@ const latest = allReleases[0];
   description="Juega a TradAms directamente en tu navegador con el emulador Amstrad CPC 6128 (RVMPlayer): roguelike en ensamblador Z80 con 40 objetos, 4 jefes 3×1, ZX7B y audio AY-3-8912."
 >
   <script
+    id="rvmplayer-script"
     slot="head"
     src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js"
     integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS"
@@ -131,6 +132,52 @@ const latest = allReleases[0];
       outline: 2px solid var(--amber) !important;
       outline-offset: 2px;
     }
+    #cpc-screen :global(.emu-recovery) {
+      width: 100%;
+      height: 100%;
+      background: #050806;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px 32px;
+      overflow-y: auto;
+    }
+    #cpc-screen :global(.emu-recovery-icon) {
+      width: 44px;
+      height: 44px;
+      color: #f87171;
+      margin-bottom: 18px;
+      flex-shrink: 0;
+    }
+    #cpc-screen :global(.emu-recovery-title) {
+      margin: 0 0 12px;
+      font-size: clamp(1rem, 2.2vw, 1.25rem);
+      font-weight: 700;
+      color: #f1f5f9;
+      letter-spacing: -0.01em;
+    }
+    #cpc-screen :global(.emu-recovery-message) {
+      margin: 0 0 26px;
+      max-width: 480px;
+      font-size: 0.875rem;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+    #cpc-screen :global(.emu-recovery-actions) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+    #cpc-screen :global(.btn:disabled),
+    .toolbar .btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+      transform: none;
+    }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -219,8 +266,28 @@ const latest = allReleases[0];
 
     const screenEl = document.getElementById('cpc-screen');
     const statusEl = document.getElementById('emu-status');
+    const restartBtn = document.getElementById('btn-restart') as HTMLButtonElement | null;
     const dskUrl = screenEl?.dataset.dskUrl ?? '';
     const cdtUrl = screenEl?.dataset.cdtUrl ?? '';
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const NETWORK_TIMEOUT_MS = 10000;
+
+    type RecoveryStage = 'webgl' | 'cdn' | 'disk' | 'runtime';
+
+    interface RecoveryConfig {
+      stage: RecoveryStage;
+      title: string;
+      message: string;
+      statusMessage: string;
+      canRetry: boolean;
+    }
+
+    let isBooting = false;
+    let scriptLoadPromise: Promise<boolean> | null = null;
+
+    function getRvmPlayer(): RvmPlayerFn | undefined {
+      return (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
+    }
 
     function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
@@ -536,56 +603,285 @@ const latest = allReleases[0];
       activeSession = null;
     }
 
-    function bootEmulator() {
-      if (!screenEl) return;
-      teardownEmulator();
-      screenEl.innerHTML = '';
-      if (!hasWebGL()) {
-        screenEl.innerHTML = `
-          <div style="padding:28px;color:#e2e8f0;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:12px;">
-            <strong style="color:#38e54d;font-size:1rem;">WebGL no disponible en este navegador</strong>
-            <p style="margin:0;color:#94a3b8;font-size:0.88rem;max-width:460px;">
-              RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Puedes habilitar WebGL o descargar la imagen de disco o cinta directamente.
-            </p>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-              <a class="btn primary" href="${dskUrl}" download>Descargar .DSK</a>
-              <a class="btn" href="${cdtUrl}" download>Descargar .CDT</a>
-            </div>
-          </div>`;
-        announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
-        return;
-      }
-      const rvmPlayer = (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
-      if (typeof rvmPlayer !== 'function') {
-        screenEl.innerHTML = '<p style="padding:24px;color:#f87171;">No se pudo cargar RVMPlayer desde cdn.rvmplayer.org.</p>';
-        announce('No se pudo cargar el emulador RVMPlayer.');
-        return;
-      }
-      const session: EmulatorSession = {
-        controller: null,
-        listeners: [],
-        disposed: false,
-      };
-      const controller = captureListeners(document, session, () =>
-        captureListeners(window, session, () =>
-          rvmPlayer(screenEl, {
-            disk: {
-              type: 'dsk',
-              url: dskUrl,
-            },
-            command: 'run"tradams\n',
-            warpFrames: 50 * 8,
-          }),
-        ),
+    function createAlertIcon(): SVGSVGElement {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.5');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('class', 'emu-recovery-icon');
+
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute(
+        'd',
+        'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z',
       );
-      session.controller = controller ?? null;
-      activeSession = session;
-      activeController = controller ?? null;
-      if (controller) {
-        wrapControllerInitAudio(controller, session);
+      svg.appendChild(path);
+
+      const line1 = document.createElementNS(SVG_NS, 'line');
+      line1.setAttribute('x1', '12');
+      line1.setAttribute('y1', '9');
+      line1.setAttribute('x2', '12');
+      line1.setAttribute('y2', '13');
+      svg.appendChild(line1);
+
+      const line2 = document.createElementNS(SVG_NS, 'line');
+      line2.setAttribute('x1', '12');
+      line2.setAttribute('y1', '17');
+      line2.setAttribute('x2', '12.01');
+      line2.setAttribute('y2', '17');
+      svg.appendChild(line2);
+
+      return svg;
+    }
+
+    function renderRecoveryPanel({ stage, title, message, statusMessage, canRetry }: RecoveryConfig) {
+      if (!screenEl) return;
+
+      const panel = document.createElement('div');
+      panel.className = 'emu-recovery';
+      panel.dataset.recoveryStage = stage;
+      panel.setAttribute('role', 'alert');
+
+      panel.appendChild(createAlertIcon());
+
+      const heading = document.createElement('h2');
+      heading.className = 'emu-recovery-title';
+      heading.textContent = title;
+      panel.appendChild(heading);
+
+      const desc = document.createElement('p');
+      desc.className = 'emu-recovery-message';
+      desc.textContent = message;
+      panel.appendChild(desc);
+
+      const actions = document.createElement('div');
+      actions.className = 'emu-recovery-actions';
+
+      if (canRetry) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn primary emu-retry-btn';
+        retryBtn.textContent = 'Reintentar carga';
+        retryBtn.addEventListener('click', () => {
+          void bootEmulator({ allowScriptReload: true });
+        });
+        actions.appendChild(retryBtn);
       }
-      patchEmulatorA11y(screenEl);
-      announce('Emulador Amstrad CPC 6128 iniciado.');
+
+      const dskLink = document.createElement('a');
+      dskLink.className = canRetry ? 'btn' : 'btn primary';
+      dskLink.href = dskUrl;
+      dskLink.setAttribute('download', '');
+      dskLink.textContent = 'Descargar .DSK';
+      actions.appendChild(dskLink);
+
+      const cdtLink = document.createElement('a');
+      cdtLink.className = 'btn';
+      cdtLink.href = cdtUrl;
+      cdtLink.setAttribute('download', '');
+      cdtLink.textContent = 'Descargar .CDT';
+      actions.appendChild(cdtLink);
+
+      panel.appendChild(actions);
+      screenEl.replaceChildren(panel);
+      announce(statusMessage);
+    }
+
+    function setBootControlsBusy(busy: boolean) {
+      if (restartBtn) {
+        restartBtn.disabled = busy;
+      }
+      const retryBtn = screenEl?.querySelector<HTMLButtonElement>('.emu-retry-btn');
+      if (retryBtn) {
+        retryBtn.disabled = busy;
+        retryBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
+        retryBtn.textContent = busy ? 'Reintentando...' : 'Reintentar carga';
+      }
+    }
+
+    function ensureRvmPlayerLoaded(timeoutMs = NETWORK_TIMEOUT_MS): Promise<boolean> {
+      if (typeof getRvmPlayer() === 'function') {
+        return Promise.resolve(true);
+      }
+      if (scriptLoadPromise) {
+        return scriptLoadPromise;
+      }
+
+      const baseScript = document.getElementById('rvmplayer-script') as HTMLScriptElement | null;
+      const src = baseScript?.getAttribute('src') ?? '';
+      if (!src) {
+        return Promise.resolve(false);
+      }
+      const integrity = baseScript?.getAttribute('integrity') ?? '';
+      const crossorigin = baseScript?.getAttribute('crossorigin') ?? 'anonymous';
+
+      scriptLoadPromise = new Promise<boolean>((resolve) => {
+        document.querySelectorAll('script[data-rvm-retry="1"]').forEach((el) => el.remove());
+
+        const script = document.createElement('script');
+        script.dataset.rvmRetry = '1';
+        script.src = src;
+        script.async = true;
+        if (integrity) {
+          script.integrity = integrity;
+        }
+        script.crossOrigin = crossorigin || 'anonymous';
+
+        let settled = false;
+        const finish = (ok: boolean, removeScript: boolean) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timerId);
+          script.onload = null;
+          script.onerror = null;
+          if (removeScript) {
+            script.remove();
+          }
+          scriptLoadPromise = null;
+          resolve(ok);
+        };
+
+        const timerId = window.setTimeout(() => {
+          finish(false, true);
+        }, timeoutMs);
+
+        script.onload = () => {
+          const loaded = typeof getRvmPlayer() === 'function';
+          finish(loaded, !loaded);
+        };
+        script.onerror = () => {
+          finish(false, true);
+        };
+
+        document.head.appendChild(script);
+      });
+
+      return scriptLoadPromise;
+    }
+
+    async function validateDiskImage(
+      url: string,
+      timeoutMs = NETWORK_TIMEOUT_MS,
+    ): Promise<{ ok: true } | { ok: false; status?: number }> {
+      if (!url) {
+        return { ok: false };
+      }
+      const controller = new AbortController();
+      const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          return { ok: false, status: response.status };
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      } finally {
+        window.clearTimeout(timerId);
+      }
+    }
+
+    async function bootEmulator(options: { allowScriptReload?: boolean } = {}): Promise<boolean> {
+      if (!screenEl || isBooting) return false;
+      const { allowScriptReload = false } = options;
+
+      isBooting = true;
+      setBootControlsBusy(true);
+
+      try {
+        if (!hasWebGL()) {
+          renderRecoveryPanel({
+            stage: 'webgl',
+            title: 'WebGL no disponible en este navegador',
+            message:
+              'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
+            statusMessage: 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
+            canRetry: false,
+          });
+          return false;
+        }
+
+        if (typeof getRvmPlayer() !== 'function' && allowScriptReload) {
+          announce('Reintentando carga de RVMPlayer...');
+          await ensureRvmPlayerLoaded();
+        }
+
+        const rvmPlayer = getRvmPlayer();
+        if (typeof rvmPlayer !== 'function') {
+          renderRecoveryPanel({
+            stage: 'cdn',
+            title: 'No se pudo cargar el emulador RVMPlayer',
+            message:
+              'No se pudo conectar con cdn.rvmplayer.org. Comprueba tu conexión o bloqueador de contenido, reintenta la carga o descarga el juego para emulador local.',
+            statusMessage: 'No se pudo cargar el emulador RVMPlayer desde cdn.rvmplayer.org.',
+            canRetry: true,
+          });
+          return false;
+        }
+
+        const diskCheck = await validateDiskImage(dskUrl);
+        if (!diskCheck.ok) {
+          const detail = diskCheck.status ? `HTTP ${diskCheck.status}` : 'error de red';
+          renderRecoveryPanel({
+            stage: 'disk',
+            title: 'No se pudo descargar la imagen de disco (.DSK)',
+            message: `No se pudo obtener TradAms.dsk (${detail}). Comprueba tu conexión, reintenta la carga o descarga el juego para emulador local.`,
+            statusMessage: `No se pudo descargar TradAms.dsk (${detail}).`,
+            canRetry: true,
+          });
+          return false;
+        }
+
+        try {
+          teardownEmulator();
+          screenEl.innerHTML = '';
+          const session: EmulatorSession = {
+            controller: null,
+            listeners: [],
+            disposed: false,
+          };
+          const controller = captureListeners(document, session, () =>
+            captureListeners(window, session, () =>
+              rvmPlayer(screenEl, {
+                disk: {
+                  type: 'dsk',
+                  url: dskUrl,
+                },
+                command: 'run"tradams\n',
+                warpFrames: 50 * 8,
+              }),
+            ),
+          );
+          session.controller = controller ?? null;
+          activeSession = session;
+          activeController = controller ?? null;
+          if (controller) {
+            wrapControllerInitAudio(controller, session);
+          }
+        } catch {
+          teardownEmulator();
+          renderRecoveryPanel({
+            stage: 'runtime',
+            title: 'Error al iniciar el emulador Amstrad CPC 6128',
+            message:
+              'RVMPlayer encontró un error inesperado al arrancar TradAms. Reintenta la carga o descarga el juego para emulador local.',
+            statusMessage: 'Error al iniciar el emulador Amstrad CPC 6128.',
+            canRetry: true,
+          });
+          return false;
+        }
+
+        patchEmulatorA11y(screenEl);
+        announce('Emulador Amstrad CPC 6128 iniciado.');
+        return true;
+      } finally {
+        isBooting = false;
+        setBootControlsBusy(false);
+      }
     }
 
     document.getElementById('btn-focus')?.addEventListener('click', () => {
@@ -598,9 +894,11 @@ const latest = allReleases[0];
       }
     });
 
-    document.getElementById('btn-restart')?.addEventListener('click', () => {
-      bootEmulator();
-      announce('Emulador reiniciado.');
+    restartBtn?.addEventListener('click', async () => {
+      const started = await bootEmulator({ allowScriptReload: true });
+      if (started) {
+        announce('Emulador reiniciado.');
+      }
     });
 
     document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
@@ -612,9 +910,11 @@ const latest = allReleases[0];
     window.addEventListener('pagehide', teardownEmulator);
 
     if (document.readyState === 'loading') {
-      window.addEventListener('DOMContentLoaded', bootEmulator);
+      window.addEventListener('DOMContentLoaded', () => {
+        void bootEmulator();
+      });
     } else {
-      bootEmulator();
+      void bootEmulator();
     }
   </script>
 </BaseLayout>
