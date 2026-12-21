@@ -68,7 +68,6 @@
 .globl update_blast_fx_asm
 ;; OBJECTS
 .globl draw_objects_asm
-.globl set_object_screen_asm
 .globl objects_collision_asm
 .globl reset_objects_asm
 .globl reset_special_room_asm
@@ -104,19 +103,12 @@
 .globl reset_enemies_room_asm
 .globl player_enemies_collision_asm
 ;;LEVEL && ROOMS
-.globl change_room
 .globl change_room_asm
 .globl generate_new_level_asm
 .globl draw_room_asm
 .globl draw_room_obstacles_asm
-.globl draw_objects_asm
-.globl draw_all_enemies_asm
-.globl draw_player_asm
-.globl dirty_groups
-.globl enemy_dirty_mask
 .globl frame_redraw_dirty
 .globl doors_collision_asm
-.globl actual_action
 .globl draw_stairs_asm
 .globl check_room_clear_asm
 .globl clear_room_obstacles_asm
@@ -296,17 +288,13 @@ ret
 ;; ============================================================================
 main_menu::
     call music_stop_asm
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call draw_main_menu
 .ifne DEBUG_BUILD
     call debug_menu_draw_asm
 .endif
 menu_bucle:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
     ld hl , #0x4007                 ;; Key_C -> enter secret codes screen
     call cpct_isKeyPressed_asm
@@ -318,9 +306,7 @@ menu_bucle:
 .endif
     call cpct_isAnyKeyPressed_asm
     jp z , menu_bucle
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call clear_main_menu
     call initialize_player_asm
 ret
@@ -382,24 +368,18 @@ codes_menu_bucle:
     ld (hl) , a
     inc hl
     ld (hl) , a
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call clear_screen_asm
     call draw_codes_screen_asm
     ld hl , #code_input_buf
     call draw_codes_input_asm
 _cmb_wait_rel0:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jr nz , _cmb_wait_rel0
 _cmb_loop:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
     ld hl , #0x0408                 ;; Key_Esc
     call cpct_isKeyPressed_asm
@@ -457,9 +437,7 @@ _cmb_del:
     ld hl , #code_input_buf
     call draw_codes_input_asm
 _cmb_wait_rel:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jr nz , _cmb_wait_rel
@@ -470,15 +448,11 @@ _cmb_submit:
     ld b  , #45
 _cmb_wait_status:
     push bc
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     pop bc
     djnz _cmb_wait_status
 _cmb_exit:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call clear_screen_asm
 ret
 
@@ -496,21 +470,7 @@ _gb_next_lvl:
     inc (hl)
     ld hl , #change_level
     ld (hl) , #0
-    call reset_objects_asm
-    call reset_enemies_room_asm
-    call reset_enemy_hazards_asm
-    call reset_player_mines_asm
-    call reset_attacks_asm
-    call reset_blast_fx_asm
-    call clear_room_obstacles_asm
-    call reset_special_room_asm
-    call hud_reset_boss_bar_asm
-    call hud_clear_msg_asm
-    xor a
-    ld hl , #room_walls_drawn
-    ld (hl) , a
-    ld hl , #breached_room_hard
-    ld (hl) , a
+    call reset_room_state
     call level_transition_screen
     call reset_player_position_asm
     call initialize_player_hud_asm
@@ -521,9 +481,7 @@ _change_actual_room:
     ld (hl) , #0xFF
     ld hl , #enemy_dirty_mask
     ld (hl) , #0xFF
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     call draw_room_asm
     call draw_special_room_asm
     call draw_objects_asm
@@ -572,9 +530,7 @@ continue_game_bucle:
     call change_room_asm
     jr nz , _change_actual_room
     ;; Wait VSYNC
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
     ;; PASS 1: Clean & draw player immediately after VSYNC (zero player flicker)
     call clean_moved_player_asm
     call redraw_room_floor_art_asm
@@ -611,9 +567,102 @@ _game_over:
 _end_run_common:
     call music_stop_asm
     ;; Wait VSYNC
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
+    call wait_vsync_reset_raster
+    call reset_room_state
+    call clear_screen_asm
+    call game_over_bucle
+    ld hl , #actual_level
+    ld (hl) , #0
+ret
+
+level_transition_screen:
+    call wait_vsync_reset_raster
+    call clear_screen_asm
+    call wait_vsync_reset_raster
+    call draw_level_screen
+    ld b , #60
+_level_wait_loop:
+    push bc
+    call wait_vsync_reset_raster
+    pop bc
+    djnz _level_wait_loop
+    call wait_vsync_reset_raster
+    call clear_screen_asm
+ret
+
+pause_bucle:
+    call wait_vsync_reset_raster
+    call draw_pause_screen
+_pause_wait_rel1:
+    call wait_vsync_reset_raster
+    ld hl , #actual_action
+    ld a  , (hl)
+    bit 5 , a
+    jr nz , _pause_wait_rel1
+_pause_wait_press:
+    call wait_vsync_reset_raster
+    ld hl , #actual_action
+    ld a  , (hl)
+    bit 5 , a
+    jr z , _pause_wait_press
+_pause_wait_rel2:
+    call wait_vsync_reset_raster
+    ld hl , #actual_action
+    ld a  , (hl)
+    bit 5 , a
+    jr nz , _pause_wait_rel2
+    call wait_vsync_reset_raster
+    call clear_pause_screen
+    ld a  , #1
+    ld (frame_redraw_dirty) , a
+    ld a  , #0x0F
+    ld (dirty_groups) , a
+    ld a  , #0xFF
+    ld (enemy_dirty_mask) , a
+    call draw_room_obstacles_asm
+    call draw_objects_asm
+    call draw_all_enemies_asm
+    call draw_player_asm
+ret
+
+game_over_bucle:
+    call wait_vsync_reset_raster
+    ld a  , (victory_flag)
+    or a
+    jr nz , _gob_victory
+    call draw_game_over_screen
+    jr _go_wait_release1
+_gob_victory:
+    call draw_victory_screen
+_go_wait_release1:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr nz , _go_wait_release1
+_go_wait_press:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr z , _go_wait_press
+_go_wait_release2:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call cpct_isAnyKeyPressed_asm
+    jr nz , _go_wait_release2
+    call wait_vsync_reset_raster
+    call clear_screen_asm
+ret
+
+;; ============================================================================
+;; reset_room_state
+;;   Resets all room entities, hazards, attacks, obstacles, special-room state,
+;;   and HUD boss bar/message banners, then clears room_walls_drawn and
+;;   breached_room_hard.
+;; Inputs: None.
+;; Outputs: A = 0 (Z set); room_walls_drawn = 0; breached_room_hard = 0.
+;; Preserves: None (clobbers AF, BC, DE, HL, IX, IY).
+;; ============================================================================
+reset_room_state:
     call reset_objects_asm
     call reset_enemies_room_asm
     call reset_enemy_hazards_asm
@@ -629,115 +678,19 @@ _end_run_common:
     ld (hl) , a
     ld hl , #breached_room_hard
     ld (hl) , a
-    call clear_screen_asm
-    call game_over_bucle
-    ld hl , #actual_level
-    ld (hl) , #0
 ret
 
-level_transition_screen:
+;; ============================================================================
+;; wait_vsync_reset_raster
+;;   Waits for hardware VSYNC and resets the 300Hz interrupt raster_zone
+;;   counter back to 0.
+;; Inputs: None.
+;; Outputs: A = 0 (Z set); raster_zone = 0.
+;; Preserves: DE, HL, IX, IY (clobbers AF, BC).
+;; ============================================================================
+wait_vsync_reset_raster:
     call cpct_waitVSYNC_asm
     xor a
     ld (raster_zone) , a
-    call clear_screen_asm
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call draw_level_screen
-    ld b , #60
-_level_wait_loop:
-    push bc
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    pop bc
-    djnz _level_wait_loop
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call clear_screen_asm
-ret
-
-pause_bucle:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call draw_pause_screen
-_pause_wait_rel1:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
-    jr nz , _pause_wait_rel1
-_pause_wait_press:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
-    jr z , _pause_wait_press
-_pause_wait_rel2:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
-    jr nz , _pause_wait_rel2
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call clear_pause_screen
-    ld a  , #1
-    ld (frame_redraw_dirty) , a
-    ld a  , #0x0F
-    ld (dirty_groups) , a
-    ld a  , #0xFF
-    ld (enemy_dirty_mask) , a
-    call draw_room_obstacles_asm
-    call draw_objects_asm
-    call draw_all_enemies_asm
-    call draw_player_asm
-ret
-
-game_over_bucle:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    ld a  , (victory_flag)
-    or a
-    jr nz , _gob_victory
-    call draw_game_over_screen
-    jr _go_wait_release1
-_gob_victory:
-    call draw_victory_screen
-_go_wait_release1:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
-    jr nz , _go_wait_release1
-_go_wait_press:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
-    jr z , _go_wait_press
-_go_wait_release2:
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
-    jr nz , _go_wait_release2
-    call cpct_waitVSYNC_asm
-    xor a
-    ld (raster_zone) , a
-    call clear_screen_asm
 ret
 

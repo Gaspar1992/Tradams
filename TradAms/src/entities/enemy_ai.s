@@ -26,7 +26,6 @@ defined_enemy_params = #5
 
 ENEMY_OVERLORD = #7
 
-.globl all_defined_enemies
 .globl active_enemy_count
 .globl active_enemy_list
 .globl enemy_ai_tick

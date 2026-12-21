@@ -254,10 +254,8 @@ Tile_Width      = #4       ;; TileSet Width
 Tile_Height     = #16      ;; TileSet Height
 Screen_Start    = #0xC000  ;; Screen Start
 N_Tile_WIDTH    = #20	   ;; Number of Tiles (Width Screen)
-N_Tile_HEIGHT   = #12	   ;; Number of Tiles (Height Screen)
 
 ;; INITIAL CONSTRUCTION POS (YX)
-C_H_1 = #0x0800
 C_H_2 = #0x1800
 C_H_3 = #0xB800
 C_V_1 = #0x2800
@@ -305,7 +303,6 @@ definedRoom actual
 
 definedRoom initValues
 
-MAX_NUMBER_GENERATED_ROOMS  = #25
 NUMBER_OF_GENERATED_ROOMS:: .db #0
 room_walls_drawn::   .db #0
 breached_room_hard:: .db #0
@@ -334,19 +331,10 @@ CONNECTION_VALUES::  .db CONNECTION_DOWN , CONNECTION_UP , CONNECTION_RIGHT , CO
 CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 					 .db CONNECTION_RIGHT_OPEN , CONNECTION_LEFT_OPEN
 
-.globl reset_objects_asm
-.globl hide_room_objects_asm
-.globl reset_enemy_hazards_asm
-.globl reset_player_mines_asm
-.globl reset_attacks_asm
-.globl reset_blast_fx_asm
-.globl change_room
 .globl LAST_INDEX
 .globl AUX_INDEX
 .globl EXISTING_DOORS
 
-.globl cpct_setSeed_lcg_u8_asm
-.globl cpct_getRandom_lcg_u8_asm
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
@@ -356,52 +344,13 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl select_palette_colour
 .globl glitch_room_active
 .globl frame_redraw_dirty
-.globl dirty_groups
 .globl draw_room_floor_art
 .globl draw_secret_wall_crack_asm
 INITIAL_ROOM = #10
-.globl reset_objects_asm
-.globl hide_room_objects_asm
-.globl reset_enemy_hazards_asm
-.globl reset_player_mines_asm
-.globl reset_attacks_asm
-.globl reset_blast_fx_asm
 
-.globl cpct_getRandom_xsp40_u8_asm
-
-.globl palette_GREEN
-.globl palette_WHITE
-.globl palette_RED
-.globl palette_YELLOW
-.globl palette_BLUEP
-.globl palette_ORANGE
-.globl palette_BLACK
-.globl palette_MAUVE
-.globl cpct_setPalette_asm
-
-.globl set_object_screen_asm
-
-.globl reset_enemies_room_asm
-
-.globl set_enemies_room_asm
 .globl room_combat_locked
-.globl count_active_enemies_asm
-.globl set_boss_room_asm
-.globl cpct_waitVSYNC_asm
-.globl collision_entities_asm
-.globl actual_level
-.globl clean_last_position_entity
-
-.globl setup_room_obstacles
 .globl room_obstacles_count
 .globl draw_room_obstacles_asm
-.globl clear_room_obstacles_asm
-
-.globl player_position
-
-.globl draw_stairs_asm
-.globl unset_stairs_asm
-.globl set_stairs_asm
 
 palette_size 	= #4		  ;; Number of Colors
 

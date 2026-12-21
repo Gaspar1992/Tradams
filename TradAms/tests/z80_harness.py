@@ -89,3 +89,40 @@ class TradAmsVM:
             f"{symbol} left stack unbalanced: SP=0x{self.cpu.sp:04X} (expected 0x{STACK_TOP:04X})"
         )
         return elapsed
+
+    @staticmethod
+    def cpc_vram_addr(x: int, y: int) -> int:
+        """Compute the CPC Mode 1 VRAM address for byte column x and scanline y."""
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    def clear_playfield_vram(self) -> None:
+        """Zero out the playable room area in VRAM (x=4..75, y=40..183)."""
+        zero_row = b"\x00" * 72
+        for y in range(40, 184):
+            self.write_bytes(self.cpc_vram_addr(4, y), zero_row)
+
+    def read_box_nonzero_count(self, x: int, y: int, w: int, h: int) -> int:
+        """Count non-zero VRAM bytes inside the rectangle [x..x+w, y..y+h)."""
+        nz = 0
+        for yy in range(y, y + h):
+            row = self.read_bytes(self.cpc_vram_addr(x, yy), w)
+            nz += sum(1 for b in row if b != 0)
+        return nz
+
+    def erase_box_vram(self, x: int, y: int, w: int, h: int) -> None:
+        """Zero out VRAM bytes inside the rectangle [x..x+w, y..y+h)."""
+        zero_row = b"\x00" * w
+        for yy in range(y, y + h):
+            self.write_bytes(self.cpc_vram_addr(x, yy), zero_row)
+
+    def find_leftover_playfield_pixels(self) -> list[tuple[int, int, int]]:
+        """Return up to 8 non-zero (x, y, val) bytes remaining in the playfield VRAM."""
+        leftovers: list[tuple[int, int, int]] = []
+        for y in range(40, 184):
+            row = self.read_bytes(self.cpc_vram_addr(4, y), 72)
+            for dx, val in enumerate(row):
+                if val != 0:
+                    leftovers.append((4 + dx, y, val))
+                    if len(leftovers) >= 8:
+                        return leftovers
+        return leftovers

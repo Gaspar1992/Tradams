@@ -27,11 +27,9 @@ BOSSES_ROOM    = #9
 .globl actual_level
 .globl simple_loop_inc_hl
 .globl clean_last_position_entity
-.globl collision_entities_asm
 .globl draw_room_tile
 .globl frame_redraw_dirty
 
-MAX_ROOM_OBSTACLES = 8
 room_obstacles_count:: .db #0
 room_obstacles:: .ds 48
 active_room_tier::      .db #0

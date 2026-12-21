@@ -22,10 +22,6 @@
 .globl all_defined_enemies
 .globl JUMPER_SPRITE_NORMAL
 .globl JUMPER_SPRITE_TIRED
-.globl clean_last_position_entity
-.globl frame_redraw_dirty
-.globl dirty_groups
-.globl enemy_dirty_mask
 .globl ai_axis_step_asm
 .globl ai_burst_exhaust_advance_asm
 .globl set_enemy_sprite_cleanly_asm
@@ -47,7 +43,6 @@ JUMPER_STEP_Y             = #8      ;; Lines per tick
 JUMPER_CENTER_X           = #4      ;; (boss width - player width) / 2
 JUMPER_CENTER_Y           = #16     ;; (boss height - player height) / 2
 
-JUMPER_PHASE_CROUCH = #0
 JUMPER_PHASE_JUMP   = #1
 JUMPER_PHASE_LAND   = #2
 JUMPER_PHASE_TIRED  = #3
