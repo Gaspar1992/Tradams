@@ -168,8 +168,6 @@ X_MIN_ENEMY_POS = #4
 Y_MIN_ENEMY_POS = #40
 Y_MAX_ENEMY_POS = #88
 
-ACTUAL_DEFINED_ENEMY = #2
-
 ;; 					Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
 .macro defineEnemy name
     name'_enemy::
@@ -216,12 +214,7 @@ DIR_TO_ROBOT_STATE::.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE
 
 EFLAG_CONTACT_DMG   = #0x01
 EFLAG_SOLID         = #0x02
-EFLAG_NO_KNOCKBACK  = #0x04
-EFLAG_ARMORED_TIRED = #0x08
 
-EVAR_OVERCLOCK = #0x01
-EVAR_ARMORED   = #0x02
-EVAR_OVERDRIVE = #0x04
 EVAR_BREACHED  = #0x06
 
 ;; Flyweight enemy archetype contract (8 bytes per type: 0..3)

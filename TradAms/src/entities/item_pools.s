@@ -71,7 +71,6 @@ defineObjectAction hex_cache      , 39 , #SPR_HEX_CACHE      , #0x1004 , 1 , 0 ,
 defineObjectAction apex_shield    , 40 , #SPR_APEX_SHIELD    , #0x1004 , 0 , 2 , 20
 
 number_of_defined_objects_id = #40
-number_of_parameters = #8
 
 TIER_POOL_SIZES:  .db #11 , #14 , #17 , #20 , #23
 UNLOCKED_ITEM_IDS:

@@ -103,9 +103,6 @@ TradamsDMG::
 	.db #0xe6, #0x00
 	.db #0xf9, #0x00
 
-damage_size = mina_size
-damage_position = mina_position + string_separator*6
-
 TradamsFireRate::
 	.db #0x00, #0x20
 	.db #0x50, #0x72
@@ -135,13 +132,9 @@ boss_bar_last_enrage:: .db #0xFF
 hud_msg_timer:: .db #0
 hud_tmp_val:   .db #0
 
-rate_size = damage_size
-rate_position = damage_position + string_separator*2
-
 string_separator = #3
 player_bag_it: .db #0
 player_bag_value: .db #0
-player_skills_value: .db #0
 X_hud_position: .db 0
 
 hud_changes::.db #1	;; Life Change
@@ -158,10 +151,6 @@ number_consumable_obj = #3
 objects: .dw #bit_coin , #TradamsKeys , #TradamsMina_0 
 objects_size	: .dw #bit_coin_size , #keys_size , #mina_size
 objects_position: .db #bit_coin_pos , #keys_position , #mina_position
-
-number_skills = #2
-
-skills: .dw #TradamsDMG , #TradamsFireRate
 
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
@@ -740,67 +729,4 @@ _next_iteration_1:
 	ld (ix) , #0
 	ld ix , #player_bag_value
 	ld (ix) , #0
-ret
-;;===============================================================================
-;; FUNCTION PLAYER_SKILLS_HUD
-;;
-;;	Input Parameters : HL = HUD changes
-;;					   IX = Pointer to Objects Array
-;;					   IY = Pointer to Objects Size Array
-;;					   DE = Pointer to Objects Position Array
-;;						B = Number of Consumble Objects
-;;===============================================================================
-player_skills_hud:
-	push bc								;; Save Iterator B
-	push hl 							;; Save Pointer to HUD Changes
-	push ix 							;; Save Pointer to Objects Array
-	push iy 							;; Save Pointer to Objects Size Array
-	push de 							;; Save Pointer to Objects Position Array
-	ld  a , (hl)						;; A = Hud Changes(2 - Bit)
-	or a 								;; Active Flags
-	jr z , _next_iteration_2				;; Jump IF A == 0
-	ld hl , #X_hud_position				;; HUD Position
-	ld a , (de)							;; A = Actual Object X Position
-	ld (hl) , a							;; New HUD Position
-	call get_screen_hud_pointer			
-	ex de , hl 							;; Exchange DE<->HL
-	ld  l , 0(ix)						;; First Part of Object Pointer
-	ld  h , 1(ix)						;; Second Part of Object Pointer
-	ld  c , 0(iy) 						;; First Part of Size Pointer
-	ld  b , 1(iy) 						;; Second Part of Size Pointer
-	call cpct_drawSprite_asm			;; Draw Sprite
-	pop de 								;; Recover DE
-	push de 							;; Save Pointer to Objects Position Array
-	ld a , (de)							;; A = Actual Object X Position
-	add #string_separator				;; String Separator
-	ld hl , #X_hud_position				;; Get HUD Pos
-	ld (hl) , a							;; Update HUD Position
-	ld hl , #Sentences_values			;; Sentence Value
-	ld (hl) , a							;; Update Sentence Position
-	ld hl , #player_skills_value		;; Pointer to Player Bag
-	call int_to_string_asm				;; Int to String
-	call draw_sentence
-_next_iteration_2:
-	ld hl , #player_bag_it				;; Player Bag Iterator
-	inc (hl)							;; Player Bag Iterator++
-	ld a , (hl)							;; A = PB Iterator
-	ld hl , #player_skills				;; Player Bag Value
-	call simple_loop_inc_hl
-	ld  a , (hl)				
-	ld bc , #player_skills_value	
-	ld (bc) , a 		
-	pop de 								;; Recover DE
-	pop iy 								;; Recover IY
-	pop ix 								;; Recover IX
-	pop hl 								;; Recover HL
-	pop bc								;; Recover Iterator
-	inc de 								;; Next DE Value
-	inc ix								;; -
-	inc ix								;; -
-	inc iy								;; -
-	inc iy								;; Next Position in IX , IY
-	xor a 								;; A = 0
-	ld (hl) , a							;; HUD CHANGES = 0
-	inc hl								;; Next Pointer Position (Next Change)
-	djnz player_skills_hud
 ret
