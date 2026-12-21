@@ -698,7 +698,7 @@ def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: Tra
 
 
 def _snapshot_box_vram(vm: TradAmsVM, x: int, y: int, w: int, h: int) -> list[bytes]:
-    return [vm.read_bytes(_cpc_vram_addr(x, yy), w) for yy in range(y, y + h)]
+    return [vm.read_bytes(vm.cpc_vram_addr(x, yy), w) for yy in range(y, y + h)]
 
 
 def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAmsVM) -> None:
@@ -739,7 +739,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     for idx, (ox, oy) in enumerate(obstacles):
         assert _snapshot_box_vram(vm, ox, oy, 4, 16) == ref_snaps[idx]
     # Bullet footprint left of obstacle must be completely clean
-    assert _read_box_nonzero_count(vm, 28, 80, 4, 16) == 0
+    assert vm.read_box_nonzero_count(28, 80, 4, 16) == 0
 
     # 2. Player bullet hits obstacle slot 2 at (52, 80) (no bounce) -> marks only slot 2 and restores pixel-identically
     vm.write_u8(vm.addr("player_shot_flags"), 0)
@@ -752,7 +752,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
     for idx, (ox, oy) in enumerate(obstacles):
         assert _snapshot_box_vram(vm, ox, oy, 4, 16) == ref_snaps[idx]
-    assert _read_box_nonzero_count(vm, 48, 80, 4, 16) == 0
+    assert vm.read_box_nonzero_count(48, 80, 4, 16) == 0
 
     # 3. Expiring blast octagon near slot 0 marks ONLY slot 0 (distant slots stay clean)
     vm.write_u8(vm.addr("blast_fx_x"), 20)
@@ -771,13 +771,13 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     # Former slot 3 (dirty) moved to slot 0; vacated bit 3 must be cleared
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 0)
     # Destroyed slot 0 at (16, 60) must be erased from VRAM
-    assert _read_box_nonzero_count(vm, 16, 60, 4, 16) == 0
+    assert vm.read_box_nonzero_count(16, 60, 4, 16) == 0
     # Redrawing dirty obstacles restores moved slot 0 at (60, 140) cleanly without touching other slots
     _erase_box_vram(vm, 60, 140, 4, 16)
     vm.call("draw_dirty_obstacles_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
-    assert _read_box_nonzero_count(vm, 60, 140, 4, 16) > 0
-    assert _read_box_nonzero_count(vm, 16, 60, 4, 16) == 0
+    assert vm.read_box_nonzero_count(60, 140, 4, 16) > 0
+    assert vm.read_box_nonzero_count(16, 60, 4, 16) == 0
     assert _snapshot_box_vram(vm, 32, 80, 4, 16) == ref_snaps[1]
     assert _snapshot_box_vram(vm, 52, 80, 4, 16) == ref_snaps[2]
 
