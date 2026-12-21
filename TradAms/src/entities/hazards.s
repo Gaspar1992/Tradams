@@ -16,7 +16,6 @@
 .globl mark_obstacle_dirty_asm
 .globl mark_obstacles_in_blast_dirty_asm
 .globl cpct_drawSolidBox_asm
-.globl cpct_getScreenPtr_asm
 .globl fast_get_screen_ptr_asm
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm

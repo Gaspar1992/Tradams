@@ -710,7 +710,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     vm.call("reset_attacks_asm")
     vm.call("reset_blast_fx_asm")
     vm.call("clear_room_obstacles_asm")
-    _clear_playfield_vram(vm)
+    vm.clear_playfield_vram()
 
     obs_addr = vm.addr("room_obstacles")
     obstacles = [

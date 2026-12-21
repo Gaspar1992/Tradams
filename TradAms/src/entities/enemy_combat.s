@@ -42,7 +42,6 @@ _pec_y2: .db #0
 .globl move_entity_safe_asm
 .globl check_other_enemy_collision_asm
 .globl all_attacks
-.globl all_attack_position
 .globl active_attack_count
 .globl get_attack_position
 .globl max_attack_into_screen_asm

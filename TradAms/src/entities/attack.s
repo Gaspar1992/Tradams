@@ -26,7 +26,6 @@
 .globl clean_last_position_entity
 .globl move_entity_asm
 .globl all_attack_position
-.globl number_of_position_parameters
 .globl check_obstacle_collision_asm
 .globl mark_obstacle_dirty_asm
 .globl get_indexed_ptr_asm
