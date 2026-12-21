@@ -209,6 +209,7 @@ def test_normal_bullet_dies_on_obstacle_and_all_four_walls(
 
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, speed, 15, direction, 4])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6)
     vm.call("update_attacks_asm")
@@ -219,6 +220,7 @@ def test_normal_bullet_dies_on_obstacle_and_all_four_walls(
     vm.write_u8(vm.addr("room_obstacles_count"), 1)
     vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
     vm.write_bytes(atk, [1, 2, 15, 2, 4])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
     vm.call("update_attacks_asm")
@@ -243,6 +245,7 @@ def test_piercing_bullet_hits_two_enemies_in_line(vm: TradAmsVM) -> None:
 
     atk = vm.addr("all_attacks")
     vm.write_bytes(atk, [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
     vm.call("get_attack_position", bc=0)
     pos = vm.cpu.hl
     vm.write_entity(pos, x=40, w=2, y=82, h=6)

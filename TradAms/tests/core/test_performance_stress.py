@@ -534,3 +534,73 @@ def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -
     )
     assert t_one * 4 < t_all, f"Expected 1-obstacle redraw ({t_one}T) << 8-obstacle redraw ({t_all}T)"
 
+
+def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
+    """Verify constant-time get_attack_position across slots 0..9, idle early-outs, and active_attack_count guards."""
+    _init_playfield(vm, level=8, room_type=1)
+    base_pos = vm.addr("all_attack_position")
+
+    # 1. Constant-time get_attack_position across slots 0..9 + register preservation
+    times: list[int] = []
+    for slot in range(10):
+        bc_in = 0x5A00 | slot
+        t = vm.call(
+            "get_attack_position",
+            bc=bc_in,
+            de=0x1234,
+            ix=0x2345,
+            iy=0x3456,
+        )
+        assert vm.cpu.hl == base_pos + slot * 6
+        assert vm.cpu.bc == bc_in
+        assert vm.cpu.de == 0x1234
+        assert vm.cpu.ix == 0x2345
+        assert vm.cpu.iy == 0x3456
+        assert t <= 70, f"get_attack_position(slot={slot}) too slow: {t}T"
+        times.append(t)
+    assert max(times) - min(times) <= 8, f"get_attack_position not constant-time: {times}"
+
+    # 2. Idle early-out when active_attack_count == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+    t_upd_idle = vm.call("update_attacks_asm")
+    t_drw_idle = vm.call("draw_attack_asm")
+    spawn_n_active_enemies(vm, 4)
+    t_col_idle = vm.call("enemies_bullet_collision_asm")
+    assert t_upd_idle < 50, f"update_attacks_asm idle too slow: {t_upd_idle}T"
+    assert t_drw_idle < 50, f"draw_attack_asm idle too slow: {t_drw_idle}T"
+    assert t_col_idle < 50, f"enemies_bullet_collision_asm idle too slow: {t_col_idle}T"
+
+    # 3. active_attack_count lifecycle: spawn -> disable -> underflow guard -> reset
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vm.addr("player_vision"), 2)  # RIGHT
+    vm.call(
+        "set_attack_into_screen",
+        hl=vm.addr("player_vision"),
+        ix=vm.addr("player_skills"),
+        de=vm.addr("player_position"),
+    )
+    assert vm.read_u8(vm.addr("active_attack_count")) == 1
+
+    atk0 = vm.addr("all_attacks")
+    vm.call("get_attack_position", bc=0)
+    pos0 = vm.cpu.hl
+    vm.call("disabled_actual_attack", ix=atk0, iy=pos0)
+    assert vm.read_u8(atk0) == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+
+    # Calling disabled_actual_attack again on an already-inactive slot must not underflow
+    vm.call("disabled_actual_attack", ix=atk0, iy=pos0)
+    assert vm.read_u8(atk0) == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+
+    # Reset clears active_attack_count even after spawning multiple shots
+    vm.call(
+        "set_attack_into_screen",
+        hl=vm.addr("player_vision"),
+        ix=vm.addr("player_skills"),
+        de=vm.addr("player_position"),
+    )
+    assert vm.read_u8(vm.addr("active_attack_count")) == 1
+    vm.call("reset_attacks_asm")
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+
