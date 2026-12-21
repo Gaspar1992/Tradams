@@ -27,7 +27,6 @@ BOSSES_ROOM    = #9
 .globl actual_level
 .globl simple_loop_inc_hl
 .globl clean_last_position_entity
-.globl collision_entities_asm
 .globl draw_sprite_at_asm
 .globl frame_redraw_dirty
 .globl blast_fx_x

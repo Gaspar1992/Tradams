@@ -55,15 +55,6 @@ number_of_bag_parameters::      .db #3
     name'_last_vision: .db #0       ;; Last Vision
 .endm
 
-.macro defineEntityAttack name , Active, Direction  Speed , life , Damage
-    attack_'name':: 
-    attack_'name'_active:       .db Active           ;; Active = 1 , Not Active = 0
-    attack_'name'_speed:        .db Speed            ;; Bullet Speed
-    attack_'name'_life:         .db life             ;; life
-    attack_'name'_direction:    .db Direction        ;; Direction Like Vision****
-    attack_'name'_damge:        .db Damage           ;; Damage
-.endm
-
 .macro defineEntityBag name , bits , keys , bombs
     name'_bag::
     name'_bits:  .db bits        ;; Entity Bits
@@ -91,7 +82,6 @@ defineEntityPosition     PlayerHQ_1 , Title_width*3 , PlayerHQ_height , Title_wi
 ;; defineEntityPosition name , x , y , x_last , y_last , width , height
 ;; defineEntitySkills name , spX , spY , life , MXlife , Damage , Speed , Range , Fire_rate
 ;; defineEntityBag name , bits , keys , bombs
-;; defineEntityAttack name , Active, Direction  Speed , life , Damage
 ;;===============================================================================
 defineEntityPosition     player , 0 , 0 , 0 , 0  , 0 , 0
 defineEntityPosition     player_ini , 40 , 100 , 39 , 100  , 4 , 16

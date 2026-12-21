@@ -15,13 +15,6 @@
 
 .area _DATA
 
-;;===============================================================================
-;; DEFINED CONSTANTS
-;;===============================================================================
-
-width_stairs = #4
-height_stairs = #16
-
 Stairs:
 	;; Cyber-hatch trapdoor (4x16 Mode 1): blue PCB pins + accent bevel + metallic rungs
 	.db #0xFF, #0xFF, #0xFF, #0xFF
