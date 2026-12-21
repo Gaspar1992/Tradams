@@ -105,6 +105,7 @@
 ;;LEVEL && ROOMS
 .globl change_room_asm
 .globl generate_new_level_asm
+.globl SEED
 .globl draw_room_asm
 .globl draw_room_obstacles_asm
 .globl draw_dirty_obstacles_asm
@@ -128,6 +129,7 @@
 max_unlocked_tier:: .db #0           ;; 0..4, persists across runs in RAM
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
 victory_flag:       .db #0
+menu_entropy_tick:: .db #0
 
 code_input_buf::    .db #0 , #0 , #0 , #0 , #99
 code_input_len::    .db #0
@@ -296,6 +298,8 @@ main_menu::
 .endif
 menu_bucle:
     call wait_vsync_reset_raster
+    ld hl , #menu_entropy_tick
+    inc (hl)
     call cpct_scanKeyboard_asm
     ld hl , #0x4007                 ;; Key_C -> enter secret codes screen
     call cpct_isKeyPressed_asm
@@ -307,6 +311,12 @@ menu_bucle:
 .endif
     call cpct_isAnyKeyPressed_asm
     jp z , menu_bucle
+    ld a  , r
+    ld hl , #menu_entropy_tick
+    add a , (hl)
+    ld hl , #SEED
+    xor (hl)
+    ld (hl) , a
     call wait_vsync_reset_raster
     call clear_main_menu
     call initialize_player_asm
