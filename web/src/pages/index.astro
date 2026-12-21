@@ -509,6 +509,62 @@ const latest = allReleases[0];
       outline: 2px solid var(--amber);
       outline-offset: -4px;
     }
+    #cpc-screen :global(.rvmAboutBackground:not(.rvmShow)) {
+      visibility: hidden;
+    }
+    #cpc-screen :global(.rvmAbout) {
+      width: min(440px, calc(100% - 20px));
+      height: auto;
+      max-height: calc(100% - 48px);
+      overflow-y: auto;
+      padding: clamp(12px, 4vw, 32px);
+      gap: 10px;
+    }
+    #cpc-screen :global(.rvmAbout img) {
+      width: clamp(56px, 26%, 160px);
+      height: auto;
+      flex-shrink: 0;
+    }
+    #cpc-screen :global(.rvmAbout p) {
+      margin: 0;
+      font-size: clamp(0.75rem, 2.4vw, 0.92rem);
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    #cpc-screen :global(.rvmAbout p a) {
+      color: var(--cyan);
+    }
+    #cpc-screen :global(.rvmAbout p a:visited) {
+      color: var(--cyan);
+    }
+    #cpc-screen :global(.rvmAbout .rvm-about-close) {
+      min-height: 36px;
+      padding: 6px 14px;
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+    @media (max-width: 480px) {
+      #cpc-screen :global(.rvmAbout) {
+        padding: 10px 12px;
+        gap: 6px;
+      }
+      #cpc-screen :global(.rvmAbout img) {
+        display: none;
+      }
+      #cpc-screen :global(.rvmAbout p) {
+        font-size: 0.72rem;
+        line-height: 1.3;
+      }
+      #cpc-screen :global(.rvmAbout hr) {
+        margin: 4px 0;
+      }
+      #cpc-screen :global(.rvmAbout .rvm-about-close) {
+        min-height: 30px;
+        padding: 4px 12px;
+        margin-top: 2px;
+        font-size: 0.78rem;
+      }
+    }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -871,9 +927,9 @@ const latest = allReleases[0];
         return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed: crtEnabled ? 'true' : 'false' };
       }
 
-      // Disk/Menu control (.rvmRight index 1)
+      // About/Info control (.rvmRight index 1)
       if (pathD.startsWith('M5 3H19C20.1 3')) {
-        return { kind: 'menu', label: 'Abrir menú de disco', toggle: false, pressed: null };
+        return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
       }
 
       // Fullscreen control (.rvmRight index 2)
@@ -899,7 +955,7 @@ const latest = allReleases[0];
           return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
         }
         if (index === 1) {
-          return { kind: 'menu', label: 'Abrir menú de disco', toggle: false, pressed: null };
+          return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
         }
         if (index === 2) {
           const isFullscreen = Boolean(document.fullscreenElement);
@@ -908,6 +964,84 @@ const latest = allReleases[0];
       }
 
       return { kind: 'unknown', label: 'Control del emulador', toggle: false, pressed: null };
+    }
+
+    let wasAboutOpen = false;
+
+    function getAboutTrigger(root: ParentNode | null) {
+      return root?.querySelector<HTMLAnchorElement>('[data-a11y-kind="about"]') ?? null;
+    }
+
+    function closeAboutDialog(restoreFocus = true) {
+      const aboutBg = screenEl?.querySelector<HTMLElement>('.rvmAboutBackground');
+      if (!aboutBg || !aboutBg.classList.contains('rvmShow')) return;
+      aboutBg.classList.remove('rvmShow');
+      syncAboutDialog(screenEl, restoreFocus);
+    }
+
+    function syncAboutDialog(root: ParentNode | null, forceRestoreFocus = false) {
+      if (!root) return;
+      const aboutBg = root.querySelector<HTMLElement>('.rvmAboutBackground');
+      const trigger = getAboutTrigger(root);
+      if (!aboutBg) {
+        wasAboutOpen = false;
+        if (trigger) setAttrIfChanged(trigger, 'aria-expanded', 'false');
+        return;
+      }
+
+      const about = aboutBg.querySelector<HTMLElement>('.rvmAbout');
+      const isOpen = aboutBg.classList.contains('rvmShow');
+
+      if (trigger) {
+        setAttrIfChanged(trigger, 'aria-expanded', isOpen ? 'true' : 'false');
+      }
+
+      if (about) {
+        setAttrIfChanged(about, 'role', 'dialog');
+        setAttrIfChanged(about, 'aria-modal', 'true');
+        setAttrIfChanged(about, 'aria-label', 'Acerca de Retro Virtual Machine Player');
+        setAttrIfChanged(about, 'lang', 'en');
+
+        let closeBtn = about.querySelector<HTMLButtonElement>('[data-a11y-about-close]');
+        if (!closeBtn) {
+          closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'btn rvm-about-close';
+          closeBtn.lang = 'es';
+          closeBtn.dataset.a11yAboutClose = '1';
+          closeBtn.textContent = 'Cerrar';
+          closeBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            closeAboutDialog(true);
+          });
+          about.appendChild(closeBtn);
+        }
+      }
+
+      if (isOpen) {
+        if (aboutBg.inert) aboutBg.inert = false;
+        setAttrIfChanged(aboutBg, 'aria-hidden', null);
+        if (!wasAboutOpen) {
+          wasAboutOpen = true;
+          announce('Cuadro de diálogo Acerca de RVMPlayer abierto.');
+          const closeBtn = about?.querySelector<HTMLButtonElement>('[data-a11y-about-close]');
+          closeBtn?.focus();
+        }
+      } else {
+        const hadFocusInside = Boolean(
+          document.activeElement && aboutBg.contains(document.activeElement),
+        );
+        if (!aboutBg.inert) aboutBg.inert = true;
+        setAttrIfChanged(aboutBg, 'aria-hidden', 'true');
+        if (wasAboutOpen) {
+          wasAboutOpen = false;
+          announce('Cuadro de diálogo Acerca de RVMPlayer cerrado.');
+          if (forceRestoreFocus || hadFocusInside) {
+            trigger?.focus();
+          }
+        }
+      }
     }
 
     function patchEmulatorA11y(root: ParentNode | null) {
@@ -960,6 +1094,7 @@ const latest = allReleases[0];
         } else {
           setAttrIfChanged(link, 'aria-pressed', null);
         }
+        setAttrIfChanged(link, 'aria-haspopup', 'haspopup' in control ? control.haspopup : null);
         if (link.dataset.a11yKind !== control.kind) {
           link.dataset.a11yKind = control.kind;
         }
@@ -984,6 +1119,10 @@ const latest = allReleases[0];
                 const crt = link.getAttribute('aria-pressed') === 'true';
                 announce(crt ? 'Filtro CRT activado.' : 'Filtro CRT desactivado.');
               }, 0);
+            } else if (kind === 'about') {
+              setTimeout(() => {
+                syncAboutDialog(screenEl, true);
+              }, 0);
             } else if (kind === 'fullscreen') {
               setTimeout(() => {
                 syncFullscreenState(false);
@@ -998,6 +1137,7 @@ const latest = allReleases[0];
           });
         }
       });
+      syncAboutDialog(root);
     }
 
     function syncFullscreenState(announceChange = false) {
@@ -1021,7 +1161,12 @@ const latest = allReleases[0];
       }
     });
     if (screenEl) {
-      observer.observe(screenEl, { childList: true, subtree: true });
+      observer.observe(screenEl, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class'],
+      });
       screenEl.addEventListener('pointerdown', markSessionActive);
       screenEl.addEventListener('keydown', markSessionActive);
     }
@@ -1034,6 +1179,44 @@ const latest = allReleases[0];
         });
       }
     });
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        const aboutBg = screenEl?.querySelector<HTMLElement>('.rvmAboutBackground.rvmShow');
+        if (!aboutBg) return;
+
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAboutDialog(true);
+          return;
+        }
+
+        if (e.key === 'Tab') {
+          const about = aboutBg.querySelector<HTMLElement>('.rvmAbout');
+          if (!about) return;
+          const focusables = Array.from(
+            about.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+          );
+          if (focusables.length === 0) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+
+          if (!active || !about.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          } else if (e.shiftKey && active === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && active === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      },
+      true,
+    );
 
     function captureListeners<T>(target: EventTarget, session: EmulatorSession, fn: () => T): T {
       const hadOwn = Object.prototype.hasOwnProperty.call(target, 'addEventListener');
