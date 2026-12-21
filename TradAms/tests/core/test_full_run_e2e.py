@@ -38,7 +38,7 @@ def _enter_and_exit_glitch_room(vm: TradAmsVM, origin_room: int) -> None:
     dp_addr = vm.addr("DOORS_POSITIONS") + sw_dir * 2
     wall_x = vm.read_u8(dp_addr)
     wall_y = vm.read_u8(dp_addr + 1)
-    mine_ent = 0x7000
+    mine_ent = 0x9000
     vm.write_entity(mine_ent, x=wall_x, w=4, y=wall_y, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
     assert vm.read_u8(vm.addr("secret_wall_opened")) == 1
