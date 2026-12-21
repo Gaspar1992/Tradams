@@ -20,7 +20,6 @@
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm
 .globl active_enemy_count
-.globl active_enemy_list
 .globl enemy_draw_order
 .globl get_enemy_position
 .globl _dae_draw_count

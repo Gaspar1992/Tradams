@@ -123,7 +123,6 @@ run_boss_pool_idx:: .db #0
 .globl SPR_APEX_SHIELD
 .globl max_unlocked_tier
 .globl get_indexed_ptr_asm
-.globl cpct_getRandom_lcg_u8_asm
 .globl cpct_getRandom_xsp40_u8_asm
 
 .area _CODE

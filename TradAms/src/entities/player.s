@@ -117,8 +117,6 @@ SHOT_PIERCE    = #0x01
 SHOT_PARABOLIC = #0x02
 SHOT_BOUNCE    = #0x04
 
-.globl cpct_drawSprite_asm
-.globl cpct_getScreenPtr_asm
 
 ;; ENTITIES
 .globl player_position
@@ -132,7 +130,6 @@ SHOT_BOUNCE    = #0x04
 .globl player_vision
 
 ;; TOOLS
-.globl draw_entity_asm
 .globl move_entity_asm
 .globl check_sprite_draw
 .globl simple_loop_inc_hl
