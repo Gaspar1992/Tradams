@@ -293,8 +293,8 @@ def test_perf_stress_mine_blast_worst_case_spike(vm: TradAmsVM) -> None:
     frame = run_full_game_frame(vm)
     _report("Mine Blast Worst-Case Spike (4 obstacles destroyed simultaneously)", [frame])
     assert vm.read_u8(vm.addr("room_obstacles_count")) == 0
-    assert frame["update"] < 65_000
-    assert frame["total"] < 290_000
+    assert frame["update"] < 50_000
+    assert frame["total"] < 280_000
 
 
 @pytest.mark.parametrize("enemy_count", [1, 2, 3, 4, 5, 6, 7, 8])

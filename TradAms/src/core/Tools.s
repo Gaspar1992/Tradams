@@ -37,6 +37,7 @@ MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 VRAM_ROW_HI_HI    = #0x99       ;; High-RAM VRAM row high bytes (0x9900..0x99C7)
 mask_lut_ready:: .db #0
+_dmb_fill:       .db #0
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -149,20 +150,41 @@ draw_entity_asm::
     call cpct_drawSprite_asm            ;; Draw Sprite            
 ret
 ;; ============================================================================
-;; clean_last_position_entity
-;;   Marks overlapping floor decor, special rooms, objects, enemies, and player
-;;   dirty, then fills the entity's (last_x, last_y, width, height) box black.
+;; mark_overlap_dirty_entity_asm
+;;   Marks overlapping floor decor, special rooms, objects, enemies, player,
+;;   and mines dirty for a TEntity's (last_x, last_y, width, height) rect.
 ;; Inputs: HL = TEntity ptr.
 ;; Outputs: None.
-;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; Preserves: AF, BC, DE, HL, IX, IY.
 ;; ============================================================================
-clean_last_position_entity::
+mark_overlap_dirty_entity_asm::
     call mark_floor_heal
     call mark_special_dirty_if_overlap_asm
     call mark_objects_dirty_if_overlap_asm
     call mark_enemies_dirty_if_overlap_asm
     call mark_player_dirty_if_overlap_asm
-    call mark_mines_dirty_if_overlap_asm
+    jp   mark_mines_dirty_if_overlap_asm
+
+;; ============================================================================
+;; clean_last_position_entity
+;;   Marks overlapping floor decor, special rooms, objects, enemies, player,
+;;   and mines dirty, then fills the entity's (last_x, last_y, width, height)
+;;   box black.
+;; Inputs: HL = TEntity ptr.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
+clean_last_position_entity::
+    call mark_overlap_dirty_entity_asm
+;; ============================================================================
+;; clean_last_position_vram_only_asm
+;;   Fills the entity's (last_x, last_y, width, height) box black in VRAM
+;;   without running overlap dirty scans.
+;; Inputs: HL = TEntity ptr.
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
+clean_last_position_vram_only_asm::
     inc hl              ;; Next Position Width
     ld c , (hl)         ;; C = Entity Width
     inc hl              ;; Next Position Last X Pos
@@ -874,21 +896,21 @@ ret
 ;; ============================================================================
 draw_merged_box_asm::
     ex de , hl              ;; HL = screen ptr
-    ld d  , a               ;; D = fill_byte
+    ld (_dmb_fill) , a      ;; save fill_byte
+    ld a  , (mask_lut_ready)
+    or a
+    call z , init_mask_lut_asm
+    ld d  , #MODE1_MASK_LUT_HI
 _dmb_row_loop:
     push bc                 ;; Save B = height, C = width
     push hl                 ;; Save start-of-row video ptr
     ld b  , c               ;; B = width counter
+    ld a  , (_dmb_fill)
+    ld c  , a               ;; C = fill_byte
 _dmb_col_loop:
-    ld a  , (hl)            ;; A = screen byte S
-    ld e  , a               ;; E = S
-    rrca
-    rrca
-    rrca
-    rrca                    ;; A = ror4(S)
-    or e                    ;; A = mask = S | ror4(S)
-    cpl                     ;; A = ~mask (1s only in black pixels)
-    and d                   ;; A = (~mask) & fill_byte
+    ld e  , (hl)            ;; E = screen byte S
+    ld a  , (de)            ;; A = ~mask(S) from 0x9700 LUT
+    and c                   ;; A = (~mask) & fill_byte
     or e                    ;; A = S | ((~mask) & fill_byte)
     ld (hl) , a
     inc hl
@@ -898,10 +920,9 @@ _dmb_col_loop:
     add #0x08
     ld h  , a
     jr nc , _dmb_next_row
-    push de                 ;; Preserve D = fill_byte
     ld de , #0xC050
     add hl , de
-    pop de
+    ld d  , #MODE1_MASK_LUT_HI
 _dmb_next_row:
     pop bc                  ;; Restore B = remaining height, C = width
     djnz _dmb_row_loop

@@ -242,3 +242,162 @@ def test_static_mines_skip_redundant_redraws_and_repaint_on_overlap(vm: TradAmsV
     assert vm.read_u8(vm.addr("enemy_mines_active")) == 0
     assert mine_pixels(25, 94) == 0
     assert mine_pixels(40, 100) == 0
+
+
+def test_draw_merged_box_lut_masks_pixels_and_auto_inits_when_unready(vm: TradAmsVM) -> None:
+    """Verify draw_merged_box_asm uses the 0x9700 LUT, auto-initializes when unready, and preserves IX/IY."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    def expected_merge(screen_byte: int, fill_byte: int) -> int:
+        ror4 = ((screen_byte >> 4) | (screen_byte << 4)) & 0xFF
+        inv_mask = (~(screen_byte | ror4)) & 0xFF
+        return screen_byte | (inv_mask & fill_byte)
+
+    x0, y0, width, height = 20, 62, 4, 10  # spans 0xC050 row wrap across y=63->64
+    seed_row = [0x00, 0x80, 0x5A, 0x40]
+    fill_byte = 0xF0
+
+    # 1. Run with mask_lut_ready == 0 to verify lazy LUT initialization + IX/IY preservation
+    vm.write_u8(vm.addr("mask_lut_ready"), 0)
+    vm.write_bytes(0x9700, b"\x00" * 256)
+    for dy in range(height):
+        vm.write_bytes(cpc_vram_addr(x0, y0 + dy), seed_row)
+
+    vm.call(
+        "draw_merged_box_asm",
+        de=cpc_vram_addr(x0, y0),
+        a=fill_byte,
+        bc=(height << 8) | width,
+        ix=0x4321,
+        iy=0x8765,
+    )
+    assert vm.cpu.ix == 0x4321
+    assert vm.cpu.iy == 0x8765
+    assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
+
+    expected_row = bytes(expected_merge(b, fill_byte) for b in seed_row)
+    for dy in range(height):
+        assert vm.read_bytes(cpc_vram_addr(x0, y0 + dy), width) == expected_row
+
+    # 2. Run with mask_lut_ready == 1 and verify identical result
+    for dy in range(height):
+        vm.write_bytes(cpc_vram_addr(x0, y0 + dy), seed_row)
+    vm.call(
+        "draw_merged_box_asm",
+        de=cpc_vram_addr(x0, y0),
+        a=fill_byte,
+        bc=(height << 8) | width,
+    )
+    for dy in range(height):
+        assert vm.read_bytes(cpc_vram_addr(x0, y0 + dy), width) == expected_row
+
+
+def test_mine_blast_render_matches_when_lut_uninitialized_or_ready(vm: TradAmsVM) -> None:
+    """Verify mine blast octagon rendering works when mask_lut_ready==0 and matches the LUT-ready path."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    def seed_playfield() -> None:
+        for y in range(60, 140):
+            # Mix black and foreground ink-1 pixels so draw_merged_box_asm masking is exercised
+            pattern = bytes([0x00, 0x80, 0x00, 0x08] * 14)
+            vm.write_bytes(cpc_vram_addr(12, y), pattern)
+
+    def snapshot_playfield() -> bytes:
+        return b"".join(vm.read_bytes(cpc_vram_addr(12, y), 56) for y in range(60, 140))
+
+    pm = vm.addr("player_mines")
+
+    def arm_and_detonate() -> None:
+        vm.call("initialize_player_asm")
+        vm.call("clear_room_obstacles_asm")
+        vm.call("reset_enemies_room_asm")
+        vm.call("reset_enemy_hazards_asm")
+        vm.call("reset_player_mines_asm")
+        vm.call("reset_blast_fx_asm")
+        vm.write_bytes(pm, [1, 1, 36, 2, 36, 96, 8, 96])
+        vm.write_u8(vm.addr("player_mines_active"), 1)
+        seed_playfield()
+        vm.call("update_player_mines_asm")
+
+    # Uninitialized LUT path (mask_lut_ready == 0)
+    vm.write_u8(vm.addr("mask_lut_ready"), 0)
+    arm_and_detonate()
+    assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
+    snap_uninit = snapshot_playfield()
+
+    # Pre-initialized LUT path (mask_lut_ready == 1)
+    arm_and_detonate()
+    snap_ready = snapshot_playfield()
+
+    assert snap_uninit == snap_ready
+    # Blast actually drew non-zero pixels over black cells while preserving foreground pixels
+    assert snap_ready != b"".join(bytes([0x00, 0x80, 0x00, 0x08] * 14) for _ in range(80))
+
+
+def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: TradAmsVM) -> None:
+    """Verify destroy_obstacles_near_asm marks overlapping entities dirty via batched union scan and skips when 0 destroyed."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+
+    obs_addr = vm.addr("room_obstacles")
+    mine_ent = 0x7000
+
+    # 1. Zero obstacles destroyed -> must skip deferred overlap scan
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_bytes(obs_addr, [12, 4, 12, 56, 16, 56])  # far from mine at (60, 140)
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=56, h=16, lx=12, ly=56)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+
+    vm.write_entity(mine_ent, x=60, w=2, y=140, h=8, lx=60, ly=140)
+    vm.call("destroy_obstacles_near_asm", iy=mine_ent)
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("room_obstacles_count")) == 1
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+    assert vm.read_u8(vm.addr("dirty_groups")) == 0
+
+    # 2. Multiple obstacles destroyed -> VRAM cleared and all overlapping entities marked dirty
+    vm.write_u8(vm.addr("room_obstacles_count"), 2)
+    vm.write_bytes(obs_addr + 0, [30, 4, 30, 84, 16, 84])
+    vm.write_bytes(obs_addr + 6, [40, 4, 40, 100, 16, 100])
+    # Paint non-zero VRAM at both obstacles so we can confirm erase-only helper clears both
+    for ox, oy in ((30, 84), (40, 100)):
+        for dy in range(16):
+            vm.write_bytes(cpc_vram_addr(ox, oy + dy), b"\xFF\xFF\xFF\xFF")
+
+    # Player overlaps obstacle 0, active enemy overlaps obstacle 1, player mine overlaps obstacle 0
+    vm.write_entity(vm.addr("player_position"), x=30, w=4, y=84, h=16, lx=30, ly=84)
+    vm.call("spawn_player_mine_asm")  # spawns at (31, 88) overlapping obstacle 0
+    vm.call("set_enemy_skills", bc=0)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16, lx=40, ly=100)
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+
+    vm.write_entity(mine_ent, x=35, w=2, y=92, h=8, lx=35, ly=92)
+    vm.call("destroy_obstacles_near_asm", iy=mine_ent)
+    assert vm.cpu.a == 2
+    assert vm.read_u8(vm.addr("room_obstacles_count")) == 0
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01 != 0
+    assert vm.read_u8(vm.addr("dirty_groups")) & 0x04 != 0
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) & 0x01 != 0
+    for ox, oy in ((30, 84), (40, 100)):
+        for dy in range(16):
+            assert vm.read_bytes(cpc_vram_addr(ox, oy + dy), 4) == b"\x00\x00\x00\x00"

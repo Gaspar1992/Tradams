@@ -1074,8 +1074,7 @@ _oct_y_ok:
     push bc
     ld c  , d
     ld b  , e
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
+    call fast_get_screen_ptr_asm
     ex de , hl
     pop bc
     ld hl , #oct_color

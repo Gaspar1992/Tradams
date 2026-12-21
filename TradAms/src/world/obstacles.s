@@ -27,6 +27,8 @@ BOSSES_ROOM    = #9
 .globl actual_level
 .globl simple_loop_inc_hl
 .globl clean_last_position_entity
+.globl clean_last_position_vram_only_asm
+.globl mark_overlap_dirty_entity_asm
 .globl collision_entities_asm
 .globl draw_room_tile
 .globl frame_redraw_dirty
@@ -39,6 +41,7 @@ active_room_template::  .db #0
 active_room_enemy_cap:: .db #0
 _obs_y1: .db #0
 _obs_y2: .db #0
+_don_union_rect: .ds 6
 
 SAFE_OBSTACLE_SLOTS:
 	.db 18 , 58
@@ -423,11 +426,12 @@ _don_dx_pos:
 _don_dy_pos:
 	cp #29
 	jr nc , _don_next
-	;; Within blast radius: erase from VRAM & compact room_obstacles
+	;; Within blast radius: accumulate union rect, erase from VRAM & compact room_obstacles
 	push bc
+	call _don_accum_union
 	push ix
 	pop hl
-	call clean_last_position_entity
+	call clean_last_position_vram_only_asm
 	ld hl , #room_obstacles_count
 	dec (hl)
 	ld a  , (hl)
@@ -463,10 +467,93 @@ _don_next:
 	djnz _don_loop
 _don_done:
 	ld a  , c
+	or a
+	jr z  , _don_ret
+	;; Convert [min_x, max_x, _, min_y, max_y, _] -> TEntity [x, w, lx, y, h, ly]
+	ld hl , #_don_union_rect
+	ld d  , (hl)                    ;; D = min_x
+	inc hl
+	ld a  , (hl)                    ;; A = max_x
+	sub d                           ;; A = max_x - min_x = w
+	ld (hl) , a                     ;; +1 = w
+	inc hl
+	ld (hl) , d                     ;; +2 = lx
+	inc hl
+	ld d  , (hl)                    ;; D = min_y
+	inc hl
+	ld a  , (hl)                    ;; A = max_y
+	sub d                           ;; A = max_y - min_y = h
+	ld (hl) , a                     ;; +4 = h
+	inc hl
+	ld (hl) , d                     ;; +5 = ly
+	ld hl , #_don_union_rect
+	call mark_overlap_dirty_entity_asm
+	ld a  , c
+_don_ret:
 	pop iy
 	pop ix
 	pop hl
 	pop de
 	pop bc
+ret
+
+;; Local helper: accumulate IX obstacle's (lx, w, ly, h) into _don_union_rect
+;; Input: IX = obstacle TEntity, C = destroyed count so far (0 => initialize)
+;; Clobbers: AF, HL | Preserves: BC, DE, IX, IY
+_don_accum_union:
+	ld a  , c
+	or a
+	jr nz , _don_union_expand
+	;; First destroyed obstacle: initialize [min_x, max_x, _, min_y, max_y, _]
+	ld a  , 2(ix)                   ;; lx
+	ld (_don_union_rect + 0) , a    ;; min_x
+	add 1(ix)                       ;; lx + w
+	jr nc , _don_init_xmax
+	ld a  , #0xFF
+_don_init_xmax:
+	ld (_don_union_rect + 1) , a    ;; max_x
+	ld a  , 5(ix)                   ;; ly
+	ld (_don_union_rect + 3) , a    ;; min_y
+	add 4(ix)                       ;; ly + h
+	jr nc , _don_init_ymax
+	ld a  , #0xFF
+_don_init_ymax:
+	ld (_don_union_rect + 4) , a    ;; max_y
+	ret
+_don_union_expand:
+	;; min_x = min(min_x, lx)
+	ld hl , #_don_union_rect
+	ld a  , 2(ix)                   ;; lx
+	cp (hl)
+	jr nc , _don_chk_xmax
+	ld (hl) , a
+_don_chk_xmax:
+	;; max_x = max(max_x, lx + w)
+	inc hl
+	add 1(ix)
+	jr nc , _don_cmp_xmax
+	ld a  , #0xFF
+_don_cmp_xmax:
+	cp (hl)
+	jr c  , _don_chk_ymin
+	ld (hl) , a
+_don_chk_ymin:
+	;; min_y = min(min_y, ly)
+	inc hl
+	inc hl
+	ld a  , 5(ix)                   ;; ly
+	cp (hl)
+	jr nc , _don_chk_ymax
+	ld (hl) , a
+_don_chk_ymax:
+	;; max_y = max(max_y, ly + h)
+	inc hl
+	add 4(ix)
+	jr nc , _don_cmp_ymax
+	ld a  , #0xFF
+_don_cmp_ymax:
+	cp (hl)
+	ret c
+	ld (hl) , a
 ret
 
