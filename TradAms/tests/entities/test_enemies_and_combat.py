@@ -417,7 +417,7 @@ def test_all_common_enemy_types_spawn_with_valid_hp_and_survive(vm: TradAmsVM) -
     seen_types = set()
     for i in range(120):
         vm.call("reset_enemies_room_asm")
-        vm.cpu.r = (i * 19 + 7) & 0x7F
+        vm.call("cpct_getRandom_lcg_u8_asm", hl=i)
         vm.call("set_enemies_room_asm")
         vm.call("rebuild_active_enemies_asm")
         active_before = []
@@ -517,7 +517,7 @@ def test_set_enemies_room_spawns_new_common_archetypes(vm: TradAmsVM) -> None:
     seen_types = set()
     for i in range(120):
         vm.call("reset_enemies_room_asm")
-        vm.cpu.r = (i * 19 + 7) & 0x7F
+        vm.call("cpct_getRandom_lcg_u8_asm", hl=i)
         vm.call("set_enemies_room_asm")
         for slot in range(8):
             row = vm.read_bytes(vm.addr("all_defined_enemies") + slot * 5, 5)
