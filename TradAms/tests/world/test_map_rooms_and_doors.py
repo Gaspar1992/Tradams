@@ -456,6 +456,8 @@ def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
 
         selected_row = 0
         scan_count = 0
+        trigger_scan: int | None = None
+        tick_addr = vm_run.addr("menu_entropy_tick")
 
         def on_out(port: int, val: int) -> None:
             nonlocal selected_row, scan_count
@@ -465,10 +467,15 @@ def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
                     scan_count += 1
 
         def on_in(port: int) -> int:
+            nonlocal trigger_scan
             if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-                # Pulse Key_Space (0x8005 -> row 5, bit 7 active-low) on wait_frames scan so _mm_wait_release2 exits
-                if scan_count == wait_frames and selected_row == 5:
-                    return (~0x80) & 0xFF
+                # Press Key_Space (0x8005 -> row 5, bit 7 active-low) for a single scan
+                # once menu_entropy_tick reaches wait_frames, then release for _mm_wait_release2.
+                if selected_row == 5 and vm_run.read_u8(tick_addr) == wait_frames:
+                    if trigger_scan is None:
+                        trigger_scan = scan_count
+                    if scan_count == trigger_scan:
+                        return (~0x80) & 0xFF
                 return 0xFF
             return 0xFF
 
