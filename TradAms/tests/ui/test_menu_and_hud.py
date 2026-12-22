@@ -20,15 +20,22 @@ def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
     vram_q = vm.cpu.hl
     assert vm.read_u8(vram_q) != 0
 
+    # Verify M (x=13, y=156) and MUTE (x=17, y=156) render inside clearable area
+    mute_vram = []
+    for x_pos in (13, 17):
+        vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(156 << 8) | x_pos)
+        assert vm.read_u8(vm.cpu.hl) != 0, f"Expected non-zero glyph at x={x_pos}, y=156"
+        mute_vram.append(vm.cpu.hl)
+
     vm2 = TradAmsVM()
     vm2.write_u8(vram_w, 0xAA)
     vm2.write_u8(vram_q, 0xAA)
-    for addr in pause_vram:
+    for addr in pause_vram + mute_vram:
         vm2.write_u8(addr, 0xAA)
     vm2.call("clear_main_menu_sentences")
     assert vm2.read_u8(vram_w) == 0
     assert vm2.read_u8(vram_q) == 0
-    for addr in pause_vram:
+    for addr in pause_vram + mute_vram:
         assert vm2.read_u8(addr) == 0
 
     assert vm.call("draw_codes_screen_asm") < 200_000
@@ -337,3 +344,115 @@ def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsV
     vm.call("draw_sentence", hl=msg_addr)
     assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
     assert vm.read_u8(sv_addr) == 25
+
+
+def test_boss_bar_respects_active_banner_and_redraws_on_expiry(vm: TradAmsVM) -> None:
+    """Verify mid-fight row-2 banners are not overwritten by the boss bar and boss bar redraws on expiry."""
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+
+    # Initial boss bar draw
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+    assert vm.read_box_nonzero_count(24, 13, 32, 4) > 0
+
+    # Mid-fight banner ("OK") clears row 2 and invalidates boss-bar cache
+    msg_addr = 0x9000
+    vm.write_bytes(msg_addr, [15, 11, 99])
+    vm.call("hud_show_msg_asm", hl=msg_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
+
+    # While banner is active, hud_draw_boss_bar_asm must not overwrite row 2
+    banner_vram_before = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    banner_vram_after = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+    assert banner_vram_after == banner_vram_before
+
+    # Tick banner to expiry -> clears row 2 and leaves boss-bar cache invalidated
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
+
+    # Next boss-bar draw restores the bar even though boss HP/enrage never changed
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+    assert vm.read_box_nonzero_count(24, 13, 32, 4) > 0
+
+
+def test_boss_bar_inactive_preserves_active_banner_on_room_unlock(vm: TradAmsVM) -> None:
+    """Verify _hdb_inactive skips hud_clear_msg_asm when a row-2 banner is active on boss unlock."""
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_snake_boss_asm")
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+
+    # Simulate Snake self-eat banner shown right before boss room unlocks in the same frame
+    msg_addr = 0x9000
+    vm.write_bytes(msg_addr, [19, 14, 1, 11, 5, 99])  # "SNAKE"
+    vm.call("hud_show_msg_asm", hl=msg_addr)
+    # Force non-0xFF last_fill to exercise the _hdb_inactive guard directly
+    vm.write_u8(vm.addr("boss_bar_last_fill"), 32)
+    vm.write_u8(vm.addr("boss_bar_last_hp"), 10)
+    vm.write_u8(vm.addr("boss_bar_last_enrage"), 0)
+    banner_vram_before = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+
+    # Room unlocks -> hud_draw_boss_bar_asm enters _hdb_inactive
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("hud_draw_boss_bar_asm")
+
+    # Banner timer and VRAM must remain intact, while boss-bar cache bytes are reset
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
+    banner_vram_after = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+    assert banner_vram_after == banner_vram_before
+
+
+def test_hud_audio_muted_indicator_updates_vram(vm: TradAmsVM) -> None:
+    """Verify draw_player_hud_asm renders and clears the dirty-tracked M mute cue at X=48, Y=0..7."""
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.erase_box_vram(40, 0, 10, 8)
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 0xFF
+
+    # Unmuted: X=48 stays blank and cache records 0
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 0
+    assert vm.read_box_nonzero_count(48, 0, 1, 8) == 0
+
+    # Muted: draws 'M' glyph at X=48, Y=1..6
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    t_draw = vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 1
+    assert vm.read_box_nonzero_count(48, 1, 1, 6) > 0
+
+    # Unchanged muted frame skips redraw cheaply
+    t_idle = vm.call("draw_player_hud_asm")
+    assert t_idle < 2_000 and t_idle * 2 < t_draw
+
+    # Unmuted again: clears X=48, Y=0..7 without disturbing dash cue at X=40..41
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 0
+    assert vm.read_box_nonzero_count(48, 0, 1, 8) == 0
+    assert vm.read_box_nonzero_count(40, 0, 2, 8) > 0
+

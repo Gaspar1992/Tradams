@@ -408,7 +408,7 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
     vm.call("update_border_flash_asm")
     assert ga_writes == []
 
-    # 2. Overlord enrage trigger (<= 50% HP -> yellow 0x0A, hw byte 0x4A)
+    # 2. Overlord enrage trigger (<= 50% HP -> bright red 0x0C, hw byte 0x4C)
     vm.write_u8(vm.addr("actual_level"), 8)
     vm.call("set_overlord_boss_asm")
     vm.call("get_enemy_skills", c=0)
@@ -418,9 +418,9 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
     vm.call("overlord_state_machine")
     assert vm.read_u8(vm.addr("overlord_enraged")) == 1
     assert vm.read_u8(vm.addr("border_flash_timer")) == 6
-    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0A
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0C
     vm.call("update_border_flash_asm")
-    assert ga_writes[-1] == (0x10, 0x4A)
+    assert ga_writes[-1] == (0x10, 0x4C)
 
     # 3. Room clear trigger (check_room_clear_asm -> green 0x12, hw byte 0x52)
     vm.call("reset_border_flash_asm")
