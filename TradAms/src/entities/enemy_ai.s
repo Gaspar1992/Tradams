@@ -21,6 +21,8 @@
 
 .globl active_enemy_count
 .globl active_enemy_list
+.globl active_enemies_dirty
+.globl ensure_active_enemies_asm
 .globl enemy_ai_tick
 .globl miner_ai_tick
 .globl _ai_stagger_mask
@@ -56,7 +58,6 @@
 .globl get_enemy_skills
 .globl get_enemy_def_ptr_asm
 .globl get_enemy_archetype_asm
-.globl rebuild_active_enemies_asm
 .globl clean_last_position_entity
 .globl revert_entity_pos_asm
 .globl move_entity_safe_asm
@@ -82,6 +83,11 @@
 .globl cpct_getRandom_lcg_u8_asm
 .globl cpct_getRandom_xsp40_u8_asm
 
+;; Stagger phases (0..2) per enemy slot (0..7) so adjacent and stride-3 bomber slots
+;; run on distinct frames while slot 0 keeps phase 0.
+MINER_SLOT_PHASE:
+	.db #0 , #1 , #2 , #1 , #0 , #1 , #2 , #0
+
 .area _CODE
 ;;===============================================================================
 ;; FUNCTION ENEMIES_UPDATE_ASM
@@ -92,7 +98,7 @@
 ;; Output: None (rebuilds active_enemy_list on exit)
 ;;===============================================================================
 enemies_update_asm::
-	call rebuild_active_enemies_asm
+	call ensure_active_enemies_asm
 	ret z
 	ld hl , #enemy_ai_tick
 	inc (hl)
@@ -159,9 +165,12 @@ _check_next_enemy_state:
 	jr nz , _check_next_enemy
 	jr _call_archetype_ai
 _call_miner_sm:
-	ld hl , #miner_ai_tick
-	ld a  , (hl)
-	or a
+	ld a  , (miner_ai_tick)
+	ld hl , #MINER_SLOT_PHASE
+	ld d  , #0
+	ld e  , c
+	add hl , de
+	cp (hl)
 	jr nz , _check_next_enemy
 _call_archetype_ai:
 	ld e , 2(iy)
@@ -173,7 +182,7 @@ _check_next_enemy:
 	pop bc								;; Recover (B=rem, C=slot) ---------(0)
 	dec b
 	jp nz , _loop_enemies_update
-	jp rebuild_active_enemies_asm
+	jp ensure_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION DISABLE_ENEMY
 ;; Input Parameters: C = slot index (stack has list_ptr, BC)
@@ -182,6 +191,8 @@ disable_enemy:
 	call ai_clear_hidden_slot_asm
 	call get_enemy_def_ptr_asm
 	ld (hl) , #0						;; active = 0
+	ld a  , #1
+	ld (active_enemies_dirty) , a
 	inc hl
 	inc hl
 	inc hl
