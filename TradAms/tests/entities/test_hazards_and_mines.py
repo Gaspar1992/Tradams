@@ -388,3 +388,28 @@ def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: T
     for ox, oy in ((30, 84), (40, 100)):
         for dy in range(16):
             assert vm.read_bytes(cpc_vram_addr(ox, oy + dy), 4) == b"\x00\x00\x00\x00"
+
+
+def test_mine_contact_detects_second_enemy_when_first_is_distant(vm: TradAmsVM) -> None:
+    """Regression: distant enemy slot 0 must not shift IY before enemy slot 1 is tested."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Enemy slot 0 distant at (10, 50), enemy slot 1 overlapping mine at (40, 100)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0, 1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=10, w=4, y=50, h=16)
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16)
+    vm.call("spawn_player_mine_asm")
+
+    pm = vm.addr("player_mines")
+    assert vm.read_u8(pm) == 1
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 1
+    assert vm.cpu.iy == pm + 2
+
