@@ -95,12 +95,16 @@ def test_collision_entities_hit_and_miss(vm: TradAmsVM) -> None:
     vm.write_entity(ent_a, x=10, w=4, y=50, h=12)
     vm.write_entity(ent_b, x=12, w=4, y=56, h=12)
     vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
-    assert vm.cpu.a != 0
+    assert vm.cpu.a == 1
+    assert vm.cpu.ix == ent_a
+    assert vm.cpu.iy == ent_b
 
     # Non-overlapping boxes: (10, 50, 4x12) vs (20, 50, 4x12)
     vm.write_entity(ent_b, x=20, w=4, y=50, h=12)
     vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
     assert vm.cpu.a == 0
+    assert vm.cpu.ix == ent_a
+    assert vm.cpu.iy == ent_b
 
 
 def test_draw_merged_box_preserves_map_pixels(vm: TradAmsVM) -> None:
