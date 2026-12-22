@@ -337,3 +337,165 @@ def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsV
     vm.call("draw_sentence", hl=msg_addr)
     assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
     assert vm.read_u8(sv_addr) == 25
+
+
+def test_non_gameplay_screens_restore_palette_green(vm: TradAmsVM) -> None:
+    """Verify draw_main_menu, level_transition_screen, and game_over_bucle load palette_GREEN."""
+    expected_green = list(vm.read_bytes(vm.addr("palette_GREEN"), 4))
+    assert expected_green == [0x54, 0x44, 0x52, 0x40]
+
+    def attach_ga_capture() -> dict[int, int]:
+        pens: dict[int, int] = {}
+        selected_pen = -1
+
+        def on_out(port: int, val: int) -> None:
+            nonlocal selected_pen
+            if (port >> 8) == 0x7F:
+                if (val & 0xC0) == 0x00:
+                    selected_pen = val & 0x1F
+                elif (val & 0xC0) == 0x40 and 0 <= selected_pen < 4:
+                    pens[selected_pen] = val
+
+        vm.cpu.set_output_callback(on_out)
+        vm.cpu.set_input_callback(lambda port: 0xFF)
+        return pens
+
+    # 1. draw_main_menu
+    pens = attach_ga_capture()
+    vm.call("draw_main_menu")
+    assert [pens.get(i) for i in range(4)] == expected_green
+
+    # 2. level_transition_screen
+    pens = attach_ga_capture()
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("level_transition_screen", max_ticks=5_000_000)
+    assert [pens.get(i) for i in range(4)] == expected_green
+
+    # 3. game_over_bucle (simulate Joy0_Fire1 press & release)
+    pens = {}
+    selected_pen = -1
+    selected_row = 0
+    vsync_ticks = 0
+    matrix = [0xFF] * 10
+
+    def on_out_gob(port: int, val: int) -> None:
+        nonlocal selected_pen, selected_row
+        hi = port >> 8
+        if hi == 0x7F:
+            if (val & 0xC0) == 0x00:
+                selected_pen = val & 0x1F
+            elif (val & 0xC0) == 0x40 and 0 <= selected_pen < 4:
+                pens[selected_pen] = val
+        elif hi == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in_gob(port: int) -> int:
+        nonlocal vsync_ticks
+        hi = port >> 8
+        if hi == 0xF5:
+            vsync_ticks += 1
+            for i in range(10):
+                matrix[i] = 0xFF
+            if vsync_ticks in (4, 5):
+                matrix[9] &= ~0x10 & 0xFF
+            return 0xFF
+        if hi == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out_gob)
+    vm.cpu.set_input_callback(on_in_gob)
+    vm.call("game_over_bucle", max_ticks=5_000_000)
+    assert [pens.get(i) for i in range(4)] == expected_green
+
+
+def test_victory_screen_centering_and_tier_unlocked_gating(vm: TradAmsVM) -> None:
+    """Verify Victory screen centers text and draws Tier_Unlocked only when tier_just_unlocked != 0."""
+    # Case 1: New tier unlocked at level 2 -> RUN COMPLETE (X=34), TIER UNLOCKED (X=33), PRESS ANY KEY (X=33)
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    vm.call("draw_victory_screen")
+
+    assert vm.read_box_nonzero_count(28, 78, 6, 6) == 0
+    assert vm.read_box_nonzero_count(34, 78, 1, 6) > 0
+    assert vm.read_box_nonzero_count(45, 78, 1, 6) > 0
+    assert vm.read_box_nonzero_count(46, 78, 4, 6) == 0
+
+    assert vm.read_box_nonzero_count(27, 92, 6, 6) == 0
+    assert vm.read_box_nonzero_count(33, 92, 1, 6) > 0
+    assert vm.read_box_nonzero_count(45, 92, 1, 6) > 0
+
+    assert vm.read_box_nonzero_count(27, 122, 6, 6) == 0
+    assert vm.read_box_nonzero_count(33, 122, 1, 6) > 0
+    assert vm.read_box_nonzero_count(45, 122, 1, 6) > 0
+
+    # Case 2: Level 16 / tier_just_unlocked = 0 -> SYSTEM FREE (X=34), no TIER UNLOCKED
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 0)
+    vm.call("draw_victory_screen")
+
+    assert vm.read_box_nonzero_count(28, 78, 6, 6) == 0
+    assert vm.read_box_nonzero_count(34, 78, 1, 6) > 0
+    assert vm.read_box_nonzero_count(44, 78, 1, 6) > 0
+    assert vm.read_box_nonzero_count(45, 78, 4, 6) == 0
+    assert vm.read_box_nonzero_count(0, 92, 80, 6) == 0
+    assert vm.read_box_nonzero_count(33, 122, 1, 6) > 0
+
+
+def test_secret_codes_screen_centered_and_input_box_framed(vm: TradAmsVM) -> None:
+    """Verify Secret Codes text is centered and draw_codes_input_asm renders frame, 4 slots, and cursor."""
+    vm.call("clear_screen_asm")
+    vm.call("draw_codes_screen_asm")
+
+    # Enter_Code (10 chars) at X=35..44, Y=76
+    assert vm.read_box_nonzero_count(30, 76, 5, 6) == 0
+    assert vm.read_box_nonzero_count(35, 76, 1, 6) > 0
+    assert vm.read_box_nonzero_count(44, 76, 1, 6) > 0
+    assert vm.read_box_nonzero_count(45, 76, 5, 6) == 0
+
+    # Code_Help (16 chars) at X=32..47, Y=124
+    assert vm.read_box_nonzero_count(24, 124, 8, 6) == 0
+    assert vm.read_box_nonzero_count(32, 124, 1, 6) > 0
+    assert vm.read_box_nonzero_count(47, 124, 1, 6) > 0
+    assert vm.read_box_nonzero_count(48, 124, 8, 6) == 0
+
+    # Empty input (len=0): outer frame (X=33..46, Y=92..105), cursor on slot 0 (X=35)
+    buf_addr = vm.addr("code_input_buf")
+    vm.write_bytes(buf_addr, [0, 0, 0, 0, 99])
+    vm.write_u8(vm.addr("code_input_len"), 0)
+    assert vm.call("draw_codes_input_asm", hl=buf_addr) < 100_000
+
+    for fx, fy in ((33, 92), (46, 92), (33, 105), (46, 105), (33, 98), (46, 98)):
+        assert vm.read_u8(vm.cpc_vram_addr(fx, fy)) == 0xFF
+    assert vm.read_u8(vm.cpc_vram_addr(34, 94)) == 0x00
+
+    assert vm.read_u8(vm.cpc_vram_addr(35, 102)) == 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(35, 103)) == 0x0F
+    for sx in (38, 41, 44):
+        assert vm.read_u8(vm.cpc_vram_addr(sx, 102)) == 0xF0
+        assert vm.read_u8(vm.cpc_vram_addr(sx, 103)) == 0x00
+
+    # Two chars typed ("T1", len=2): glyphs at X=35,38; active cursor moved to slot 2 (X=41)
+    vm.write_bytes(buf_addr, [20, 28, 0, 0, 99])
+    vm.write_u8(vm.addr("code_input_len"), 2)
+    assert vm.call("draw_codes_input_asm", hl=buf_addr) < 100_000
+
+    assert vm.read_box_nonzero_count(35, 95, 1, 6) > 0
+    assert vm.read_box_nonzero_count(38, 95, 1, 6) > 0
+    assert vm.read_box_nonzero_count(41, 95, 1, 6) == 0
+    assert vm.read_box_nonzero_count(44, 95, 1, 6) == 0
+    assert vm.read_u8(vm.cpc_vram_addr(35, 102)) == 0xF0
+    assert vm.read_u8(vm.cpc_vram_addr(35, 103)) == 0x00
+    assert vm.read_u8(vm.cpc_vram_addr(41, 102)) == 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(41, 103)) == 0x0F
+
+    # Status messages ("CODE OK" / "INVALID", 7 chars) centered at X=36..42, Y=110
+    for valid_flag in (1, 0):
+        vm.erase_box_vram(30, 110, 20, 6)
+        vm.call("draw_codes_status_asm", a=valid_flag)
+        assert vm.read_box_nonzero_count(33, 110, 3, 6) == 0
+        assert vm.read_box_nonzero_count(36, 110, 1, 6) > 0
+        assert vm.read_box_nonzero_count(42, 110, 1, 6) > 0
+        assert vm.read_box_nonzero_count(43, 110, 3, 6) == 0

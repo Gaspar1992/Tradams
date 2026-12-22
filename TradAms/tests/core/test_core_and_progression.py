@@ -560,3 +560,30 @@ def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> Non
     assert vm.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
     assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12
+
+
+def test_tier_just_unlocked_tracks_only_tier_increment(vm: TradAmsVM) -> None:
+    """Verify check_level_milestone_asm sets tier_just_unlocked=1 only when max_unlocked_tier increments."""
+    # Milestone not reached -> 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 0
+
+    # Milestone reached and tier increments 0 -> 1 -> tier_just_unlocked = 1
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 1
+
+    # Already at max tier 4, reaching level 16 -> milestone reached, but tier_just_unlocked = 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 4)
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 4
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 0

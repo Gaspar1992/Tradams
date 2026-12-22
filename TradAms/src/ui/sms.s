@@ -134,6 +134,8 @@ CharSet::
 .globl NUMBER_OF_GENERATED_ROOMS
 .globl run_rooms_cleared
 .globl run_items_collected
+.globl tier_just_unlocked
+.globl code_input_len
 
 ;;===============================================================================
 ;; CODE SECTION
@@ -144,7 +146,7 @@ CharSet::
 ;;================================================================
 ;; DRAW_SENTENCE
 ;; Renders a 99-terminated character-index string starting at
-;; Sentences_values (X, Y), advancing X by 2 bytes per glyph (0 = space).
+;; Sentences_values (X, Y), advancing X by 1 byte (Chars_Width) per glyph (0 = space).
 ;; Input:  HL = pointer to 99-terminated sentence
 ;; Output: None
 ;;================================================================
@@ -477,13 +479,13 @@ ret
 ;;======================================================
 draw_codes_screen_asm::
     ld ix , #Sentences_values
-    ld 0(ix) , #30
+    ld 0(ix) , #35
     ld 1(ix) , #76
     ld 2(ix) , #0
     ld hl , #Enter_Code
     call draw_sentence
     ld ix , #Sentences_values
-    ld 0(ix) , #24
+    ld 0(ix) , #32
     ld 1(ix) , #124
     ld 2(ix) , #0
     ld hl , #Code_Help
@@ -493,27 +495,86 @@ ret
 
 ;;======================================================
 ;;  DRAW_CODES_INPUT_ASM
-;;  Clears the code input box and draws the current 4-character buffer.
+;;  Draws a framed 4-slot input box with active-slot cursor and renders
+;;  the current 4-character buffer.
 ;;  Input:  HL = pointer to code_input_buf (4 bytes + 99 terminator)
 ;;  Output: None
 ;;======================================================
 draw_codes_input_asm::
     push hl
+    ;; Outer frame (X=33..46, Y=92..105, pen 3 = 0xFF)
+    ld c  , #33
+    ld b  , #92
+    ld e  , #14
+    ld d  , #14
+    ld a  , #0xFF
+    call _dpm_draw_box
+    ;; Inner dark face (X=34..45, Y=94..103, pen 0 = 0x00)
     ld c  , #34
-    ld b  , #96
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
-    ex de , hl
+    ld b  , #94
+    ld e  , #12
+    ld d  , #10
     xor a
-    ld c  , #12
-    ld b  , #10
-    call cpct_drawSolidBox_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #36
-    ld 1(ix) , #98
-    ld 2(ix) , #0
+    call _dpm_draw_box
     pop hl
-    call draw_sentence
+    ;; Render 4 centered slots at X = 35, 38, 41, 44
+    ld c  , #35
+    ld b  , #0
+_dci_slot_loop:
+    push hl
+    push bc
+    ld a  , (code_input_len)
+    cp b
+    jr nz , _dci_inactive_slot
+    ld b  , #102
+    ld e  , #1
+    ld d  , #2
+    ld a  , #0x0F
+    jr _dci_draw_marker
+_dci_inactive_slot:
+    ld b  , #102
+    ld e  , #1
+    ld d  , #1
+    ld a  , #0xF0
+_dci_draw_marker:
+    call _dpm_draw_box
+    pop bc
+    pop hl
+    ld a  , (hl)
+    or a
+    jr z  , _dci_next_slot
+    cp #99
+    jr z  , _dci_next_slot
+    push hl
+    push bc
+    ld ix , #Sentences_values
+    ld 0(ix) , c
+    ld 1(ix) , #95
+    ld 2(ix) , #0
+    dec a
+    jr z  , _dci_glyph_ready
+    ld b  , a
+    xor a
+_dci_glyph_mul:
+    add #Chars_Height
+    djnz _dci_glyph_mul
+_dci_glyph_ready:
+    ld c  , a
+    ld b  , #0
+    ld hl , #CharSet
+    add hl , bc
+    call draw_letter
+    pop bc
+    pop hl
+_dci_next_slot:
+    inc hl
+    ld a  , c
+    add #3
+    ld c  , a
+    inc b
+    ld a  , b
+    cp #4
+    jr c  , _dci_slot_loop
     call reset_values
 ret
 
@@ -530,7 +591,7 @@ draw_codes_status_asm::
     ld hl , #Code_Valid
 _dcs_draw:
     ld ix , #Sentences_values
-    ld 0(ix) , #33
+    ld 0(ix) , #36
     ld 1(ix) , #110
     ld 2(ix) , #0
     call draw_sentence
@@ -831,14 +892,15 @@ ret
 
 ;;======================================================
 ;;  DRAW_VICTORY_SCREEN
-;;  Renders "RUN COMPLETE" (or "SYSTEM FREE" for level >= 16), "TIER UNLOCKED",
-;;  run stats row (LV/RM/IT), and "PRESS ANY KEY".
+;;  Renders "RUN COMPLETE" (or "SYSTEM FREE" for level >= 16), optional
+;;  "TIER UNLOCKED" (when tier_just_unlocked != 0), run stats row (LV/RM/IT),
+;;  and "PRESS ANY KEY".
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
 draw_victory_screen::
     ld ix , #Sentences_values
-    ld 0(ix) , #28
+    ld 0(ix) , #34
     ld 1(ix) , #78
     ld 2(ix) , #0
     ld a  , (actual_level)
@@ -848,16 +910,20 @@ draw_victory_screen::
     ld hl , #System_Free
 _dvs_title:
     call draw_sentence
+    ld a  , (tier_just_unlocked)
+    or a
+    jr z  , _dvs_stats
     ld ix , #Sentences_values
-    ld 0(ix) , #27
+    ld 0(ix) , #gameover_sub_pos_x
     ld 1(ix) , #92
     ld 2(ix) , #0
     ld hl , #Tier_Unlocked
     call draw_sentence
+_dvs_stats:
     ld a  , #106
     call _draw_run_stats_row
     ld ix , #Sentences_values
-    ld 0(ix) , #27
+    ld 0(ix) , #gameover_sub_pos_x
     ld 1(ix) , #122
     ld 2(ix) , #0
     ld hl , #Press_any
