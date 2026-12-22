@@ -43,6 +43,7 @@
 .globl get_indexed_ptr_asm
 .globl dirty_groups
 .globl enemy_dirty_mask
+.globl floor_heal_needed
 .globl raster_zone
 ;; MAIN MENU
 .globl draw_main_menu
@@ -678,7 +679,16 @@ _pause_wait_rel2:
     bit 5 , a
     jr nz , _pause_wait_rel2
     call wait_vsync_reset_raster
+    call pause_restore_room_asm
+    xor a
+    ld (music_pause_duck) , a
+ret
+
+pause_restore_room_asm::
     call clear_pause_screen
+    ld a  , #0x7F
+    ld (floor_heal_needed) , a
+    call redraw_room_floor_art_asm
     ld a  , #1
     ld (frame_redraw_dirty) , a
     ld a  , #0x0F
@@ -690,8 +700,6 @@ _pause_wait_rel2:
     call draw_objects_asm
     call draw_all_enemies_asm
     call draw_player_asm
-    xor a
-    ld (music_pause_duck) , a
 ret
 
 game_over_bucle::
