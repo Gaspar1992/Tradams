@@ -48,9 +48,10 @@
 
 # Name of the project (without spaces, as it will be used as filename)
 #   and Z80 memory location where code will start in the generated binary
-PROJNAME   := TradAms
-Z80CODELOC := 0x0100
-DEBUG      ?= 0
+PROJNAME        := TradAms
+Z80CODELOC      := 0x0100
+LOW_RAM_CEILING ?= 0x9700
+DEBUG           ?= 0
 $(shell want="DEBUG_BUILD = $(DEBUG)"; [ -f src/build_mode.inc ] && [ "$$(cat src/build_mode.inc)" = "$$want" ] || printf '%s\n' "$$want" > src/build_mode.inc)
 
 ##

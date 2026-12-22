@@ -18,7 +18,7 @@ def test_draw_sprite_masked_transparent_black(vm: TradAmsVM) -> None:
     scr_addr = vm.cpu.hl
     vm.write_u8(scr_addr, 0xAA)
 
-    spr_addr = 0x9100
+    spr_addr = 0x9000
     vm.write_u8(spr_addr, 0x00)
     vm.call("draw_sprite_masked_at_asm", c=10, b=40, e=1, d=1, hl=spr_addr)
     assert vm.read_u8(scr_addr) == 0xAA
