@@ -230,3 +230,110 @@ def test_active_objects_count_invariant_and_empty_redraw_fast_path(vm: TradAmsVM
     assert vm.read_u8(vm.addr("active_objects_count")) == 0
 
 
+def test_boss_relic_evicts_offroom_consumable_when_pool_full(vm: TradAmsVM) -> None:
+    """Verify clearing a boss room evicts an off-room drop when all 10 slots are full and spawns a pickupable boss relic."""
+    vm.call("initialize_player_asm")
+    vm.call("init_run_boss_pool_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("clear_room_obstacles_asm")
+
+    # Fill all 10 slots with uncollected room-clear common drops (IDs 1..5) in earlier rooms 1..10
+    for i in range(10):
+        vm.write_bytes(vm.addr("actual_room"), [i + 1, 0x0F, 1, 0])
+        vm.call("set_object_screen_asm", d=(i % 5) + 1, bc=(80 << 8) | 24)
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # Enter boss room (room 20, BOSSES_ROOM = 9) and clear it
+    vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 9, 0])
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+
+    objs = vm.read_bytes(vm.addr("all_objects"), 10)
+    rooms = vm.read_bytes(vm.addr("all_objects") + 10, 10)
+    prices = vm.read_bytes(vm.addr("all_objects_price"), 10)
+    boss_slots = [i for i in range(10) if rooms[i] == 20 and 25 <= objs[i] <= 36]
+    assert len(boss_slots) == 1
+    slot = boss_slots[0]
+    assert prices[slot] == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # Verify the spawned boss relic can be picked up via objects_collision_asm
+    pos_addr = vm.addr("all_position_objects") + slot * 6
+    ox = vm.read_u8(pos_addr)
+    oy = vm.read_u8(pos_addr + 3)
+    vm.write_entity(vm.addr("player_position"), x=ox, w=4, y=oy, h=16)
+    items_before = vm.read_u8(vm.addr("run_items_collected"))
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects") + slot) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 9
+    assert vm.read_u8(vm.addr("run_items_collected")) == items_before + 1
+
+
+def test_pool_eviction_priority_and_low_priority_skip(vm: TradAmsVM) -> None:
+    """Verify eviction prefers off-room free consumables > off-room free upgrades > off-room priced > in-room, and skips low-priority drops into high-value pools."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+
+    # 1. Mix of in-room, off-room priced, off-room upgrades, and 1 off-room free consumable (slot 7)
+    vm.call("reset_objects_asm")
+    for i in range(10):
+        if i in (0, 1):
+            # In-room free items (room 20)
+            vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 1, 0])
+            vm.call("set_object_screen_asm", d=2, bc=(80 << 8) | (20 + i * 8))
+        elif i in (2, 3):
+            # Off-room priced store items (room 5)
+            vm.write_bytes(vm.addr("actual_room"), [5, 0x0F, 6, 0])
+            vm.call("set_priced_object_screen_asm", d=6, bc=(80 << 8) | (20 + i * 4), a=5)
+        elif i == 7:
+            # Off-room free common consumable (room 3, ID=3 bits)
+            vm.write_bytes(vm.addr("actual_room"), [3, 0x0F, 1, 0])
+            vm.call("set_object_screen_asm", d=3, bc=(80 << 8) | 30)
+        else:
+            # Off-room free upgrades (room 4, ID=7)
+            vm.write_bytes(vm.addr("actual_room"), [4, 0x0F, 8, 0])
+            vm.call("set_object_screen_asm", d=7, bc=(80 << 8) | 30)
+
+    vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 9, 0])
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # Spawning boss relic (ID 25) must evict slot 7 (off-room free common consumable)
+    vm.call("set_object_screen_asm", d=25, bc=(96 << 8) | 40)
+    assert vm.read_u8(vm.addr("all_objects") + 7) == 25
+    assert vm.read_u8(vm.addr("all_objects") + 10 + 7) == 20
+    assert vm.read_u8(vm.addr("all_objects_price") + 7) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # 2. Now no off-room free consumables remain; low-priority drop (ID 3) must be skipped
+    objs_before = vm.read_bytes(vm.addr("all_objects"), 10)
+    vm.call("set_object_screen_asm", d=3, bc=(96 << 8) | 48)
+    assert vm.read_bytes(vm.addr("all_objects"), 10) == objs_before
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # 3. High-priority spawn (ID 26) must evict an off-room free upgrade (slot 4) before priced (2,3) or in-room (0,1,7)
+    vm.call("set_object_screen_asm", d=26, bc=(96 << 8) | 48)
+    assert vm.read_u8(vm.addr("all_objects") + 4) == 26
+    assert vm.read_u8(vm.addr("all_objects") + 10 + 4) == 20
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # 4. When only off-room priced items and in-room items remain, high-priority spawn evicts off-room priced and clears price
+    vm.call("reset_objects_asm")
+    for i in range(10):
+        if i == 6:
+            vm.write_bytes(vm.addr("actual_room"), [5, 0x0F, 6, 0])
+            vm.call("set_priced_object_screen_asm", d=8, bc=(80 << 8) | 30, a=5)
+        else:
+            vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 1, 0])
+            vm.call("set_object_screen_asm", d=6, bc=(80 << 8) | (16 + (i % 5) * 8))
+
+    vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 9, 0])
+    assert vm.read_u8(vm.addr("all_objects_price") + 6) == 5
+    vm.call("set_object_screen_asm", d=27, bc=(96 << 8) | 36)
+    assert vm.read_u8(vm.addr("all_objects") + 6) == 27
+    assert vm.read_u8(vm.addr("all_objects") + 10 + 6) == 20
+    assert vm.read_u8(vm.addr("all_objects_price") + 6) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+
+

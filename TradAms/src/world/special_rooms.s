@@ -517,6 +517,7 @@ _upd_bet:
     ld (hl) , #35
     ld hl , #sr_uses
     dec (hl)
+    call _sr_mark_finished
     call cpct_getRandom_lcg_u8_asm
     bit 0 , a
     jr nz , _bet_lose           ;; 50% lose

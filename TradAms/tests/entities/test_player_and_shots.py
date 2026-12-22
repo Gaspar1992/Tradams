@@ -503,3 +503,51 @@ def test_player_mine_cooldown_independent_from_attack_cooldown(vm: TradAmsVM) ->
     # Mine was blocked by player_mine_cooldown (decremented 20 -> 19), bag count unchanged
     assert vm.read_u8(vm.addr("player_mine_cooldown")) == 19
     assert vm.read_u8(vm.addr("player_bag") + 2) == 2
+
+
+def test_capped_max_life_and_skill_upgrades_set_hud_dirty_flags(vm: TradAmsVM) -> None:
+    """Verify clamping max_life to player_limit_skills increments both hud_changes and hud_changes+4."""
+    vm.call("initialize_player_asm")
+    skills = vm.addr("player_skills")
+    limits = vm.addr("player_limit_skills")
+    hud = vm.addr("hud_changes")
+
+    # Set max_life one step below cap, clear all HUD dirty flags, apply +2 max_life (clamps to cap)
+    max_life_limit = vm.read_u8(limits + 3)
+    vm.write_u8(skills + 3, max_life_limit - 1)
+    vm.write_bytes(hud, [0, 0, 0, 0, 0])
+    vm.call("player_add_skills_values_asm", a=3, e=2)
+
+    assert vm.read_u8(skills + 3) == max_life_limit
+    assert vm.read_u8(hud) == 1
+    assert vm.read_u8(hud + 4) == 1
+
+    # Also verify non-life skill cap (Attack Damage, index 4) increments hud_changes+4 without hud_changes
+    dmg_limit = vm.read_u8(limits + 4)
+    vm.write_u8(skills + 4, dmg_limit - 1)
+    vm.write_bytes(hud, [0, 0, 0, 0, 0])
+    vm.call("player_add_skills_values_asm", a=4, e=5)
+
+    assert vm.read_u8(skills + 4) == dmg_limit
+    assert vm.read_u8(hud) == 0
+    assert vm.read_u8(hud + 4) == 1
+
+
+def test_capped_consumable_updates_only_bag_hud_flag(vm: TradAmsVM) -> None:
+    """Verify clamping a consumable at player_limit_bag sets only its bag HUD flag and not skill/life HUD flags."""
+    vm.call("initialize_player_asm")
+    bag = vm.addr("player_bag")
+    limits = vm.addr("player_limit_bag")
+    hud = vm.addr("hud_changes")
+
+    for idx in (0, 1, 2):
+        limit = vm.read_u8(limits + idx)
+        vm.write_u8(bag + idx, limit - 1)
+        vm.write_bytes(hud, [0, 0, 0, 0, 0])
+        vm.call("player_add_consumables_values_asm", a=idx, e=5)
+
+        assert vm.read_u8(bag + idx) == limit
+        assert vm.read_u8(hud + 1 + idx) == 1
+        assert vm.read_u8(hud) == 0
+        assert vm.read_u8(hud + 4) == 0
+
