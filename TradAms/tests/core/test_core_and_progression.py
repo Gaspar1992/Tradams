@@ -367,3 +367,17 @@ def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> Non
     assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12
 
+
+def test_main_relocates_stack_pointer_to_0xc000(vm: TradAmsVM) -> None:
+    """Verify _main starts with ld sp, #0xC000 and relocates SP before calling initialize."""
+    main_addr = vm.addr("_main")
+    assert vm.read_bytes(main_addr, 3) == bytes([0x31, 0x00, 0xC0])
+
+    # Execute the first instruction of _main from a different SP and confirm SP becomes 0xC000
+    vm.cpu.sp = 0x8000
+    vm.cpu.pc = main_addr
+    vm.cpu.set_breakpoint(main_addr + 3)
+    vm.cpu.ticks_to_stop = 100
+    vm.cpu.run()
+    assert vm.cpu.pc == main_addr + 3
+    assert vm.cpu.sp == 0xC000
