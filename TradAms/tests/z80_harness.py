@@ -4,11 +4,24 @@ import re
 import z80
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+BUILD_CONFIG_PATH = ROOT_DIR / "cfg" / "build_config.mk"
 BIN_PATH = ROOT_DIR / "obj" / "TradAms.bin"
 NOI_PATH = ROOT_DIR / "obj" / "TradAms.noi"
 LOAD_ADDR = 0x0100
 SENTINEL_RET = 0xFFFF
 STACK_TOP = 0xC000
+
+
+def load_low_ram_ceiling(config_path: Path = BUILD_CONFIG_PATH) -> int:
+    """Parse the authoritative LOW_RAM_CEILING constant from cfg/build_config.mk."""
+    text = config_path.read_text(encoding="utf-8")
+    m = re.search(r"^\s*LOW_RAM_CEILING\s*[:?]?=\s*(0x[0-9a-fA-F]+|\d+)", text, re.MULTILINE)
+    if not m:
+        raise ValueError(f"LOW_RAM_CEILING not found in {config_path}")
+    return int(m.group(1), 0)
+
+
+LOW_RAM_CEILING = load_low_ram_ceiling()
 
 
 def load_symbols(noi_path: Path = NOI_PATH) -> dict[str, int]:

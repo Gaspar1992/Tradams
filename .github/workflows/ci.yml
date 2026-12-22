@@ -29,9 +29,11 @@ jobs:
           export CPCT_PATH="$HOME/cpctelera/cpctelera"
           export PATH="$CPCT_PATH/tools/scripts:$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
           make -C TradAms DEBUG=1
+          make -C TradAms DEBUG=1 check-ceiling
           grep -Fxq "DEBUG_BUILD = 1" TradAms/src/build_mode.inc
           grep -q "DEF debug_update_asm " TradAms/obj/TradAms.noi
           make -C TradAms DEBUG=0
+          make -C TradAms DEBUG=0 check-ceiling
           grep -Fxq "DEBUG_BUILD = 0" TradAms/src/build_mode.inc
           if grep -q "DEF debug_update_asm " TradAms/obj/TradAms.noi; then
             echo "ERROR: debug_update_asm remained linked after switching to DEBUG=0 without make clean" >&2
