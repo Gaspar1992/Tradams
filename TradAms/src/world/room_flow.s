@@ -128,7 +128,18 @@ change_room_asm::
 	pop iy 							;; Recover HL into IY
 	ld a , 1(ix)					;; Connection Value
 	ld 1(iy) , a 					;; HL = New Connection Value
+	ld a , 2(ix)					;; Room Type
+	cp #PUZZLE_ROOM
+	jr z , _cr_copy_fin
+	cp #TEMPLE_ROOM
+	jr z , _cr_copy_fin
+	cp #BET_ROOM
+	jr z , _cr_copy_fin
 	ld 3(iy) , #1					;; Finished Room
+	jr _cr_skip_save
+_cr_copy_fin:
+	ld a , 3(ix)					;; Preserve finished flag for special rooms
+	ld 3(iy) , a
 _cr_skip_save:
 	ld a , 0(ix)					;; A = ID Room
 	ld hl , #change_room			;; HL = Change Room 

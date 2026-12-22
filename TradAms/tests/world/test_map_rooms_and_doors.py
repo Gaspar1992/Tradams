@@ -587,3 +587,158 @@ def test_dr_patch_doors_matches_initial_room_construction(vm: TradAmsVM) -> None
             f"_dr_patch_doors mismatch at (x=0x{slot[0]:02X}, y=0x{slot[1]:02X})"
         )
 
+
+def _setup_two_room_floor(vm: TradAmsVM, room_type: int) -> None:
+    """Configure a 2-room floor: room 10 (INITIAL_ROOM) connected RIGHT (+1) to room 11 (room_type)."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 2)
+    gen = vm.addr("generated_rooms")
+    # Room 10: INITIAL_ROOM (10), RIGHT open (0x20 | 0x02), finished=1
+    # Room 11: target room_type, LEFT open (0x10 | 0x01), finished=0
+    vm.write_bytes(gen, [10, 0x22, 10, 1, 11, 0x11, room_type, 0])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0x22, 10, 1])
+
+
+@pytest.mark.parametrize(
+    ("room_type", "expected_sr_mode"),
+    [
+        (2, 1),  # PUZZLE_ROOM -> sr_mode 1
+        (3, 2),  # TEMPLE_ROOM -> sr_mode 2
+        (7, 3),  # BET_ROOM    -> sr_mode 3
+    ],
+)
+def test_unfinished_special_rooms_remain_interactive_across_exits(
+    vm: TradAmsVM, room_type: int, expected_sr_mode: int
+) -> None:
+    """Verify untouched PUZZLE, TEMPLE, and BET rooms stay unfinished on exit and restore interactivity on re-entry."""
+    _setup_two_room_floor(vm, room_type)
+
+    # Enter special room (10 -> 11, delta +1)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+    assert vm.read_u8(vm.addr("sr_mode")) == expected_sr_mode
+
+    # Exit untouched special room back to room 10 (delta -1 = 0xFF)
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    # Descriptor for room 11 in generated_rooms must still have finished == 0
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 0
+
+    # Re-enter special room (10 -> 11) -> interactivity restored
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+    assert vm.read_u8(vm.addr("sr_mode")) == expected_sr_mode
+
+
+def test_completed_special_rooms_stay_finished_on_reentry(vm: TradAmsVM) -> None:
+    """Verify completed PUZZLE, used TEMPLE, and exhausted BET rooms stay finished and non-interactive on re-entry."""
+    # 1. Completed PUZZLE_ROOM
+    _setup_two_room_floor(vm, 2)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 1
+    # Mark all 4 plates pressed with 0 active enemies -> completes puzzle
+    vm.write_u8(vm.addr("sr_mode") + 1, 0x0F)  # sr_plates = 0x0F
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    # Exit and re-enter -> stays finished & non-interactive
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+    # 2. Used TEMPLE_ROOM altar
+    _setup_two_room_floor(vm, 3)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 2
+    vm.write_u8(vm.addr("player_life"), 4)
+    vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+    # 3. Exhausted BET_ROOM (all 3 uses)
+    _setup_two_room_floor(vm, 7)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    for _ in range(3):
+        vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+        vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+
+def test_bet_room_single_wager_prevents_infinite_gambling_on_reentry(vm: TradAmsVM) -> None:
+    """Verify placing 1 wager in BET_ROOM allows further wagers in the same visit, but marks finished if player leaves."""
+    _setup_two_room_floor(vm, 7)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 3  # sr_uses == 3
+
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+
+    # Still active in the same visit with 2 uses remaining, but actual_room[3] is marked finished
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 2
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+
+    # Exit and re-enter -> BET_ROOM must be finished and non-interactive
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+
+@pytest.mark.parametrize("room_type", [1, 5, 6, 8])
+def test_non_gated_rooms_still_mark_finished_on_exit(vm: TradAmsVM, room_type: int) -> None:
+    """Verify CONNECTOR, HIDDEN, STORE, and OBJECT rooms still mark finished on exit to prevent farming."""
+    _setup_two_room_floor(vm, room_type)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+
+
