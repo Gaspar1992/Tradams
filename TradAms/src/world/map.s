@@ -49,7 +49,8 @@ LEVEL_MATRIX::  ;;  0   1   2   3   4   5   6   7
     PPOSITIONS      = #4
     LEVEL_WIDTH     = lvl_width
     MAX_POSITION    = #LEVEL_WIDTH - 1
-    LEVEL_SIZE      = #LEVEL_WIDTH * #LEVEL_WIDTH - 1
+    LEVEL_CELLS     = #LEVEL_WIDTH * #LEVEL_WIDTH
+    LEVEL_MASK      = #LEVEL_CELLS - 1
 
     SEED:: .db seed
 .endm
@@ -102,6 +103,7 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 .globl set_initial_room
 .globl actual_level
 .globl init_secret_wall_asm
+.globl secret_wall_room
 
 .area _CODE 
 
@@ -114,7 +116,12 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 ;;      to LEVEL_MATRIX, and builds room descriptors until NUMBER_OF_ROOMS == 0.
 ;;   4. Finalizes initial room state and places the secret glitch wall.
 ;;===============================================================================
+MAP_GEN_MAX_RETRIES = #16
+
 generate_new_level_asm::
+    ld b , #MAP_GEN_MAX_RETRIES
+_retry_generate_new_level_asm:
+    push bc
     ;; STEP 1
     call init_construct_generator_values
     ;; STEP 2
@@ -126,6 +133,7 @@ _bucle_generate_new_level_asm:
     call include_new_rooms_into_room_holes
     ;; STEP 5
     call add_connector_rooms
+    jr c  , _gnl_retry
     ;; STEP 6
     call insert_rooms_into_matrix
     ;; STEP 7
@@ -137,7 +145,17 @@ _bucle_generate_new_level_asm:
     ld a  , (hl)                                                ;; A = SPC_ROOMS Value(DE)
     or a
     jr nz , _bucle_generate_new_level_asm                       ;; IF A != 0 THEN JUMP
-    ;; STEP 9
+    ;; STEP 10 - FINALIZE & ENSURE SECRET WALL CANDIDATE EXISTS
+    call finalize_matrix_construct
+    call init_secret_wall_asm
+    ld a  , (secret_wall_room)
+    inc a                                                       ;; 0xFF -> 0 (no secret wall)
+    jr z  , _gnl_retry
+    pop bc
+ret
+_gnl_retry:
+    pop bc
+    djnz _retry_generate_new_level_asm
     call finalize_matrix_construct
     call init_secret_wall_asm
 ret
@@ -189,6 +207,7 @@ init_construct_generator_values:
     ld (AUX_INDEX) , a
     call init_number_of_rooms
     call reset_matrix_value
+    call reset_constr_values
     call reset_generated_rooms_asm
     call init_random_number_generator
 ret
@@ -208,12 +227,12 @@ ret
 ;;===============================================================================
 ;; FUNCTION SELECT_INITIAL_POSITION_AND_INCLUDE_INITIAL_ROOM
 ;;===============================================================================
-select_initial_position_and_include_initial_room:
+select_initial_position_and_include_initial_room::
+    ld l  , #0                      ;; Deterministic LCG entropy byte
     call cpct_getRandom_lcg_u8_asm  ;; A = Random Number
-    and #LEVEL_SIZE                 ;; A = Random Number(A) and Level Size
+    and #LEVEL_MASK                 ;; A = Random Number(A) and Level Mask (0..63)
     ld hl , #INDEX                  ;; HL = Pointer to Index
-    ;ld (hl) , a                     ;; (HL)Index = Random Number(A) and Level Size(A)
-    ld a , (hl)
+    ld (hl) , a                     ;; (HL)Index = Random Number(A) and Level Mask(A)
     ld hl   , #LEVEL_MATRIX         ;; HL = Pointer to Level Matrix
     call simple_loop_inc_hl         ;; GOTO SPECIF MATRIX POS
     ;; Return parameters:  HL => Specific position into Array
@@ -222,15 +241,15 @@ ret
 ;;===============================================================================
 ;; FUNCTION LOOK_FOR_POSIBLES_POSITIONS
 ;;===============================================================================
-look_for_posibles_positions:
+look_for_posibles_positions::
     ld de , #INDEX_HOLES                ;; DE = Pointer to Index holes
     ld hl , #INDEX                      ;; HL = Pointer to Index
     ld a  , (hl)                        ;; A  = Index(HL)
     ld l  , a                           ;; L  = Index(A)
 ;; LOOKING FOR DOWN INDEX POS       
     add #LEVEL_WIDTH                    ;; A  = Index(A) + Level Width
-    cp #LEVEL_SIZE                      ;; CP => A  = Index(A) + Level Width - Level Size
-    jp p , _look_for_up_index           ;; IF A > Level Size THEN JUMP
+    cp #LEVEL_CELLS                     ;; CP => A  = Index(A) + Level Width - Level Cells
+    jp p , _look_for_up_index           ;; IF A >= Level Cells THEN JUMP
 ;; IS IT A EMPTY POS?
     call _empty_matrix_position         ;; Check Matrix Value
     jr nz , _look_for_up_index          ;; IF NZ(F) == 0
@@ -267,8 +286,8 @@ _loop_for_left_index:
     cp l                                ;; CP => A = A - L
     ret z                               ;; RETURN IF A - L == 0
     add #LEVEL_WIDTH                    ;; A = Value(A) + Level Width
-    cp #LEVEL_SIZE                      ;; CP => A = A - Level Size
-    jp m , _loop_for_left_index         ;; JP IF A < Level Size
+    cp #LEVEL_CELLS                     ;; CP => A = A - Level Cells
+    jp m , _loop_for_left_index         ;; JP IF A < Level Cells
     ld a , l                            ;; A = Index(L)
     dec a                               ;; A = Index(A) - 1
 ;; IS IT A EMPTY POS?         
@@ -329,11 +348,12 @@ ret
 ;;===============================================================================
 ;; FUNCTION ADD_CONNECTOR_ROOM
 ;;===============================================================================
-add_connector_rooms:
+add_connector_rooms::
     ld hl , #NUMBER_OF_ROOMS                        ;; HL = Pointer to Number of Rooms
     ld  a , (hl)                                    ;;  A = Number of Rooms Value
-    or  a                                           ;; Active Flags
-    ret z                                           ;; RET IF A == 0
+    or  a                                           ;; Active Flags (CF = 0)
+    ret z                                           ;; RET IF A == 0 (A = 0, CF = 0)
+    ld l  , #0                                      ;; Deterministic LCG entropy byte
     call cpct_getRandom_lcg_u8_asm                  ;; A = Random Number
     and #SEC_POSI_FILTER                            ;; A = Random Number and SEC_POSI_FILTER
     ld b  , a                                       ;; B = A
@@ -341,10 +361,13 @@ add_connector_rooms:
     push bc                                         ;; Save Iterator(B)
     call simple_loop_inc_hl                         ;; HL LOOP
     pop  bc                                         ;; Recover Iterator(B)
+    ld c  , #PPOSITIONS                             ;; C = remaining probes (4)
 _loop_add_connector_rooms:          
     ld a , (hl)                                     ;; A = Room Hole Value
     or a                                            ;; Active Flags
     jr nz , add_connector_room_to_room_hole         ;; IF A != 0 THEN JUMP
+    dec c                                           ;; Remaining probes --
+    jr z , _add_connector_rooms_fail                ;; All 4 slots empty -> fail
     inc b                                           ;; B++
     inc hl                                          ;; HL++
     ld a , b                                        ;; A = B
@@ -353,6 +376,10 @@ _loop_add_connector_rooms:
     ld hl , #ROOM_HOLES                             ;; HL = Room Holes
     ld  b , #0                                      ;;  B = 0
     jr _loop_add_connector_rooms                    ;; JUMP
+_add_connector_rooms_fail:
+    ld a , #1
+    scf                                             ;; CF = 1 (failure)
+ret
 ;;===============================================================================
 ;; FUNCTION ADD_CONNECTOR_ROOM_TO_ROOM_HOLE
 ;;          Input Parameters: HL = Pointer to Room Hole 
@@ -369,6 +396,7 @@ add_connector_room_to_room_hole:
     inc (hl)                        ;; Increment Level Room Value
     ld hl , #NUMBER_OF_ROOMS        ;; HL = Pointer to Number of Room
     inc (hl)                        ;; Increment Number of Room Value
+    xor a                           ;; A = 0, CF = 0 (success)
 ret
 
 ;;===============================================================================
@@ -426,9 +454,9 @@ ret
 ;;===============================================================================
 ;; FUNCTION RESET_MATRIX_VALUES
 ;;===============================================================================
-reset_matrix_value:
+reset_matrix_value::
     ld hl , #LEVEL_MATRIX       ;; HL = Pointer to Level Matrix
-    ld b  , #LEVEL_SIZE         ;; B  = Iterator
+    ld b  , #LEVEL_CELLS        ;; B  = Iterator (64)
 _loop_reset_matrix_value:
     ld (hl) , #0                ;; (HL)Level Matrix Value = 0
     inc hl                      ;; Next Level Matrix Position
@@ -441,6 +469,7 @@ ret
 ;; Output: A = room type ID (2..9)
 ;;===============================================================================
 get_level_room::
+    ld l  , #0                      ;; Deterministic LCG entropy byte
     call cpct_getRandom_lcg_u8_asm  ;; A = Random Number
     and  #SEC_ROOM_FILTER           ;; A = Random Number(A) and Sec Room Filter
     ld  b , a                       ;; B = Random Number(A) and Sec Room Filter(A)

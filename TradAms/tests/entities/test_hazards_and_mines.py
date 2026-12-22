@@ -8,7 +8,7 @@ def test_enemy_bullet_spawns_moves_and_damages_player(vm: TradAmsVM) -> None:
     vm.call("initialize_player_asm")
     vm.call("reset_enemy_hazards_asm")
 
-    shooter = 0x7000
+    shooter = 0x9000
     vm.write_entity(shooter, x=36, w=4, y=80, h=16)
     for d in (0, 1, 2, 3):
         vm.call("spawn_enemy_bullet_asm", iy=shooter, a=d)
@@ -43,7 +43,7 @@ def test_enemy_mine_spawns_and_triggers_collision(vm: TradAmsVM) -> None:
     vm.call("initialize_player_asm")
     vm.call("reset_enemy_hazards_asm")
 
-    miner = 0x7000
+    miner = 0x9000
     vm.write_entity(miner, x=40, w=4, y=100, h=16)
     vm.call("spawn_enemy_mine_asm", iy=miner)
 
@@ -51,7 +51,7 @@ def test_enemy_mine_spawns_and_triggers_collision(vm: TradAmsVM) -> None:
     assert vm.read_u8(hz) == 2  # type 2 = enemy mine
     mx, my = vm.read_u8(hz + 4), vm.read_u8(hz + 7)
 
-    ent = 0x7020
+    ent = 0x9020
     vm.write_entity(ent, x=mx, w=4, y=my, h=16)
     vm.call("check_mine_collision_asm", iy=ent)
     assert vm.cpu.a != 0
@@ -133,7 +133,7 @@ def test_mines_stay_solid_visible_without_blinking_and_explode_at_2_5s(vm: TradA
 
     # 2. Enemy mine spawns with 125-tick fuse and stays solid without blinking across all 124 ticks
     vm.call("reset_enemy_hazards_asm")
-    miner = 0x7000
+    miner = 0x9000
     vm.write_entity(miner, x=20, w=4, y=80, h=16)
     vm.call("spawn_enemy_mine_asm", iy=miner)
     hz = vm.addr("enemy_hazards")
@@ -163,7 +163,7 @@ def test_static_mines_skip_redundant_redraws_and_repaint_on_overlap(vm: TradAmsV
     assert vm.read_u8(vm.addr("player_mines_active")) == 1
     assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0x01
 
-    miner = 0x7000
+    miner = 0x9000
     vm.write_entity(miner, x=40, w=4, y=100, h=16, lx=40, ly=100)
     vm.call("spawn_enemy_mine_asm", iy=miner)
     assert vm.read_u8(vm.addr("enemy_mines_active")) == 1

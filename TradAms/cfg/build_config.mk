@@ -51,7 +51,7 @@
 PROJNAME   := TradAms
 Z80CODELOC := 0x0100
 DEBUG      ?= 0
-$(shell echo "DEBUG_BUILD = $(DEBUG)" > src/build_mode.inc)
+$(shell want="DEBUG_BUILD = $(DEBUG)"; [ -f src/build_mode.inc ] && [ "$$(cat src/build_mode.inc)" = "$$want" ] || printf '%s\n' "$$want" > src/build_mode.inc)
 
 ##
 ## Folders 
@@ -158,3 +158,6 @@ C_OBJFILES     := $(patsubst $(SRCDIR)%, $(OBJDIR)%, $(patsubst %.$(C_EXT), %.$(
 ASM_OBJFILES   := $(patsubst $(SRCDIR)%, $(OBJDIR)%, $(patsubst %.$(ASM_EXT), %.$(OBJ_EXT), $(ASMFILES)))
 DSKINCOBJFILES := $(foreach FILE, $(DSKINCSRCFILES), $(patsubst $(DSKFILESDIR)/%, $(OBJDSKINCSDIR)/%, $(FILE)).$(DSKINC_EXT))
 OBJFILES       := $(C_OBJFILES) $(ASM_OBJFILES)
+
+# Recompile assembly modules that include src/build_mode.inc when DEBUG changes
+$(OBJDIR)/core/debug.$(OBJ_EXT) $(OBJDIR)/core/game.$(OBJ_EXT): src/build_mode.inc

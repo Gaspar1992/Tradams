@@ -63,7 +63,7 @@ snake_trail_head::        .db #16
 snake_trail_x::           .ds 32
 snake_trail_y::           .ds 32
 
-MSG_SNAKE_SELF_EAT: .asciz "SNAKE SELF EAT"
+MSG_SNAKE_SELF_EAT:: .db #19, #14, #1, #11, #5, #0, #19, #5, #12, #6, #0, #5, #1, #20, #99 ;; "SNAKE SELF EAT"
 
 .area _CODE
 
