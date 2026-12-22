@@ -41,6 +41,7 @@ MINE_STRIDE       = 8
 player_mines::
     .ds MAX_PLAYER_MINES * MINE_STRIDE
 
+enemy_hazards_active::   .db #0
 enemy_mines_active::     .db #0
 player_mines_active::    .db #0
 player_mine_dirty_mask:: .db #0
@@ -83,6 +84,7 @@ mine_oct_segments:
 ;;===============================================================================
 reset_enemy_hazards_asm::
     xor a
+    ld (enemy_hazards_active) , a
     ld (enemy_mines_active) , a
     ld b  , #MAX_ENEMY_HAZARDS
     ld hl , #enemy_hazards
@@ -135,6 +137,8 @@ _eh_slot_ok:
     push hl
     pop ix
     ld 0(ix) , #1
+    ld hl , #enemy_hazards_active
+    inc (hl)
     ld 3(ix) , #45
     ld 5(ix) , #1
     ld 8(ix) , #4
@@ -201,6 +205,8 @@ spawn_enemy_mine_asm::
     ld 0(ix) , #2
     ld 1(ix) , #1                   ;; Dirty on spawn so first draw paints it
     ld 2(ix) , #0
+    ld hl , #enemy_hazards_active
+    inc (hl)
     ld hl , #enemy_mines_active
     inc (hl)
     ;; Fuse = 125 ticks (2.5s at 50Hz); mine stays solidly visible (no blink) until detonation
@@ -223,6 +229,9 @@ ret
 ;; Output: None
 ;;===============================================================================
 update_enemy_hazards_asm::
+    ld a  , (enemy_hazards_active)
+    or a
+    ret z
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_eh_update:
@@ -262,6 +271,12 @@ _eh_chk_obs:
     push bc
     push ix
     push af
+    ld hl , #enemy_hazards_active
+    ld a  , (hl)
+    or a
+    jr z  , _eh_obs_cnt_ok
+    dec (hl)
+_eh_obs_cnt_ok:
     push ix
     pop hl
     ld de , #4
@@ -305,11 +320,18 @@ _eh_check_player:
 _eh_expire:
     ld a  , 0(ix)
     ld 0(ix) , #0
+    ld c  , a
+    ld hl , #enemy_hazards_active
+    ld a  , (hl)
+    or a
+    jr z  , _eh_exp_hcnt_ok
+    dec (hl)
+_eh_exp_hcnt_ok:
+    ld a  , c
     cp #2
     jr nz , _eh_exp_not_mine
     ld 1(ix) , #0
     ld hl , #enemy_mines_active
-    ld c  , a
     ld a  , (hl)
     or a
     jr z  , _eh_exp_cnt_ok
@@ -386,6 +408,9 @@ _ehd4_loop:
 ;; Output: None
 ;;===============================================================================
 draw_enemy_hazards_asm::
+    ld a  , (enemy_hazards_active)
+    or a
+    ret z
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_eh_draw:
@@ -524,6 +549,9 @@ ret
 ;; Output: None
 ;;===============================================================================
 update_player_mines_asm::
+    ld a  , (player_mines_active)
+    or a
+    ret z
     ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _loop_pm_update:

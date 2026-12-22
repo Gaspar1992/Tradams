@@ -1082,7 +1082,6 @@ draw_sprite_masked_at_asm::
     jp nz , _dsm_row_generic
     jr _dsm_row_4
 _dsm_row_exact4:
-    ld a  , b
     push bc
     push hl
     ld b  , #MODE1_MASK_LUT_HI
