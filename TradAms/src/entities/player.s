@@ -290,7 +290,9 @@ _nls_pos:
 	add e 								;; A = A + E
 	jr c  , _limit_skill_exceeded
 	cp (iy)								;; Compare With Limit Skills
-	jr nc , _limit_skill_exceeded
+	jr c  , _nls_store
+_limit_skill_exceeded:
+	ld a , (iy)							;; A = Limit Skill
 _nls_store:
 	ld (ix) , a 						;; IX = New Skill Value
 	ld hl , #hud_changes + 4
@@ -298,11 +300,6 @@ _nls_store:
 	ld a  , #1
 	ld (hud_dirty_mask) , a
 	ld a , d 							;; A = Position
-	jr _extend_life_skill				;; Check Max Life
-_limit_skill_exceeded:
-	ld a , (iy)							;; A = Limit Skill
-	ld (ix) , a 						;; IX = Skill Limit
-ret
 _extend_life_skill:
 	cp #3								;; Check Max Life
 	ret nz								;; Return if Not Change Mx Life
@@ -346,9 +343,11 @@ _consumable_floor:
 _consumable_pos:
 	ld a , (ix)							;; A = IX
 	add e 								;; A = A + E
-	jr c  , _limit_skill_exceeded		;; Unsigned overflow (>255)
+	jr c  , _consumable_clamp_max		;; Unsigned overflow (>255)
 	cp (iy)								;; Compare With Limit Bag
-	jr nc , _limit_skill_exceeded
+	jr c  , _consumable_store
+_consumable_clamp_max:
+	ld a , (iy)							;; A = Limit Bag
 _consumable_store:
 	ld (ix) , a 						;; IX = New Consumable Value
 	ret
