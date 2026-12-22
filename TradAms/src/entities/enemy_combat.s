@@ -25,7 +25,7 @@ states_filter = #0x03
 
 .globl all_defined_enemies
 .globl all_enemy_position
-.globl rebuild_active_enemies_asm
+.globl ensure_active_enemies_asm
 .globl active_enemy_count
 .globl active_enemy_list
 .globl get_enemy_position
@@ -86,7 +86,7 @@ enemies_bullet_collision_asm::
 	ld a  , (active_attack_count)
 	or a
 	ret z
-	call rebuild_active_enemies_asm
+	call ensure_active_enemies_asm
 	ret z
 	;; Build compact active_attack_list; early-out if 0 bullets active
 	ld a  , (max_attack_into_screen_asm)

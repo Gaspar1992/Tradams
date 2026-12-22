@@ -165,7 +165,7 @@ glitch_return_dir::   .db #0
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
 .globl cpct_zx7b_decrunch_s_asm
-.globl cpct_getRandom_lcg_u8_asm
+.globl cpct_getRandom_xsp40_u8_asm
 .globl collision_entities_asm
 
 ;; ROOM VALUES
@@ -663,7 +663,7 @@ init_secret_wall_asm::
 	ret z
 	ld e  , a						;; E = total room count
 	push de
-	call cpct_getRandom_lcg_u8_asm
+	call cpct_getRandom_xsp40_u8_asm
 	pop de
 _isw_mod:
 	cp e
@@ -692,7 +692,7 @@ _isw_room_loop:
 	inc hl
 	ld d  , (hl)					;; D = connections bitmask
 	push de
-	call cpct_getRandom_lcg_u8_asm
+	call cpct_getRandom_xsp40_u8_asm
 	pop de
 	and #3
 	ld c  , a						;; C = random start dir (0..3)

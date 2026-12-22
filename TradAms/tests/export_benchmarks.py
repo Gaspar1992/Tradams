@@ -154,6 +154,7 @@ def main() -> None:
     mines_addr = vm.addr("player_mines")
     for m in range(3):
         vm.write_bytes(mines_addr + m * 8, [1, 30, 20 + m * 14, 2, 20 + m * 14, 110, 8, 110])
+    vm.write_u8(vm.addr("player_mines_active"), 3)
     frames = []
     for f in range(8):
         vm.write_u8(vm.addr("actual_action"), 0x04 | 0x10 | (0x80 if f == 0 else 0))
@@ -170,6 +171,7 @@ def main() -> None:
     vm.write_bytes(obs_addr + 12, [30, 4, 30, 100, 16, 100])
     vm.write_bytes(obs_addr + 18, [40, 4, 40, 100, 16, 100])
     vm.write_bytes(vm.addr("player_mines"), [1, 1, 35, 2, 35, 92, 8, 92])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
     hard_scenarios.append({"name": "Spike Explosion (1 mina destruye 4 obstaculos a la vez)", **summarize_frames([run_full_game_frame(vm)])})
 
     # Micro-optimizations

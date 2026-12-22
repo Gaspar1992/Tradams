@@ -290,6 +290,7 @@ def test_perf_stress_mine_blast_worst_case_spike(vm: TradAmsVM) -> None:
     # Place 1 active mine with timer=1 about to detonate at (35, 92)
     mines_addr = vm.addr("player_mines")
     vm.write_bytes(mines_addr, [1, 1, 35, 2, 35, 92, 8, 92])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
 
     frame = run_full_game_frame(vm)
     _report("Mine Blast Worst-Case Spike (4 obstacles destroyed simultaneously)", [frame])
@@ -344,6 +345,7 @@ def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
     mines_addr = vm.addr("player_mines")
     for m in range(3):
         vm.write_bytes(mines_addr + m * 8, [1, 30, 20 + m * 14, 2, 20 + m * 14, 110, 8, 110])
+    vm.write_u8(vm.addr("player_mines_active"), 3)
 
     frames = []
     for f in range(8):
@@ -521,6 +523,7 @@ def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -
 
     # Place 1 enemy bullet at (39, 62) moving right (+1, 0) into obstacle slot 2 at (40, 58)
     vm.write_bytes(vm.addr("enemy_hazards"), [1, 1, 0, 45, 39, 1, 39, 62, 4, 62])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
     t_upd = vm.call("update_enemy_hazards_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 2)
 
@@ -603,4 +606,164 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("active_attack_count")) == 1
     vm.call("reset_attacks_asm")
     assert vm.read_u8(vm.addr("active_attack_count")) == 0
+
+
+def test_perf_active_enemy_dirty_gate_and_death_rebuild(vm: TradAmsVM) -> None:
+    """Verify steady-state ensure_active_enemies_asm skips 8-slot scans and rebuilds on death."""
+    _init_playfield(vm, level=8, room_type=1)
+    spawn_n_active_enemies(vm, 4)
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 4
+
+    # Clean path must early-out in < 75T while preserving BC/DE/HL/IX/IY and returning count in A
+    t_clean = vm.call(
+        "ensure_active_enemies_asm",
+        bc=0x1122,
+        de=0x3344,
+        hl=0x5566,
+        ix=0x7788,
+        iy=0x99AA,
+    )
+    assert vm.cpu.a == 4
+    assert vm.cpu.bc == 0x1122
+    assert vm.cpu.de == 0x3344
+    assert vm.cpu.hl == 0x5566
+    assert vm.cpu.ix == 0x7788
+    assert vm.cpu.iy == 0x99AA
+    assert t_clean < 75, f"ensure_active_enemies_asm clean path took {t_clean}T (expected <75T)"
+
+    # Dirty path executes full rebuild and clears active_enemies_dirty
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+    t_dirty = vm.call("ensure_active_enemies_asm")
+    assert vm.cpu.a == 4
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert t_dirty > t_clean * 4
+
+    # Killing an enemy in enemies_update_asm marks dirty and rebuilds active_enemy_count on exit
+    vm.call("get_enemy_skills", c=2)
+    vm.write_u8(vm.cpu.hl + 2, 0)
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+
+
+def test_perf_hazard_and_mine_zero_count_early_outs(vm: TradAmsVM) -> None:
+    """Verify zero-count early-outs in hazards.s and enemy_hazards_active lifecycle."""
+    _init_playfield(vm, level=8, room_type=1)
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 0
+    assert vm.read_u8(vm.addr("player_mines_active")) == 0
+
+    t_eh_upd = vm.call("update_enemy_hazards_asm")
+    t_eh_drw = vm.call("draw_enemy_hazards_asm")
+    t_pm_upd = vm.call("update_player_mines_asm")
+    assert t_eh_upd < 50, f"update_enemy_hazards_asm idle too slow: {t_eh_upd}T"
+    assert t_eh_drw < 50, f"draw_enemy_hazards_asm idle too slow: {t_eh_drw}T"
+    assert t_pm_upd < 50, f"update_player_mines_asm idle too slow: {t_pm_upd}T"
+
+    # Spawn 1 enemy bullet and 1 enemy mine -> enemy_hazards_active == 2
+    shooter = 0x9000
+    vm.write_entity(shooter, x=36, w=4, y=80, h=16)
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=0)
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 1
+    vm.call("spawn_enemy_mine_asm", iy=shooter)
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 2
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 1
+
+    # Expire both hazards -> counter returns to 0 cleanly
+    hz = vm.addr("enemy_hazards")
+    vm.write_u8(hz + 3, 1)
+    vm.write_u8(hz + 10 + 3, 1)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 0
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 0
+
+
+def test_perf_bomber_slot_staggering_spreads_updates(vm: TradAmsVM) -> None:
+    """Verify multiple ENEMY_BOMBER units update on staggered frames instead of synchronizing."""
+    _init_playfield(vm, level=8, room_type=1)
+    base = vm.addr("all_defined_enemies")
+    spr = vm.addr("ENEMY_BOMBER_SPRITE")
+    bomber_slots = (0, 3, 6)
+    coords = ((16, 60), (40, 60), (60, 120))
+    for slot, (x, y) in zip(bomber_slots, coords):
+        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=x, w=4, y=y, h=16, lx=x, ly=y)
+        vm.call("get_enemy_skills", c=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 12, 12, 1, 20, 2, 12])
+        vm.write_u8(vm.addr("enemy_attack_timer") + slot, 10)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("miner_ai_tick"), 2)
+
+    # Track which bomber slots decrement their attack timer on each of 3 consecutive frames
+    active_per_frame: list[list[int]] = []
+    for _ in range(3):
+        before = [vm.read_u8(vm.addr("enemy_attack_timer") + s) for s in bomber_slots]
+        vm.call("enemies_update_asm")
+        after = [vm.read_u8(vm.addr("enemy_attack_timer") + s) for s in bomber_slots]
+        ran = [s for s, b, a in zip(bomber_slots, before, after) if a != b]
+        active_per_frame.append(ran)
+
+    assert all(len(ran) == 1 for ran in active_per_frame), (
+        f"Expected 1 bomber per frame across 3 ticks, got {active_per_frame}"
+    )
+    assert sorted(ran[0] for ran in active_per_frame) == list(bomber_slots)
+
+
+def test_perf_overlord_patrol_suppresses_center_emblem_redraws(vm: TradAmsVM) -> None:
+    """Verify Overlord patrol over X=34..44 uses fast draw and skips EMBLEM_BOSS_SKULL redraws."""
+    _init_playfield(vm, level=16, room_type=9)
+    vm.clear_playfield_vram()
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
+
+    # Patrol 1 step from X=34 -> X=35 (directly overlapping center emblem X=35..45, Y=86..114)
+    vm.write_u8(vm.addr("overlord_dir_x"), 1)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("overlord_state_machine")
+    vm.call("clean_moved_enemies_asm")
+
+    # Overlord should have taken _cme_fast_draw (not deferred to draw_all_enemies_asm)
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    # redraw_room_floor_art_asm must suppress bit 6 while Overlord is active and exit fast
+    t_floor = vm.call("redraw_room_floor_art_asm")
+    assert t_floor < 150, f"Overlord center-emblem heal was not suppressed: {t_floor}T"
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+
+def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None:
+    """Verify draw_all_enemies_asm sorts by cached Y (Snake Head=255 last) and clears _dae_draw_count when clean."""
+    _init_playfield(vm, level=15, room_type=9)
+    vm.clear_playfield_vram()
+    base = vm.addr("all_defined_enemies")
+    spr = vm.addr("ENEMY_ROBOT_SPRITE")
+    # Slot 0: Snake Head at Y=50 (must sort LAST with priority 255)
+    # Slot 1: Robot at Y=140, Slot 2: Robot at Y=60, Slot 3: Robot at Y=100
+    specs = [
+        (0, 5, 50),
+        (1, 1, 140),
+        (2, 1, 60),
+        (3, 1, 100),
+    ]
+    for slot, etype, y in specs:
+        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, etype, 0])
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=16 + slot * 12, w=4, y=y, h=16, lx=16 + slot * 12, ly=y)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x0F)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+
+    assert vm.read_u8(vm.addr("_dae_draw_count")) == 4
+    order = list(vm.read_bytes(vm.addr("enemy_draw_order"), 4))
+    assert order == [2, 3, 1, 0], f"Expected Y-sorted order [2, 3, 1, 0], got {order}"
+
+    # Clean call clears _dae_draw_count to 0 so draw_front_mines_asm skips stale checks
+    vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(vm.addr("_dae_draw_count")) == 0
+
 

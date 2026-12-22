@@ -35,6 +35,7 @@ defined_enemy_params = #5
 _ovl_ly:      .db #0
 _ovl_ly2:     .db #0
 _ovl_exclude: .db #0
+enemy_draw_y_cache: .ds 8
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
 .globl enemy_hidden_mask
@@ -57,6 +58,7 @@ _ovl_exclude: .db #0
 .globl draw_sprite_masked_at_asm
 .globl active_enemy_count
 .globl active_enemy_list
+.globl ensure_active_enemies_asm
 
 .area _CODE
 	jp get_indexed_ptr_asm
@@ -110,50 +112,47 @@ _rpo_force_draw:
 ;; Output: None
 ;;===============================================================================
 clean_moved_enemies_asm::
-	ld ix , #all_defined_enemies
-	ld  b , #max_enemies_by_room
-	ld  c , #0
+	call ensure_active_enemies_asm
+	ret z
+	ld  b , a
+	ld hl , #active_enemy_list
 _loop_clean_moved_e:
-	push bc
-	ld  a , 0(ix)
-	or a
-	jp z , _next_clean_moved_e
+	ld  c , (hl)						;; C = active slot index (0..7)
+	push bc 							;; Save (B=rem, C=slot)
+	push hl 							;; Save active_enemy_list ptr
 	call get_enemy_position
 	push hl
+	pop iy								;; IY = enemy TEntity (cached for entire iteration)
 	call check_sprite_draw
-	pop hl
 	jr nz , _cme_do_clean
-	push hl
-	ld a  , c
+	ld  b , #0
 	ld hl , #ENEMY_BIT_MASKS
-	call get_indexed_ptr_asm
-	ld a  , (enemy_clean_mask)
+	add hl , bc
+	ld  a , (enemy_clean_mask)
 	and (hl)
-	jr z  , _cme_skip_clean
-	ld a  , (hl)
+	jp z  , _next_clean_moved_e
+	ld  a , (hl)
 	cpl
 	ld hl , #enemy_clean_mask
 	and (hl)
 	ld (hl) , a
-	pop hl
-	jr _cme_do_clean
-_cme_skip_clean:
-	pop hl
-	jp _next_clean_moved_e
 _cme_do_clean:
-	push hl
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
-	pop hl
 	push bc
-	push hl
-	call clean_last_position_entity
+	push iy
 	pop hl
+	call clean_last_position_entity
 	pop bc
+	push iy
+	pop hl
 	call update_entity_position
 	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
 	call ai_is_slot_hidden_asm
 	jp nz , _next_clean_moved_e
+	call get_enemy_def_ptr_asm
+	push hl
+	pop ix								;; IX = all_defined_enemies[c]
 	ld  a , 3(ix)
 	cp #ENEMY_BURROWER
 	jr nz , _cme_chk_flash
@@ -167,11 +166,14 @@ _cme_chk_flash:
 	ld  a , (hl)
 	or a
 	jr nz , _cme_defer_dirty
-	call get_enemy_position
-	push hl
-	pop iy
+	ld  a , 3(ix)
+	cp #ENEMY_OVERLORD
+	jr z  , _cme_chk_player
+	push iy
+	pop hl
 	call check_floor_decor_overlap_asm
 	jr nz , _cme_defer_dirty
+_cme_chk_player:
 	push ix
 	push iy
 	ld ix , #player_position
@@ -221,10 +223,9 @@ _cme_fast_draw:
 _cme_defer_dirty:
 	call _mark_enemy_c_dirty
 _next_clean_moved_e:
-	ld de , #defined_enemy_params
-	add ix , de
+	pop hl
+	inc hl
 	pop bc
-	inc c
 	dec b
 	jp nz , _loop_clean_moved_e
 ret
@@ -239,26 +240,46 @@ ret
 draw_all_enemies_asm::
 	ld hl , #dirty_groups
 	bit 2 , (hl)
-	ret z
+	jr nz , _dae_has_dirty
+	xor a
+	ld (_dae_draw_count) , a
+	ret
+_dae_has_dirty:
 	res 2 , (hl)
 	ld hl , #enemy_dirty_mask
 	ld a  , (hl)
 	ld (hl) , #0
 	or a
-	ret z
+	jr nz , _dae_has_mask
+	ld (_dae_draw_count) , a
+	ret
+_dae_has_mask:
 	ld (_dae_draw_mask) , a
 _dae_do_draw:
-	ld ix , #all_defined_enemies
-	ld de , #enemy_draw_order
-	ld hl , #ENEMY_BIT_MASKS
-	ld b  , #max_enemies_by_room
-	ld c  , #0
 	xor a
 	ld (_dae_draw_count) , a
+	call ensure_active_enemies_asm
+	ret z
+	ld b  , a
+	ld hl , #active_enemy_list
+	ld de , #enemy_draw_order
+	ld iy , #enemy_draw_y_cache
 _dae_collect:
-	ld a  , 0(ix)
-	or a
+	ld c  , (hl)						;; C = active slot index (0..7)
+	push bc
+	push hl
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (_dae_draw_mask)
+	and (hl)
 	jr z  , _dae_col_next
+	ld a  , (enemy_hidden_mask)
+	and (hl)
+	jr nz , _dae_col_next
+	call get_enemy_def_ptr_asm
+	push hl
+	pop ix
 	ld a  , 3(ix)
 	cp #ENEMY_BURROWER
 	jr nz , _dae_vis
@@ -266,25 +287,30 @@ _dae_collect:
 	or a
 	jr nz , _dae_col_next
 _dae_vis:
-	ld a  , (enemy_hidden_mask)
-	and (hl)
-	jr nz , _dae_col_next
-	ld a  , (_dae_draw_mask)
-	and (hl)
-	jr z  , _dae_col_next
 	ld a  , c
 	ld (de) , a
 	inc de
+	ld a  , 3(ix)
+	cp #ENEMY_SNAKE_HEAD
+	jr nz , _dae_y_pos
+	ld a  , #255
+	jr _dae_y_store
+_dae_y_pos:
+	call get_enemy_position
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+_dae_y_store:
+	ld 0(iy) , a
+	inc iy
 	ld a  , (_dae_draw_count)
 	inc a
 	ld (_dae_draw_count) , a
 _dae_col_next:
+	pop hl
 	inc hl
-	push bc
-	ld bc , #defined_enemy_params
-	add ix , bc
 	pop bc
-	inc c
 	djnz _dae_collect
 	ld a  , (_dae_draw_count)
 	or a
@@ -295,15 +321,36 @@ _dae_col_next:
 	ld b  , a
 _dae_sort_outer:
 	push bc
-	ld hl , #enemy_draw_order
-	ld de , #enemy_draw_order + 1
+	ld hl , #enemy_draw_y_cache
+	ld de , #enemy_draw_order
 _dae_sort_inner:
-	push bc
-	call _cmp_swap_enemies
-	pop bc
+	ld a  , (hl)						;; A = y[i]
 	inc hl
+	cp (hl)								;; y[i] <= y[i+1]?
+	jr c  , _dae_no_swap
+	jr z  , _dae_no_swap
+	;; Swap cached Y keys
+	ld c  , (hl)
+	ld (hl) , a
+	dec hl
+	ld (hl) , c
+	inc hl
+	;; Swap slot order entries
+	ld a  , (de)
+	ld c  , a
+	inc de
+	ld a  , (de)
+	dec de
+	ld (de) , a
+	inc de
+	ld a  , c
+	ld (de) , a
+	djnz _dae_sort_inner
+	jr _dae_sort_outer_next
+_dae_no_swap:
 	inc de
 	djnz _dae_sort_inner
+_dae_sort_outer_next:
 	pop bc
 	djnz _dae_sort_outer
 _dae_sort_done:
@@ -376,53 +423,6 @@ _next_sorted_draw_e:
 	pop bc
 	dec b
 	jp nz , _draw_sorted_enemies
-ret
-
-_cmp_swap_enemies:
-	push hl
-	push de
-	ld c  , (hl)
-	call _get_enemy_draw_y
-	ld b  , a
-	pop de
-	push de
-	ld a  , (de)
-	ld c  , a
-	call _get_enemy_draw_y
-	cp b
-	jr nc , _no_swap_e
-	pop de
-	pop hl
-	ld b  , (hl)
-	ld a  , (de)
-	ld (hl) , a
-	ld a  , b
-	ld (de) , a
-	ret
-_no_swap_e:
-	pop de
-	pop hl
-ret
-
-_get_enemy_draw_y:
-	call get_enemy_def_ptr_asm
-	ld a  , (hl)
-	or a
-	ret z
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	cp #ENEMY_SNAKE_HEAD
-	jr nz , _gedy_pos
-	ld a  , #255
-	ret
-_gedy_pos:
-	call get_enemy_position
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
 ret
 
 ;;===============================================================================

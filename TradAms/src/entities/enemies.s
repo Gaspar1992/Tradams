@@ -139,6 +139,7 @@ max_enemies_by_room = #8
 
 active_enemy_count:: .db #0
 active_enemy_list::  .ds 8
+active_enemies_dirty:: .db #1
 
 enemy_ai_tick::       .db #0
 miner_ai_tick::       .db #0
@@ -760,6 +761,21 @@ _loop_reset_ai_mod:
 	ld (enemy_dirty_mask) , a
 	ld (enemy_clean_mask) , a
 	ld (active_enemy_count) , a
+	ld a  , #1
+	ld (active_enemies_dirty) , a
+ret
+
+;;===============================================================================
+;; FUNCTION ENSURE_ACTIVE_ENEMIES_ASM
+;; Rebuilds active_enemy_list only when active_enemies_dirty is non-zero.
+;; Output: A = active_enemy_count (Z flag set if 0). Preserves BC, DE, HL, IX, IY.
+;;===============================================================================
+ensure_active_enemies_asm::
+	ld a  , (active_enemies_dirty)
+	or a
+	jr nz , rebuild_active_enemies_asm
+	ld a  , (active_enemy_count)
+	or a
 ret
 
 ;;===============================================================================
@@ -768,6 +784,8 @@ ret
 ;; Output: A = active_enemy_count (Z flag set if 0). Preserves IX, IY.
 ;;===============================================================================
 rebuild_active_enemies_asm::
+	xor a
+	ld (active_enemies_dirty) , a
 	push bc
 	push de
 	push hl

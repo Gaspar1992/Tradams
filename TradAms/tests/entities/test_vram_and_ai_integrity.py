@@ -731,6 +731,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
     # 1. Enemy bullet hits obstacle slot 1 at (32, 80): erases bullet cleanly & restores obstacle in PASS 2
     vm.write_bytes(vm.addr("enemy_hazards"), [1, 1, 0, 45, 31, 1, 31, 84, 4, 84])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
     vm.call("draw_enemy_hazards_asm")
     vm.call("update_enemy_hazards_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 1)
