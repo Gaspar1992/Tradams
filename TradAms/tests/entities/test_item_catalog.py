@@ -230,3 +230,91 @@ def test_active_objects_count_invariant_and_empty_redraw_fast_path(vm: TradAmsVM
     assert vm.read_u8(vm.addr("active_objects_count")) == 0
 
 
+def test_all_five_special_room_reward_paths_use_unlocked_item_pool(vm: TradAmsVM) -> None:
+    """Verify Survive, Hidden (normal+glitch), Store slot 3, Puzzle reward 1, and Temple use pick_unlocked_item_id_asm."""
+    tier4_pool = set(range(6, 25)) | {37, 38, 39, 40}
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("max_unlocked_tier"), 4)
+    vm.write_u8(vm.addr("actual_level"), 10)
+    vm.call("clear_room_obstacles_asm")
+
+    # 1. Survive room reward
+    seen_survive = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.call("reset_enemies_room_asm")
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 4, 0])  # SURVIVE_ROOM
+        vm.call("survive_room_settings")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_survive.add(obj_id)
+    assert any(i >= 17 for i in seen_survive)
+
+    # 2a. Hidden room (normal)
+    seen_hidden = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_u8(vm.addr("glitch_room_active"), 0)
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 5, 0])  # HIDDEN_ROOM
+        vm.call("hidden_room_settings")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_hidden.add(obj_id)
+    assert any(i >= 17 for i in seen_hidden)
+
+    # 2b. Hidden room (glitch)
+    seen_glitch = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_u8(vm.addr("glitch_room_active"), 1)
+        vm.write_u8(vm.addr("glitch_room_cleared"), 0)
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 5, 0])
+        vm.call("hidden_room_settings")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_glitch.add(obj_id)
+    assert any(i >= 17 for i in seen_glitch)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+
+    # 3. Store slot 3
+    seen_store = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 6, 0])  # STORE_ROOM
+        vm.call("setup_store_room_asm")
+        obj_id = vm.read_u8(vm.addr("all_objects") + 2)
+        assert obj_id in tier4_pool
+        seen_store.add(obj_id)
+    assert any(i >= 17 for i in seen_store)
+
+    # 4. Puzzle reward 1
+    seen_puzzle = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.call("reset_enemies_room_asm")
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 2, 0])  # PUZZLE_ROOM
+        vm.write_u8(vm.addr("sr_mode"), 1)
+        vm.write_u8(vm.addr("sr_mode") + 1, 0x0F)  # sr_plates = 0x0F (all 4 pressed)
+        vm.call("update_special_room_asm")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_puzzle.add(obj_id)
+    assert any(i >= 17 for i in seen_puzzle)
+
+    # 5. Temple sacrifice reward
+    seen_temple = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_u8(vm.addr("player_life"), 10)
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 3, 0])  # TEMPLE_ROOM
+        vm.write_u8(vm.addr("sr_mode"), 2)
+        vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+        vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+        vm.call("update_special_room_asm")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_temple.add(obj_id)
+    assert any(i >= 17 for i in seen_temple)
+
+
+

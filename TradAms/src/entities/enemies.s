@@ -225,11 +225,22 @@ ENEMY_ARCHETYPES::
 	.db #EFLAG_CONTACT_DMG , #0
 	.dw ENEMY_MOLE_SPRITE
 
-COMMON_ENEMY_POOL:
-	.db #ENEMY_BOMBER , #ENEMY_ROBOT , #ENEMY_ROBOT , #ENEMY_TURRET
-	.db #ENEMY_CHARGER , #ENEMY_CHARGER , #ENEMY_SENTINEL , #ENEMY_SENTINEL
-	.db #ENEMY_HOPPER , #ENEMY_HOPPER , #ENEMY_HOPPER , #ENEMY_MOLE
-	.db #ENEMY_MOLE , #ENEMY_MOLE , #ENEMY_ROBOT , #ENEMY_TURRET
+;; 5 tier-indexed 8-byte common enemy pools (40 bytes total):
+;; Tier 0 (lv 1-2):  basic Robots, Bombers, Turrets
+;; Tier 1 (lv 3-4):  introduces Chargers and Hoppers
+;; Tier 2 (lv 5-8):  full 7-archetype mix
+;; Tier 3 (lv 9-12): heavy Charger, Sentinel, Hopper, Mole mix
+;; Tier 4 (lv 13-16): elite Charger, Sentinel, Hopper, Mole mix
+COMMON_ENEMY_POOLS::
+	.db #ENEMY_BOMBER , #ENEMY_BOMBER , #ENEMY_ROBOT  , #ENEMY_ROBOT , #ENEMY_ROBOT  , #ENEMY_TURRET , #ENEMY_TURRET , #ENEMY_ROBOT
+	.db #ENEMY_BOMBER , #ENEMY_ROBOT  , #ENEMY_ROBOT  , #ENEMY_TURRET , #ENEMY_CHARGER , #ENEMY_CHARGER , #ENEMY_HOPPER , #ENEMY_HOPPER
+	.db #ENEMY_BOMBER , #ENEMY_ROBOT  , #ENEMY_TURRET , #ENEMY_CHARGER , #ENEMY_CHARGER , #ENEMY_SENTINEL , #ENEMY_HOPPER , #ENEMY_MOLE
+	.db #ENEMY_TURRET , #ENEMY_CHARGER , #ENEMY_CHARGER , #ENEMY_SENTINEL , #ENEMY_SENTINEL , #ENEMY_HOPPER , #ENEMY_MOLE , #ENEMY_MOLE
+	.db #ENEMY_CHARGER , #ENEMY_CHARGER , #ENEMY_SENTINEL , #ENEMY_SENTINEL , #ENEMY_HOPPER , #ENEMY_HOPPER , #ENEMY_MOLE , #ENEMY_MOLE
+
+;; Tier scaling bonuses for common enemies (tiers 0..4)
+TIER_ENEMY_HP_BONUS:  .db #0 , #2 , #4 , #6 , #10
+TIER_ENEMY_SPD_BONUS: .db #0 , #0 , #0 , #1 , #1
 
 ;; Default skills for Bloque C+ common enemy types 8..11 (8 bytes each: spX, spY, life, maxLife, dmg, spd, rng, fr)
 enemy_skills_ext:
@@ -315,13 +326,8 @@ _set_enemies_init:
 _loop_enemies_room:
 	push bc 							;; Save BC Values -------------------(0)
 	push hl 							;; Save HL Values -------------------(1)
-	ld l  , #0
-	call cpct_getRandom_lcg_u8_asm
-	and #15
-	ld hl , #COMMON_ENEMY_POOL
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld d  , a							;; D = Enemy Type (0,1,2,8,9)
+	call _pick_tier_common_enemy
+	ld d  , a							;; D = Enemy Type (0..2, 8..11)
 	add a
 	add a
 	add a								;; A = Type * 8
@@ -665,22 +671,81 @@ _geds_ext:
 	ld hl , #enemy_skills_ext
 	jp get_indexed_ptr_asm
 ;;===============================================================================
+;; _GET_ENEMY_TIER
+;; Maps actual_level to progression tier 0..4:
+;;   1-2 -> 0, 3-4 -> 1, 5-8 -> 2, 9-12 -> 3, 13+ -> 4
+;; Output: A = tier (0..4). Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+_get_enemy_tier:
+	ld a  , (actual_level)
+	cp #3
+	jr c  , _get_t0
+	cp #5
+	jr c  , _get_t1
+	cp #9
+	jr c  , _get_t2
+	cp #13
+	jr c  , _get_t3
+	ld a  , #4
+	ret
+_get_t0:
+	xor a
+	ret
+_get_t1:
+	ld a  , #1
+	ret
+_get_t2:
+	ld a  , #2
+	ret
+_get_t3:
+	ld a  , #3
+	ret
+
+;;===============================================================================
+;; _PICK_TIER_COMMON_ENEMY
+;; Selects a random common enemy archetype from the active tier's 8-byte pool.
+;; Output: A = enemy type ID. Preserves: BC, DE, IX, IY
+;;===============================================================================
+_pick_tier_common_enemy:
+	push bc
+	call _get_enemy_tier
+	add a
+	add a
+	add a								;; A = tier * 8 (0..32)
+	ld b  , a
+	ld l  , #0
+	call cpct_getRandom_lcg_u8_asm
+	and #7
+	add b								;; A = tier * 8 + (0..7)
+	ld hl , #COMMON_ENEMY_POOLS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	pop bc
+ret
+
+;;===============================================================================
 ;; FUNCTION SET_ENEMY_SKILLS
 ;; Copies default skill parameters from enemy_skills / enemy_skills_ext for the
-;; enemy type at 3(IX) into all_enemy_skills[C].
+;; enemy type at 3(IX) into all_enemy_skills[C], then applies deterministic
+;; tier-based HP and speed scaling for common enemies (IDs 0..2, 8..11).
 ;; Input:  C = enemy slot index (0..7), IX = &all_defined_enemies[C]
-;; Output: None
+;; Output: None (preserves BC)
 ;;===============================================================================
 set_enemy_skills::
 	push bc 							;; SAVE BC Values -------------------(0)
-	ld c , 3(ix)						;; C = Type Enemy
+	ld a , 3(ix)						;; A = Type Enemy
+	ld d , a							;; D = Type Enemy
+	ld c , a							;; C = Type Enemy
 	call get_enemy_default_skills		;; HL = Enemy Default Skills Pointer
 	push hl 							;; Save HL Values -------------------(1)
 	pop ix 								;; Recover IX Values ----------------(1)
 	pop bc 								;; Recover BC Values ----------------(0)
+	push bc								;; Re-save BC for caller ------------(0b)
+	push de								;; Save D = Type Enemy --------------(1b)
 	call get_enemy_skills				;; HL = Enemy Skills Pointer
-	push hl 							;; Save HL Values -------------------(2)
-	pop iy 								;; Recover HL Values ----------------(2)
+	push hl								;; Save base Enemy Skills Ptr -------(2)
+	push hl 							;; Save HL Values -------------------(3)
+	pop iy 								;; Recover HL Values ----------------(3)
 	ld hl , #number_of_skill_parameters ;; HL = Pointer to Nº Skill Parameters
 	ld b , (hl) 						;; B  = Number Skills Parameters
 _setting_enemy_skills:
@@ -689,6 +754,63 @@ _setting_enemy_skills:
 	inc ix 								;; Next Default Skills Position
 	inc iy 								;; Next Enemy Skills Position
 	djnz _setting_enemy_skills
+	pop iy								;; IY = base Enemy Skills Ptr -------(2)
+	pop de								;; D = Type Enemy -------------------(1b)
+	;; Gate tier scaling to common enemy IDs: 0..2 and 8..11 (skip bosses 3..7)
+	ld a  , d
+	cp #3
+	jr c  , _ses_common
+	cp #8
+	jr c  , _ses_done
+	cp #12
+	jr nc , _ses_done
+_ses_common:
+	call _get_enemy_tier				;; A = tier (0..4)
+	or a
+	jr z  , _ses_done					;; Tier 0 keeps base stats
+	ld e  , a							;; E = tier (1..4)
+	ld hl , #TIER_ENEMY_HP_BONUS
+	call get_indexed_ptr_asm
+	ld a  , 2(iy)						;; A = base life
+	add (hl)
+	jr c  , _ses_hp_cap
+	cp #125
+	jr c  , _ses_hp_ok
+_ses_hp_cap:
+	ld a  , #125
+_ses_hp_ok:
+	ld 2(iy) , a						;; life
+	ld 3(iy) , a						;; max_life
+	ld a  , e
+	ld hl , #TIER_ENEMY_SPD_BONUS
+	call get_indexed_ptr_asm
+	ld b  , (hl)						;; B = speed bonus
+	ld a  , b
+	or a
+	jr z  , _ses_done
+	;; Scale spX only for mobile enemies (spX > 0), clamped to <= 3
+	ld a  , 0(iy)
+	or a
+	jr z  , _ses_chk_spy
+	add b
+	cp #3
+	jr c  , _ses_spx_ok
+	ld a  , #3
+_ses_spx_ok:
+	ld 0(iy) , a
+_ses_chk_spy:
+	;; Scale spY only for mobile enemies (spY > 0), clamped to <= 4
+	ld a  , 1(iy)
+	or a
+	jr z  , _ses_done
+	add b
+	cp #4
+	jr c  , _ses_spy_ok
+	ld a  , #4
+_ses_spy_ok:
+	ld 1(iy) , a
+_ses_done:
+	pop bc								;; Recover BC -----------------------(0b)
 ret
 ;;===============================================================================
 ;; FUNCTION GET_ENEMY_POSITION
@@ -856,13 +978,7 @@ _loop_spw:
 	push bc
 	push de
 	push hl
-	push bc
-	call cpct_getRandom_lcg_u8_asm
-	pop bc
-	and #15
-	ld hl , #COMMON_ENEMY_POOL
-	call get_indexed_ptr_asm
-	ld a  , (hl)
+	call _pick_tier_common_enemy
 	ld d  , a					;; D = enemy type
 	add a
 	add a
@@ -1016,23 +1132,52 @@ apply_enemy_variant_asm::
 	push hl
 	pop iy
 	pop af
-	bit 0 , a                   ;; EVAR_OVERCLOCK: +1 X/Y speed
+	bit 0 , a                   ;; EVAR_OVERCLOCK: +1 X/Y speed (clamped spX<=3, spY<=4)
 	jr z  , _aev_armor
-	inc 0(iy)
-	inc 1(iy)
+	push af
+	ld a  , 0(iy)
+	or a
+	jr z  , _aev_oc_y
+	cp #3
+	jr nc , _aev_oc_y
+	inc a
+	ld 0(iy) , a
+_aev_oc_y:
+	ld a  , 1(iy)
+	or a
+	jr z  , _aev_oc_done
+	cp #4
+	jr nc , _aev_oc_done
+	inc a
+	ld 1(iy) , a
+_aev_oc_done:
+	pop af
 _aev_armor:
-	bit 1 , a                   ;; EVAR_ARMORED: +4 HP / MaxHP
+	bit 1 , a                   ;; EVAR_ARMORED: +4 HP / MaxHP (clamped <= 125)
 	jr z  , _aev_dmg
 	push af
 	ld a  , 2(iy)
 	add #4
+	jr c  , _aev_hp_cap
+	cp #125
+	jr c  , _aev_hp_ok
+_aev_hp_cap:
+	ld a  , #125
+_aev_hp_ok:
 	ld 2(iy) , a
 	ld 3(iy) , a
 	pop af
 _aev_dmg:
-	bit 2 , a                   ;; EVAR_OVERDRIVE: +1 contact damage
+	bit 2 , a                   ;; EVAR_OVERDRIVE: +1 contact damage (clamped <= 10)
 	jr z  , _aev_done
-	inc 4(iy)
+	push af
+	ld a  , 4(iy)
+	cp #10
+	jr nc , _aev_dmg_done
+	inc a
+	ld 4(iy) , a
+_aev_dmg_done:
+	pop af
 _aev_done:
 	pop bc
 	ret

@@ -47,7 +47,8 @@ PUZZLE_OPPOSITE_SPAWN:
 
 SR_LBL_HP:      .db #16, #1, #25, #0, #28, #8, #16, #99 ;; "PAY 1HP"
 SR_LBL_BET:     .db #2, #5, #20, #0, #29, #2, #9, #20, #99 ;; "BET 2BIT"
-SR_LBL_SHOP:    .db #19, #8, #15, #16, #0, #2, #9, #20, #19, #99 ;; "SHOP BITS"
+SR_LBL_SHOP:      .db #19, #8, #15, #16, #0, #2, #9, #20, #19, #99 ;; "SHOP BITS"
+SR_LBL_SHOP_SALE:: .db #19, #8, #15, #16, #0, #19, #1, #12, #5, #99 ;; "SHOP SALE"
 SR_MSG_WIN4:    .db #23, #9, #14, #0, #31, #0, #2, #9, #20, #19, #99 ;; "WIN 4 BITS"
 SR_MSG_WINI:    .db #23, #9, #14, #0, #9, #20, #5, #13, #99 ;; "WIN ITEM"
 SR_MSG_LOSE:    .db #14, #15, #0, #12, #21, #3, #11, #99 ;; "NO LUCK"
@@ -117,6 +118,8 @@ SAFE_SPIKE_SLOTS:
 .globl room_combat_locked
 .globl draw_connection_room
 .globl cpct_waitVSYNC_asm
+.globl pick_unlocked_item_id_asm
+.globl object_room_variant
 
 .area _CODE
 
@@ -237,7 +240,12 @@ enter_store_banner_asm::
     ld (hl) , #4
     ld hl , #dirty_groups
     set 0 , (hl)
+    ld hl , #object_room_variant
+    bit 1 , (hl)
     ld hl , #SR_LBL_SHOP
+    jr z  , _esb_show
+    ld hl , #SR_LBL_SHOP_SALE
+_esb_show:
     call hud_show_sticky_msg_asm
 ret
 
@@ -262,11 +270,8 @@ setup_store_room_asm::
     ld bc , #0x5C26             ;; B=92 (0x5C), C=38 (0x26)
     ld a  , #3
     call set_priced_object_screen_asm
-    ;; Slot 3: Random stat upgrade (ID 6..13) at (54, 92), price = 5 bits
-    call cpct_getRandom_lcg_u8_asm
-    and #7
-    add #6
-    ld d  , a
+    ;; Slot 3: Tier-unlocked item at (54, 92), price = 5 bits
+    call pick_unlocked_item_id_asm
     ld bc , #0x5C36             ;; B=92 (0x5C), C=54 (0x36)
     ld a  , #5
     call set_priced_object_screen_asm
@@ -366,11 +371,8 @@ _upd_puzzle:
     call _sr_mark_finished
     call cpct_waitVSYNC_asm
     call draw_connection_room
-    ;; Reward 1: stat modifier at (34, 96)
-    call cpct_getRandom_lcg_u8_asm
-    and #7
-    add #6
-    ld d  , a
+    ;; Reward 1: Tier-unlocked item at (34, 96)
+    call pick_unlocked_item_id_asm
     ld bc , #0x6022             ;; B=96, C=34
     call set_object_screen_asm
     ;; Reward 2: need-based consumable at (44, 96)
@@ -478,11 +480,8 @@ _upd_temple:
     ld e  , #-1
     call player_add_skills_values_asm
     call set_damage_cooldown
-    ;; Spawn stat upgrade at (38, 114)
-    call cpct_getRandom_lcg_u8_asm
-    and #7
-    add #6
-    ld d  , a
+    ;; Spawn tier-unlocked item at (38, 114)
+    call pick_unlocked_item_id_asm
     ld bc , #0x7226             ;; B=114, C=38
     call set_object_screen_asm
     ;; Erase altar & label
