@@ -237,3 +237,103 @@ def test_pause_minimap_draws_and_clears_cleanly(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.cpu.hl) == 0x00
     vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(98 << 8) | 36)
     assert vm.read_u8(vm.cpu.hl) == 0x00
+
+
+def test_hud_dash_readiness_and_shot_flags_update_vram(vm: TradAmsVM) -> None:
+    """Verify draw_player_hud_asm updates row-1 VRAM on dash readiness and shot-flag transitions."""
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.erase_box_vram(40, 0, 8, 8)
+
+    def read_dash_slot() -> bytes:
+        return b"".join(vm.read_bytes(vm.cpc_vram_addr(40, y), 2) for y in range(8))
+
+    # Ready state (player_dash_cd == 0) renders dash cue at X=40..41
+    vm.write_u8(vm.addr("player_dash_cd"), 0)
+    t_draw = vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_dash_ready")) == 1
+    ready_vram = read_dash_slot()
+    assert any(ready_vram), "Expected non-zero dash-ready VRAM indicator"
+
+    # Unchanged frame skips redraw cheaply
+    t_idle = vm.call("draw_player_hud_asm")
+    assert t_idle < 2_000 and t_idle * 4 < t_draw
+
+    # Transition to cooling (player_dash_cd > 0) updates VRAM to distinct cooling bar
+    vm.write_u8(vm.addr("player_dash_cd"), 35)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_dash_ready")) == 0
+    cooling_vram = read_dash_slot()
+    assert any(cooling_vram) and cooling_vram != ready_vram
+
+    # Transition back to ready restores ready VRAM indicator
+    vm.write_u8(vm.addr("player_dash_cd"), 0)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_dash_ready")) == 1
+    assert read_dash_slot() == ready_vram
+
+    # Shot modifiers start empty at X=43..47
+    assert vm.read_box_nonzero_count(43, 0, 5, 8) == 0
+
+    # SHOT_PIERCE (0x01) draws at X=43
+    vm.call("player_add_shot_flag_asm", a=0x01)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_box_nonzero_count(43, 1, 1, 6) > 0
+    assert vm.read_box_nonzero_count(45, 1, 1, 6) == 0
+    assert vm.read_box_nonzero_count(47, 1, 1, 6) == 0
+
+    # SHOT_PARABOLIC (0x02) draws at X=45
+    vm.call("player_add_shot_flag_asm", a=0x02)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_box_nonzero_count(45, 1, 1, 6) > 0
+    assert vm.read_box_nonzero_count(47, 1, 1, 6) == 0
+
+    # SHOT_BOUNCE (0x04) draws at X=47
+    vm.call("player_add_shot_flag_asm", a=0x04)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_box_nonzero_count(47, 1, 1, 6) > 0
+
+
+def test_boss_bar_skips_div_loop_when_hp_and_enrage_unchanged(vm: TradAmsVM) -> None:
+    """Verify hud_draw_boss_bar_asm returns before _hdb_div_loop when boss HP and enrage are unchanged."""
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+
+    # Initial draw populates raw HP and enrage cache
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == vm.read_u8(vm.addr("boss_bar_max_hp"))
+
+    # Set a Z80 breakpoint on _hdb_div_loop: unchanged call must return without hitting it
+    div_loop_addr = vm.addr("_hdb_div_loop")
+    vm.cpu.set_breakpoint(div_loop_addr)
+    try:
+        t_cached = vm.call("hud_draw_boss_bar_asm", max_ticks=50_000)
+    finally:
+        vm.cpu.clear_breakpoint(div_loop_addr)
+    assert t_cached < 400, f"Expected fast cached boss-bar early return, took {t_cached}T"
+
+    # Changing overlord_enraged invalidates cache and updates boss_bar_last_enrage
+    vm.write_u8(vm.addr("overlord_enraged"), 1)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 1
+
+    # Again unchanged after enrage -> skips _hdb_div_loop
+    vm.cpu.set_breakpoint(div_loop_addr)
+    try:
+        vm.call("hud_draw_boss_bar_asm", max_ticks=50_000)
+    finally:
+        vm.cpu.clear_breakpoint(div_loop_addr)
+
+
+def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsVM) -> None:
+    """Verify space_char advances X without overwriting First_sentence_x_pos."""
+    msg_addr = 0x9000
+    # "A B C" -> 1, 0(space), 2, 0(space), 3, 99(terminator)
+    vm.write_bytes(msg_addr, [1, 0, 2, 0, 3, 99])
+    sv_addr = vm.addr("Sentences_values")
+    vm.write_bytes(sv_addr, [20, 100, 0])
+
+    vm.call("draw_sentence", hl=msg_addr)
+    assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
+    assert vm.read_u8(sv_addr) == 25

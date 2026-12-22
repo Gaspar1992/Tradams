@@ -126,9 +126,16 @@ TradamsSPD:
 HUD_LBL_LV:    .db #12, #22, #99       ;; "LV"
 HUD_LBL_BOSS:  .db #2, #15, #19, #19, #99   ;; "BOSS"
 HUD_LBL_RAGE:  .db #18, #1, #7, #5, #99     ;; "RAGE"
+HUD_LBL_Q:     .db #17, #99                 ;; "Q" (dash ready)
+HUD_LBL_P:     .db #16, #99                 ;; "P" (SHOT_PIERCE)
+HUD_LBL_A:     .db #1, #99                  ;; "A" (SHOT_PARABOLIC)
+HUD_LBL_B:     .db #2, #99                  ;; "B" (SHOT_BOUNCE)
 boss_bar_max_hp::     .db #0
+boss_bar_last_hp::    .db #0xFF
 boss_bar_last_fill::   .db #0xFF
 boss_bar_last_enrage:: .db #0xFF
+hud_last_dash_ready::  .db #0xFF
+hud_last_shot_flags::  .db #0xFF
 hud_msg_timer:: .db #0
 hud_tmp_val:   .db #0
 
@@ -164,6 +171,8 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 
 .globl player_skills
 .globl player_bag
+.globl player_dash_cd
+.globl player_shot_flags
 
 .globl int_to_string_asm
 .globl draw_sentence
@@ -186,6 +195,9 @@ _init_hud_loop:
 	ld (hl) , #1
 	inc hl
 	djnz _init_hud_loop
+	ld a  , #0xFF
+	ld (hud_last_dash_ready) , a
+	ld (hud_last_shot_flags) , a
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_HUD_ASM
@@ -214,6 +226,7 @@ draw_player_hud_asm::
 	ld de , #objects_position		;; Pointer to Objects Position
 	ld b , #number_consumable_obj	;; B = Number of Consumbles Objects
 	call consumable_objects_hud
+	call draw_player_combat_cues_hud
 	call draw_player_stats_hud
 	ld hl , #X_hud_position			;; HL = Pointer to X Hud Position
 	ld (hl) , #0					;; (HL) = 0
@@ -286,6 +299,105 @@ _hud_draw_2dig:
 	call int_to_string_asm
 	call draw_sentence
 ret
+
+;;===============================================================================
+;; DRAW_PLAYER_COMBAT_CUES_HUD (Row 1 unused gap X=40..47, Y=0..7)
+;; Dirty-tracked dash readiness (X=40..41) and active shot modifiers (X=43..47).
+;;===============================================================================
+draw_player_combat_cues_hud:
+	;; 1. Dash readiness: 1 if player_dash_cd == 0, else 0
+	ld a  , (player_dash_cd)
+	or a
+	ld a  , #1
+	jr z  , _hd_dash_cmp
+	xor a
+_hd_dash_cmp:
+	ld hl , #hud_last_dash_ready
+	cp (hl)
+	jr z  , _hd_chk_shots
+	ld (hl) , a
+	push af
+	;; Clear dash slot (40, 0, w=2, h=8)
+	ld c  , #40
+	ld b  , #0
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	xor a
+	ld bc , #0x0802
+	call cpct_drawSolidBox_asm
+	pop af
+	or a
+	jr z  , _hd_dash_cool
+	;; Ready: draw "Q" at (40, 1) and bright pip at (41, 1)
+	ld c  , #40
+	ld hl , #HUD_LBL_Q
+	call _hd_draw_cue_char
+	ld c  , #41
+	ld b  , #1
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	ld a  , #0xFF
+	ld bc , #0x0601
+	call cpct_drawSolidBox_asm
+	jr _hd_chk_shots
+_hd_dash_cool:
+	;; Cooling: dim bar (2x2) at (40, 3)
+	ld c  , #40
+	ld b  , #3
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	ld a  , #0x0F
+	ld bc , #0x0202
+	call cpct_drawSolidBox_asm
+
+_hd_chk_shots:
+	;; 2. Active shot modifiers: bits 0..2 of player_shot_flags
+	ld a  , (player_shot_flags)
+	and #0x07
+	ld hl , #hud_last_shot_flags
+	cp (hl)
+	ret z
+	ld (hl) , a
+	push af
+	;; Clear shot-modifier slots (43, 0, w=5, h=8)
+	ld c  , #43
+	ld b  , #0
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	xor a
+	ld bc , #0x0805
+	call cpct_drawSolidBox_asm
+	pop af
+	bit 0 , a
+	jr z  , _hd_chk_arc
+	push af
+	ld c  , #43
+	ld hl , #HUD_LBL_P
+	call _hd_draw_cue_char
+	pop af
+_hd_chk_arc:
+	bit 1 , a
+	jr z  , _hd_chk_bnc
+	push af
+	ld c  , #45
+	ld hl , #HUD_LBL_A
+	call _hd_draw_cue_char
+	pop af
+_hd_chk_bnc:
+	bit 2 , a
+	ret z
+	ld c  , #47
+	ld hl , #HUD_LBL_B
+_hd_draw_cue_char:
+	ld ix , #Sentences_values
+	ld 0(ix) , c
+	ld 1(ix) , #1
+	ld 2(ix) , #0
+	jp draw_sentence
 
 ;;===============================================================================
 ;; ROW 2 EVENT MESSAGE BANNER (centered at Y=12)
@@ -397,6 +509,7 @@ hud_reset_boss_bar_asm::
 	xor a
 	ld (boss_bar_max_hp) , a
 	ld a  , #0xFF
+	ld (boss_bar_last_hp) , a
 	ld (boss_bar_last_fill) , a
 	ld (boss_bar_last_enrage) , a
 ret
@@ -424,6 +537,7 @@ _hdb_inactive:
 	ret z
 	call hud_clear_msg_asm
 	ld a  , #0xFF
+	ld (boss_bar_last_hp) , a
 	ld (boss_bar_last_fill) , a
 	ld (boss_bar_last_enrage) , a
 	ret
@@ -497,8 +611,21 @@ _hdb_have_hp:
 	ld hl , #boss_bar_max_hp
 	ld b  , (hl)                    ;; B = max_hp (> 0)
 	cp b
-	jr c  , _hdb_calc_fill
+	jr c  , _hdb_chk_raw_cache
 	ld a  , b
+_hdb_chk_raw_cache:
+	;; Early exit before _hdb_div_loop when raw HP and enrage are unchanged
+	ld hl , #boss_bar_last_hp
+	cp (hl)
+	jr nz , _hdb_raw_changed
+	ld hl , #boss_bar_last_enrage
+	ld d  , a
+	ld a  , e
+	cp (hl)
+	ret z
+	ld a  , d
+_hdb_raw_changed:
+	ld (boss_bar_last_hp) , a
 _hdb_calc_fill:
 	or a
 	jr z  , _hdb_fill_zero
@@ -514,7 +641,7 @@ _hdb_calc_fill:
 	ld e  , b                       ;; E = max_hp
 	ld d  , #0                      ;; DE = max_hp (constant divisor)
 	ld b  , #0                      ;; B = quotient
-_hdb_div_loop:
+_hdb_div_loop::
 	or a
 	sbc hl , de
 	jr c  , _hdb_div_done

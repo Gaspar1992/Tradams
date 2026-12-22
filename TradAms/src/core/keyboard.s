@@ -1,8 +1,10 @@
 ;; ============================================================================
 ;; Module: core/keyboard.s
 ;; Description:
-;;   Keyboard matrix scanner and action bitmask builder. Polls 8 bound keys
-;;   (Q=bit7, E=bit6, ESC/P=bit5, SPACE=bit4, A=bit3, D=bit2, W=bit1, S=bit0)
+;;   Keyboard matrix & Joystick 0 scanner and action bitmask builder. Polls 8
+;;   bound keys (Q=bit7, E=bit6, ESC/P=bit5, SPACE=bit4, A=bit3, D=bit2,
+;;   W=bit1, S=bit0) plus KEY_P pause alias and Amstrad CPC Joystick 0 row-9
+;;   inputs (Up=bit1, Down=bit0, Left=bit3, Right=bit2, Fire1=bit4, Fire2=bit7)
 ;;   via CPCtelera and packs their pressed states into actual_action.
 ;;
 ;; Engine Integration:
@@ -29,6 +31,30 @@ key_p_code      = #0x0803     ;; KEY_P (Pause alias) | 5
 key_m_code      = #0x4004     ;; KEY_M (Audio mute toggle)
 
 key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
+joy0_up_code    = #0x0109     ;; Joy0_Up             | 1
+joy0_down_code  = #0x0209     ;; Joy0_Down           | 0
+joy0_left_code  = #0x0409     ;; Joy0_Left           | 3
+joy0_right_code = #0x0809     ;; Joy0_Right          | 2
+joy0_fire1_code = #0x1009     ;; Joy0_Fire1          | 4
+joy0_fire2_code = #0x2009     ;; Joy0_Fire2          | 7
+
+extra_keys:
+    .dw #key_p_code
+    .db #0x20                 ;; KEY_P      -> bit 5
+    .dw #joy0_up_code
+    .db #0x02                 ;; Joy0_Up    -> bit 1
+    .dw #joy0_down_code
+    .db #0x01                 ;; Joy0_Down  -> bit 0
+    .dw #joy0_left_code
+    .db #0x08                 ;; Joy0_Left  -> bit 3
+    .dw #joy0_right_code
+    .db #0x04                 ;; Joy0_Right -> bit 2
+    .dw #joy0_fire1_code
+    .db #0x10                 ;; Joy0_Fire1 -> bit 4
+    .dw #joy0_fire2_code
+    .db #0x80                 ;; Joy0_Fire2 -> bit 7
+
+number_extra_keys = #7
 
 
 
@@ -48,26 +74,22 @@ key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
 
 ;; ============================================================================
 ;; keyboard_function
-;;   Scans the CPC keyboard matrix and packs the bound action keys into
-;;   actual_action (bit 7..0 = Q, E, ESC/P, SPACE, A, D, W, S).
+;;   Scans the CPC keyboard matrix (rows 0..9) and packs the bound keyboard
+;;   and Joystick 0 action bits into actual_action (bit 7..0 = Q/Fire2, E,
+;;   ESC/P, SPACE/Fire1, A/Left, D/Right, W/Up, S/Down).
 ;; Inputs: None.
-;; Outputs: A = C = actual_action bitmask; Z flag set if no bound key pressed.
+;; Outputs: A = C = actual_action bitmask; Z flag set if no bound input pressed.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
 ;; ============================================================================
 keyboard_function::
-	call cpct_scanKeyboard_asm  ;; Read KeyBoard
+	call cpct_scanKeyboard_asm  ;; Read KeyBoard (rows 0..9 incl. Joy0)
 	ld hl , #keys			    ;; Keys
 	ld b , #number_actions		;; Prepare to KeyBoard Function
 	ld c , #0					;; Bitmask accumulator
 	call key_check				;; Check all Keys
-	push bc						;; Save bitmask accumulator in C
-	ld hl , #key_p_code			;; Secondary pause key: KEY_P (0x0803)
-	call cpct_isKeyPressed_asm	;; Check KEY_P
-	pop bc						;; Recover bitmask in C
-	or a						;; Set Z/NZ flags
-	jr z , _key_p_not_pressed
-	set 5 , c					;; OR KEY_P into pause bit 5
-_key_p_not_pressed:
+	ld hl , #extra_keys			;; Secondary pause key + Joystick 0 row-9 inputs
+	ld b , #number_extra_keys
+	call or_key_check			;; OR active extra bindings into C
 	push bc						;; Save bitmask in C
 	ld hl , #key_m_code			;; Audio mute toggle: KEY_M (0x4004)
 	call cpct_isKeyPressed_asm
@@ -110,4 +132,28 @@ key_check:
 	set 0 , c
 _key_not_pressed:
 	djnz key_check
+ret
+
+or_key_check:
+	ld e , (hl)					;; Keycode low byte (matrix row)
+	inc hl
+	ld d , (hl)					;; Keycode high byte (bitmask)
+	inc hl
+	ld a , (hl)					;; Action bitmask to OR into C
+	inc hl
+	push hl						;; Save next entry pointer
+	push bc						;; Save B (counter) & C (bitmask)
+	push af						;; Save action bitmask in high byte
+	ex de , hl					;; HL = key code
+	call cpct_isKeyPressed_asm	;; Check Key hl
+	or a						;; Set Z/NZ flags
+	pop de						;; Recover action bitmask in D (flags intact)
+	pop bc						;; Recover B & C (flags intact)
+	pop hl						;; Recover next entry pointer (flags intact)
+	jr z , _or_key_not_pressed
+	ld a , c
+	or d
+	ld c , a					;; OR active action bit into C
+_or_key_not_pressed:
+	djnz or_key_check
 ret

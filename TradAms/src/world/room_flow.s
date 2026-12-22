@@ -382,6 +382,7 @@ ret
 .globl hud_show_sticky_msg_asm
 .globl hud_reset_boss_bar_asm
 .globl hud_clear_msg_asm
+.globl trigger_border_flash_asm
 .globl run_rooms_cleared
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
@@ -573,6 +574,8 @@ _crc_skip_fin:
 	inc a
 	ld (run_rooms_cleared) , a
 _crc_rc_ok:
+	ld a  , #0x12
+	call trigger_border_flash_asm
 	ld a  , (hl)
 	push af
 	call cpct_waitVSYNC_asm

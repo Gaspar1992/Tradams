@@ -614,10 +614,10 @@ _dr_patch_doors:
 	ld hl , #TRADAMS_TILE_1
 	call draw_room_tile
 	ld bc , #0xB824
-	ld hl , #TRADAMS_TILE_1
+	ld hl , #TRADAMS_TILE_2
 	call draw_room_tile
 	ld bc , #0xB828
-	ld hl , #TRADAMS_TILE_2
+	ld hl , #TRADAMS_TILE_1
 	call draw_room_tile
 	ld bc , #0x5800
 	ld hl , #TRADAMS_TILE_4
@@ -626,7 +626,7 @@ _dr_patch_doors:
 	ld hl , #TRADAMS_TILE_4
 	call draw_room_tile
 	ld bc , #0x584C
-	ld hl , #TRADAMS_TILE_4
+	ld hl , #TRADAMS_TILE_5
 	call draw_room_tile
 	ld bc , #0x684C
 	ld hl , #TRADAMS_TILE_4

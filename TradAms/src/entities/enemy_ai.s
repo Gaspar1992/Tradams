@@ -35,6 +35,7 @@ ENEMY_OVERLORD = #7
 .globl enemy_ai_timer
 .globl enemy_stun_timer
 .globl enemy_attack_timer
+.globl enemy_spawn_grace
 .globl enemy_phase
 .globl enemy_subcount
 .globl DIR_TO_ROBOT_STATE
@@ -131,6 +132,14 @@ _loop_enemies_update:
 	dec (hl)
 	call mark_enemy_c_dirty_asm
 _no_flash_dec:
+	ld a  , c
+	ld hl , #enemy_spawn_grace
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z , _no_grace_dec
+	dec (hl)
+_no_grace_dec:
 	call get_enemy_skills
 	push hl
 	pop ix

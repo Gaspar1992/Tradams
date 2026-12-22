@@ -366,3 +366,35 @@ def test_burrower_surfacing_does_not_erase_player_before_vsync(vm: TradAmsVM) ->
     p_after = [vm.read_bytes(vm.cpc_vram_addr(36, y), 4) for y in range(100, 116)]
     assert p_after == p_before
 
+
+def test_jumper_crouch_telegraph_and_landing_audio_cue(vm: TradAmsVM) -> None:
+    """Verify Jumper triggers shot SFX + sprite blink before leaping and explosion SFX on landing."""
+    _spawn_boss(vm)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=120, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("enemy_hit_flash"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+
+    telegraph_seen = False
+    for _ in range(12):
+        vm.call("jumper_state_machine")
+        phase = vm.read_u8(vm.addr("jumper_phase"))
+        if phase == 0 and vm.read_u8(vm.addr("sfx_active")) == 1:
+            assert vm.read_u8(vm.addr("enemy_hit_flash")) == 6
+            assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+            telegraph_seen = True
+        if phase == 1:  # JUMPER_PHASE_JUMP
+            break
+    assert telegraph_seen, "Jumper must trigger audio/blink telegraph before JUMPER_PHASE_JUMP"
+    assert vm.read_u8(vm.addr("jumper_phase")) == 1
+
+    # Clear SFX and advance through JUMP until LAND -> must trigger landing thud (explosion SFX)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    for _ in range(20):
+        vm.call("jumper_state_machine")
+        if vm.read_u8(vm.addr("jumper_phase")) == 2:  # JUMPER_PHASE_LAND
+            break
+    assert vm.read_u8(vm.addr("jumper_phase")) == 2
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+
+

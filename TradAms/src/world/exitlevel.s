@@ -38,7 +38,9 @@ set_stairs:: .db #0
 
 .globl exit_position
 .globl collision_entities_asm
-.globl draw_entity_asm
+.globl position_entity
+.globl cpct_drawSprite_asm
+.globl dirty_groups
 .globl change_level
 .globl clean_last_position_entity
 .globl player_position
@@ -56,26 +58,34 @@ STAIRS_CANDIDATES:
 
 ;;===============================================================================
 ;; FUNCTION DRAW_STAIRS_ASM
-;; Draws the Stairs sprite at exit_position when set_stairs != 0.
-;; Clobbers: AF, DE, HL (plus draw_entity_asm)
+;; Draws the Stairs sprite at exit_position when set_stairs != 0 and
+;; dirty_groups bit 3 is set, clearing bit 3 without erasing/healing floor art.
+;; Clobbers: AF, BC, DE, HL
 ;;===============================================================================
 draw_stairs_asm::
-    ld hl , #set_stairs
-    ld  a , (hl)
-    or  a 
+    ld a  , (set_stairs)
+    or a
     ret z
-    ld de , #Stairs
+    ld hl , #dirty_groups
+    bit 3 , (hl)
+    ret z
+    res 3 , (hl)
     ld hl , #exit_position
-    call draw_entity_asm
-ret
+    call position_entity
+    ld bc , #0x1004
+    ld hl , #Stairs
+    jp cpct_drawSprite_asm
 ;;===============================================================================
 ;; FUNCTION UNSET_STAIRS_ASM
-;; Deactivates the exit trapdoor (set_stairs = 0) and erases exit_position.
+;; Deactivates the exit trapdoor (set_stairs = 0), clears dirty_groups bit 3,
+;; and erases exit_position once.
 ;; Clobbers: HL (plus clean_last_position_entity)
 ;;===============================================================================
 unset_stairs_asm::
     ld hl , #set_stairs
     ld (hl) , #0
+    ld hl , #dirty_groups
+    res 3 , (hl)
     ld hl , #exit_position
     call clean_last_position_entity
 ret
@@ -114,6 +124,8 @@ _stairs_slot_ok:
     call clean_last_position_entity
     ld hl , #set_stairs
     ld (hl) , #1
+    ld hl , #dirty_groups
+    set 3 , (hl)
     ld hl , #frame_redraw_dirty
     ld (hl) , #1
 ret

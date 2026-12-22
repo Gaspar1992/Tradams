@@ -33,6 +33,10 @@
 .globl set_enemy_sprite_cleanly_asm
 .globl OVERLORD_SPRITE_SHIELD
 .globl OVERLORD_SPRITE_CORE
+.globl trigger_border_flash_asm
+.globl sfx_play_explosion_asm
+.globl cpct_setPALColour_asm
+.globl check_enemy_spawn_conflict_asm
 
 ;;===============================================================================
 ;; MAINFRAME OVERLORD FINAL BOSS (type 7): 12x48, spawns on milestone levels 8, 12, 16.
@@ -57,6 +61,7 @@ overlord_shot_cd::    .db #0
 overlord_vuln_len::   .db #55
 overlord_barrage_cd:: .db #14
 overlord_cycles::     .db #0
+overlord_enrage_flash:: .db #0
 
 .area _CODE
 
@@ -74,6 +79,18 @@ overlord_reset_asm::
     ld (overlord_vulnerable) , a
     ld (overlord_enraged)    , a
     ld (overlord_cycles)     , a
+    ld a  , (overlord_enrage_flash)
+    or a
+    jr z  , _or_no_flash
+    xor a
+    ld (overlord_enrage_flash) , a
+    push bc
+    push hl
+    ld hl , #0x1410
+    call cpct_setPALColour_asm
+    pop hl
+    pop bc
+_or_no_flash:
     ld a  , #1
     ld (overlord_dir_x)      , a
     ld a  , #10
@@ -100,6 +117,16 @@ overlord_state_machine::
     push hl
     pop ix                          ;; IX = boss skills
 
+    ;; Tick enrage border flash down and restore black border on expiry
+    ld hl , #overlord_enrage_flash
+    ld a  , (hl)
+    or a
+    jr z  , _osm_chk_enrage
+    dec (hl)
+    jr nz , _osm_chk_enrage
+    ld hl , #0x1410                 ;; Restore black border
+    call cpct_setPALColour_asm
+_osm_chk_enrage:
     ;; Enrage check: life <= max_life / 2
     ld a  , (overlord_enraged)
     or a
@@ -110,6 +137,13 @@ overlord_state_machine::
     jr c  , _osm_dispatch
     ld a  , #1
     ld (overlord_enraged) , a
+    ld a  , #0x0A
+    call trigger_border_flash_asm
+    ld a  , #8
+    ld (overlord_enrage_flash) , a
+    call sfx_play_explosion_asm
+    ld hl , #0x0C10                 ;; Bright red border flash
+    call cpct_setPALColour_asm
 
 _osm_dispatch:
     ld a  , (overlord_phase)
@@ -229,19 +263,58 @@ _os_set_sprite:
     ld c  , #0
     jp set_enemy_sprite_cleanly_asm
 
-;; Spawns a support Robot in slot 1 (X=18, Y=120) or slot 2 (X=54, Y=120) if free.
+;; Spawns a support Robot in slot 1 (X=18, Y=120) or slot 2 (X=54, Y=120) if free
+;; and clear of the player safety box / other active enemies, falling back to the
+;; alternate coordinate or deferring the summon if both are unsafe.
 _os_try_spawn_minion:
     ld c  , #1
     ld hl , #all_defined_enemies + 5
+    ld de , #0x1236                 ;; D = preferred X (18), E = alternate X (54)
     ld a  , (hl)
     or a
     jr z  , _otsm_slot_ok
     inc c
     ld hl , #all_defined_enemies + 10
+    ld de , #0x3612                 ;; D = preferred X (54), E = alternate X (18)
     ld a  , (hl)
     or a
     ret nz
 _otsm_slot_ok:
+    push hl                         ;; Save def ptr
+    push bc                         ;; Save C = slot
+    push de                         ;; Save D = pref X, E = alt X
+    call get_enemy_position
+    push hl
+    pop iy                          ;; IY = candidate minion TEntity
+    pop de
+    ld 0(iy) , d
+    ld 1(iy) , #4
+    ld 2(iy) , d
+    ld 3(iy) , #120
+    ld 4(iy) , #16
+    ld 5(iy) , #120
+    push de
+    push iy
+    call check_enemy_spawn_conflict_asm
+    pop iy
+    pop de
+    or a
+    jr z  , _otsm_pos_ok
+    ;; Preferred coordinate unsafe: try alternate coordinate
+    ld 0(iy) , e
+    ld 2(iy) , e
+    push iy
+    call check_enemy_spawn_conflict_asm
+    pop iy
+    or a
+    jr z  , _otsm_pos_ok
+    ;; Both coordinates unsafe: defer summon without activating slot
+    pop bc
+    pop hl
+    ret
+_otsm_pos_ok:
+    pop bc                          ;; C = slot
+    pop hl                          ;; HL = def ptr
     ld de , #Tradams_Robot_0
     ld (hl) , #1
     inc hl
@@ -252,27 +325,6 @@ _otsm_slot_ok:
     ld (hl) , #ENEMY_ROBOT
     inc hl
     ld (hl) , #0
-
-    push bc
-    call get_enemy_position
-    push hl
-    pop ix
-    pop bc
-    ld a  , #18
-    dec c
-    jr z  , _otsm_x_ok
-    inc c
-    ld a  , #54
-    jr _otsm_pos_set
-_otsm_x_ok:
-    inc c
-_otsm_pos_set:
-    ld 0(ix) , a
-    ld 1(ix) , #4
-    ld 2(ix) , a
-    ld 3(ix) , #120
-    ld 4(ix) , #16
-    ld 5(ix) , #120
 
     push bc
     call get_enemy_skills
@@ -302,6 +354,14 @@ _otsm_pos_set:
 ;; Preserves: None (clobbers A, BC, DE, HL).
 ;; ============================================================================
 overlord_on_death_asm::
+    ld a  , (overlord_enrage_flash)
+    or a
+    jr z  , _ood_flash_done
+    xor a
+    ld (overlord_enrage_flash) , a
+    ld hl , #0x1410
+    call cpct_setPALColour_asm
+_ood_flash_done:
     ld b  , #2
     ld c  , #1
 _ood_loop:

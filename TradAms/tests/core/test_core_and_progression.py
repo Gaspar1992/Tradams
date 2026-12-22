@@ -368,3 +368,195 @@ def test_main_relocates_stack_pointer_to_0xc000(vm: TradAmsVM) -> None:
     vm.cpu.run()
     assert vm.cpu.pc == main_addr + 3
     assert vm.cpu.sp == 0xC000
+
+
+def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: TradAmsVM) -> None:
+    """Verify border-flash triggers set timer, emit Gate Array colour, and restore black (#0x1410)."""
+    ga_writes: list[tuple[int, int]] = []
+    selected_pen = -1
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_pen
+        if (port >> 8) == 0x7F:
+            if (val & 0xC0) == 0x00:
+                selected_pen = val & 0x1F
+            elif (val & 0xC0) == 0x40:
+                ga_writes.append((selected_pen, val))
+
+    vm.cpu.set_output_callback(on_out)
+
+    # 1. Player damage trigger (set_damage_cooldown -> red 0x0C, hw byte 0x4C)
+    vm.call("set_damage_cooldown")
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 6
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0C
+
+    ga_writes.clear()
+    for expected_timer in range(5, 0, -1):
+        vm.call("update_border_flash_asm")
+        assert vm.read_u8(vm.addr("border_flash_timer")) == expected_timer
+        assert ga_writes[-1] == (0x10, 0x4C)
+
+    # Expiry frame restores black (#0x1410 -> pen 0x10, hw ink 0x54)
+    vm.call("update_border_flash_asm")
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 0
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x14
+    assert ga_writes[-1] == (0x10, 0x54)
+
+    # Subsequent idle frame performs no Gate Array writes
+    ga_writes.clear()
+    vm.call("update_border_flash_asm")
+    assert ga_writes == []
+
+    # 2. Overlord enrage trigger (<= 50% HP -> yellow 0x0A, hw byte 0x4A)
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+    vm.call("get_enemy_skills", c=0)
+    skills_ptr = vm.cpu.hl
+    max_hp = vm.read_u8(skills_ptr + 3)
+    vm.write_u8(skills_ptr + 2, max_hp // 2)
+    vm.call("overlord_state_machine")
+    assert vm.read_u8(vm.addr("overlord_enraged")) == 1
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 6
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0A
+    vm.call("update_border_flash_asm")
+    assert ga_writes[-1] == (0x10, 0x4A)
+
+    # 3. Room clear trigger (check_room_clear_asm -> green 0x12, hw byte 0x52)
+    vm.call("reset_border_flash_asm")
+    assert ga_writes[-1] == (0x10, 0x54)
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 6
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x12
+    vm.call("update_border_flash_asm")
+    assert ga_writes[-1] == (0x10, 0x52)
+
+    # 4. Transition reset (reset_room_state) cancels active flash and restores black (#0x1410)
+    ga_writes.clear()
+    vm.call("reset_room_state")
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 0
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x14
+    assert (0x10, 0x54) in ga_writes
+
+
+def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -> None:
+    """Verify keyboard_function maps CPC Joystick 0 row-9 inputs into actual_action while preserving IX/IY."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def press(keycode: int) -> None:
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        matrix[row] &= (~mask) & 0xFF
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    joy0_cases = [
+        (0x0109, 0x02),  # Joy0_Up    -> bit 1
+        (0x0209, 0x01),  # Joy0_Down  -> bit 0
+        (0x0409, 0x08),  # Joy0_Left  -> bit 3
+        (0x0809, 0x04),  # Joy0_Right -> bit 2
+        (0x1009, 0x10),  # Joy0_Fire1 -> bit 4
+        (0x2009, 0x80),  # Joy0_Fire2 -> bit 7
+    ]
+    for keycode, expected_bit in joy0_cases:
+        reset_matrix()
+        press(keycode)
+        vm.call("keyboard_function", ix=0x1357, iy=0x2468)
+        assert vm.read_u8(vm.addr("actual_action")) == expected_bit
+        assert vm.cpu.a == expected_bit
+        assert vm.cpu.ix == 0x1357 and vm.cpu.iy == 0x2468
+
+    # Diagonal Joy0 + Fire1 + keyboard Mine (KEY_E 0x0407, bit 6) OR together cleanly
+    reset_matrix()
+    press(0x0809)  # Joy0_Right -> bit 2 (0x04)
+    press(0x0209)  # Joy0_Down  -> bit 0 (0x01)
+    press(0x1009)  # Joy0_Fire1 -> bit 4 (0x10)
+    press(0x0407)  # KEY_E      -> bit 6 (0x40)
+    vm.call("keyboard_function", ix=0xABCD, iy=0xEF01)
+    assert vm.read_u8(vm.addr("actual_action")) == (0x04 | 0x01 | 0x10 | 0x40)
+    assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
+
+
+def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsVM) -> None:
+    """Verify main_menu and game_over_bucle debounce held Joy0_Fire1/Fire2 and advance with rows 0..8 idle."""
+    for entry_symbol, fire_keycode in (
+        ("main_menu", 0x1009),        # Joy0_Fire1
+        ("game_over_bucle", 0x1009),  # Joy0_Fire1
+        ("main_menu", 0x2009),        # Joy0_Fire2
+        ("game_over_bucle", 0x2009),  # Joy0_Fire2
+    ):
+        matrix = [0xFF] * 10
+        selected_row = 0
+        vsync_ticks = 0
+
+        # Scripted frames across VSYNC ticks (rows 0..8 remain 0xFF throughout):
+        #   ticks 1..3: Fire held on entry (must wait in release1 debounce)
+        #   ticks 4..5: Fire released (enters wait-for-press)
+        #   ticks 6..7: Fire pressed (triggers start/restart, enters release2 debounce)
+        #   ticks 8+  : Fire released (exits menu / game-over loop)
+        def update_matrix_for_tick(tick: int, code: int = fire_keycode) -> None:
+            for i in range(10):
+                matrix[i] = 0xFF
+            if tick in (1, 2, 3, 6, 7):
+                row = code & 0xFF
+                mask = (code >> 8) & 0xFF
+                matrix[row] &= (~mask) & 0xFF
+
+        def on_out(port: int, val: int) -> None:
+            nonlocal selected_row
+            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+                selected_row = val & 0x0F
+
+        def on_in(port: int) -> int:
+            nonlocal vsync_ticks
+            hi = port >> 8
+            if hi == 0xF5:
+                vsync_ticks += 1
+                update_matrix_for_tick(vsync_ticks)
+                return 0xFF
+            if hi == 0xF4 and 0 <= selected_row < 10:
+                return matrix[selected_row]
+            return 0xFF
+
+        vm.cpu.set_output_callback(on_out)
+        vm.cpu.set_input_callback(on_in)
+        vm.call(entry_symbol, max_ticks=5_000_000)
+
+        # Must have waited through initial held-fire debounce, press, and post-press release
+        assert vsync_ticks >= 8, (
+            f"{entry_symbol} returned too early on 0x{fire_keycode:04X} (ticks={vsync_ticks})"
+        )
+        # Rows 0..8 were never pressed
+        assert matrix[:9] == [0xFF] * 9
+
+
+def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> None:
+    """Verify clear_screen_asm zeroes 0xC000..0xFFFF fast without mutating dirty_groups or floor_heal_needed."""
+    vm.write_bytes(0xC000, b"\xA5" * 0x4000)
+    vm.write_u8(vm.addr("dirty_groups"), 0x05)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x12)
+
+    ticks = vm.call("clear_screen_asm")
+    assert ticks < 400_000, f"clear_screen_asm too slow: {ticks} T-states"
+    assert vm.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
+    assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12

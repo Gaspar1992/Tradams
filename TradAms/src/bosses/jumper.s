@@ -25,6 +25,10 @@
 .globl ai_axis_step_asm
 .globl ai_burst_exhaust_advance_asm
 .globl set_enemy_sprite_cleanly_asm
+.globl sfx_play_shot_asm
+.globl sfx_play_explosion_asm
+.globl enemy_hit_flash
+.globl mark_enemy_c_dirty_asm
 
 ;;===============================================================================
 ;; JUMPER BOSS (type 3): 12x48, three times the player in each axis.
@@ -100,7 +104,16 @@ jumper_state_machine::
 _js_crouch:
     ld hl , #jumper_timer
     dec (hl)
+    jr z  , _js_start_jump
+    ld a  , (hl)
+    cp #3
     ret nz
+    call sfx_play_shot_asm
+    ld a  , #6
+    ld (enemy_hit_flash) , a
+    ld c  , #0
+    jp mark_enemy_c_dirty_asm
+_js_start_jump:
     ld a  , (player_position)       ;; Target = player position, centred
     sub #JUMPER_CENTER_X
     jr nc , _js_tx_ok
@@ -141,6 +154,7 @@ _js_jump:
     dec (hl)
     ret nz
 _js_begin_land:
+    call sfx_play_explosion_asm
     ld a  , #JUMPER_PHASE_LAND
     ld (jumper_phase) , a
     ld a  , #JUMPER_LAND_TICKS

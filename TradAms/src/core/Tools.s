@@ -25,14 +25,11 @@
 
 .include "src/constants.inc"
 
-SCREEN_W_IT = SCREEN_W / #10
-SCREEN_H_IT = SCREEN_H / #10
-
 pvideomem          = #0xC000  ;; First byte of video memory
 frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
-dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: enemies
+dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: enemies, Bit 3: stairs
 MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 mask_lut_ready:: .db #0
@@ -44,12 +41,13 @@ _dmb_fill:       .db #0
 .globl StringBuffer
 .globl check_obstacle_collision_asm
 
-.globl clear_entity_position
 .globl mark_special_dirty_if_overlap_asm
 .globl mark_objects_dirty_if_overlap_asm
 .globl mark_enemies_dirty_if_overlap_asm
 .globl mark_mines_dirty_if_overlap_asm
 .globl player_position
+.globl set_stairs
+.globl exit_position
 
 .area _CODE 
 
@@ -162,6 +160,11 @@ mark_overlap_dirty_entity_asm::
     call mark_objects_dirty_if_overlap_asm
     call mark_enemies_dirty_if_overlap_asm
     call mark_player_dirty_if_overlap_asm
+    push af
+    ld a  , (set_stairs)
+    or a
+    call nz , _mark_stairs_dirty_if_overlap
+    pop af
     jp   mark_mines_dirty_if_overlap_asm
 
 ;; ============================================================================
@@ -360,6 +363,62 @@ _mpd_done:
     pop de
     pop bc
     pop af
+ret
+
+;;===============================================================================
+;; _MARK_STAIRS_DIRTY_IF_OVERLAP
+;; Input: HL => cleaned TEntity (x,w,lx,y,h,ly); caller guarantees set_stairs != 0
+;; and preserves AF. Sets dirty_groups bit 3 if the cleaned rect overlaps
+;; exit_position. Preserves: BC, DE, HL, IX, IY.
+;;===============================================================================
+_mark_stairs_dirty_if_overlap:
+    ld a  , (dirty_groups)
+    bit 3 , a
+    ret nz
+    push bc
+    push de
+    push hl
+    inc hl
+    ld a  , (hl)                    ;; w
+    inc hl
+    ld d  , (hl)                    ;; D = lx
+    add d
+    ld e  , a                       ;; E = lx + w
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; h
+    inc hl
+    ld b  , (hl)                    ;; B = ly
+    add b
+    ld c  , a                       ;; C = ly + h
+
+    ld hl , #exit_position
+    ld a  , (hl)                    ;; ex
+    cp e
+    jr nc , _msd_done
+    inc hl
+    add (hl)                        ;; ex + ew
+    dec hl
+    cp d
+    jr c  , _msd_done
+    jr z  , _msd_done
+    inc hl
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; ey
+    cp c
+    jr nc , _msd_done
+    inc hl
+    add (hl)                        ;; ey + eh
+    cp b
+    jr c  , _msd_done
+    jr z  , _msd_done
+    ld hl , #dirty_groups
+    set 3 , (hl)
+_msd_done:
+    pop hl
+    pop de
+    pop bc
 ret
 
 ;; ============================================================================
@@ -564,7 +623,7 @@ ret
 ;; Input parameters :  HL => Pointer to TEntity (Positions => X Pos OR X LPos)
 ;; Return Values: DE => Position Value (X , Y)   
 ;;===============================================================================
-position_entity:
+position_entity::
     push hl                         ;; Save Entity Pointer
     ld c , (hl)                     ;; C  = X Pos || X LPos
 
@@ -857,99 +916,18 @@ Div_NXTB:
 RET
 ;; ============================================================================
 ;; clear_screen_asm
-;;   Clears the entire 80x200 Mode 1 screen by tiling 20x20 black boxes via
-;;   clean_last_position_entity.
+;;   Zeroes the entire 16 KiB Amstrad CPC VRAM (0xC000..0xFFFF) directly
+;;   without invoking entity overlap scans or mutating dirty flags.
 ;; Inputs: None.
-;; Outputs: None.
-;; Preserves: None (clobbers A, BC, DE, HL, IX).
-;; ============================================================================
-clear_screen_asm::
-    ld ix , #clear_entity_position
-    ld 0(ix) , #0
-    ld 2(ix) , #0
-    ld 3(ix) , #0
-    ld 5(ix) , #0
-    ld c , #SCREEN_H_IT                 ;; Number of H iterations
-_h_loop:
-    ld b , #SCREEN_W_IT                 ;; Number of W iteratios
-_w_loop:
-    push bc                             ;; Save BC Values ---------(0)
-    ld hl , #clear_entity_position      ;; HL = Clear Entity Pos
-    call clean_last_position_entity     ;; 
-    ld hl , #clear_entity_position
-    ld  b , #20
-    ld  c , #0
-    call clear_entity_move_asm
-    pop bc 
-    djnz _w_loop
-    push bc 
-    ld hl , #clear_entity_position
-    ld (hl), #0
-    ld   c , #20
-    ld   b , #0
-    call clear_entity_move_asm
-    pop bc 
-    dec c 
-    jr nz , _h_loop
-ret
-;; ============================================================================
-;; clear_entity_move_asm
-;;   Moves a clearing TEntity within [0..SCREEN_W] x [0..SCREEN_H] and updates
-;;   its (last_x, last_y).
-;; Inputs: HL = TEntity ptr, B = dx, C = dy.
 ;; Outputs: None.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
 ;; ============================================================================
-clear_entity_move_asm::
-    push hl
-    ld d , #SCREEN_W        ;; D = MAX Screen Width
-    ld e , #0               ;; E = MIN Screen Width
-    call movement_entity_clear           ;; Calculate X Movement
-    inc hl                  ;; Next Position HL (Width)
-    inc hl                  ;; Next Position HL (X Last Position)
-    inc hl                  ;; Next Position HL (Y Position)
-    ld d , #SCREEN_H        ;; D = MAX Screen Height
-    ld e , #0               ;; E = MIN Screen Height
-    ld b , c                ;; B = C | TO PREPARE _Movement_ASM
-    call movement_entity_clear           ;; Calculate Y Movement
-    pop hl 
-    call update_entity_position
-ret
-;;===============================================================================
-;; FUNCTION MOVE_ENTITY_CLEAR_ASM
-;;
-;; Input parameters :  HL => Pointer to TEntity
-;;                      B => Force Movement
-;;                      D => Max Limit
-;;                      E => Min Limit
-;;===============================================================================
-movement_entity_clear:
-    ld a , b                ;; A = Mov(B)
-    or a                    ;; Active de Flags
-    ret z                   ;; IF A = 0
-    jp p , limit_clear_max  ;; IF A < 0
-    neg                     ;; Negate A
-    ld b , a                ;; B = -A
-    ld a , (hl)             ;; A = Pos(HL)
-    sub e                   ;; A = Pos(HL) - Min_Limit(E)
-limit_min_clear_bucle:
-    ret z                   ;; IF A = 0
-    dec (hl)                ;; (HL)Pos = (HL)Pos--
-    dec a                   ;; A = A--
-    djnz limit_min_clear_bucle    ;; IF B !=0
-ret
-
-limit_clear_max:
-    ld a , (hl)             ;; A = Pos(HL)
-    inc hl                  ;; Next Position HL (Width | Height)
-    add (hl)                ;; A = Pos(A) + (Width | Height)(HL)
-    dec hl                  ;; Previous Position HL (Pos X | Pos Y)
-    sub d                   ;; A = Pos(A) + (Width | Height)(HL) - Limit Max(D)
-limit_clear_max_bucle:
-    ret z                   ;; IF A = 0
-    inc (hl)                ;; (HL)Pos = (HL)Pos++
-    dec a                   ;; A = A--
-    djnz limit_clear_max_bucle    ;; IF B !=0
+clear_screen_asm::
+    ld hl , #0xC000
+    ld de , #0xC001
+    ld bc , #0x3FFF
+    ld (hl) , #0
+    ldir
 ret
 
 ;; ============================================================================

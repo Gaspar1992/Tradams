@@ -54,6 +54,7 @@
 .globl dirty_groups
 .globl enemy_dirty_mask
 .globl boss_bar_max_hp
+.globl boss_bar_last_hp
 .globl boss_bar_last_fill
 .globl boss_bar_last_enrage
 
@@ -409,6 +410,7 @@ _ssb_ms_next:
 _ssb_ms_done:
 	ld (boss_bar_max_hp) , a
 	ld a  , #0xFF
+	ld (boss_bar_last_hp) , a
 	ld (boss_bar_last_fill) , a
 	ld (boss_bar_last_enrage) , a
 	ld hl , #room_combat_locked
@@ -466,6 +468,7 @@ _setup_boss_common:
 	ld 3(iy) , a						;; Max Life
 	ld (boss_bar_max_hp) , a
 	ld a  , #0xFF
+	ld (boss_bar_last_hp) , a
 	ld (boss_bar_last_fill) , a
 	ld (boss_bar_last_enrage) , a
 	call _boss_calc_scaled_dmg

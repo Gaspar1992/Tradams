@@ -31,6 +31,7 @@
 .globl music_room_theme_asm
 .globl music_pause_duck
 .globl cpct_waitVSYNC_asm
+.globl cpct_setPALColour_asm
 ;; GENERAL
 .globl interruption_function
 .globl actual_action
@@ -131,6 +132,15 @@ max_unlocked_tier:: .db #0           ;; 0..4, persists across runs in RAM
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
 victory_flag:       .db #0
 menu_entropy_tick:: .db #0
+
+BORDER_HW_BLACK    = #0x14
+BORDER_HW_RED      = #0x0C
+BORDER_HW_YELLOW   = #0x0A
+BORDER_HW_GREEN    = #0x12
+BORDER_FLASH_TICKS = #6
+
+border_flash_timer::  .db #0
+border_flash_colour:: .db #BORDER_HW_BLACK
 
 code_input_buf::    .db #0 , #0 , #0 , #0 , #99
 code_input_len::    .db #0
@@ -283,9 +293,29 @@ _clm_not_reached:
 ret
 
 ;; ============================================================================
+;; is_any_key_or_joy0_fire_asm
+;;   Returns non-zero (NZ) if Joy0_Fire1 (0x1009), Joy0_Fire2 (0x2009), or any
+;;   keyboard key is pressed in the scanned CPC matrix buffer.
+;; Inputs: None (requires prior cpct_scanKeyboard_asm).
+;; Outputs: A != 0 (NZ) if pressed, A == 0 (Z) if released.
+;; Preserves: IX, IY (clobbers A, BC, D, HL).
+;; ============================================================================
+is_any_key_or_joy0_fire_asm:
+    ld hl , #0x1009                 ;; Joy0_Fire1
+    call cpct_isKeyPressed_asm
+    or a
+    ret nz
+    ld hl , #0x2009                 ;; Joy0_Fire2
+    call cpct_isKeyPressed_asm
+    or a
+    ret nz
+    jp cpct_isAnyKeyPressed_asm
+
+;; ============================================================================
 ;; main_menu
 ;;   Stops music, draws the main menu (plus dev tier banner in DEBUG_BUILD),
-;;   handles 'C' to open the secret codes screen, and starts a run on any key.
+;;   handles 'C' to open the secret codes screen, and starts a run on any key
+;;   or Joystick 0 fire press-and-release.
 ;; Inputs: None.
 ;; Outputs: Initializes player state before returning to game_bucle.
 ;; Preserves: None.
@@ -298,6 +328,11 @@ main_menu::
 .ifne DEBUG_BUILD
     call debug_menu_draw_asm
 .endif
+_mm_wait_release1:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _mm_wait_release1
 menu_bucle:
     call wait_vsync_reset_raster
     ld hl , #menu_entropy_tick
@@ -311,7 +346,7 @@ menu_bucle:
     or a
     jp nz , menu_bucle
 .endif
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jp z , menu_bucle
     ld a  , r
     ld hl , #menu_entropy_tick
@@ -319,6 +354,11 @@ menu_bucle:
     ld hl , #SEED
     xor (hl)
     ld (hl) , a
+_mm_wait_release2:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _mm_wait_release2
     call wait_vsync_reset_raster
     call clear_main_menu
     call initialize_player_asm
@@ -490,6 +530,7 @@ _gb_next_lvl:
     call generate_new_level_asm
     call music_room_theme_asm
 _change_actual_room:
+    call reset_border_flash_asm
     ld hl , #dirty_groups
     ld (hl) , #0xFF
     ld hl , #enemy_dirty_mask
@@ -567,6 +608,7 @@ continue_game_bucle:
     call draw_player_hud_asm
     call hud_draw_boss_bar_asm
     call update_wall_hardware_asm
+    call update_border_flash_asm
 .ifne DEBUG_BUILD
     call debug_draw_hud_asm
 .endif
@@ -597,6 +639,7 @@ ret
 
 level_transition_screen:
     call wait_vsync_reset_raster
+    call reset_border_flash_asm
     call clear_screen_asm
     call wait_vsync_reset_raster
     call draw_level_screen
@@ -614,6 +657,7 @@ pause_bucle:
     ld a  , #6
     ld (music_pause_duck) , a
     call wait_vsync_reset_raster
+    call reset_border_flash_asm
     call draw_pause_screen
 _pause_wait_rel1:
     call wait_vsync_reset_raster
@@ -642,6 +686,7 @@ _pause_wait_rel2:
     ld a  , #0xFF
     ld (enemy_dirty_mask) , a
     call draw_room_obstacles_asm
+    call draw_stairs_asm
     call draw_objects_asm
     call draw_all_enemies_asm
     call draw_player_asm
@@ -649,7 +694,7 @@ _pause_wait_rel2:
     ld (music_pause_duck) , a
 ret
 
-game_over_bucle:
+game_over_bucle::
     call wait_vsync_reset_raster
     ld a  , (victory_flag)
     or a
@@ -661,17 +706,17 @@ _gob_victory:
 _go_wait_release1:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release1
 _go_wait_press:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr z , _go_wait_press
 _go_wait_release2:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release2
     call wait_vsync_reset_raster
     call clear_screen_asm
@@ -686,7 +731,7 @@ ret
 ;; Outputs: A = 0 (Z set); room_walls_drawn = 0; breached_room_hard = 0.
 ;; Preserves: None (clobbers AF, BC, DE, HL, IX, IY).
 ;; ============================================================================
-reset_room_state:
+reset_room_state::
     call reset_objects_asm
     call reset_enemies_room_asm
     call reset_enemy_hazards_asm
@@ -697,6 +742,7 @@ reset_room_state:
     call reset_special_room_asm
     call hud_reset_boss_bar_asm
     call hud_clear_msg_asm
+    call reset_border_flash_asm
     xor a
     ld hl , #room_walls_drawn
     ld (hl) , a
@@ -717,4 +763,54 @@ wait_vsync_reset_raster:
     xor a
     ld (raster_zone) , a
 ret
+
+;; ============================================================================
+;; trigger_border_flash_asm
+;;   Arms a timed 50Hz Gate Array border flash without writing hardware inside
+;;   the 300Hz ISR.
+;; Inputs: A = CPC hardware colour index (0x00..0x1F, e.g. 0x0C red, 0x0A yellow, 0x12 green).
+;; Outputs: border_flash_colour = A, border_flash_timer = BORDER_FLASH_TICKS.
+;; Preserves: BC, DE, HL, IX, IY (clobbers AF).
+;; ============================================================================
+trigger_border_flash_asm::
+    ld (border_flash_colour) , a
+    ld a  , #BORDER_FLASH_TICKS
+    ld (border_flash_timer) , a
+ret
+
+;; ============================================================================
+;; update_border_flash_asm
+;;   Per-frame 50Hz border flash driver. Returns immediately when inactive;
+;;   applies border_flash_colour while active and restores black (#0x1410)
+;;   when border_flash_timer reaches 0.
+;; Inputs: None.
+;; Outputs: Updates Gate Array border register 0x10 when timer > 0.
+;; Preserves: DE, IX, IY (clobbers AF, BC, HL).
+;; ============================================================================
+update_border_flash_asm::
+    ld hl , #border_flash_timer
+    ld a  , (hl)
+    or a
+    ret z
+    dec (hl)
+    jr z  , reset_border_flash_asm
+    ld a  , (border_flash_colour)
+    ld h  , a
+    ld l  , #0x10
+    jp cpct_setPALColour_asm
+
+;; ============================================================================
+;; reset_border_flash_asm
+;;   Cancels any active border flash and immediately restores black (#0x1410).
+;; Inputs: None.
+;; Outputs: border_flash_timer = 0, border_flash_colour = 0x14, border = black.
+;; Preserves: DE, IX, IY (clobbers AF, BC, HL).
+;; ============================================================================
+reset_border_flash_asm::
+    xor a
+    ld (border_flash_timer) , a
+    ld a  , #BORDER_HW_BLACK
+    ld (border_flash_colour) , a
+    ld hl , #0x1410
+    jp cpct_setPALColour_asm
 
