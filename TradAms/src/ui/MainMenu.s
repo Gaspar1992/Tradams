@@ -154,12 +154,16 @@ palette_size 	= #4
 
 ;;===============================================================================
 ;; FUNCTION DRAW_MAIN_MENU
-;; Decompresses title/HQ sprites to 0x9D00..0xA529, draws all four menu
-;; sprite blocks, and renders the main menu option sentences.
+;; Restores palette_GREEN (4 entries), decompresses title/HQ sprites to
+;; 0x9D00..0xA529, draws all four menu sprite blocks, and renders the main menu
+;; option sentences.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 draw_main_menu::
+	ld hl , #palette_GREEN
+	ld de , #palette_size			;; DE = Palette Size
+	call cpct_setPalette_asm		;; Set Palette
 	ld hl , #MAIN_MENU_PACK_ZX7B_END
 	ld de , #0xA529
 	call cpct_zx7b_decrunch_s_asm
