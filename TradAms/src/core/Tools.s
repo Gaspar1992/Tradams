@@ -687,40 +687,41 @@ ret
 ;;   Performs 2D AABB overlap test between two TEntity structs.
 ;; Inputs: IX = first TEntity ptr, IY = second TEntity ptr.
 ;; Outputs: A = 1 if overlapping, 0 if disjoint.
-;; Preserves: BC, DE, HL (advances IX and IY by 3 bytes).
+;; Preserves: BC, DE, HL, IX, IY.
 ;; ============================================================================
 collision_entities_asm::
-    call axis_collision
-    inc ix                      ;; Next Position IX (Width)
-    inc iy                      ;; Next Position IY (Width)
-    inc ix                      ;; Next Position IX (X LPos)
-    inc iy                      ;; Next Position IY (X LPos)
-    inc ix                      ;; Next Position IX (Y Pos)
-    inc iy                      ;; Next Position IY (Y Pos)
-    or a                        ;; Active Flags
-    jr nz , axis_collision      ;; IF A != 0 CHECK COLLISION
-ret
+    ;; X-axis overlap check: x1 + w1 > x2 && x2 + w2 > x1
+    ld a , 0(ix)                ;; First Entity X Pos
+    add 1(ix)                   ;; A = X1 + W1
+    cp 0(iy)                    ;; Unsigned compare with Second Entity X Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
 
-axis_collision:
-    ld a , (ix)         ;; First Entity X/Y Pos
-    add 1(ix)           ;; A = X/Y Pos(A) + Width/Height(IX) 
-    cp (iy)             ;; Unsigned compare with Second Entity X/Y Pos
-    jr c , no_collision ;; No collision
-    jr z , no_collision ;; No collision
+    ld a , 0(iy)                ;; Second Entity X Pos
+    add 1(iy)                   ;; A = X2 + W2
+    cp 0(ix)                    ;; Unsigned compare with First Entity X Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
 
-    ;; Second Check
+    ;; Y-axis overlap check: y1 + h1 > y2 && y2 + h2 > y1
+    ld a , 3(ix)                ;; First Entity Y Pos
+    add 4(ix)                   ;; A = Y1 + H1
+    cp 3(iy)                    ;; Unsigned compare with Second Entity Y Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
 
-    ld a , (iy)         ;; Second Entity X/Y Pos 
-    add 1(iy)           ;; A = X/Y Pos(A) + Width/Height(IY)
-    cp (ix)             ;; Unsigned compare with First Entity X/Y Pos
-    jr c , no_collision ;; No collision
-    jr z , no_collision ;; No collision
+    ld a , 3(iy)                ;; Second Entity Y Pos
+    add 4(iy)                   ;; A = Y2 + H2
+    cp 3(ix)                    ;; Unsigned compare with First Entity Y Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
+
     ld a , #1
-ret
+    ret
 
 no_collision:
-    ld a , #0
-ret
+    xor a
+    ret
 ;; ============================================================================
 ;; simple_loop_inc_hl / get_indexed_ptr_asm
 ;;   Adds an unsigned 8-bit offset A to 16-bit base pointer HL.

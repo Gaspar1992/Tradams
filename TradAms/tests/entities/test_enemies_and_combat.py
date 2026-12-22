@@ -711,3 +711,76 @@ def test_puzzle_wave_rejects_conflicting_coords_when_all_nudges_fail(vm: TradAms
     for slot in range(3):
         assert vm.read_u8(vm.addr("all_defined_enemies") + slot * 5) == 0
 
+
+def test_multi_bullet_collision_hits_enemy_after_earlier_bullet_misses(vm: TradAmsVM) -> None:
+    """Regression: bullet 1 missing enemy slot 0 must not shift IX before bullet 2 is tested."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Single active Robot in slot 0 at (40, 80, 4x16) with 15 HP
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_u8(vm.cpu.hl + 2, 15)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Bullet 0 misses at (10, 82); Bullet 1 hits enemy slot 0 at (40, 82)
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 20, 2, 5, 1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 2)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=10, w=2, y=82, h=6, lx=10, ly=82)
+    vm.call("get_attack_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6, lx=40, ly=82)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 10
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 5) == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 1
+
+
+def test_shop_purchase_clears_price_tag_vram_at_item_position(vm: TradAmsVM) -> None:
+    """Regression: _col_obj_buy must read unshifted IX to erase the 4x8 price tag below the item."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.write_u8(vm.addr("object_room_variant"), 0)
+    vm.write_u8(vm.addr("player_bag"), 10)  # 10 coins
+
+    # Place priced item (ID 7 = +1 damage, price 3) in slot 0 at (x=22, y=60, w=4, h=8)
+    vm.call("set_priced_object_screen_asm", d=7, bc=(60 << 8) | 22, a=3)
+    obj_pos = vm.addr("all_position_objects")
+    obj_x = vm.read_u8(obj_pos)
+    obj_y = vm.read_u8(obj_pos + 3)
+    obj_h = vm.read_u8(obj_pos + 4)
+    assert (obj_x, obj_y, obj_h) == (22, 60, 8)
+
+    # Populate slot 1 position bytes so a shifted IX (+3) would target (x=60, y=46)
+    vm.write_entity(obj_pos + 6, x=40, w=4, y=100, h=8)
+
+    price_x, price_y = obj_x, obj_y + obj_h + 2  # (22, 70)
+    shifted_x, shifted_y = obj_y, 40 + 4 + 2     # (60, 46)
+    unrelated_x, unrelated_y = 22, 96
+
+    for dy in range(8):
+        vm.write_bytes(vm.cpc_vram_addr(price_x, price_y + dy), b"\xAA\xAA\xAA\xAA")
+        vm.write_bytes(vm.cpc_vram_addr(shifted_x, shifted_y + dy), b"\x55\x55\x55\x55")
+        vm.write_bytes(vm.cpc_vram_addr(unrelated_x, unrelated_y + dy), b"\x55\x55\x55\x55")
+
+    # Overlap player with shop item and purchase
+    vm.write_entity(vm.addr("player_position"), x=obj_x, w=4, y=obj_y, h=16)
+    vm.call("objects_collision_asm")
+
+    assert vm.read_u8(vm.addr("player_bag")) == 7
+    assert vm.read_u8(vm.addr("all_objects_price")) == 0
+    for dy in range(8):
+        assert vm.read_bytes(vm.cpc_vram_addr(price_x, price_y + dy), 4) == b"\x00\x00\x00\x00"
+        assert vm.read_bytes(vm.cpc_vram_addr(shifted_x, shifted_y + dy), 4) == b"\x55\x55\x55\x55"
+        assert vm.read_bytes(vm.cpc_vram_addr(unrelated_x, unrelated_y + dy), 4) == b"\x55\x55\x55\x55"
+
+
