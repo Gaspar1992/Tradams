@@ -711,3 +711,107 @@ def test_puzzle_wave_rejects_conflicting_coords_when_all_nudges_fail(vm: TradAms
     for slot in range(3):
         assert vm.read_u8(vm.addr("all_defined_enemies") + slot * 5) == 0
 
+
+def test_tier_weighted_enemy_pools_shift_across_tiers_room_and_wave(vm: TradAmsVM) -> None:
+    """Verify set_enemies_room_asm and spawn_puzzle_wave_asm shift enemy composition across Tiers 0..4."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("active_room_enemy_cap"), 0)
+
+    tier_expected = {
+        1: {0, 1, 2},                     # Tier 0: basic Bomber, Robot, Turret
+        3: {0, 1, 2, 8, 10},              # Tier 1: introduces Charger, Hopper
+        6: {0, 1, 2, 8, 9, 10, 11},       # Tier 2: full 7-archetype mix
+        10: {2, 8, 9, 10, 11},            # Tier 3: late-tier heavy mix
+        14: {8, 9, 10, 11},               # Tier 4: elite Charger, Sentinel, Hopper, Mole
+    }
+
+    for lvl, allowed in tier_expected.items():
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        seen_room = set()
+        for i in range(60):
+            vm.call("reset_enemies_room_asm")
+            vm.call("cpct_getRandom_lcg_u8_asm", hl=i)
+            vm.call("set_enemies_room_asm")
+            for slot in range(8):
+                row = vm.read_bytes(vm.addr("all_defined_enemies") + slot * 5, 5)
+                if row[0] == 1:
+                    assert row[3] in allowed, f"lv={lvl} room spawned unexpected type {row[3]}"
+                    seen_room.add(row[3])
+        assert seen_room == allowed, f"lv={lvl} room seen {seen_room} != {allowed}"
+
+    # Verify spawn_puzzle_wave_asm also respects tier pools (Tier 0 vs Tier 4)
+    for lvl, allowed in ((1, {0, 1, 2}), (14, {8, 9, 10, 11})):
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        seen_wave = set()
+        for i in range(60):
+            vm.call("cpct_getRandom_lcg_u8_asm", hl=i)
+            vm.call("spawn_puzzle_wave_asm", bc=0x6426)
+            for slot in range(3):
+                row = vm.read_bytes(vm.addr("all_defined_enemies") + slot * 5, 5)
+                if row[0] == 1:
+                    assert row[3] in allowed, f"lv={lvl} wave spawned unexpected type {row[3]}"
+                    seen_wave.add(row[3])
+        assert seen_wave == allowed, f"lv={lvl} wave seen {seen_wave} != {allowed}"
+
+
+def test_set_enemy_skills_scales_common_by_tier_and_preserves_bosses_and_clamps(vm: TradAmsVM) -> None:
+    """Verify deterministic HP/speed scaling in set_enemy_skills, boss invariance, and variant clamping."""
+    vm.call("reset_enemies_room_asm")
+    def_addr = vm.addr("all_defined_enemies")
+    skills_addr = vm.addr("all_enemy_skills")
+
+    # Robot (type 1): base [spX=1, spY=1, hp=8, max=8, dmg=1]
+    expected_robot = [
+        (1, 1, 1, 8),   # Tier 0: exact base stats
+        (3, 1, 1, 10),  # Tier 1: +2 HP
+        (6, 1, 1, 12),  # Tier 2: +4 HP
+        (10, 2, 2, 14), # Tier 3: +6 HP, +1 speed
+        (14, 2, 2, 18), # Tier 4: +10 HP, +1 speed
+    ]
+    for lvl, exp_spx, exp_spy, exp_hp in expected_robot:
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        vm.write_bytes(def_addr, [1, 0, 0, 1, 0])
+        vm.call("set_enemy_skills", c=0, ix=def_addr)
+        sk = vm.read_bytes(skills_addr, 8)
+        assert (sk[0], sk[1], sk[2], sk[3]) == (exp_spx, exp_spy, exp_hp, exp_hp), (
+            f"lv={lvl} robot skills {list(sk[:4])}"
+        )
+
+    # Turret (type 2): stationary (spX=0, spY=0) must remain stationary at Tier 4 while HP scales
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.write_bytes(def_addr, [1, 0, 0, 2, 0])
+    vm.call("set_enemy_skills", c=0, ix=def_addr)
+    sk_turret = vm.read_bytes(skills_addr, 8)
+    assert (sk_turret[0], sk_turret[1], sk_turret[2], sk_turret[3]) == (0, 0, 18, 18)
+
+    # Charger (type 8, enemy_skills_ext): base [1, 2, 10, 10] -> Tier 4 [2, 3, 20, 20]
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.write_bytes(def_addr, [1, 0, 0, 8, 0])
+    vm.call("set_enemy_skills", c=0, ix=def_addr)
+    sk_charger = vm.read_bytes(skills_addr, 8)
+    assert (sk_charger[0], sk_charger[1], sk_charger[2], sk_charger[3]) == (2, 3, 20, 20)
+
+    # Boss IDs (3..7): set_enemy_skills must NOT apply common-enemy tier bonuses
+    for boss_id in range(3, 8):
+        vm.write_u8(vm.addr("actual_level"), 1)
+        vm.write_bytes(def_addr, [1, 0, 0, boss_id, 0])
+        vm.call("set_enemy_skills", c=0, ix=def_addr)
+        sk_t0 = vm.read_bytes(skills_addr, 8)
+        vm.write_u8(vm.addr("actual_level"), 16)
+        vm.call("set_enemy_skills", c=0, ix=def_addr)
+        sk_t4 = vm.read_bytes(skills_addr, 8)
+        assert sk_t4 == sk_t0, f"boss type {boss_id} changed across tiers: {sk_t0} -> {sk_t4}"
+
+    # apply_enemy_variant_asm clamps spX<=3, spY<=4, HP<=125, dmg<=10 and keeps stationary at 0
+    vm.write_bytes(skills_addr, [3, 4, 124, 124, 10, 0, 0, 0])
+    vm.call("apply_enemy_variant_asm", c=0, a=0x07)
+    sk_clamped = vm.read_bytes(skills_addr, 8)
+    assert (sk_clamped[0], sk_clamped[1], sk_clamped[2], sk_clamped[3], sk_clamped[4]) == (3, 4, 125, 125, 10)
+
+    vm.write_bytes(skills_addr, [0, 0, 18, 18, 1, 0, 0, 0])
+    vm.call("apply_enemy_variant_asm", c=0, a=0x01)
+    sk_stat = vm.read_bytes(skills_addr, 8)
+    assert (sk_stat[0], sk_stat[1]) == (0, 0)
+
+
