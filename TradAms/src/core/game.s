@@ -27,8 +27,9 @@
 .globl cpct_isKeyPressed_asm
 .globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
-.globl music_stop_asm
+.globl music_set_theme_asm
 .globl music_room_theme_asm
+.globl music_pause_duck
 .globl cpct_waitVSYNC_asm
 ;; GENERAL
 .globl interruption_function
@@ -105,6 +106,7 @@
 ;;LEVEL && ROOMS
 .globl change_room_asm
 .globl generate_new_level_asm
+.globl SEED
 .globl draw_room_asm
 .globl draw_room_obstacles_asm
 .globl draw_dirty_obstacles_asm
@@ -128,6 +130,7 @@
 max_unlocked_tier:: .db #0           ;; 0..4, persists across runs in RAM
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
 victory_flag:       .db #0
+menu_entropy_tick:: .db #0
 
 code_input_buf::    .db #0 , #0 , #0 , #0 , #99
 code_input_len::    .db #0
@@ -288,7 +291,8 @@ ret
 ;; Preserves: None.
 ;; ============================================================================
 main_menu::
-    call music_stop_asm
+    ld a  , #3                      ;; Title theme
+    call music_set_theme_asm
     call wait_vsync_reset_raster
     call draw_main_menu
 .ifne DEBUG_BUILD
@@ -296,6 +300,8 @@ main_menu::
 .endif
 menu_bucle:
     call wait_vsync_reset_raster
+    ld hl , #menu_entropy_tick
+    inc (hl)
     call cpct_scanKeyboard_asm
     ld hl , #0x4007                 ;; Key_C -> enter secret codes screen
     call cpct_isKeyPressed_asm
@@ -307,6 +313,12 @@ menu_bucle:
 .endif
     call cpct_isAnyKeyPressed_asm
     jp z , menu_bucle
+    ld a  , r
+    ld hl , #menu_entropy_tick
+    add a , (hl)
+    ld hl , #SEED
+    xor (hl)
+    ld (hl) , a
     call wait_vsync_reset_raster
     call clear_main_menu
     call initialize_player_asm
@@ -567,7 +579,13 @@ _game_over:
     xor a
     ld (victory_flag) , a
 _end_run_common:
-    call music_stop_asm
+    ld a  , (victory_flag)
+    or a
+    ld a  , #4                      ;; Game-over stinger
+    jr z  , _erc_play_stinger
+    inc a                           ;; 5 = Victory stinger
+_erc_play_stinger:
+    call music_set_theme_asm
     ;; Wait VSYNC
     call wait_vsync_reset_raster
     call reset_room_state
@@ -593,6 +611,8 @@ _level_wait_loop:
 ret
 
 pause_bucle:
+    ld a  , #6
+    ld (music_pause_duck) , a
     call wait_vsync_reset_raster
     call draw_pause_screen
 _pause_wait_rel1:
@@ -625,6 +645,8 @@ _pause_wait_rel2:
     call draw_objects_asm
     call draw_all_enemies_asm
     call draw_player_asm
+    xor a
+    ld (music_pause_duck) , a
 ret
 
 game_over_bucle:

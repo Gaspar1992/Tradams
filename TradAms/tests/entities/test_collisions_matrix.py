@@ -273,7 +273,7 @@ def test_enemy_bullet_blocked_by_obstacle_and_respects_player_invulnerability(vm
     # Obstacle at (42, 80) blocks bullet moving RIGHT from (38, 80)
     vm.write_u8(vm.addr("room_obstacles_count"), 1)
     vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
-    shooter = 0x7000
+    shooter = 0x9000
     vm.write_entity(shooter, x=36, w=4, y=80, h=16)
     vm.call("spawn_enemy_bullet_asm", iy=shooter, a=2)  # RIGHT
     hz = vm.addr("enemy_hazards")
@@ -431,3 +431,139 @@ def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: T
     t_rpo = vm.call("redraw_player_if_enemy_overlap_asm")
     assert t_pec < 2_000, f"player_enemies_collision_asm too slow: {t_pec}T"
     assert t_rpo < 2_000, f"redraw_player_if_enemy_overlap_asm too slow: {t_rpo}T"
+
+
+def test_overlapping_contact_enemies_deal_damage_once_per_frame(vm: TradAmsVM) -> None:
+    """Verify two overlapping contact enemies deal damage only once per frame while non-damaging overlaps continue."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Two overlapping Robots (type 1, EFLAG_CONTACT_DMG) in slots 0 and 1
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
+    )
+    for slot in (0, 1):
+        vm.call("get_enemy_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+
+    life0 = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life0 - 1
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
+
+    # Non-damaging overlap in slot 0 (Turret, type 2, no EFLAG_CONTACT_DMG) must still allow slot 1 Robot to hit
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, 0, 0, 2, 0, 1, 0, 0, 1, 0],
+    )
+    for slot in (0, 1):
+        vm.call("get_enemy_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+
+    life1 = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life1 - 1
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 150
+
+
+def test_non_piercing_bullet_hits_one_enemy_and_deactivates_before_draw(vm: TradAmsVM) -> None:
+    """Verify a non-piercing bullet hits only one overlapping enemy, clears active/count, and erases before draw."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    vm.clear_playfield_vram()
+
+    # Two overlapping Robots at (40, 80)
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
+    )
+    for slot in (0, 1):
+        vm.call("get_enemy_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_u8(vm.cpu.hl + 2, 15)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Single active non-piercing bullet overlapping both robots
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6, lx=40, ly=82)
+
+    # Render bullet into VRAM first so we can verify erasure on impact
+    vm.call("draw_attack_asm")
+    drawn_bytes = [
+        vm.read_u8(vm.cpc_vram_addr(40 + dx, 82 + dy))
+        for dy in range(6)
+        for dx in range(2)
+    ]
+    assert any(b != 0 for b in drawn_bytes)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    # Only enemy 0 takes damage; enemy 1 is untouched
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 10
+    vm.call("get_enemy_skills", bc=1)
+    assert vm.read_u8(vm.cpu.hl + 2) == 15
+
+    # Bullet is deactivated immediately before draw_attack_asm
+    assert vm.read_u8(atk) == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+
+    # Calling draw_attack_asm does not redraw the spent bullet; VRAM remains erased
+    vm.call("draw_attack_asm")
+    erased_bytes = [
+        vm.read_u8(vm.cpc_vram_addr(40 + dx, 82 + dy))
+        for dy in range(6)
+        for dx in range(2)
+    ]
+    assert all(b == 0 for b in erased_bytes)
+
+
+def test_second_active_bullet_hits_second_enemy_after_first_bullet_dies(vm: TradAmsVM) -> None:
+    """Verify killing bullet 0 mid-pass does not truncate active_attack_list before bullet 1 hits enemy 1."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Two separate Robots at (20, 80) and (50, 80)
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
+    )
+    for slot, rx in ((0, 20), (1, 50)):
+        vm.call("get_enemy_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=rx, w=4, y=80, h=16)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_u8(vm.cpu.hl + 2, 15)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Two active non-piercing bullets, one on each enemy
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 20, 2, 5, 1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 2)
+    for slot, bx in ((0, 20), (1, 50)):
+        vm.call("get_attack_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=bx, w=2, y=82, h=6, lx=bx, ly=82)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    for slot in (0, 1):
+        vm.call("get_enemy_skills", bc=slot)
+        assert vm.read_u8(vm.cpu.hl + 2) == 10
+        assert vm.read_u8(atk + slot * 5) == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+

@@ -70,13 +70,15 @@ ret
 
 ;; ============================================================================
 ;; _main
-;;   Entry point called at startup. Runs one-time hardware/sprite initialization
+;;   Entry point called at startup. Places SP at 0xC000 (below VRAM, above
+;;   high-RAM sprite buffers), runs one-time hardware/sprite initialization,
 ;;   and transfers control to main_game_bucle.
 ;; Inputs: None.
 ;; Outputs: None.
 ;; Preserves: None.
 ;; ============================================================================
 _main::
+	ld sp, #0xC000
 	call initialize
 	call main_game_bucle	
 ret

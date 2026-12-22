@@ -26,6 +26,9 @@ keys:
 
 number_actions 	= #8		  ;; Number of Used Keys
 key_p_code      = #0x0803     ;; KEY_P (Pause alias) | 5
+key_m_code      = #0x4004     ;; KEY_M (Audio mute toggle)
+
+key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
 
 
 
@@ -39,6 +42,7 @@ key_p_code      = #0x0803     ;; KEY_P (Pause alias) | 5
 .globl cpct_isKeyPressed_asm
 
 .globl actual_action
+.globl audio_muted
 
 
 
@@ -64,6 +68,25 @@ keyboard_function::
 	jr z , _key_p_not_pressed
 	set 5 , c					;; OR KEY_P into pause bit 5
 _key_p_not_pressed:
+	push bc						;; Save bitmask in C
+	ld hl , #key_m_code			;; Audio mute toggle: KEY_M (0x4004)
+	call cpct_isKeyPressed_asm
+	or a
+	jr z , _key_m_released
+	ld a , (key_m_prev)
+	or a
+	jr nz , _key_m_done
+	ld a , #1
+	ld (key_m_prev) , a
+	ld a , (audio_muted)
+	xor #1
+	ld (audio_muted) , a
+	jr _key_m_done
+_key_m_released:
+	xor a
+	ld (key_m_prev) , a
+_key_m_done:
+	pop bc						;; Recover bitmask in C
 	ld hl , #actual_action		;; Actual_Action
 	ld (hl) , c					;; Store bitmask
 	ld a , c

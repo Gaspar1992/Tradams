@@ -160,6 +160,7 @@ glitch_return_dir::   .db #0
 
 ;; TOOLS
 .globl simple_loop_inc_hl
+.globl sfx_play_id_asm
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
@@ -321,6 +322,8 @@ check_door_changes::
 	ld a , #1								;; A = Position in Player Bag
 	ld e , #-1								;; E = Number of Keys Consumed(NEG)
 	call player_add_consumables_values_asm
+	ld a , #7
+	call sfx_play_id_asm
 	ld ix , #actual_room					;; IX = Actual Room
 	pop bc 
 	push bc 								;; Save BC
@@ -586,6 +589,8 @@ _bd_dy_ok:
 	ld (hl) , #1
 	ld hl , #DOOR_MSG_BREACH
 	call hud_show_msg_asm
+	ld a  , #8
+	call sfx_play_id_asm
 	pop bc
 	jr _next_blast_door
 _bd_no_hit:
@@ -638,7 +643,8 @@ _sw_dy_ok:
 	call draw_door_room				;; B = secret_wall_dir, C = 1
 	ld hl , #DOOR_MSG_GLITCH
 	call hud_show_msg_asm
-ret
+	ld a  , #8
+	jp sfx_play_id_asm
 
 ;;===============================================================================
 ;; INIT_SECRET_WALL_ASM

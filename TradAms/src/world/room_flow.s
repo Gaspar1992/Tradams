@@ -88,6 +88,7 @@ down_initial_pos:   .db #0x24 , #0xA0
 .globl set_object_screen_asm
 .globl count_active_enemies_asm
 .globl room_combat_locked
+.globl sfx_play_id_asm
 .globl player_add_shot_flag_asm
 .globl pick_unlocked_item_id_asm
 .globl pick_boss_item_id_asm
@@ -576,6 +577,8 @@ _crc_rc_ok:
 	push af
 	call cpct_waitVSYNC_asm
 	call draw_connection_room
+	ld a  , #8
+	call sfx_play_id_asm
 	pop af
 	push af
 	cp #BOSSES_ROOM

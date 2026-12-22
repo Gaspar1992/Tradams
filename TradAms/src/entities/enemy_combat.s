@@ -43,6 +43,7 @@ _pec_y2: .db #0
 .globl check_other_enemy_collision_asm
 .globl all_attacks
 .globl active_attack_count
+.globl disabled_actual_attack
 .globl get_attack_position
 .globl max_attack_into_screen_asm
 .globl player_position
@@ -66,8 +67,10 @@ ENEMY_MOLE = #11
 .globl burrower_stunned
 .globl snake_damage_tail_asm
 .globl overlord_vulnerable
+.globl sfx_play_id_asm
 
 active_attack_list:  .ds 10
+_bec_list_len:       .db #0
 
 .area _CODE
 
@@ -111,6 +114,7 @@ _bec_scan_next:
 	inc c
 	djnz _bec_scan_atk
 	ld a  , (active_attack_count)
+	ld (_bec_list_len) , a
 	or a
 	ret z
 
@@ -164,6 +168,8 @@ _bec_damage:
 	ld hl , #enemy_hit_flash
 	call simple_loop_inc_hl
 	ld (hl) , #10
+	ld a  , #5
+	call sfx_play_id_asm
 _next_enemy_to_evaluate:
 	pop hl 								;; Discard defined enemy ptr --------(2B)
 	pop hl 								;; Recover active_enemy_list ptr ----(1B)
@@ -185,7 +191,8 @@ bullet_enemy_check_collision:
 	ld a  , (active_attack_count)
 	or a
 	ret z
-	ld  b , a							;; B = Active attack count
+	ld a  , (_bec_list_len)
+	ld  b , a							;; B = Scanned bullet list length
 	ld hl , #active_attack_list
 _loop_bullet_enemy_collision:
 	ld  c , (hl)						;; C = active attack slot index
@@ -231,6 +238,14 @@ _bec_pierce_hit:
 ret
 _bec_kill_bullet:
 	ld 2(iy) , #0						;; Bullet Life = 0
+	push iy								;; Save IY = attack struct ptr
+	push iy
+	pop ix								;; IX = attack struct ptr
+	call get_attack_position			;; HL = attack pos ptr (C = slot)
+	push hl
+	pop iy								;; IY = attack pos ptr
+	call disabled_actual_attack			;; Clears active, decrements count, erases sprite
+	pop iy								;; Restore IY = attack struct ptr for damage read
 	ld a , #1 							;; A = 1
 	or a 								;; Active Flags
 ret
@@ -442,6 +457,9 @@ _pec_hit_cleanup:
 	pop bc
 	pop ix
 	pop hl
+	ld a  , (player_damage_cooldown)
+	or a
+	ret nz
 	;; Reload D=px, E=px+pw after hit path
 	push hl
 	ld hl , #player_position

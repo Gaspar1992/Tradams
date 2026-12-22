@@ -224,6 +224,7 @@ object_room_variant:: .db #0
 .globl player_add_skills_values_asm
 .globl player_add_shot_flag_asm
 .globl run_items_collected
+.globl sfx_play_id_asm
 .globl player_add_consumables_values_asm
 .globl player_bag
 .globl player_position
@@ -564,6 +565,8 @@ _uo_ic_ok:
     call get_object_by_id           ;; Get Object By ID
     push hl                         ;; Save HL
     pop ix                          ;; Recover HL into IX
+    ld a  , #6
+    call sfx_play_id_asm
     ld a , 5(ix)                    ;; Player Part Objective (0=skill, 1=bag, 2=shot_flag)
     cp #2
     jr z  , _player_shot_flag
