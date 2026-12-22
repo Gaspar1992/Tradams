@@ -130,12 +130,14 @@ HUD_LBL_Q:     .db #17, #99                 ;; "Q" (dash ready)
 HUD_LBL_P:     .db #16, #99                 ;; "P" (SHOT_PIERCE)
 HUD_LBL_A:     .db #1, #99                  ;; "A" (SHOT_PARABOLIC)
 HUD_LBL_B:     .db #2, #99                  ;; "B" (SHOT_BOUNCE)
+HUD_LBL_M:     .db #13, #99                 ;; "M" (audio_muted)
 boss_bar_max_hp::     .db #0
 boss_bar_last_hp::    .db #0xFF
 boss_bar_last_fill::   .db #0xFF
 boss_bar_last_enrage:: .db #0xFF
 hud_last_dash_ready::  .db #0xFF
 hud_last_shot_flags::  .db #0xFF
+hud_last_audio_muted:: .db #0xFF
 hud_msg_timer:: .db #0
 hud_tmp_val:   .db #0
 
@@ -166,6 +168,7 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 .globl actual_room
 .globl room_combat_locked
 .globl all_defined_enemies
+.globl all_enemy_skills
 .globl get_enemy_skills
 .globl overlord_enraged
 
@@ -173,6 +176,7 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 .globl player_bag
 .globl player_dash_cd
 .globl player_shot_flags
+.globl audio_muted
 
 .globl int_to_string_asm
 .globl draw_sentence
@@ -198,6 +202,7 @@ _init_hud_loop:
 	ld a  , #0xFF
 	ld (hud_last_dash_ready) , a
 	ld (hud_last_shot_flags) , a
+	ld (hud_last_audio_muted) , a
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_HUD_ASM
@@ -301,8 +306,9 @@ _hud_draw_2dig:
 ret
 
 ;;===============================================================================
-;; DRAW_PLAYER_COMBAT_CUES_HUD (Row 1 unused gap X=40..47, Y=0..7)
-;; Dirty-tracked dash readiness (X=40..41) and active shot modifiers (X=43..47).
+;; DRAW_PLAYER_COMBAT_CUES_HUD (Row 1 unused gap X=40..48, Y=0..7)
+;; Dirty-tracked dash readiness (X=40..41), shot modifiers (X=43..47), and
+;; audio mute indicator (X=48).
 ;;===============================================================================
 draw_player_combat_cues_hud:
 	;; 1. Dash readiness: 1 if player_dash_cd == 0, else 0
@@ -359,7 +365,7 @@ _hd_chk_shots:
 	and #0x07
 	ld hl , #hud_last_shot_flags
 	cp (hl)
-	ret z
+	jr z  , _hd_chk_mute
 	ld (hl) , a
 	push af
 	;; Clear shot-modifier slots (43, 0, w=5, h=8)
@@ -389,9 +395,35 @@ _hd_chk_arc:
 	pop af
 _hd_chk_bnc:
 	bit 2 , a
-	ret z
+	jr z  , _hd_chk_mute
 	ld c  , #47
 	ld hl , #HUD_LBL_B
+	call _hd_draw_cue_char
+_hd_chk_mute:
+	;; 3. Audio mute indicator (X=48, Y=0..7)
+	ld a  , (audio_muted)
+	or a
+	jr z  , _hd_mute_val
+	ld a  , #1
+_hd_mute_val:
+	ld hl , #hud_last_audio_muted
+	cp (hl)
+	ret z
+	ld (hl) , a
+	push af
+	ld c  , #48
+	ld b  , #0
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	xor a
+	ld bc , #0x0801
+	call cpct_drawSolidBox_asm
+	pop af
+	or a
+	ret z
+	ld c  , #48
+	ld hl , #HUD_LBL_M
 _hd_draw_cue_char:
 	ld ix , #Sentences_values
 	ld 0(ix) , c
@@ -476,6 +508,10 @@ hud_update_msg_asm::
 hud_clear_msg_asm::
 	ld hl , #hud_msg_timer
 	ld (hl) , #0
+	ld a  , #0xFF
+	ld (boss_bar_last_hp) , a
+	ld (boss_bar_last_fill) , a
+	ld (boss_bar_last_enrage) , a
 	ld c  , #2
 	ld b  , #12
 	ld de , #0xC000
@@ -535,13 +571,18 @@ _hdb_inactive:
 	ld a  , (boss_bar_last_fill)
 	cp #0xFF
 	ret z
-	call hud_clear_msg_asm
+	ld a  , (hud_msg_timer)
+	or a
+	jp z  , hud_clear_msg_asm
 	ld a  , #0xFF
 	ld (boss_bar_last_hp) , a
 	ld (boss_bar_last_fill) , a
 	ld (boss_bar_last_enrage) , a
 	ret
 _hdb_active:
+	ld a  , (hud_msg_timer)
+	or a
+	ret nz
 	;; Check slot 0 enemy type (offset +3 in all_defined_enemies)
 	ld a  , (all_defined_enemies + 3)
 	cp #5                           ;; ENEMY_SNAKE_HEAD
@@ -587,16 +628,7 @@ _hdb_snake_next:
 	jr _hdb_have_hp
 
 _hdb_single_boss:
-	push af
-	ld c  , #0
-	call get_enemy_skills
-	inc hl
-	inc hl
-	ld a  , (hl)                    ;; cur_hp
-	pop bc                          ;; B = boss type
 	ld e  , #0
-	ld c  , a                       ;; save cur_hp
-	ld a  , b
 	cp #7                           ;; ENEMY_OVERLORD
 	jr nz , _hdb_no_enr
 	ld a  , (overlord_enraged)
@@ -604,7 +636,7 @@ _hdb_single_boss:
 	jr z  , _hdb_no_enr
 	ld e  , #1
 _hdb_no_enr:
-	ld a  , c
+	ld a  , (all_enemy_skills + 2)  ;; slot 0 cur_hp
 
 _hdb_have_hp:
 	;; A = cur_hp, E = enrage (0/1). Clamp cur_hp <= max_hp
