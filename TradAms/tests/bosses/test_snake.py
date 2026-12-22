@@ -215,6 +215,80 @@ def test_snake_self_eat_easter_egg_instakills(vm: TradAmsVM) -> None:
     assert vm.cpu.a == 0
 
 
+def test_snake_self_eat_message_encoding_and_vram(vm: TradAmsVM) -> None:
+    """Verify MSG_SNAKE_SELF_EAT uses 99-terminated CharSet indices and renders cleanly on row 2."""
+    expected_msg = [19, 14, 1, 11, 5, 0, 19, 5, 12, 6, 0, 5, 1, 20, 99]
+    msg_addr = vm.addr("MSG_SNAKE_SELF_EAT")
+    raw_msg = list(vm.read_bytes(msg_addr, len(expected_msg)))
+    assert raw_msg == expected_msg
+    assert raw_msg[-1] == 99
+    assert all(b == 0 or 1 <= b <= 39 for b in raw_msg[:-1])
+
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    # Seed sentinels adjacent to the clearable row-2 banner band (Y=12..17, X=2..77)
+    for x in range(80):
+        vm.write_u8(vm.cpc_vram_addr(x, 11), 0xAA)
+        vm.write_u8(vm.cpc_vram_addr(x, 18), 0xAA)
+    for y in range(12, 18):
+        for x in (0, 1, 78, 79):
+            vm.write_u8(vm.cpc_vram_addr(x, y), 0xAA)
+
+    row2_banner_addrs = {
+        vm.cpc_vram_addr(x, y)
+        for y in range(12, 18)
+        for x in range(2, 78)
+    }
+    vram_before = vm.read_bytes(0xC000, 0x4000)
+
+    # Arrange trail so slot 3 sits at (38, 92) and head steps right into it
+    trail_head = vm.read_u8(vm.addr("snake_trail_head"))
+    target_idx = (trail_head - 9) & 0x1F
+    vm.write_u8(vm.addr("snake_trail_x") + target_idx, 38)
+    vm.write_u8(vm.addr("snake_trail_y") + target_idx, 92)
+    vm.write_u8(vm.addr("snake_dir"), 2)  # RIGHT
+    vm.write_u8(vm.addr("snake_turn_timer"), 10)
+
+    vm.call("snake_head_state_machine")
+
+    assert vm.read_u8(vm.addr("snake_self_eat_triggered")) == 1
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    # 14-char message centered at X = (80 - 14) // 2 = 33, advancing X to 33 + 14 = 47 at Y = 12
+    assert vm.read_u8(vm.addr("Sentences_values")) == 47
+    assert vm.read_u8(vm.addr("Sentences_values") + 1) == 12
+
+    # Banner pixels appear strictly inside X=33..46, Y=12..17
+    assert vm.read_box_nonzero_count(33, 12, 14, 6) > 0
+    assert vm.read_box_nonzero_count(2, 12, 31, 6) == 0
+    assert vm.read_box_nonzero_count(47, 12, 31, 6) == 0
+
+    # All VRAM outside the row-2 banner band must be completely untouched
+    vram_after = vm.read_bytes(0xC000, 0x4000)
+    corrupted = [
+        (0xC000 + offset, b0, b1)
+        for offset, (b0, b1) in enumerate(zip(vram_before, vram_after))
+        if b0 != b1 and (0xC000 + offset) not in row2_banner_addrs
+    ]
+    assert corrupted == [], f"Unexpected VRAM writes outside row 2: {corrupted[:8]}"
+
+    # Direct clear erases the banner and resets timer
+    vm.call("hud_clear_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+    # Timed auto-clear via hud_update_msg_asm clears cleanly after 50 ticks
+    vm.call("hud_show_msg_asm", hl=msg_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_box_nonzero_count(33, 12, 14, 6) > 0
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+
 def test_snake_reset_and_partial_tail_damage_flashes(vm: TradAmsVM) -> None:
     """Verify Snake reset restores initial state and partial tail hits trigger flash feedback."""
     vm.call("reset_enemies_room_asm")

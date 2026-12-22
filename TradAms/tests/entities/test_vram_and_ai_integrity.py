@@ -440,7 +440,7 @@ def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) 
     vm.call("get_enemy_skills", bc=0)
     vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
     vm.write_u8(vm.addr("enemy_hit_flash") + 24, 50)
-    miner = 0x7000
+    miner = 0x9000
     vm.write_entity(miner, x=24, w=4, y=80, h=16)
     vm.call("spawn_enemy_mine_asm", iy=miner)
     vm.call("rebuild_active_enemies_asm")
