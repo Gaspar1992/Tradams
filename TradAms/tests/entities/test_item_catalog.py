@@ -4,13 +4,14 @@ from z80_harness import TradAmsVM
 
 
 def test_extra_object_sprites_decompress_all_24_distinct(vm: TradAmsVM) -> None:
-    """Verify init_extra_objects_sprites_asm decrunches 24 unique 64-byte sprites at 0x9100."""
+    """Verify init_extra_objects_sprites_asm decrunches 24 unique 64-byte sprites at SPR_CPU_OVERCLOCK."""
+    base = vm.addr("SPR_CPU_OVERCLOCK")
     vm.write_u8(vm.addr("ext_obj_sprites_ready"), 0)
-    vm.write_bytes(0x9100, [0] * 1536)
+    vm.write_bytes(base, [0] * 1536)
     vm.call("init_extra_objects_sprites_asm")
     assert vm.read_u8(vm.addr("ext_obj_sprites_ready")) == 1
 
-    sprites = [vm.read_bytes(0x9100 + i * 64, 64) for i in range(24)]
+    sprites = [vm.read_bytes(base + i * 64, 64) for i in range(24)]
     for spr in sprites:
         assert any(spr)
     assert len(set(sprites)) == 24
@@ -170,20 +171,21 @@ def test_lazy_ext_sprites_decompress_only_for_extended_ids(vm: TradAmsVM) -> Non
     vm.call("init_mask_lut_asm")
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
     vm.call("reset_objects_asm")
+    base = vm.addr("SPR_CPU_OVERCLOCK")
     vm.write_u8(vm.addr("ext_obj_sprites_ready"), 0)
-    vm.write_bytes(0x9100, [0] * 1536)
+    vm.write_bytes(base, [0] * 1536)
 
     # Spawn basic item (ID 16 = symbol_a, boundary of built-in _DATA sprites)
     vm.call("set_object_screen_asm", d=16, bc=(80 << 8) | 20)
     vm.call("draw_objects_asm")
     assert vm.read_u8(vm.addr("ext_obj_sprites_ready")) == 0
-    assert vm.read_bytes(0x9100, 1536) == bytes(1536)
+    assert vm.read_bytes(base, 1536) == bytes(1536)
 
     # Spawn extended item (ID 17 = cpu_overclock, first extended sprite)
     vm.call("set_object_screen_asm", d=17, bc=(80 << 8) | 40)
     vm.call("draw_objects_asm")
     assert vm.read_u8(vm.addr("ext_obj_sprites_ready")) == 1
-    decompressed = vm.read_bytes(0x9100, 1536)
+    decompressed = vm.read_bytes(base, 1536)
     assert any(decompressed)
     sprites = [decompressed[i * 64 : (i + 1) * 64] for i in range(24)]
     assert all(any(spr) for spr in sprites)
