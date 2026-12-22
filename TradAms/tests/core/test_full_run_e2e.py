@@ -38,7 +38,7 @@ def _enter_and_exit_glitch_room(vm: TradAmsVM, origin_room: int) -> None:
     dp_addr = vm.addr("DOORS_POSITIONS") + sw_dir * 2
     wall_x = vm.read_u8(dp_addr)
     wall_y = vm.read_u8(dp_addr + 1)
-    mine_ent = 0x7000
+    mine_ent = 0x9000
     vm.write_entity(mine_ent, x=wall_x, w=4, y=wall_y, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
     assert vm.read_u8(vm.addr("secret_wall_opened")) == 1
@@ -92,12 +92,13 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
         raw[i * 4]: (raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3])
         for i in range(n_rooms)
     }
-    assert 0 in rooms and rooms[0][1] == 10  # INITIAL_ROOM
+    start_room = raw[0]
+    assert start_room in rooms and rooms[start_room][1] == 10  # INITIAL_ROOM
     assert any(rtype == 9 for _, rtype, _ in rooms.values())  # BOSSES_ROOM
 
     # Build shortest-path parent map on the floor graph so we can walk real doors
-    parent: dict[int, tuple[int, int] | None] = {0: None}
-    q = deque([0])
+    parent: dict[int, tuple[int, int] | None] = {start_room: None}
+    q = deque([start_room])
     while q:
         cur = q.popleft()
         conn = rooms[cur][0]
@@ -110,17 +111,17 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
                     q.append(nxt)
     assert set(parent.keys()) == set(rooms.keys())
 
-    # Start in room 0
-    conn0, rtype0, fin0 = rooms[0]
-    vm.write_bytes(vm.addr("actual_room"), [0, conn0, rtype0, fin0])
+    # Start in initial room
+    conn0, rtype0, fin0 = rooms[start_room]
+    vm.write_bytes(vm.addr("actual_room"), [start_room, conn0, rtype0, fin0])
     vm.call("set_specific_setting_room", max_ticks=500_000)
     _step_room_frames(vm, frames=1)
 
     def walk_to(src: int, dst: int) -> int:
-        """Traverse room-graph doors from src to dst via shortest path through room 0."""
+        """Traverse room-graph doors from src to dst via shortest path through start_room."""
         if src == dst:
             return dst
-        # Path from src -> 0 -> dst using parent pointers
+        # Path from src -> start_room -> dst using parent pointers
         path_up = []
         u = src
         while parent[u] is not None:
@@ -140,12 +141,12 @@ def _play_floor(vm: TradAmsVM, level: int, mask_snapshot: bytes) -> None:
             vm.call("reset_objects_asm")
         return dst
 
-    cur = 0
+    cur = start_room
     boss_room_idx = None
     sw_room = vm.read_u8(vm.addr("secret_wall_room"))
 
     for target in rooms:
-        if target == 0:
+        if target == start_room:
             continue
         cur = walk_to(cur, target)
         _step_room_frames(vm, frames=2)

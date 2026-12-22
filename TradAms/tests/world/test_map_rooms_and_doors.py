@@ -315,8 +315,9 @@ def test_stairs_draw_unset_and_secret_wall_crack(vm: TradAmsVM) -> None:
     vm.call("draw_secret_wall_crack_asm")
     vm.call("draw_room_obstacles_asm")
 
-    # find_room_by_id hit (room 0) & miss (room 250)
-    vm.call("find_room_by_id", a=0)
+    # find_room_by_id hit (initial room) & miss (room 250)
+    initial_room_id = vm.read_u8(vm.addr("generated_rooms"))
+    vm.call("find_room_by_id", a=initial_room_id)
     assert vm.cpu.hl == vm.addr("generated_rooms")
     vm.call("find_room_by_id", a=250)
     assert (vm.cpu.f & 0x40) == 0  # NZ
@@ -357,3 +358,130 @@ def test_biome_tier_palettes_by_level(
 
     vm.write_u8(room_addr + 2, 9)
     vm.call("select_palette_colour", ix=room_addr)
+
+
+def test_map_generation_all_256_seeds_all_tiers_clean(vm: TradAmsVM) -> None:
+    """Sweep all 256 SEED values across level tiers (1, 3, 5, 9) with bounded T-states and zero dangling doors."""
+    tier_expected_special = ((1, 4), (3, 6), (5, 7), (9, 8))
+    for lvl, expected_special in tier_expected_special:
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        for seed in range(256):
+            vm.write_u8(vm.addr("SEED"), seed)
+            ticks = vm.call("generate_new_level_asm", max_ticks=500_000)
+            assert ticks < 500_000, f"seed={seed} lvl={lvl} took {ticks} T-states"
+            assert vm.read_u8(vm.addr("NUMBER_OF_ROOMS")) == 0, (
+                f"seed={seed} lvl={lvl} did not place all rooms"
+            )
+            assert vm.read_u8(vm.addr("secret_wall_room")) != 0xFF, (
+                f"seed={seed} lvl={lvl} missing secret wall connector room"
+            )
+            n = vm.read_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"))
+            assert expected_special + 1 <= n <= 25, (
+                f"seed={seed} lvl={lvl} invalid room count {n}"
+            )
+            raw = vm.read_bytes(vm.addr("generated_rooms"), n * 4)
+            ids = {raw[i * 4] for i in range(n)}
+            assert len(ids) == n, f"seed={seed} lvl={lvl} duplicate room indices"
+            rtypes = [raw[i * 4 + 2] for i in range(n)]
+            assert raw[2] == 10, f"seed={seed} lvl={lvl} first entry is not INITIAL_ROOM"
+            special_count = sum(1 for r in rtypes if 2 <= r <= 9)
+            assert special_count == expected_special, (
+                f"seed={seed} lvl={lvl} expected {expected_special} special rooms, got {special_count}"
+            )
+            for i in range(n):
+                idx, conn, rtype = raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2]
+                assert 0 <= idx <= 63
+                assert 1 <= rtype <= 10
+                for bit, delta in ((128, 8), (64, -8), (32, 1), (16, -1)):
+                    if conn & bit:
+                        assert ((idx + delta) & 0xFF) in ids, (
+                            f"seed={seed} lvl={lvl} dangling door from {idx} delta {delta}"
+                        )
+
+
+def test_reset_matrix_clears_cell_63_and_downward_expansion_reaches_63(vm: TradAmsVM) -> None:
+    """Verify LEVEL_MATRIX + 63 is zeroed by reset_matrix_value and reachable downward from cell 55."""
+    matrix_addr = vm.addr("LEVEL_MATRIX")
+    vm.write_u8(matrix_addr + 63, 0x5A)
+    vm.call("reset_matrix_value")
+    assert vm.read_u8(matrix_addr + 63) == 0
+
+    vm.call("reset_constr_values")
+    vm.write_u8(vm.addr("INDEX"), 55)
+    vm.call("look_for_posibles_positions")
+    # INDEX_HOLES[0] is the DOWN candidate (55 + 8 = 63)
+    assert vm.read_u8(vm.addr("INDEX_HOLES")) == 63
+
+    # Also verify generate_new_level_asm clears a sentinel at cell 63 unless occupied by a real room
+    vm.write_u8(matrix_addr + 63, 0x5A)
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("SEED"), 0x08)
+    vm.call("generate_new_level_asm")
+    assert vm.read_u8(matrix_addr + 63) != 0x5A
+
+
+def test_add_connector_rooms_bounded_when_boxed_in(vm: TradAmsVM) -> None:
+    """Verify add_connector_rooms terminates within 500 T-states and signals failure when ROOM_HOLES is all zeros."""
+    vm.write_u8(vm.addr("NUMBER_OF_ROOMS"), 3)
+    vm.write_bytes(vm.addr("ROOM_HOLES"), [0, 0, 0, 0])
+    ticks = vm.call("add_connector_rooms", max_ticks=500)
+    assert ticks < 500
+    assert (vm.cpu.f & 0x01) == 1  # CF = 1 (failure)
+    assert vm.cpu.a != 0
+
+
+def test_initial_room_placement_varies_across_seeds(vm: TradAmsVM) -> None:
+    """Verify select_initial_position_and_include_initial_room places INITIAL_ROOM_ID at varied cells 0..63."""
+    matrix_addr = vm.addr("LEVEL_MATRIX")
+    placed_indices: set[int] = set()
+    for seed in (0x01, 0x08, 0x2A, 0x55, 0x7F, 0xA3, 0xC4, 0xF1):
+        vm.call("reset_matrix_value")
+        vm.call("cpct_setSeed_lcg_u8_asm", l=seed)
+        vm.call("select_initial_position_and_include_initial_room")
+        idx = vm.read_u8(vm.addr("INDEX"))
+        assert 0 <= idx <= 63
+        assert vm.read_u8(matrix_addr + idx) == 10  # INITIAL_ROOM_ID
+        placed_indices.add(idx)
+    assert len(placed_indices) >= 4
+    assert any(idx != 0 for idx in placed_indices)
+
+
+def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
+    """Verify main_menu wait iterations advance entropy into SEED and differ across wait durations."""
+    observed_seeds: list[int] = []
+    for wait_frames in (1, 5, 17):
+        vm_run = TradAmsVM()
+        vm_run.write_u8(vm_run.addr("SEED"), 0x08)
+        vm_run.write_u8(vm_run.addr("menu_entropy_tick"), 0)
+
+        selected_row = 0
+        scan_count = 0
+
+        def on_out(port: int, val: int) -> None:
+            nonlocal selected_row, scan_count
+            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+                selected_row = val & 0x0F
+                if selected_row == 0:
+                    scan_count += 1
+
+        def on_in(port: int) -> int:
+            if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+                # Scan 1 is _mm_wait_release1 (idle); pulse Key_Space (0x8005 -> row 5,
+                # bit 7 active-low) on scan wait_frames + 1, then release for _mm_wait_release2.
+                if scan_count == wait_frames + 1 and selected_row == 5:
+                    return (~0x80) & 0xFF
+                return 0xFF
+            return 0xFF
+
+        vm_run.cpu.set_output_callback(on_out)
+        vm_run.cpu.set_input_callback(on_in)
+
+        vm_run.call("main_menu", max_ticks=5_000_000)
+        assert vm_run.read_u8(vm_run.addr("menu_entropy_tick")) == wait_frames
+        observed_seeds.append(vm_run.read_u8(vm_run.addr("SEED")))
+
+    assert len(set(observed_seeds)) == len(observed_seeds), (
+        f"Expected distinct SEEDs for different wait durations, got {observed_seeds}"
+    )
+    assert any(s != 0x08 for s in observed_seeds)
+

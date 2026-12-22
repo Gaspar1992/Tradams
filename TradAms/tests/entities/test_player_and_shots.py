@@ -231,6 +231,51 @@ def test_player_consumables_add_and_clamp(vm: TradAmsVM) -> None:
     assert vm.read_u8(bag) == 99
 
 
+def test_player_consumables_clamp_underflow_and_unsigned_upper_limit(vm: TradAmsVM) -> None:
+    """Verify player_add_consumables_values_asm clamps negative underflows at 0 and large positives at limit."""
+    vm.call("initialize_player_asm")
+    bag = vm.addr("player_bag")
+    limits = vm.addr("player_limit_bag")
+    hud = vm.addr("hud_changes")
+
+    for idx in (0, 1, 2):  # 0=coins, 1=keys, 2=mines
+        limit = vm.read_u8(limits + idx)
+
+        # Negative delta from 0 clamps to 0 and still sets HUD dirty flag
+        vm.write_u8(bag + idx, 0)
+        vm.write_u8(hud + 1 + idx, 0)
+        vm.call("player_add_consumables_values_asm", a=idx, e=0xFE)  # -2
+        assert vm.read_u8(bag + idx) == 0
+        assert vm.read_u8(hud + 1 + idx) == 1
+
+        # Negative delta larger than current count clamps to 0
+        vm.write_u8(bag + idx, 1)
+        vm.write_u8(hud + 1 + idx, 0)
+        vm.call("player_add_consumables_values_asm", a=idx, e=0xFB)  # -5
+        assert vm.read_u8(bag + idx) == 0
+        assert vm.read_u8(hud + 1 + idx) == 1
+
+        # Exact subtraction to 0 stores 0
+        vm.write_u8(bag + idx, 3)
+        vm.call("player_add_consumables_values_asm", a=idx, e=0xFD)  # -3
+        assert vm.read_u8(bag + idx) == 0
+
+        # Zero delta preserves current value
+        vm.write_u8(bag + idx, 7)
+        vm.call("player_add_consumables_values_asm", a=idx, e=0)
+        assert vm.read_u8(bag + idx) == 7
+
+        # Positive delta crossing signed 127 boundary clamps cleanly to player_limit_bag[idx]
+        vm.write_u8(bag + idx, limit)
+        vm.call("player_add_consumables_values_asm", a=idx, e=127)
+        assert vm.read_u8(bag + idx) == limit
+
+        # Positive delta causing 8-bit unsigned carry overflow clamps cleanly to player_limit_bag[idx]
+        vm.write_u8(bag + idx, 200)
+        vm.call("player_add_consumables_values_asm", a=idx, e=100)
+        assert vm.read_u8(bag + idx) == limit
+
+
 def test_player_update_movement_attack_mine_and_render_helpers(vm: TradAmsVM) -> None:
     """Verify player_update_asm movement, shooting, mine placement, and render/clean helpers."""
     vm.call("initialize_player_asm")
