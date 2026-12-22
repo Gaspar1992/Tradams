@@ -6,8 +6,11 @@
 ;;   background music continues uninterrupted.
 ;;
 ;; Data Layouts:
-;;   - sfx_active: 0 = idle, 1 = descending laser shot, 2 = noise explosion.
-;;   - sfx_timer, sfx_period_lo/hi, sfx_vol: active effect envelope state.
+;;   - audio_muted: 0 = unmuted, 1 = muted (silences AY regs 8, 9, 10).
+;;   - sfx_table: 8 x 8-byte descriptors:
+;;       [priority (1..4), period_lo, period_hi, signed pitch_delta,
+;;        noise_period, mixer (reg 7, bits 1-2 always 0), start_vol, duration]
+;;   - sfx_active: 0 = idle, 1..8 = active effect ID.
 ;;
 ;; Engine Integration:
 ;;   - sfx_update_asm is called from interruption_function (options.s).
@@ -16,125 +19,162 @@
 
 .area _DATA
 
-sfx_active:     .db #0          ;; 0 = idle, 1 = shot, 2 = explosion
-sfx_timer:      .db #0
+audio_muted::   .db #0          ;; 0 = active audio, 1 = muted
+
+sfx_active::    .db #0          ;; 0 = idle, 1..8 = active SFX ID
+sfx_prio::      .db #0          ;; Active effect priority (1..4)
 sfx_period_lo:  .db #0
 sfx_period_hi:  .db #0
-sfx_vol:        .db #0
+sfx_delta:      .db #0          ;; Signed per-tick pitch delta
+sfx_noise:      .db #0          ;; Reg 6 noise period (0 = unused)
+sfx_mixer:      .db #0          ;; Reg 7 mixer byte (bits 1-2 always 0)
+sfx_vol:        .db #0          ;; Current Channel A volume
+sfx_timer:      .db #0          ;; Remaining duration ticks
+
+;; 8-byte SFX descriptors: prio, per_lo, per_hi, delta, noise, mixer, vol, dur
+sfx_table::
+    .db #1 , #0x50 , #0x00 , #0x18 , #0x00 , #0x38 , #13 , #6   ;; 1: Shot
+    .db #4 , #0x20 , #0x03 , #0x00 , #0x1B , #0x30 , #15 , #16  ;; 2: Explosion
+    .db #4 , #0xE0 , #0x00 , #0x20 , #0x10 , #0x30 , #15 , #12  ;; 3: Player hurt
+    .db #2 , #0x80 , #0x00 , #0xF8 , #0x08 , #0x30 , #11 , #8   ;; 4: Dash whoosh
+    .db #2 , #0x90 , #0x00 , #0x14 , #0x0C , #0x30 , #13 , #7   ;; 5: Enemy hit
+    .db #3 , #0xC0 , #0x00 , #0xF0 , #0x00 , #0x38 , #13 , #10  ;; 6: Pickup chime
+    .db #3 , #0x20 , #0x01 , #0xEC , #0x0A , #0x30 , #13 , #10  ;; 7: Door unlock
+    .db #4 , #0xE0 , #0x00 , #0xF4 , #0x00 , #0x38 , #14 , #16  ;; 8: Room clear / breach
 
 .area _CODE
 
 ;; ============================================================================
 ;; sfx_play_shot_asm
-;;   Triggers a short descending laser sound on AY Channel A. Ignored if an
-;;   explosion (sfx_active == 2) is currently playing.
+;;   Thin compatibility wrapper for SFX ID 1 (descending laser shot).
 ;; Inputs: None.
 ;; Outputs: None.
 ;; Preserves: BC, DE, IX, IY (clobbers A, HL).
 ;; ============================================================================
 sfx_play_shot_asm::
-    ld hl , #sfx_active
-    ld a  , (hl)
-    cp #2
-    ret z                       ;; Explosion has priority over shot
-    ld (hl) , #0
-    ld hl , #sfx_period_lo
-    ld (hl) , #0x50
-    ld hl , #sfx_period_hi
-    ld (hl) , #0x00
-    ld hl , #sfx_vol
-    ld (hl) , #13
-    ld hl , #sfx_timer
-    ld (hl) , #6
-    ld hl , #sfx_active
-    ld (hl) , #1
-ret
+    ld a  , #1
+    jr sfx_play_id_asm
 
 ;; ============================================================================
 ;; sfx_play_explosion_asm
-;;   Triggers a low-frequency tone + noise explosion on AY Channel A,
-;;   overriding any active shot sound.
+;;   Thin compatibility wrapper for SFX ID 2 (tone + noise explosion).
 ;; Inputs: None.
 ;; Outputs: None.
 ;; Preserves: BC, DE, IX, IY (clobbers A, HL).
 ;; ============================================================================
 sfx_play_explosion_asm::
-    ld hl , #sfx_active
-    ld (hl) , #0
-    ld hl , #sfx_period_lo
-    ld (hl) , #0x20
-    ld hl , #sfx_period_hi
-    ld (hl) , #0x03
-    ld hl , #sfx_vol
-    ld (hl) , #15
-    ld hl , #sfx_timer
-    ld (hl) , #16
-    ld hl , #sfx_active
-    ld (hl) , #2
+    ld a  , #2
+
+;; ============================================================================
+;; sfx_play_id_asm
+;;   Triggers a data-driven Channel A SFX from sfx_table (ID 1..8) if its
+;;   priority is >= the currently playing SFX priority.
+;; Inputs: A = effect ID (1..8).
+;; Outputs: None.
+;; Preserves: BC, DE, IX, IY (clobbers A, HL).
+;; ============================================================================
+sfx_play_id_asm::
+    or a
+    ret z                       ;; Ignore ID 0
+    cp #9
+    ret nc                      ;; Ignore ID > 8
+    push bc
+    push de
+    ld c  , a                   ;; C = effect ID (1..8)
+    dec a
+    add a , a                   ;; * 2
+    add a , a                   ;; * 4
+    add a , a                   ;; * 8
+    ld e  , a
+    ld d  , #0
+    ld hl , #sfx_table
+    add hl , de                 ;; HL = &sfx_table[(id - 1) * 8]
+    ld a  , (sfx_active)
+    or a
+    jr z  , _spi_load
+    ld a  , (hl)                ;; A = candidate priority
+    ex de , hl                  ;; DE = descriptor pointer
+    ld hl , #sfx_prio
+    cp (hl)                     ;; Carry set iff candidate < active priority
+    jr c  , _spi_done
+    ex de , hl                  ;; HL = descriptor pointer
+_spi_load:
+    xor a
+    ld (sfx_active) , a         ;; Pause ISR while copying descriptor
+    ld a  , c                   ;; A = effect ID
+    ld de , #sfx_prio
+    ld bc , #8
+    ldir
+    ld (sfx_active) , a         ;; Activate effect
+_spi_done:
+    pop de
+    pop bc
 ret
 
 ;; ============================================================================
 ;; sfx_update_asm
 ;;   Advances the active Channel A sound effect by one tick, updating pitch
-;;   sweep, mixer register 7, and volume decay. Silences Channel A on expiry.
+;;   sweep, noise period, mixer register 7, and volume decay. Forces Reg 8 = 0
+;;   when audio_muted != 0 and silences Channel A on expiry.
 ;; Inputs: None.
 ;; Outputs: None.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
 ;; ============================================================================
 sfx_update_asm::
+    ld a  , (audio_muted)
+    or a
+    jr nz , _sfx_muted
     ld hl , #sfx_active
     ld a  , (hl)
     or a
     ret z
-    ld c  , a                   ;; C = sfx type (1=shot, 2=explosion)
     ld hl , #sfx_timer
     ld a  , (hl)
     or a
     jr z  , _sfx_stop
     dec (hl)
-    ld a  , c
-    cp #2
-    jr z  , _sfx_upd_exp
-_sfx_upd_shot:
-    ;; Tone period += 0x18 each tick (descending pitch)
-    ld hl , #sfx_period_lo
-    ld a  , (hl)
-    add #0x18
-    ld (hl) , a
+    ;; Apply signed 8-bit sfx_delta to 12-bit period
+    ld a  , (sfx_delta)
+    or a
+    jr z  , _sfx_write_tone
     ld e  , a
+    ld d  , #0
+    rla
+    jr nc , _sfx_delta_pos
+    dec d                       ;; Sign-extend negative delta
+_sfx_delta_pos:
+    ld hl , (sfx_period_lo)
+    add hl , de
+    bit 7 , h
+    jr z  , _sfx_per_nonneg
+    ld hl , #1                  ;; Clamp underflow to min period 1
+_sfx_per_nonneg:
+    ld a  , h
+    and #0x0F
+    ld h  , a
+    ld (sfx_period_lo) , hl
+_sfx_write_tone:
+    ld hl , (sfx_period_lo)
+    ld e  , l
     xor a                       ;; Reg 0 = Channel A Tone Fine
     call ay_write_reg
-    ld hl , #sfx_period_hi
-    ld a  , (hl)
-    adc #0
-    and #0x0F
-    ld (hl) , a
-    ld e  , a
+    ld e  , h
     ld a  , #1                  ;; Reg 1 = Channel A Tone Coarse
     call ay_write_reg
-    ld e  , #0x38               ;; Reg 7 = Tone A ON, Noise OFF (tone B+C stay on for music)
-    ld a  , #7
+    ld a  , (sfx_noise)
+    or a
+    jr z  , _sfx_skip_noise
+    ld e  , a
+    ld a  , #6                  ;; Reg 6 = Noise period
     call ay_write_reg
-    jr _sfx_apply_vol
-_sfx_upd_exp:
-    ld hl , #sfx_period_lo
-    ld e  , (hl)
-    xor a
+_sfx_skip_noise:
+    ld a  , (sfx_mixer)
+    ld e  , a
+    ld a  , #7                  ;; Reg 7 = Mixer (bits 1-2 always 0)
     call ay_write_reg
-    ld hl , #sfx_period_hi
-    ld e  , (hl)
-    ld a  , #1
-    call ay_write_reg
-    ld e  , #0x1B               ;; Reg 6 = Noise period (deep rumble)
-    ld a  , #6
-    call ay_write_reg
-    ld e  , #0x30               ;; Reg 7 = Tone A + Noise A ON (tone B+C stay on for music)
-    ld a  , #7
-    call ay_write_reg
-_sfx_apply_vol:
     ld hl , #sfx_vol
     ld e  , (hl)
-    ld a  , (hl)
+    ld a  , e
     or a
     jr z  , _sfx_vol_min
     dec (hl)
@@ -142,11 +182,19 @@ _sfx_vol_min:
     ld a  , #8                  ;; Reg 8 = Channel A Volume
     call ay_write_reg
 ret
+_sfx_muted:
+    xor a
+    ld (sfx_active) , a
+    ld (sfx_prio) , a
+    ld e  , a
+    ld a  , #8                  ;; Channel A Volume = 0
+    call ay_write_reg
+ret
 _sfx_stop:
     xor a
-    ld hl , #sfx_active
-    ld (hl) , a
-    ld e  , #0
+    ld (sfx_active) , a
+    ld (sfx_prio) , a
+    ld e  , a
     ld a  , #8                  ;; Channel A Volume = 0
     call ay_write_reg
     ld e  , #0x39               ;; Only tone B+C on (music mixer); channel A volume is 0

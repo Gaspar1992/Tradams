@@ -66,6 +66,7 @@ ENEMY_MOLE = #11
 .globl burrower_stunned
 .globl snake_damage_tail_asm
 .globl overlord_vulnerable
+.globl sfx_play_id_asm
 
 active_attack_list:  .ds 10
 _bec_list_len:       .db #0
@@ -166,6 +167,8 @@ _bec_damage:
 	ld hl , #enemy_hit_flash
 	call simple_loop_inc_hl
 	ld (hl) , #10
+	ld a  , #5
+	call sfx_play_id_asm
 _next_enemy_to_evaluate:
 	pop hl 								;; Discard defined enemy ptr --------(2B)
 	pop hl 								;; Recover active_enemy_list ptr ----(1B)

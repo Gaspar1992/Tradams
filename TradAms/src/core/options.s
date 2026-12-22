@@ -114,15 +114,14 @@ palette_BIOME_CRIMSON::
 
 ;; ============================================================================
 ;; interruption_function
-;;   300Hz CPCtelera interrupt handler. Updates audio (SFX + music) and
-;;   raster_zone (0..5) every tick, and polls keyboard_function every 6th
+;;   300Hz CPCtelera interrupt handler. Updates music and raster_zone (0..5)
+;;   every tick, and updates sfx_update_asm and keyboard_function every 6th
 ;;   tick (50Hz).
 ;; Inputs: None.
 ;; Outputs: None.
 ;; Preserves: Registers saved by CPCtelera ISR wrapper.
 ;; ============================================================================
 interruption_function::
-	call sfx_update_asm
 	call music_update_asm
 	ld hl , #raster_zone
 	inc (hl)
@@ -137,5 +136,6 @@ _rz_ok:
 	or a							;; Active Flags
 	ret nz							;; RETURN IF A != 0 
 	ld (hl) , #interruption_value	;; UPDATE interruption value
+	call sfx_update_asm				;; 50Hz SFX UPDATE
 	call keyboard_function			;; KEYBOARD UPDATE
 ret
