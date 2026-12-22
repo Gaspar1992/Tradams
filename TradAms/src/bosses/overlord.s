@@ -35,7 +35,6 @@
 .globl OVERLORD_SPRITE_CORE
 .globl trigger_border_flash_asm
 .globl sfx_play_explosion_asm
-.globl cpct_setPALColour_asm
 .globl check_enemy_spawn_conflict_asm
 
 ;;===============================================================================
@@ -61,7 +60,6 @@ overlord_shot_cd::    .db #0
 overlord_vuln_len::   .db #55
 overlord_barrage_cd:: .db #14
 overlord_cycles::     .db #0
-overlord_enrage_flash:: .db #0
 
 .area _CODE
 
@@ -79,18 +77,6 @@ overlord_reset_asm::
     ld (overlord_vulnerable) , a
     ld (overlord_enraged)    , a
     ld (overlord_cycles)     , a
-    ld a  , (overlord_enrage_flash)
-    or a
-    jr z  , _or_no_flash
-    xor a
-    ld (overlord_enrage_flash) , a
-    push bc
-    push hl
-    ld hl , #0x1410
-    call cpct_setPALColour_asm
-    pop hl
-    pop bc
-_or_no_flash:
     ld a  , #1
     ld (overlord_dir_x)      , a
     ld a  , #10
@@ -117,16 +103,6 @@ overlord_state_machine::
     push hl
     pop ix                          ;; IX = boss skills
 
-    ;; Tick enrage border flash down and restore black border on expiry
-    ld hl , #overlord_enrage_flash
-    ld a  , (hl)
-    or a
-    jr z  , _osm_chk_enrage
-    dec (hl)
-    jr nz , _osm_chk_enrage
-    ld hl , #0x1410                 ;; Restore black border
-    call cpct_setPALColour_asm
-_osm_chk_enrage:
     ;; Enrage check: life <= max_life / 2
     ld a  , (overlord_enraged)
     or a
@@ -137,13 +113,9 @@ _osm_chk_enrage:
     jr c  , _osm_dispatch
     ld a  , #1
     ld (overlord_enraged) , a
-    ld a  , #0x0A
+    ld a  , #0x0C                   ;; Bright red border flash
     call trigger_border_flash_asm
-    ld a  , #8
-    ld (overlord_enrage_flash) , a
     call sfx_play_explosion_asm
-    ld hl , #0x0C10                 ;; Bright red border flash
-    call cpct_setPALColour_asm
 
 _osm_dispatch:
     ld a  , (overlord_phase)
@@ -354,14 +326,6 @@ _otsm_pos_ok:
 ;; Preserves: None (clobbers A, BC, DE, HL).
 ;; ============================================================================
 overlord_on_death_asm::
-    ld a  , (overlord_enrage_flash)
-    or a
-    jr z  , _ood_flash_done
-    xor a
-    ld (overlord_enrage_flash) , a
-    ld hl , #0x1410
-    call cpct_setPALColour_asm
-_ood_flash_done:
     ld b  , #2
     ld c  , #1
 _ood_loop:

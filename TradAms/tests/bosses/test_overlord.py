@@ -245,9 +245,10 @@ def test_overlord_patrol_clears_dirty_bit_with_clean_vram_and_zero_ghosts(vm: Tr
 
 
 def test_overlord_enrage_triggers_explosion_and_border_flash_once(vm: TradAmsVM) -> None:
-    """Verify Overlord triggers explosion SFX and bright red border flash once at <= 50% HP and restores black."""
+    """Verify Overlord triggers explosion SFX and unified bright red border flash once at <= 50% HP."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
+    vm.call("reset_border_flash_asm")
     vm.write_u8(vm.addr("actual_level"), 8)
     vm.call("set_overlord_boss_asm")
 
@@ -261,17 +262,22 @@ def test_overlord_enrage_triggers_explosion_and_border_flash_once(vm: TradAmsVM)
 
     assert vm.read_u8(vm.addr("overlord_enraged")) == 1
     assert vm.read_u8(vm.addr("sfx_active")) == 2  # explosion SFX
-    assert vm.read_u8(vm.addr("overlord_enrage_flash")) == 8
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 6
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0C  # bright red
+
+    # First 50Hz border update applies bright red (0x4C) to border pen 0x10
+    vm.call("update_border_flash_asm")
     ga_vals = [val for port, val in io_writes if (port >> 8) == 0x7F]
     assert 0x10 in ga_vals and 0x4C in ga_vals  # border pen 0x10 -> bright red 0x4C
 
-    # Subsequent ticks must NOT re-trigger explosion SFX and must restore black border (0x54) on expiry
+    # Subsequent ticks must NOT re-trigger explosion SFX or re-arm flash, and must restore black (0x54)
     io_writes.clear()
     vm.write_u8(vm.addr("sfx_active"), 0)
-    for _ in range(8):
+    for _ in range(5):
         vm.call("overlord_state_machine")
+        vm.call("update_border_flash_asm")
     assert vm.read_u8(vm.addr("sfx_active")) == 0
-    assert vm.read_u8(vm.addr("overlord_enrage_flash")) == 0
+    assert vm.read_u8(vm.addr("border_flash_timer")) == 0
     ga_vals_after = [val for port, val in io_writes if (port >> 8) == 0x7F]
     assert 0x10 in ga_vals_after and 0x54 in ga_vals_after  # border restored to black
 
