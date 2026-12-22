@@ -560,3 +560,70 @@ def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> Non
     assert vm.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
     assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12
+
+
+def test_mark_special_dirty_covers_lower_spikes_and_plates(vm: TradAmsVM) -> None:
+    """Verify mark_special_dirty_if_overlap_asm sets dirty_groups bit 0 for Y=124..148."""
+    scratch = 0x9000
+
+    # Puzzle room (plates at Y=64 and Y=140)
+    vm.write_u8(vm.addr("sr_mode"), 1)
+    for ly in (124, 136, 140, 148):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
+            f"Expected dirty_groups bit 0 set for puzzle plate/hazard at ly={ly}"
+        )
+
+    # Below lower cutoff (ly >= 156) and above upper cutoff (ly + h <= 52) remain clean
+    for ly in (40, 156):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0, (
+            f"Expected dirty_groups bit 0 clean outside hazard zone at ly={ly}"
+        )
+
+    # Floor spikes in CONNECTOR_ROOM (level >= 3, sr_mode == 0)
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.call("setup_room_spikes_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    for ly in (124, 136, 148):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=16, w=4, y=ly, h=12, lx=16, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
+            f"Expected dirty_groups bit 0 set for floor spikes at ly={ly}"
+        )
+
+
+def test_pause_restore_heals_floor_art_under_pause_overlay(vm: TradAmsVM) -> None:
+    """Verify pause_restore_room_asm heals top PCB trace and center emblem erased by clear_pause_screen."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM (CPU socket emblem at X=37..42, Y=100..111)
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.call("clear_screen_asm")
+    vm.call("draw_room_floor_art")
+
+    # Sanity check: top vertical PCB trace (X=39, Y=46..59) and center emblem (X=37..42, Y=100..111) drawn
+    assert vm.read_box_nonzero_count(39, 46, 1, 14) > 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) > 0
+
+    # Drawing and clearing the pause overlay alone punches black holes through both regions
+    vm.call("draw_pause_screen")
+    vm.call("clear_pause_screen")
+    assert vm.read_box_nonzero_count(39, 46, 1, 6) == 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) == 0
+
+    # Full unpause restore heals floor art via floor_heal_needed = 0x7F + redraw_room_floor_art_asm
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0
+    assert vm.read_box_nonzero_count(39, 46, 1, 14) > 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) > 0
+

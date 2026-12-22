@@ -337,3 +337,62 @@ def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsV
     vm.call("draw_sentence", hl=msg_addr)
     assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
     assert vm.read_u8(sv_addr) == 25
+
+
+def test_pause_minimap_corridors_glitch_legend_and_clean_clear(vm: TradAmsVM) -> None:
+    """Verify minimap renders RIGHT/DOWN corridor ticks, Glitch highlight/0xFE guard, legend, P ESC hint, and clears cleanly."""
+    rooms_addr = vm.addr("generated_rooms")
+    # 3x2 layout: (0,0) has RIGHT(0x20)|DOWN(0x80), (1,0) is Glitch host, (2,0) STORE, (0,1) BOSS, plus sentinel 0xFE
+    entries = [
+        (0x00, 0xA0, 1, 1),   # (0,0): RIGHT + DOWN doors, current
+        (0x01, 0x20, 1, 1),   # (1,0): RIGHT door, Glitch Room host
+        (0x02, 0x00, 6, 0),   # (2,0): STORE_ROOM
+        (0x08, 0x00, 9, 0),   # (0,1): BOSSES_ROOM
+        (0xFE, 0x00, 1, 0),   # non-grid Glitch Room sentinel (must be skipped in bbox & draw)
+    ]
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), len(entries))
+    for i, (rid, conn, rtype, fin) in enumerate(entries):
+        base = rooms_addr + i * 4
+        vm.write_u8(base + 0, rid)
+        vm.write_u8(base + 1, conn)
+        vm.write_u8(base + 2, rtype)
+        vm.write_u8(base + 3, fin)
+
+    vm.write_u8(vm.addr("actual_room"), 0x00)
+    vm.write_u8(vm.addr("secret_wall_room"), 0x01)
+    vm.write_u8(vm.addr("secret_wall_opened"), 1)
+    vm.call("clear_screen_asm")
+
+    t_draw = vm.call("draw_pause_screen")
+    assert t_draw < 350_000, f"draw_pause_screen exceeded cycle budget: {t_draw}"
+
+    # Valid grid is col 0..2, row 0..1 -> orig_x = 36, orig_y = 98 (0xFE entry must not corrupt bbox)
+    assert vm.read_u8(vm.cpc_vram_addr(36, 98)) == 0xFF      # current room (0,0)
+    assert vm.read_u8(vm.cpc_vram_addr(39, 98)) == 0xA5      # opened Glitch host (1,0)
+    assert vm.read_u8(vm.cpc_vram_addr(42, 98)) == 0xAA      # STORE_ROOM (2,0)
+    assert vm.read_u8(vm.cpc_vram_addr(36, 106)) == 0xF0     # BOSSES_ROOM (0,1)
+
+    # Corridor ticks: RIGHT of (0,0) at (38, 100) and DOWN of (0,0) at (36, 103..105)
+    assert vm.read_u8(vm.cpc_vram_addr(38, 100)) == 0x0F
+    for y in (103, 104, 105):
+        assert vm.read_u8(vm.cpc_vram_addr(36, y)) == 0x0F
+
+    # Resume hint "P ESC" at X=48..52, Y=62..67 and compact legend swatches at Y=134
+    assert vm.read_box_nonzero_count(48, 62, 5, 6) > 0
+    for x, expected in ((26, 0xFF), (32, 0xF0), (38, 0xAA), (44, 0xA5), (50, 0x0F)):
+        assert vm.read_u8(vm.cpc_vram_addr(x, 134)) == expected
+        assert vm.read_box_nonzero_count(x + 2, 133, 1, 6) > 0
+
+    # Active Glitch Room state (actual_room == 0xFE) highlights host room (1,0) with 0xA5
+    vm.write_u8(vm.addr("actual_room"), 0xFE)
+    vm.write_u8(vm.addr("secret_wall_opened"), 0)
+    assert vm.call("draw_pause_screen") < 350_000
+    assert vm.read_u8(vm.cpc_vram_addr(36, 98)) == 0x0F      # (0,0) visited (not current)
+    assert vm.read_u8(vm.cpc_vram_addr(39, 98)) == 0xA5      # Glitch host highlighted
+
+    # Full cleanup: clear_pause_screen erases every drawn pixel within cycle budget
+    t_clear = vm.call("clear_pause_screen")
+    assert t_clear < 200_000, f"clear_pause_screen exceeded cycle budget: {t_clear}"
+    assert vm.read_box_nonzero_count(34, 46, 11, 6) == 0
+    assert vm.read_box_nonzero_count(24, 58, 32, 84) == 0
+

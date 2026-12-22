@@ -925,8 +925,8 @@ _msd_chk:
     ld b  , (hl)            ;; B = h
     inc hl                  ;; HL = &ly
     ld a  , (hl)            ;; A = ly
-    cp #124
-    jr nc , _msd_done       ;; ly >= 124 -> below special room zone
+    cp #156
+    jr nc , _msd_done       ;; ly >= 156 -> below special room & lower spike/plate zone
     add b                   ;; A = ly + h
     jr c  , _msd_hit
     cp #53
