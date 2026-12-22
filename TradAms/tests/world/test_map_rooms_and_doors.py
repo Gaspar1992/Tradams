@@ -466,8 +466,8 @@ def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
 
         def on_in(port: int) -> int:
             if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-                # Press Key_Space (0x8005 -> row 5, bit 7 active-low) after wait_frames keyboard scans
-                if scan_count >= wait_frames and selected_row == 5:
+                # Pulse Key_Space (0x8005 -> row 5, bit 7 active-low) on wait_frames scan so _mm_wait_release2 exits
+                if scan_count == wait_frames and selected_row == 5:
                     return (~0x80) & 0xFF
                 return 0xFF
             return 0xFF
