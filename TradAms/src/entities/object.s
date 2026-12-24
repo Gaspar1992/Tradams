@@ -237,6 +237,9 @@ object_room_variant:: .db #0
 .globl clean_last_position_entity
 .globl get_indexed_ptr_asm
 .globl get_object_by_id
+.globl get_item_pickup_msg_asm
+.globl hud_show_msg_asm
+.globl room_combat_locked
 .globl draw_sprite_at_asm
 .globl actual_room
 .globl Sentences_values
@@ -567,6 +570,8 @@ _uo_ic_ok:
     pop ix                          ;; Recover HL into IX
     ld a  , #6
     call sfx_play_id_asm
+    ld a  , 0(ix)                   ;; Save clamped object ID (1..40) before IX is clobbered
+    push af
     ld a , 5(ix)                    ;; Player Part Objective (0=skill, 1=bag, 2=shot_flag)
     cp #2
     jr z  , _player_shot_flag
@@ -583,13 +588,26 @@ _uo_no_dbl:
     ld a , 6(ix)                    ;; A = Object Increment (preserves Z flag)
     jr nz  , _player_bag
     call z , player_add_skills_values_asm
-    ret
+    jr _uo_banner
 _player_bag:
     call player_add_consumables_values_asm
-ret
+    jr _uo_banner
 _player_shot_flag:
     ld a , 7(ix)
-    jp player_add_shot_flag_asm
+    call player_add_shot_flag_asm
+_uo_banner:
+    pop af                          ;; A = object ID (1..40)
+    ld d  , a
+    ld a  , (actual_room + 2)
+    cp #9                           ;; BOSSES_ROOM
+    jr nz , _uo_show_banner
+    ld a  , (room_combat_locked)
+    or a
+    ret nz                          ;; Preserve row-2 boss HP bar while boss fight is locked
+_uo_show_banner:
+    ld a  , d
+    call get_item_pickup_msg_asm
+    jp hud_show_msg_asm
 
 ;;=============================================================
 ;; FUNCTION DRAW_OBJECTS_ASM

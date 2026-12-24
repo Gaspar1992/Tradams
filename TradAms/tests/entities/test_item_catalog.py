@@ -230,3 +230,106 @@ def test_active_objects_count_invariant_and_empty_redraw_fast_path(vm: TradAmsVM
     assert vm.read_u8(vm.addr("active_objects_count")) == 0
 
 
+def test_item_pickup_msg_table_covers_all_40_items_with_valid_charset(vm: TradAmsVM) -> None:
+    """Verify get_item_pickup_msg_asm maps all 40 IDs to valid #99-terminated CharSet strings."""
+    decoded = []
+    for obj_id in range(1, 41):
+        vm.call("get_item_pickup_msg_asm", a=obj_id)
+        ptr = vm.cpu.hl
+        glyphs = []
+        for offset in range(32):
+            val = vm.read_u8(ptr + offset)
+            if val == 99:
+                break
+            assert 0 <= val <= 39, f"Item {obj_id} has invalid CharSet glyph {val}"
+            glyphs.append(val)
+        assert 1 <= len(glyphs) <= 20, f"Item {obj_id} banner length out of range: {len(glyphs)}"
+        assert vm.read_u8(ptr + len(glyphs)) == 99
+        decoded.append(tuple(glyphs))
+
+    # Every item ID has a distinct, meaningful message
+    assert len(set(decoded)) == 40
+
+    # Verify out-of-range IDs (0 and 41) safely clamp to ID 1
+    first_ptr = vm.addr("ITEM_PICKUP_MSGS")
+    for invalid_id in (0, 41):
+        vm.call("get_item_pickup_msg_asm", a=invalid_id)
+        assert vm.cpu.hl == first_ptr
+
+
+def test_use_object_displays_and_clears_row2_banner_for_all_40_items(vm: TradAmsVM) -> None:
+    """Verify collecting any of the 40 items displays a centered 1s row-2 banner and clears it cleanly."""
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    pos_hl = vm.addr("all_position_objects")
+
+    for obj_id in range(1, 41):
+        vm.call("reset_objects_asm")
+        vm.call("hud_clear_msg_asm")
+        vm.call("set_object_screen_asm", de=(obj_id << 8), bc=0x5028)
+        vm.call("use_object_asm", de=(obj_id << 8), bc=0, hl=pos_hl)
+
+        assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+        assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0, f"Item {obj_id} drew no row-2 pixels"
+
+    # Tick 50 frames -> timer reaches 0 and row-2 VRAM clears completely
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+
+def test_shop_purchase_triggers_pickup_banner(vm: TradAmsVM) -> None:
+    """Verify buying a priced shop item via objects_collision_asm displays its row-2 banner."""
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 6, 0])  # STORE_ROOM
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("player_bag"), 10)  # 10 coins
+    vm.call("reset_objects_asm")
+    vm.call("hud_clear_msg_asm")
+
+    # Place Turbo Bus (ID 18) at player's position with price 5
+    px = vm.read_u8(vm.addr("player_position"))
+    py = vm.read_u8(vm.addr("player_position") + 3)
+    vm.call("set_priced_object_screen_asm", d=18, bc=(py << 8) | px, a=5)
+
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 5
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0
+
+
+def test_locked_boss_room_skips_pickup_banner_and_cleared_boss_room_shows_relic(vm: TradAmsVM) -> None:
+    """Verify pickup banners do not overwrite the active boss HP bar, but boss relics show once cleared."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 0])  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+    vm.call("hud_clear_msg_asm")
+    vm.call("hud_draw_boss_bar_asm")
+
+    # Snapshot row-2 boss HP bar VRAM while room_combat_locked == 1
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 1
+    boss_bar_before = b"".join(vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18))
+    assert any(boss_bar_before)
+
+    # Picking up an item while boss fight is locked must skip the banner and preserve the boss HP bar
+    pos_hl = vm.addr("all_position_objects")
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(2 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(2 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    boss_bar_after = b"".join(vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18))
+    assert boss_bar_after == boss_bar_before
+
+    # Once the boss is defeated (room_combat_locked == 0), picking up a boss relic shows its banner
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("hud_draw_boss_bar_asm")  # clears boss bar
+    vm.call("set_object_screen_asm", de=(25 << 8), bc=0x5028)  # Railgun Core
+    vm.call("use_object_asm", de=(25 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0
+
+
+
