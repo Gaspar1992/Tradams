@@ -24,9 +24,9 @@ defined_enemy_params = #5
 states_filter = #0x03
 
 .globl all_defined_enemies
-.globl all_enemy_position
 .globl rebuild_active_enemies_asm
 .globl active_enemy_count
+.globl enemy_list_dirty
 .globl active_enemy_list
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
@@ -43,6 +43,7 @@ _pec_y2: .db #0
 .globl check_other_enemy_collision_asm
 .globl all_attacks
 .globl active_attack_count
+.globl attack_list_dirty
 .globl disabled_actual_attack
 .globl get_attack_position
 .globl max_attack_into_screen_asm
@@ -86,9 +87,16 @@ enemies_bullet_collision_asm::
 	ld a  , (active_attack_count)
 	or a
 	ret z
-	call rebuild_active_enemies_asm
+	ld a  , (enemy_list_dirty)
+	or a
+	call nz , rebuild_active_enemies_asm
+	ld a  , (active_enemy_count)
+	or a
 	ret z
-	;; Build compact active_attack_list; early-out if 0 bullets active
+	;; Rebuild compact active_attack_list only when projectile liveness changed
+	ld a  , (attack_list_dirty)
+	or a
+	jr z  , _bec_list_ready
 	ld a  , (max_attack_into_screen_asm)
 	ld b  , a
 	ld c  , #0
@@ -115,6 +123,10 @@ _bec_scan_next:
 	djnz _bec_scan_atk
 	ld a  , (active_attack_count)
 	ld (_bec_list_len) , a
+	xor a
+	ld (attack_list_dirty) , a
+_bec_list_ready:
+	ld a  , (_bec_list_len)
 	or a
 	ret z
 
@@ -272,6 +284,9 @@ player_enemies_collision_asm::
 	ld a , (hl)							;;  A = Value
 	or a 								;; Active Flags
 	ret nz 								;; Return if Cooldown != 0
+	ld a  , (active_enemy_count)
+	or a
+	ret z
 	;; Precompute player AABB: [D=px, E=px+pw, _pec_y1=py, _pec_y2=py+ph]
 	ld hl , #player_position
 	ld d  , (hl)
@@ -287,67 +302,47 @@ player_enemies_collision_asm::
 	add (hl)
 	ld (_pec_y2) , a
 
-	ld ix , #all_defined_enemies
-	ld hl , #all_enemy_position
-	ld bc , #(max_enemies_by_room << 8) | 0
+	ld hl , #active_enemy_list
+	ld a  , (active_enemy_count)
+	ld b  , a
 _loop_player_enemies_collision:
-	ld a  , 0(ix)
-	or a
-	jr z  , _pec_skip_0
+	ld c  , (hl)						;; C = active slot index
+	push hl								;; Save active_enemy_list ptr
+	call get_enemy_position
 	;; Fast inline AABB reject before archetype/intangibility calls
 	ld a  , (hl)
 	cp e
-	jr nc , _pec_skip_0
+	jr nc , _pec_next
 	inc hl
 	add (hl)
 	cp d
-	jr c  , _pec_skip_1
-	jr z  , _pec_skip_1
+	jr c  , _pec_next
+	jr z  , _pec_next
 	inc hl
 	inc hl
 	ld a  , (_pec_y2)
 	cp (hl)
-	jr c  , _pec_skip_3
-	jr z  , _pec_skip_3
+	jr c  , _pec_next
+	jr z  , _pec_next
 	ld a  , (hl)
 	inc hl
 	add (hl)
-	push hl
 	ld hl , #_pec_y1
 	cp (hl)
-	pop hl
-	jr c  , _pec_skip_4
-	jr z  , _pec_skip_4
+	jr c  , _pec_next
+	jr z  , _pec_next
 	jp _pec_on_hit
-_pec_skip_0:
+_pec_next:
+	pop hl								;; Recover active_enemy_list ptr
 	inc hl
-_pec_skip_1:
-	inc hl
-	inc hl
-_pec_skip_3:
-	inc hl
-_pec_skip_4:
-	inc hl
-	inc hl
-_pec_advance_ix:
-	push de
-	ld de , #defined_enemy_params
-	add ix , de
-	pop de
-	inc c
 	dec b
 	jp nz , _loop_player_enemies_collision
 ret
 
 _pec_on_hit:
-	;; Overlap confirmed -> advance HL to next slot (+2) and run full hit handler
-	inc hl
-	inc hl
-	push hl
-	push ix
+	;; Overlap confirmed -> fetch def ptr and run full hit handler
+	call get_enemy_def_ptr_asm
 	push bc
-	push ix
-	pop hl
 	push bc
 	push hl
 	ld a  , c
@@ -455,21 +450,20 @@ _next_PE_collision:
 	pop bc
 _pec_hit_cleanup:
 	pop bc
-	pop ix
-	pop hl
 	ld a  , (player_damage_cooldown)
 	or a
-	ret nz
+	jr z  , _pec_reload_de
+	pop hl								;; Discard saved active_enemy_list ptr
+	ret
+_pec_reload_de:
 	;; Reload D=px, E=px+pw after hit path
-	push hl
 	ld hl , #player_position
 	ld d  , (hl)
 	inc hl
 	ld a  , d
 	add (hl)
 	ld e  , a
-	pop hl
-	jp _pec_advance_ix
+	jp _pec_next
 
 ;;===============================================================================
 ;; FUNCTION MINE_CHECK_ENEMY_CONTACT_ASM
@@ -478,15 +472,15 @@ _pec_hit_cleanup:
 ;; Output: A = 1 if contact, 0 otherwise
 ;;===============================================================================
 mine_check_enemy_contact_asm::
-	ld hl , #all_defined_enemies
-	ld b  , #max_enemies_by_room
-	ld c  , #0
+	ld a  , (active_enemy_count)
+	or a
+	ret z
+	ld hl , #active_enemy_list
+	ld b  , a
 _loop_mine_contact:
+	ld c  , (hl)
 	push bc
 	push hl
-	ld a  , (hl)
-	or a
-	jr z , _next_mine_contact
 	call get_enemy_position
 	push hl
 	pop ix
@@ -498,11 +492,9 @@ _loop_mine_contact:
 	ld a  , #1
 	ret
 _next_mine_contact:
-	ld a  , #defined_enemy_params
 	pop hl
-	call simple_loop_inc_hl
+	inc hl
 	pop bc
-	inc c
 	djnz _loop_mine_contact
 	xor a
 ret
@@ -515,21 +507,20 @@ ret
 ;; Preserves: IY
 ;;===============================================================================
 check_solid_enemy_collision_asm::
-	ld hl , #all_defined_enemies
-	ld b  , #max_enemies_by_room
-	ld c  , #0
+	ld a  , (active_enemy_count)
+	or a
+	ret z
+	ld hl , #active_enemy_list
+	ld b  , a
 _loop_solid_chk:
+	ld c  , (hl)
 	push bc
 	push hl
-	ld a  , (hl)
-	or a
-	jr z , _next_solid_chk
-	push hl
+	call get_enemy_def_ptr_asm
 	inc hl
 	inc hl
 	inc hl
 	ld a  , (hl)
-	pop hl
 	call get_enemy_archetype_asm
 	inc hl
 	inc hl
@@ -551,11 +542,9 @@ _loop_solid_chk:
 	or a
 	ret
 _next_solid_chk:
-	ld a  , #defined_enemy_params
 	pop hl
-	call simple_loop_inc_hl
+	inc hl
 	pop bc
-	inc c
 	djnz _loop_solid_chk
 	xor a
 ret

@@ -114,6 +114,7 @@ def test_player_solid_vs_nonsolid_enemy_collisions(
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, enemy_type, 0])
+    vm.call("rebuild_active_enemies_asm")
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
@@ -130,6 +131,7 @@ def test_player_contact_damage_respects_cooldown_and_burrower_intangibility(vm: 
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])  # Robot
+    vm.call("rebuild_active_enemies_asm")
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
     vm.call("get_enemy_skills", bc=0)
@@ -443,6 +445,7 @@ def test_overlapping_contact_enemies_deal_damage_once_per_frame(vm: TradAmsVM) -
         vm.addr("all_defined_enemies"),
         [1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
     )
+    vm.call("rebuild_active_enemies_asm")
     for slot in (0, 1):
         vm.call("get_enemy_position", bc=slot)
         vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
@@ -462,6 +465,7 @@ def test_overlapping_contact_enemies_deal_damage_once_per_frame(vm: TradAmsVM) -
         vm.addr("all_defined_enemies"),
         [1, 0, 0, 2, 0, 1, 0, 0, 1, 0],
     )
+    vm.call("rebuild_active_enemies_asm")
     for slot in (0, 1):
         vm.call("get_enemy_position", bc=slot)
         vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)

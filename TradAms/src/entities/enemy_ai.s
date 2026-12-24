@@ -27,6 +27,7 @@ defined_enemy_params = #5
 ENEMY_OVERLORD = #7
 
 .globl active_enemy_count
+.globl enemy_list_dirty
 .globl active_enemy_list
 .globl enemy_ai_tick
 .globl miner_ai_tick
@@ -98,7 +99,11 @@ ENEMY_OVERLORD = #7
 ;; Output: None (rebuilds active_enemy_list on exit)
 ;;===============================================================================
 enemies_update_asm::
-	call rebuild_active_enemies_asm
+	ld a  , (enemy_list_dirty)
+	or a
+	call nz , rebuild_active_enemies_asm
+	ld a  , (active_enemy_count)
+	or a
 	ret z
 	ld hl , #enemy_ai_tick
 	inc (hl)
@@ -179,6 +184,9 @@ _check_next_enemy:
 	pop bc								;; Recover (B=rem, C=slot) ---------(0)
 	dec b
 	jp nz , _loop_enemies_update
+	ld a  , (enemy_list_dirty)
+	or a
+	ret z
 	jp rebuild_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION DISABLE_ENEMY
@@ -188,6 +196,8 @@ disable_enemy:
 	call ai_clear_hidden_slot_asm
 	call get_enemy_def_ptr_asm
 	ld (hl) , #0						;; active = 0
+	ld a  , #1
+	ld (enemy_list_dirty) , a
 	inc hl
 	inc hl
 	inc hl

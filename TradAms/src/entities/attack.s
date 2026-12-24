@@ -51,6 +51,7 @@ attack_arc_step::  .ds 10
 attack_bounced::   .ds 10
 _ua_slot:            .db #0
 active_attack_count:: .db #0
+attack_list_dirty::   .db #1
 PARABOLIC_ARC_DY:  .db #-3, #-3, #-2, #-2, #-1, #-1, #0, #0, #0, #0, #1, #1, #2, #2, #3, #3
 
 ;; Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
@@ -162,6 +163,8 @@ set_attack_into_screen::
     ld 0(ix) , #1                       ;; Attack Active
     ld hl , #active_attack_count
     inc (hl)
+    ld a  , #1
+    ld (attack_list_dirty) , a
     push ix
     push iy
     call sfx_play_shot_asm
@@ -276,6 +279,8 @@ disabled_new_attack:
     ret z
     ld (hl) , #0
 _dec_active_attack_count:
+    ld a , #1
+    ld (attack_list_dirty) , a
     ld hl , #active_attack_count
     ld a , (hl)
     or a
@@ -532,5 +537,7 @@ _loop_reset_atk_flags:
     ld (hl) , a
     inc hl
     djnz _loop_reset_atk_flags
+    ld a  , #1
+    ld (attack_list_dirty) , a
 ret
 
