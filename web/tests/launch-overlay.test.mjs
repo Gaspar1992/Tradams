@@ -38,6 +38,131 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(source, /warpFrames:\s*WARP_FRAMES/);
   });
 
+  it('memoizes hasWebGL and defers context probing out of initStage until Play', () => {
+    assert.match(source, /let cachedWebGLSupport:\s*boolean \| null = null;/);
+    assert.match(
+      source,
+      /function hasWebGL\(\)\s*\{\s*if \(cachedWebGLSupport !== null\) return cachedWebGLSupport;/,
+    );
+
+    const initStageMatch = source.match(/function initStage\(\)\s*\{[\s\S]*?\n    \}/);
+    assert.ok(initStageMatch, 'Expected initStage() function in index.astro');
+    const initStageBody = initStageMatch[0];
+    assert.match(initStageBody, /typeof window\.WebGLRenderingContext !== 'function'/);
+    assert.match(initStageBody, /showWebGLFallback\(\);/);
+    assert.doesNotMatch(initStageBody, /hasWebGL\(/);
+
+    const startBootMatch = source.match(/async function startBootSequence\([\s\S]*?\n    \}/);
+    assert.ok(startBootMatch, 'Expected startBootSequence() function in index.astro');
+    assert.match(startBootMatch[0], /if \(!hasWebGL\(\)\)/);
+
+    const bootEmulatorMatch = source.match(/async function bootEmulator\([\s\S]*?\n    \}/);
+    assert.ok(bootEmulatorMatch, 'Expected bootEmulator() function in index.astro');
+    assert.match(bootEmulatorMatch[0], /if \(!hasWebGL\(\)\)/);
+  });
+
+  it('probes WebGL 0 times on load, 1 time on cold Play, and 0 times on Restart', () => {
+    const hasWebGLMatch = source.match(
+      /let cachedWebGLSupport:\s*boolean \| null = null;[\s\S]*?function hasWebGL\(\)\s*\{[\s\S]*?\n    \}/,
+    );
+    const initStageMatch = source.match(/function initStage\(\)\s*\{[\s\S]*?\n    \}/);
+    assert.ok(hasWebGLMatch, 'Expected cachedWebGLSupport and hasWebGL() in index.astro');
+    assert.ok(initStageMatch, 'Expected initStage() in index.astro');
+
+    const jsSnippet = `${hasWebGLMatch[0]}\n${initStageMatch[0]}`
+      .replace(/:\s*boolean \| null/g, '')
+      .replace(/\s+as WebGL2?RenderingContext \| null/g, '');
+
+    const createHarness = ({ hasApi = true, contextSupported = true } = {}) => {
+      let getContextCalls = 0;
+      let loseContextCalls = 0;
+      let fallbackCalls = 0;
+      const win = hasApi ? { WebGLRenderingContext: function WebGLRenderingContext() {} } : {};
+      const doc = {
+        createElement(tag) {
+          assert.equal(tag, 'canvas');
+          return {
+            getContext() {
+              getContextCalls += 1;
+              if (!contextSupported) return null;
+              return {
+                getExtension(name) {
+                  assert.equal(name, 'WEBGL_lose_context');
+                  return {
+                    loseContext() {
+                      loseContextCalls += 1;
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+
+      const factory = new Function(
+        'window',
+        'document',
+        'showWebGLFallback',
+        `
+        let emulatorState = 'idle';
+        const launchOverlayEl = { hidden: true };
+        const launchIdleEl = { hidden: true };
+        const launchBootEl = { hidden: false };
+        ${jsSnippet}
+        return {
+          initStage,
+          hasWebGL,
+          getState: () => ({ emulatorState, overlayHidden: launchOverlayEl.hidden, idleHidden: launchIdleEl.hidden, bootHidden: launchBootEl.hidden }),
+        };
+        `,
+      );
+
+      const api = factory(win, doc, () => {
+        fallbackCalls += 1;
+      });
+      return {
+        ...api,
+        getCounts: () => ({ getContextCalls, loseContextCalls, fallbackCalls }),
+      };
+    };
+
+    // Normal browser: 0 probes on load, 1 on cold Play (startBootSequence + bootEmulator), 0 on Restart
+    const normal = createHarness({ hasApi: true, contextSupported: true });
+    normal.initStage();
+    assert.equal(normal.getCounts().getContextCalls, 0);
+    assert.equal(normal.getCounts().fallbackCalls, 0);
+    assert.equal(normal.getState().overlayHidden, false);
+
+    // Cold Play: startBootSequence() then bootEmulator()
+    assert.equal(normal.hasWebGL(), true);
+    assert.equal(normal.hasWebGL(), true);
+    assert.equal(normal.getCounts().getContextCalls, 1);
+    assert.equal(normal.getCounts().loseContextCalls, 1);
+
+    // executeRestart(): startBootSequence({ isRestart: true }) then bootEmulator()
+    assert.equal(normal.hasWebGL(), true);
+    assert.equal(normal.hasWebGL(), true);
+    assert.equal(normal.getCounts().getContextCalls, 1);
+
+    // Missing WebGLRenderingContext API: fallback on load with 0 getContext calls
+    const missingApi = createHarness({ hasApi: false, contextSupported: false });
+    missingApi.initStage();
+    assert.equal(missingApi.getCounts().getContextCalls, 0);
+    assert.equal(missingApi.getCounts().fallbackCalls, 1);
+
+    // WebGLRenderingContext present, but getContext fails: idle on load, cached false on Play
+    const blockedGpu = createHarness({ hasApi: true, contextSupported: false });
+    blockedGpu.initStage();
+    assert.equal(blockedGpu.getCounts().getContextCalls, 0);
+    assert.equal(blockedGpu.getCounts().fallbackCalls, 0);
+    assert.equal(blockedGpu.hasWebGL(), false);
+    const probesAfterFirstPlay = blockedGpu.getCounts().getContextCalls;
+    assert.equal(probesAfterFirstPlay, 3);
+    assert.equal(blockedGpu.hasWebGL(), false);
+    assert.equal(blockedGpu.getCounts().getContextCalls, probesAfterFirstPlay);
+  });
+
   it('defines stage :focus-within styling and inset canvas focus outline', () => {
     assert.match(source, /\.stage:focus-within\s*\{/);
     assert.match(source, /#cpc-screen :global\(canvas:focus\)/);
