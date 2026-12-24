@@ -28,7 +28,7 @@
 sr_mode::       .db #0          ;; 0 = none, 1 = puzzle, 2 = temple, 3 = bet
 sr_plates:      .db #0          ;; 4-bit mask of pressed puzzle plates
 sr_uses:        .db #0          ;; remaining uses for bet room
-sr_cooldown:    .db #0          ;; interaction cooldown in frames
+sr_cooldown::   .db #0          ;; interaction cooldown in frames
 
 ;; Scratch TEntity (x, w, lx, y, h, ly)
 sr_box_ent:     .db #0, #4, #0, #0, #8, #0
@@ -53,7 +53,9 @@ SR_MSG_WINI:    .db #23, #9, #14, #0, #9, #20, #5, #13, #99 ;; "WIN ITEM"
 SR_MSG_LOSE:    .db #14, #15, #0, #12, #21, #3, #11, #99 ;; "NO LUCK"
 SR_MSG_PUZ:     .db #16, #21, #26, #26, #12, #5, #0, #15, #11, #99 ;; "PUZZLE OK"
 SR_MSG_SAC:     .db #19, #1, #3, #18, #9, #6, #9, #3, #5, #0, #15, #11, #99 ;; "SACRIFICE OK"
-SR_MSG_WAVE:    .db #3, #12, #5, #1, #18, #0, #5, #14, #5, #13, #9, #5, #19, #99 ;; "CLEAR ENEMIES"
+SR_MSG_WAVE:      .db #3, #12, #5, #1, #18, #0, #5, #14, #5, #13, #9, #5, #19, #99 ;; "CLEAR ENEMIES"
+SR_MSG_NEED_HP::  .db #14, #5, #5, #4, #0, #29, #8, #16, #99 ;; "NEED 2HP"
+SR_MSG_NEED_BITS:: .db #14, #5, #5, #4, #0, #2, #9, #20, #19, #99 ;; "NEED BITS"
 
 ;; Reusable Mode 1 Spikes sprite (4 bytes wide x 12 lines tall)
 Tradams_Spikes::
@@ -117,6 +119,7 @@ SAFE_SPIKE_SLOTS:
 .globl room_combat_locked
 .globl draw_connection_room
 .globl cpct_waitVSYNC_asm
+.globl sfx_play_id_asm
 
 .area _CODE
 
@@ -473,7 +476,14 @@ _upd_temple:
     ld hl , #player_life
     ld a  , (hl)
     cp #2
-    ret c                       ;; Require >= 2 HP so sacrifice never kills
+    jr nc , _upd_temple_ok
+    ld hl , #sr_cooldown
+    ld (hl) , #25
+    ld a  , #10                 ;; SFX_DENY
+    call sfx_play_id_asm
+    ld hl , #SR_MSG_NEED_HP
+    jp hud_show_msg_asm
+_upd_temple_ok:
     ld a  , #2
     ld e  , #-1
     call player_add_skills_values_asm
@@ -509,7 +519,14 @@ _upd_bet:
     ld hl , #player_bag
     ld a  , (hl)
     cp #2
-    ret c                       ;; Require >= 2 bits
+    jr nc , _upd_bet_ok
+    ld hl , #sr_cooldown
+    ld (hl) , #25
+    ld a  , #10                 ;; SFX_DENY
+    call sfx_play_id_asm
+    ld hl , #SR_MSG_NEED_BITS
+    jp hud_show_msg_asm
+_upd_bet_ok:
     xor a
     ld e  , #-2
     call player_add_consumables_values_asm

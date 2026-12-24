@@ -68,6 +68,7 @@ ENEMY_MOLE = #11
 .globl snake_damage_tail_asm
 .globl overlord_vulnerable
 .globl sfx_play_id_asm
+.globl trigger_border_flash_asm
 
 active_attack_list:  .ds 10
 _bec_list_len:       .db #0
@@ -139,7 +140,13 @@ _loop_enemies_bullet_collision:
 	push de 							;; Save list ptr ---------------------(1)
 	push hl 							;; Save defined enemy ptr ------------(2)
 	call _is_boss_armored
-	jr nz , _next_enemy_to_evaluate		;; Armored boss absorbs bullet
+	jr z  , _bec_not_armored
+	ld a  , #9							;; SFX_CLINK
+	call sfx_play_id_asm
+	ld a  , #0x0B						;; Bright white border flash
+	call trigger_border_flash_asm
+	jr _next_enemy_to_evaluate			;; Armored boss absorbs bullet
+_bec_not_armored:
 	push hl
 	inc hl
 	inc hl

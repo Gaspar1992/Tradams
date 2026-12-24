@@ -711,3 +711,68 @@ def test_puzzle_wave_rejects_conflicting_coords_when_all_nudges_fail(vm: TradAms
     for slot in range(3):
         assert vm.read_u8(vm.addr("all_defined_enemies") + slot * 5) == 0
 
+
+def test_armored_boss_bullet_hit_plays_clink_flashes_border_and_preserves_hp_and_boss_bar(
+    vm: TradAmsVM,
+) -> None:
+    """Verify armored boss bullet hit plays SFX_CLINK (9), flashes border 0x0B, deals 0 HP, and preserves row-2 VRAM."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Configure slot 0 as armored ENEMY_OVERLORD (type 7) with overlord_vulnerable = 0 and 20 HP
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 7, 0])
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=36, w=8, y=90, h=16)
+    vm.call("get_enemy_skills", bc=0)
+    eskills = vm.cpu.hl
+    vm.write_u8(eskills + 2, 20)
+    vm.write_u8(vm.addr("overlord_vulnerable"), 0)
+    vm.write_u8(vm.addr("enemy_hit_flash"), 0)
+
+    # Paint a sentinel boss HP bar pattern in HUD row 2 (y=12..17)
+    for y in range(12, 18):
+        vm.write_bytes(vm.cpc_vram_addr(2, y), bytes([0xA5] * 76))
+    row2_before = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    # Place an active player bullet overlapping the armored boss
+    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 3])  # active=1, life=10, dmg=3
+    vm.call("get_attack_position", bc=0)
+    apos = vm.cpu.hl
+    vm.write_entity(apos, x=36, w=2, y=92, h=4)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("border_flash_timer"), 0)
+    vm.write_u8(vm.addr("border_flash_colour"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    assert vm.read_u8(eskills + 2) == 20, "Armored boss must take 0 HP damage"
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 0, "Armored hit must not trigger enemy_hit_flash"
+    assert vm.read_u8(vm.addr("all_attacks")) == 0, "Colliding bullet must still be erased"
+    assert vm.read_u8(vm.addr("sfx_active")) == 9, "Armored hit must trigger SFX_CLINK (ID 9)"
+    assert vm.read_u8(vm.addr("sfx_prio")) == 2, "SFX_CLINK must keep priority 2"
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0B, "Border flash must be bright white (0x0B)"
+    assert vm.read_u8(vm.addr("border_flash_timer")) > 0, "Border flash timer must be armed"
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0, "Armored hit must not call hud_show_msg_asm"
+    row2_after = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2_after == row2_before, "Armored hit must leave row-2 boss HP bar VRAM intact"
+
+    # When vulnerable (overlord_vulnerable = 1), bullet deals normal damage and plays SFX_ENEMY_HIT (5)
+    vm.write_u8(vm.addr("overlord_vulnerable"), 1)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 3])
+    vm.write_entity(apos, x=36, w=2, y=92, h=4)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    assert vm.read_u8(eskills + 2) == 17, "Vulnerable boss must take normal bullet damage"
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 10
+    assert vm.read_u8(vm.addr("sfx_active")) == 5
+
+

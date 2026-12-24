@@ -7,10 +7,10 @@
 ;;
 ;; Data Layouts:
 ;;   - audio_muted: 0 = unmuted, 1 = muted (silences AY regs 8, 9, 10).
-;;   - sfx_table: 8 x 8-byte descriptors:
+;;   - sfx_table: 10 x 8-byte descriptors:
 ;;       [priority (1..4), period_lo, period_hi, signed pitch_delta,
 ;;        noise_period, mixer (reg 7, bits 1-2 always 0), start_vol, duration]
-;;   - sfx_active: 0 = idle, 1..8 = active effect ID.
+;;   - sfx_active: 0 = idle, 1..10 = active effect ID.
 ;;
 ;; Engine Integration:
 ;;   - sfx_update_asm is called from interruption_function (options.s).
@@ -21,7 +21,7 @@
 
 audio_muted::   .db #0          ;; 0 = active audio, 1 = muted
 
-sfx_active::    .db #0          ;; 0 = idle, 1..8 = active SFX ID
+sfx_active::    .db #0          ;; 0 = idle, 1..10 = active SFX ID
 sfx_prio::      .db #0          ;; Active effect priority (1..4)
 sfx_period_lo:  .db #0
 sfx_period_hi:  .db #0
@@ -41,6 +41,8 @@ sfx_table::
     .db #3 , #0xC0 , #0x00 , #0xF0 , #0x00 , #0x38 , #13 , #10  ;; 6: Pickup chime
     .db #3 , #0x20 , #0x01 , #0xEC , #0x0A , #0x30 , #13 , #10  ;; 7: Door unlock
     .db #4 , #0xE0 , #0x00 , #0xF4 , #0x00 , #0x38 , #14 , #16  ;; 8: Room clear / breach
+    .db #2 , #0x30 , #0x00 , #0xF8 , #0x04 , #0x30 , #13 , #5   ;; 9: Armored clink
+    .db #2 , #0x80 , #0x02 , #0x10 , #0x00 , #0x38 , #12 , #8   ;; 10: Action denied buzz
 
 .area _CODE
 
@@ -67,20 +69,20 @@ sfx_play_explosion_asm::
 
 ;; ============================================================================
 ;; sfx_play_id_asm
-;;   Triggers a data-driven Channel A SFX from sfx_table (ID 1..8) if its
+;;   Triggers a data-driven Channel A SFX from sfx_table (ID 1..10) if its
 ;;   priority is >= the currently playing SFX priority.
-;; Inputs: A = effect ID (1..8).
+;; Inputs: A = effect ID (1..10).
 ;; Outputs: None.
 ;; Preserves: BC, DE, IX, IY (clobbers A, HL).
 ;; ============================================================================
 sfx_play_id_asm::
     or a
     ret z                       ;; Ignore ID 0
-    cp #9
-    ret nc                      ;; Ignore ID > 8
+    cp #11
+    ret nc                      ;; Ignore ID > 10
     push bc
     push de
-    ld c  , a                   ;; C = effect ID (1..8)
+    ld c  , a                   ;; C = effect ID (1..10)
     dec a
     add a , a                   ;; * 2
     add a , a                   ;; * 4

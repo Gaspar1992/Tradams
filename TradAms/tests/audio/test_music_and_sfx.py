@@ -592,3 +592,46 @@ def test_gameplay_sfx_call_sites_trigger_expected_ids(vm: TradAmsVM) -> None:
 
     vm.call("set_damage_cooldown")
     assert vm.read_u8(vm.addr("sfx_active")) == 3
+
+
+def test_sfx_clink_and_deny_ids_9_and_10_play_decay_and_respect_priority(vm: TradAmsVM) -> None:
+    """Verify SFX IDs 9 (clink) and 10 (deny) play, decay to 0, preserve music mixer, and use prio 2."""
+    writes = _attach_ay_capture(vm)
+
+    for sfx_id in (9, 10):
+        writes.clear()
+        vm.call("sfx_play_id_asm", a=sfx_id)
+        assert vm.read_u8(vm.addr("sfx_active")) == sfx_id
+        assert vm.read_u8(vm.addr("sfx_prio")) == 2
+
+        for _ in range(32):
+            vm.call("sfx_update_asm")
+
+        vol_a = [v for r, v in writes if r == 8]
+        reg7 = [v for r, v in writes if r == 7]
+        assert len(vol_a) > 1, f"SFX {sfx_id} produced no Channel A volume writes"
+        assert vol_a[0] > 0, f"SFX {sfx_id} started silent"
+        assert vol_a[-1] == 0, f"SFX {sfx_id} did not decay to 0"
+        assert len(reg7) > 0, f"SFX {sfx_id} produced no mixer writes"
+        assert all((v & 0x06) == 0 for v in reg7), f"SFX {sfx_id} muted music channels: {reg7}"
+        assert vm.read_u8(vm.addr("sfx_active")) == 0
+        assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    # Priority 2 overrides shot (ID 1, prio 1)
+    vm.call("sfx_play_id_asm", a=1)
+    vm.call("sfx_play_id_asm", a=9)
+    assert vm.read_u8(vm.addr("sfx_active")) == 9
+
+    # Higher priority explosion (ID 2, prio 4) overrides clink and blocks both clink and deny
+    vm.call("sfx_play_id_asm", a=2)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    vm.call("sfx_play_id_asm", a=9)
+    vm.call("sfx_play_id_asm", a=10)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+
+    # Out-of-range ID 11 is safely ignored when idle
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.call("sfx_play_id_asm", a=11)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
