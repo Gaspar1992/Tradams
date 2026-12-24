@@ -99,6 +99,16 @@ const latest = allReleases[0];
     </div>
   </div>
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
+  <div id="screenshot-toast" class="screenshot-toast" role="status" aria-live="polite" hidden>
+    <svg class="screenshot-toast-icon" aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
+      <path
+        fill-rule="evenodd"
+        clip-rule="evenodd"
+        d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z"
+      ></path>
+    </svg>
+    <span id="screenshot-toast-text"></span>
+  </div>
 
   <section
     id="virtual-gamepad"
@@ -233,6 +243,16 @@ const latest = allReleases[0];
       </svg>
       <span class="btn-label">Pantalla Completa</span>
     </button>
+    <button type="button" class="btn" id="btn-screenshot">
+      <svg class="btn-icon" aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
+        <path
+          fill-rule="evenodd"
+          clip-rule="evenodd"
+          d="M1 8a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 018.07 3h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0016.07 6H17a2 2 0 012 2v7a2 2 0 01-2 2H3a2 2 0 01-2-2V8zm13.5 3a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM10 14a3 3 0 100-6 3 3 0 000 6z"
+        ></path>
+      </svg>
+      <span>Capturar pantalla (F12)</span>
+    </button>
     <a class="btn" href={`${base}/TradAms.dsk`} download>Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download>Descargar .CDT</a>
     <a class="btn" href={`${base}/releases`}>Ver Evolutivo ({allReleases.length} Releases)</a>
@@ -248,7 +268,7 @@ const latest = allReleases[0];
     </button>
   </div>
   <p class="toolbar-hint">
-    Atajo en pantalla completa: <kbd>P</kbd> o <kbd>ESC</kbd> para Pausa &amp; minimapa · El foco vuelve automáticamente al juego
+    Atajo en pantalla completa: <kbd>P</kbd> o <kbd>ESC</kbd> para Pausa &amp; minimapa · <kbd>F12</kbd> para capturar pantalla · El foco vuelve automáticamente al juego
   </p>
 
   <dialog
@@ -300,6 +320,7 @@ const latest = allReleases[0];
         <li><kbd data-control-display="dash">Q</kbd> — Dash defensivo</li>
         <li><kbd>P</kbd> / <kbd data-control-display="pause">ESC</kbd> — Pausa &amp; minimapa</li>
         <li><kbd>C</kbd> (en menú) — Introducir código</li>
+        <li><kbd>F12</kbd> — Capturar pantalla (PNG)</li>
       </ul>
     </div>
     <div class="card">
@@ -728,6 +749,41 @@ const latest = allReleases[0];
       font-size: 0.78rem;
       line-height: 1.5;
     }
+    .screenshot-toast[hidden] {
+      display: none !important;
+    }
+    .screenshot-toast {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: fit-content;
+      max-width: min(820px, 100%);
+      margin: 12px auto 0;
+      padding: 6px 14px;
+      border-radius: 6px;
+      background: #081c14;
+      border: 1px solid #1f6a45;
+      color: #6ee7b7;
+      font-size: 0.78rem;
+      line-height: 1.4;
+      text-align: center;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+    .screenshot-toast[data-tone="warn"] {
+      background: #1b1708;
+      border-color: rgba(250, 204, 21, 0.45);
+      color: #fde68a;
+    }
+    .screenshot-toast-icon {
+      width: 14px;
+      height: 14px;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .screenshot-toast[data-tone="warn"] .screenshot-toast-icon {
+      display: none;
+    }
     .btn-touch-toggle {
       gap: 8px;
     }
@@ -995,6 +1051,10 @@ const latest = allReleases[0];
 
   <script>
     import { createVirtualGamepadController } from '../utils/virtualGamepad';
+    import {
+      captureWebGLScreenshot,
+      withPreservedWebGLDrawingBuffer,
+    } from '../utils/screenshotCapture';
 
     interface RvmController {
       worker?: Worker;
@@ -1097,6 +1157,11 @@ const latest = allReleases[0];
     const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
     const btnFullscreen = fullscreenBtn;
     const btnPause = document.getElementById('btn-pause') as HTMLButtonElement | null;
+    const btnScreenshot = document.getElementById('btn-screenshot') as HTMLButtonElement | null;
+    const screenshotToastEl = document.getElementById('screenshot-toast') as HTMLElement | null;
+    const screenshotToastTextEl = document.getElementById('screenshot-toast-text') as HTMLElement | null;
+    let screenshotToastTimer: number | undefined;
+    let isCapturingScreenshot = false;
     let pauseReleaseTimer: number | undefined;
     let lastFullscreenState = Boolean(document.fullscreenElement);
     const restartDialog = document.getElementById('restart-confirm-dialog') as HTMLDialogElement | null;
@@ -1108,6 +1173,20 @@ const latest = allReleases[0];
 
     function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
+    }
+
+    function showScreenshotToast(msg: string, tone: 'success' | 'warn' = 'success') {
+      if (!screenshotToastEl || !screenshotToastTextEl) return;
+      if (screenshotToastTimer !== undefined) {
+        window.clearTimeout(screenshotToastTimer);
+      }
+      screenshotToastEl.dataset.tone = tone;
+      screenshotToastTextEl.textContent = msg;
+      screenshotToastEl.hidden = false;
+      screenshotToastTimer = window.setTimeout(() => {
+        screenshotToastTimer = undefined;
+        screenshotToastEl.hidden = true;
+      }, 4500);
     }
 
     function clearBootTimers() {
@@ -1947,16 +2026,18 @@ const latest = allReleases[0];
             listeners: [],
             disposed: false,
           };
-          const controller = captureListeners(document, session, () =>
-            captureListeners(window, session, () =>
-              rvmPlayer(screenEl, {
-                disk: {
-                  type: 'dsk',
-                  url: dskUrl,
-                },
-                command: 'run"tradams\n',
-                warpFrames: WARP_FRAMES,
-              }),
+          const controller = withPreservedWebGLDrawingBuffer(() =>
+            captureListeners(document, session, () =>
+              captureListeners(window, session, () =>
+                rvmPlayer(screenEl, {
+                  disk: {
+                    type: 'dsk',
+                    url: dskUrl,
+                  },
+                  command: 'run"tradams\n',
+                  warpFrames: WARP_FRAMES,
+                }),
+              ),
             ),
           );
           session.controller = controller ?? null;
@@ -2175,6 +2256,54 @@ const latest = allReleases[0];
         announce('No se pudo cambiar el modo de pantalla completa en este navegador.');
         focusEmulatorCanvas();
       }
+    });
+
+    async function handleScreenshotCapture() {
+      if (isCapturingScreenshot) return;
+      const canvas = screenEl?.querySelector('canvas') ?? null;
+
+      if (isBooting || emulatorState === 'booting') {
+        const msg = 'Espera a que termine de arrancar el emulador antes de capturar pantalla.';
+        showScreenshotToast(msg, 'warn');
+        announce(msg);
+        return;
+      }
+
+      if (!canvas || emulatorState === 'idle' || emulatorState === 'error') {
+        const msg = 'Inicia primero el emulador para capturar pantalla.';
+        showScreenshotToast(msg, 'warn');
+        announce(msg);
+        if (emulatorState === 'idle') {
+          launchBtnEl?.focus();
+        }
+        return;
+      }
+
+      isCapturingScreenshot = true;
+      try {
+        const result = await captureWebGLScreenshot({
+          canvas,
+          controller: activeController,
+        });
+        if (result.ok) {
+          const msg = result.copiedToClipboard
+            ? `Captura guardada: ${result.filename} · Copiada al portapapeles`
+            : `Captura guardada: ${result.filename}`;
+          showScreenshotToast(msg, 'success');
+          announce(msg);
+        } else {
+          const msg = 'No se pudo capturar la pantalla del emulador.';
+          showScreenshotToast(msg, 'warn');
+          announce(msg);
+        }
+      } finally {
+        isCapturingScreenshot = false;
+        focusEmulatorCanvas();
+      }
+    }
+
+    btnScreenshot?.addEventListener('click', () => {
+      void handleScreenshotCapture();
     });
 
     window.addEventListener('pagehide', teardownEmulator);
@@ -2600,6 +2729,19 @@ const latest = allReleases[0];
         }
 
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (
+          e.key === 'F12' &&
+          !e.shiftKey &&
+          !restartDialog?.open &&
+          (isEmulatorStageFocused(e.target) || document.fullscreenElement === screenEl)
+        ) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (!e.repeat) {
+            void handleScreenshotCapture();
+          }
+          return;
+        }
         if (!isEmulatorStageFocused(e.target)) return;
 
         const normalized = normalizeKeyboardKey(e.key);
