@@ -176,8 +176,6 @@ next_action:
     pop hl              ;; Recover Sentence Pointer
     inc hl              ;; Next Char of Sentence
     jp _draw_sentence_loop    ;; Continue Loop to finish the Sentence
-
-ret
 ;;================================================================
 ;; DRAW_LETTER
 ;; INPUT : HL = LETTER   

@@ -316,11 +316,6 @@ breached_room_hard:: .db #0
 	CONNECTION_'name' = roomConnect
 	CONNECTION_'name'_OPEN = checkOpen
 .endm
-					;;	X	 	Y
-left_initial_pos:	.db #0x08 , #0x58
-right_initial_pos:	.db #0x44 , #0x58
-up_initial_pos:		.db #0x24 , #0x2F
-down_initial_pos:	.db #0x24 , #0xA0
 
 defineConnectComparators DOWN 	, 8 	, 128 	, 8
 defineConnectComparators UP 	, -8 	, 64 	, 4

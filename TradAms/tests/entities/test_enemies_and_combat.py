@@ -711,3 +711,41 @@ def test_puzzle_wave_rejects_conflicting_coords_when_all_nudges_fail(vm: TradAms
     for slot in range(3):
         assert vm.read_u8(vm.addr("all_defined_enemies") + slot * 5) == 0
 
+
+def test_set_enemies_room_applies_breached_variant_mask(vm: TradAmsVM) -> None:
+    """Verify set_enemies_room_asm sets enemy_variant_mask to 0 normally and EVAR_BREACHED (0x06) when breached."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("active_room_enemy_cap"), 0)
+
+    # Normal room (breached_room_hard = 0): spawned enemies must have variant mask 0
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.call("set_enemies_room_asm")
+    active_normal = vm.read_u8(vm.addr("active_enemy_count"))
+    assert active_normal > 0
+    for slot in range(8):
+        is_active = vm.read_u8(vm.addr("all_defined_enemies") + slot * 5)
+        mask = vm.read_u8(vm.addr("enemy_variant_mask") + slot)
+        if is_active:
+            assert mask == 0
+        else:
+            assert mask == 0
+
+    # Breached room (breached_room_hard = 1): spawned enemies must get EVAR_BREACHED (0x06)
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("breached_room_hard"), 1)
+    vm.call("set_enemies_room_asm")
+    active_breached = vm.read_u8(vm.addr("active_enemy_count"))
+    assert active_breached > 0
+    for slot in range(8):
+        is_active = vm.read_u8(vm.addr("all_defined_enemies") + slot * 5)
+        mask = vm.read_u8(vm.addr("enemy_variant_mask") + slot)
+        if is_active:
+            assert mask == 0x06
+        else:
+            assert mask == 0
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+
+
