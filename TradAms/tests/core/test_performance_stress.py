@@ -1,165 +1,36 @@
 """Z80 cycle-budget stress tests, enemy-scaling benchmarks, and VRAM LUT verification."""
 
 import pytest
-from z80_harness import TradAmsVM
-
-# Amstrad CPC PAL frame timing (4 MHz Z80A, 312 lines x 64 us = 19,968 us -> 79,872 T-states)
-CPC_50HZ_FRAME_T = 79_872
-CPC_25HZ_FRAME_T = 159_744
-
-SPAWN_SLOTS = (
-    (12, 54),
-    (60, 54),
-    (12, 150),
-    (60, 150),
-    (24, 72),
-    (50, 72),
-    (24, 134),
-    (50, 134),
+from benchmark_scenarios import (
+    CPC_25HZ_FRAME_T,
+    CPC_50HZ_FRAME_T,
+    init_playfield,
+    run_bullet_hell_scenario,
+    run_burrower_boss_scenario,
+    run_enemy_scaling_scenario,
+    run_full_game_frame,
+    run_lv16_tactical_chaos_scenario,
+    run_micro_optimizations_scenario,
+    run_mine_blast_scenario,
+    run_overlord_enraged_scenario,
+    run_snake_boss_scenario,
+    spawn_n_active_enemies,
+    summarize_frames,
 )
-
-
-def spawn_n_active_enemies(vm: TradAmsVM, count: int) -> None:
-    """Populate 1..8 active common enemies (Bomber/Robot/Turret) across safe slots."""
-    base_def = vm.addr("all_defined_enemies")
-    sprites = (
-        vm.addr("ENEMY_BOMBER_SPRITE"),
-        vm.addr("ENEMY_ROBOT_SPRITE"),
-        vm.addr("ENEMY_TURRET_SPRITE"),
-    )
-    for slot in range(8):
-        addr = base_def + slot * 5
-        if slot >= count:
-            vm.write_u8(addr, 0)
-            continue
-        etype = slot % 3
-        spr = sprites[etype]
-        vm.write_u8(addr + 0, 1)
-        vm.write_u8(addr + 1, (spr >> 8) & 0xFF)
-        vm.write_u8(addr + 2, spr & 0xFF)
-        vm.write_u8(addr + 3, etype)
-        vm.write_u8(addr + 4, 0)
-
-        x, y = SPAWN_SLOTS[slot]
-        vm.call("get_enemy_position", c=slot)
-        p = vm.cpu.hl
-        vm.write_bytes(p, [x, 4, x, y, 16, y])
-
-        vm.call("get_enemy_skills", c=slot)
-        s = vm.cpu.hl
-        vm.write_bytes(s, [1, 2, 12, 12, 1, 20, 2, 12])
-
-    vm.write_u8(vm.addr("room_combat_locked"), 1)
-    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
-    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
-    vm.write_u8(vm.addr("dirty_groups"), vm.read_u8(vm.addr("dirty_groups")) | 0x04)
-    vm.call("rebuild_active_enemies_asm")
-
-
-def _init_playfield(vm: TradAmsVM, level: int, room_type: int) -> None:
-    """Reset player, room, objects, hazards, and LUT state for a clean benchmark frame."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("initialize_player_hud_asm")
-    vm.call("reset_objects_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("reset_blast_fx_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_special_room_asm")
-    vm.write_u8(vm.addr("actual_level"), level)
-    room_addr = vm.addr("actual_room")
-    vm.write_u8(room_addr + 0, 0x12)
-    vm.write_u8(room_addr + 1, 0x0F)
-    vm.write_u8(room_addr + 2, room_type)
-    vm.write_u8(room_addr + 3, 0)
-
-
-def run_full_game_frame(vm: TradAmsVM) -> dict[str, int]:
-    """Execute the exact game.s frame loop (update + collisions + 3 render passes + HUD + 50Hz audio)."""
-    update_fns = (
-        "update_attacks_asm",
-        "update_enemy_hazards_asm",
-        "update_player_mines_asm",
-        "update_blast_fx_asm",
-        "enemies_update_asm",
-        "player_update_asm",
-    )
-    collision_fns = (
-        "stairs_collision_asm",
-        "enemies_bullet_collision_asm",
-        "doors_collision_asm",
-        "objects_collision_asm",
-        "update_special_room_asm",
-        "player_enemies_collision_asm",
-        "check_room_clear_asm",
-    )
-    render_fns = (
-        "clean_moved_player_asm",
-        "redraw_room_floor_art_asm",
-        "draw_player_early_asm",
-        "draw_dirty_obstacles_asm",
-        "draw_stairs_asm",
-        "draw_special_room_asm",
-        "draw_objects_asm",
-        "draw_enemy_hazards_asm",
-        "draw_player_mines_asm",
-        "clean_moved_enemies_asm",
-        "redraw_room_floor_art_asm",
-        "draw_objects_asm",
-        "draw_all_enemies_asm",
-        "draw_front_mines_asm",
-        "draw_attack_asm",
-        "redraw_player_if_enemy_overlap_asm",
-    )
-    hud_fns = (
-        "hud_update_msg_asm",
-        "draw_player_hud_asm",
-        "hud_draw_boss_bar_asm",
-        "update_wall_hardware_asm",
-    )
-    audio_fns = (
-        "music_update_asm",
-        "sfx_update_asm",
-    )
-
-    t_upd = sum(vm.call(fn) for fn in update_fns)
-    t_col = sum(vm.call(fn) for fn in collision_fns)
-    t_ren = sum(vm.call(fn) for fn in render_fns)
-    t_hud = sum(vm.call(fn) for fn in hud_fns)
-    t_aud = sum(vm.call(fn) for fn in audio_fns)
-    total = t_upd + t_col + t_ren + t_hud + t_aud
-    return {
-        "update": t_upd,
-        "collisions": t_col,
-        "render": t_ren,
-        "hud": t_hud,
-        "audio": t_aud,
-        "total": total,
-    }
+from z80_harness import TradAmsVM
 
 
 def _report(label: str, frames: list[dict[str, int]]) -> tuple[int, int, int, int]:
     """Print steady-state and peak T-state telemetry and return summary metrics."""
-    totals = [f["total"] for f in frames]
-    mean_t = sum(totals) // len(totals)
-    peak_i = max(range(len(frames)), key=lambda i: frames[i]["total"])
-    peak = frames[peak_i]
-    steady = frames[1:] if len(frames) > 1 else frames
-    steady_totals = [f["total"] for f in steady]
-    steady_mean = sum(steady_totals) // len(steady_totals)
-    steady_peak = max(steady_totals)
-    pct_50 = steady_mean * 100.0 / CPC_50HZ_FRAME_T
-    fps_est = 50.0 * CPC_50HZ_FRAME_T / max(1, steady_mean)
+    summary = summarize_frames(frames)
+    peak = summary["peakFrame"]
     print(
-        f"\n[PERF] {label}: steady_mean={steady_mean:,}T (~{min(50.0, fps_est):.1f} FPS, {pct_50:.1f}% of 50Hz) "
-        f"steady_peak={steady_peak:,}T frame0_peak={peak['total']:,}T "
+        f"\n[PERF] {label}: steady_mean={summary['steadyMeanT']:,}T (~{summary['estFps']:.1f} FPS, {summary['pct50Hz']:.1f}% of 50Hz) "
+        f"steady_peak={summary['steadyPeakT']:,}T frame0_peak={peak['total']:,}T "
         f"[upd={peak['update']:,} col={peak['collisions']:,} ren={peak['render']:,} "
         f"hud={peak['hud']:,} aud={peak['audio']:,}]"
     )
-    return mean_t, peak["total"], steady_mean, steady_peak
+    return summary["meanT"], summary["peakT"], summary["steadyMeanT"], summary["steadyPeakT"]
 
 
 def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
@@ -181,23 +52,7 @@ def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
 
 def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
     """Verify Lv 16 tactical room with 4 obstacles, 4 enemies, 3x shots, dash, and mine stays within 25Hz budget."""
-    _init_playfield(vm, level=16, room_type=1)  # CONNECTOR_ROOM
-    vm.call("music_set_theme_asm", a=0)
-    vm.call("setup_room_obstacles")
-    vm.call("set_enemies_room_asm")
-    vm.write_u8(vm.addr("player_shot_flags"), 0x07)  # PIERCE | PARABOLIC | BOUNCE
-    vm.write_u8(vm.addr("player_bag") + 2, 5)  # 5 mines
-
-    frames = []
-    for f in range(8):
-        # Move right + shoot + dash on frame 0 + mine on frame 2
-        action = 0x04 | 0x10  # RIGHT + SPACE
-        if f == 0:
-            action |= 0x80  # DASH
-        if f == 2:
-            action |= 0x40  # MINE
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_lv16_tactical_chaos_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv16 Tactical Chaos (4 obs + 4 enemies + 3x shots + dash + mine)", frames
@@ -210,15 +65,7 @@ def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
 
 def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
     """Verify Lv 15 Snake boss (6 segments + shots + Boss HP bar) stays within 25Hz steady-state budget."""
-    _init_playfield(vm, level=15, room_type=9)  # BOSSES_ROOM
-    vm.call("music_set_theme_asm", a=2)
-    vm.call("set_snake_boss_asm")
-    vm.write_u8(vm.addr("player_shot_flags"), 0x05)  # PIERCE | BOUNCE
-
-    frames = []
-    for _ in range(10):
-        vm.write_u8(vm.addr("actual_action"), 0x08 | 0x10)  # LEFT + SPACE
-        frames.append(run_full_game_frame(vm))
+    frames = run_snake_boss_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv15 Snake Boss (6 entities + shots + Boss HP bar)", frames
@@ -231,17 +78,7 @@ def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
 
 def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
     """Verify Lv 16 Mainframe Overlord Enraged stays within 25Hz steady-state budget."""
-    _init_playfield(vm, level=16, room_type=9)  # BOSSES_ROOM
-    vm.call("music_set_theme_asm", a=2)
-    vm.call("set_overlord_boss_asm")
-    vm.write_u8(vm.addr("overlord_enraged"), 1)
-    vm.call("get_enemy_skills", c=0)
-    vm.write_u8(vm.cpu.hl + 2, 40)  # Trigger Boss HP bar + RAGE label
-
-    frames = []
-    for _ in range(10):
-        vm.write_u8(vm.addr("actual_action"), 0x04 | 0x10)  # RIGHT + SPACE
-        frames.append(run_full_game_frame(vm))
+    frames = run_overlord_enraged_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv16 Mainframe Overlord Enraged (3x1 + RAGE HP bar)", frames
@@ -254,18 +91,7 @@ def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
 
 def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
     """Verify Lv 14 Burrower boss (3x1 + shots + mine + HP bar) stays within 25Hz steady-state budget."""
-    _init_playfield(vm, level=14, room_type=9)  # BOSSES_ROOM
-    vm.call("music_set_theme_asm", a=2)
-    vm.call("set_burrower_boss_asm")
-    vm.write_u8(vm.addr("player_bag") + 2, 3)
-
-    frames = []
-    for f in range(10):
-        action = 0x02 | 0x10  # UP + SPACE
-        if f == 1:
-            action |= 0x40  # MINE
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_burrower_boss_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv14 Burrower Boss (3x1 + shots + mine + HP bar)", frames
@@ -278,21 +104,9 @@ def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
 
 def test_perf_stress_mine_blast_worst_case_spike(vm: TradAmsVM) -> None:
     """Verify a single mine destroying 4 clustered obstacles completes within frame spike bounds."""
-    _init_playfield(vm, level=12, room_type=1)
-    obs_addr = vm.addr("room_obstacles")
-    vm.write_u8(vm.addr("room_obstacles_count"), 4)
-    # Cluster all 4 obstacles around (36, 90) so a single mine blasts all 4 at once
-    vm.write_bytes(obs_addr + 0, [30, 4, 30, 84, 16, 84])
-    vm.write_bytes(obs_addr + 6, [40, 4, 40, 84, 16, 84])
-    vm.write_bytes(obs_addr + 12, [30, 4, 30, 100, 16, 100])
-    vm.write_bytes(obs_addr + 18, [40, 4, 40, 100, 16, 100])
-
-    # Place 1 active mine with timer=1 about to detonate at (35, 92)
-    mines_addr = vm.addr("player_mines")
-    vm.write_bytes(mines_addr, [1, 1, 35, 2, 35, 92, 8, 92])
-
-    frame = run_full_game_frame(vm)
-    _report("Mine Blast Worst-Case Spike (4 obstacles destroyed simultaneously)", [frame])
+    frames = run_mine_blast_scenario(vm)
+    frame = frames[0]
+    _report("Mine Blast Worst-Case Spike (4 obstacles destroyed simultaneously)", frames)
     assert vm.read_u8(vm.addr("room_obstacles_count")) == 0
     assert frame["update"] < 50_000
     assert frame["total"] < 280_000
@@ -303,17 +117,7 @@ def test_perf_scaling_1_to_8_enemies_with_player_and_bullets(
     vm: TradAmsVM, enemy_count: int
 ) -> None:
     """Verify frame time scaling from 1 to 8 simultaneous active enemies with obstacles and shots."""
-    _init_playfield(vm, level=16, room_type=1)
-    vm.call("music_set_theme_asm", a=0)
-    vm.call("setup_room_obstacles")
-    spawn_n_active_enemies(vm, enemy_count)
-    vm.write_u8(vm.addr("player_shot_flags"), 0x05)  # PIERCE | BOUNCE
-
-    frames = []
-    for f in range(8):
-        action = (0x04 if f % 2 == 0 else 0x08) | 0x10  # strafe + shoot
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_enemy_scaling_scenario(vm, enemy_count)
 
     _, _, steady_mean, steady_peak = _report(f"Scaling {enemy_count} enemies + 4 obs + shots", frames)
     # Even at hard engine cap of 8 simultaneous enemies, steady-state stays playable (< 2x 25Hz ceiling)
@@ -323,33 +127,7 @@ def test_perf_scaling_1_to_8_enemies_with_player_and_bullets(
 
 def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
     """Verify saturated projectile load (6 enemy bullets + 3 mines + 4 enemies + dash) stays within 25Hz."""
-    _init_playfield(vm, level=16, room_type=1)
-    vm.call("music_set_theme_asm", a=0)
-    vm.call("setup_room_obstacles")
-    spawn_n_active_enemies(vm, 4)
-    vm.write_u8(vm.addr("player_shot_flags"), 0x07)
-    vm.write_u8(vm.addr("player_bag") + 2, 3)
-
-    # Saturate all 6 enemy hazard slots with active bullets
-    for slot in range(6):
-        vm.call(
-            "spawn_enemy_bullet_asm",
-            d=16 + slot * 8,
-            e=56 + (slot % 3) * 28,
-            b=1 if slot % 2 == 0 else 255,
-            c=0 if slot < 3 else 2,
-        )
-
-    # Place 3 player mines (MAX_PLAYER_MINES = 3)
-    mines_addr = vm.addr("player_mines")
-    for m in range(3):
-        vm.write_bytes(mines_addr + m * 8, [1, 30, 20 + m * 14, 2, 20 + m * 14, 110, 8, 110])
-
-    frames = []
-    for f in range(8):
-        action = 0x04 | 0x10 | (0x80 if f == 0 else 0x00)
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_bullet_hell_scenario(vm)
 
     _, _, steady_mean, steady_peak = _report(
         "Bullet Hell (6 enemy bullets + 3 mines + 4 enemies + player dash/shots)", frames
@@ -360,32 +138,14 @@ def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
 
 def test_perf_micro_optimizations_impact(vm: TradAmsVM) -> None:
     """Verify fast-path cycle savings for floor_heal, dirty_groups, boss HP bar, and ZX7B decrunch."""
-    _init_playfield(vm, level=8, room_type=1)
-
-    # 1. Floor heal idle vs dirty
-    vm.write_u8(vm.addr("floor_heal_needed"), 0)
-    t_floor_idle = vm.call("redraw_room_floor_art_asm")
-    vm.write_u8(vm.addr("floor_heal_needed"), 1)
-    t_floor_dirty = vm.call("redraw_room_floor_art_asm")
-
-    # 2. Observer dirty_groups skip vs active object draw
-    vm.write_u8(vm.addr("dirty_groups"), 0x00)
-    t_obj_skip = vm.call("draw_objects_asm")
-    vm.write_u8(vm.addr("dirty_groups"), 0x02)
-    t_obj_draw = vm.call("draw_objects_asm")
-
-    # 3. Boss HP bar dirty skip vs redraw
-    vm.write_u8(vm.addr("actual_room") + 2, 9)
-    vm.call("set_overlord_boss_asm")
-    t_bar_draw = vm.call("hud_draw_boss_bar_asm")
-    t_bar_skip = vm.call("hud_draw_boss_bar_asm")
-
-    # 4. ZX7B boss decrunch
-    t_zx7b = vm.call(
-        "cpct_zx7b_decrunch_s_asm",
-        hl=vm.addr("JUMPER_PACK_ZX7B_END"),
-        de=0xA17F,
-    )
+    timings = run_micro_optimizations_scenario(vm)
+    t_floor_idle = timings["floor_idle"]
+    t_floor_dirty = timings["floor_dirty"]
+    t_obj_skip = timings["obj_skip"]
+    t_obj_draw = timings["obj_draw"]
+    t_bar_draw = timings["bar_draw"]
+    t_bar_skip = timings["bar_skip"]
+    t_zx7b = timings["zx7b"]
 
     print(
         f"\n[PERF] Micro-optimizations: floor_heal({t_floor_idle}T vs {t_floor_dirty}T) | "
@@ -434,7 +194,7 @@ def _spawn_typed_enemies(vm: TradAmsVM, types_and_dims: list[tuple[int, str, int
 
 def test_perf_mixed_bloque_c_6_enemies(vm: TradAmsVM) -> None:
     """Verify mixed Bloque C+ enemy roster (Hopper, Mole, Charger, Sentinel) stays within cycle bounds."""
-    _init_playfield(vm, level=12, room_type=1)
+    init_playfield(vm, level=12, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
     _spawn_typed_enemies(
@@ -465,7 +225,7 @@ def test_perf_mixed_bloque_c_6_enemies(vm: TradAmsVM) -> None:
 
 def test_perf_hopper_mole_chaos_4v4(vm: TradAmsVM) -> None:
     """Verify 8 modular Bloque C+ enemies (4 Hoppers + 4 Moles) stay within cycle bounds."""
-    _init_playfield(vm, level=16, room_type=1)
+    init_playfield(vm, level=16, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
     _spawn_typed_enemies(
@@ -498,7 +258,7 @@ def test_perf_hopper_mole_chaos_4v4(vm: TradAmsVM) -> None:
 
 def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -> None:
     """Verify draw_dirty_obstacles_asm exits in <30T when clean and redraws only 1 hit obstacle out of 8."""
-    _init_playfield(vm, level=16, room_type=1)
+    init_playfield(vm, level=16, room_type=1)
     obs_addr = vm.addr("room_obstacles")
     vm.write_u8(vm.addr("room_obstacles_count"), 8)
     coords = (
@@ -537,7 +297,7 @@ def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -
 
 def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     """Verify constant-time get_attack_position across slots 0..9, idle early-outs, and active_attack_count guards."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     base_pos = vm.addr("all_attack_position")
 
     # 1. Constant-time get_attack_position across slots 0..9 + register preservation
