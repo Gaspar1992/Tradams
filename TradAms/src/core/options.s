@@ -6,6 +6,7 @@
 ;;
 ;; Data Layouts:
 ;;   - actual_action: 8-bit input bitmask updated at 50Hz.
+;;   - aim_action: 4-bit cursor aim bitmask (bit3=Left, bit2=Right, bit1=Up, bit0=Down).
 ;;   - change_room / change_level / actual_level: level & room progression.
 ;;   - raster_zone: 0..5 counter incremented on each 300Hz interrupt.
 ;;   - palette_*: 4-byte Gate Array hardware colour tables.
@@ -21,6 +22,7 @@
 ;;===============================================================================
 
 actual_action:: .db #0      ;; Actual Action
+aim_action::    .db #0      ;; 4-way cursor aim bitmask (L=bit3, R=bit2, U=bit1, D=bit0)
 
 change_room:: .db #0		;; Change Room Flag
 

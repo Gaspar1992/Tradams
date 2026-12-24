@@ -56,6 +56,14 @@ extra_keys:
 
 number_extra_keys = #7
 
+aim_keys:
+    .dw #0x0101 ;; Key_CursorLeft  | bit 3 (0x08)
+    .dw #0x0200 ;; Key_CursorRight | bit 2 (0x04)
+    .dw #0x0100 ;; Key_CursorUp    | bit 1 (0x02)
+    .dw #0x0400 ;; Key_CursorDown  | bit 0 (0x01)
+
+number_aim_keys = #4
+
 
 
 ;;===============================================================================
@@ -68,6 +76,7 @@ number_extra_keys = #7
 .globl cpct_isKeyPressed_asm
 
 .globl actual_action
+.globl aim_action
 .globl audio_muted
 
 
@@ -90,7 +99,13 @@ keyboard_function::
 	ld hl , #extra_keys			;; Secondary pause key + Joystick 0 row-9 inputs
 	ld b , #number_extra_keys
 	call or_key_check			;; OR active extra bindings into C
-	push bc						;; Save bitmask in C
+	push bc						;; Save actual_action bitmask in C
+	ld hl , #aim_keys			;; 4-way CPC cursor aim keys
+	ld b , #number_aim_keys
+	ld c , #0
+	call key_check				;; Pack Left/Right/Up/Down into bits 3..0
+	ld hl , #aim_action
+	ld (hl) , c					;; Store aim_action bitmask
 	ld hl , #key_m_code			;; Audio mute toggle: KEY_M (0x4004)
 	call cpct_isKeyPressed_asm
 	or a
