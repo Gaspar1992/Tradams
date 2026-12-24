@@ -34,6 +34,7 @@ MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 mask_lut_ready:: .db #0
 _dmb_fill:       .db #0
+_dsm_rows:       .db #0
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -1078,70 +1079,171 @@ draw_sprite_masked_at_asm::
     ld a  , c
     cp #4
     jr z  , _dsm_row_exact4
+    cp #3
+    jr z  , _dsm_row_exact3
+    cp #2
+    jp z  , _dsm_row_exact2
     and #3
     jp nz , _dsm_row_generic
-    jr _dsm_row_4
+    jp _dsm_row_4
 _dsm_row_exact4:
     ld a  , b
-    push bc
-    push hl
+    ld (_dsm_rows) , a
     ld b  , #MODE1_MASK_LUT_HI
+_dsme4_loop:
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_0
+    jr z  , _dsme4_0
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_0:
+_dsme4_0:
     inc hl
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_1
+    jr z  , _dsme4_1
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_1:
+_dsme4_1:
     inc hl
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_2
+    jr z  , _dsme4_2
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_2:
+_dsme4_2:
     inc hl
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_3
+    jr z  , _dsme4_3
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_3:
-    pop hl
+_dsme4_3:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    dec hl
+    dec hl
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dsme_next
+    jr nc , _dsme4_loop
     push de
     ld de , #0xC050
     add hl , de
     pop de
-_dsme_next:
-    pop bc
-    djnz _dsm_row_exact4
-ret
+    jr _dsme4_loop
+
+_dsm_row_exact3:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme3_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_2:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    dec hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme3_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _dsme3_loop
+
+_dsm_row_exact2:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme2_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme2_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme2_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme2_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme2_1:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme2_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _dsme2_loop
 
 _dsm_row_4:
     push bc

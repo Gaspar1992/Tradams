@@ -560,3 +560,50 @@ def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> Non
     assert vm.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
     assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12
+
+
+def test_fast_masked_sprite_blit_exact_vram_all_widths(vm: TradAmsVM) -> None:
+    """Verify masked Mode-1 blit (w=2,3,4,6) preserves ink-0 transparency, sentinels, and fast budgets."""
+    vm.call("init_mask_lut_asm")
+    mask_lut = vm.read_bytes(0x9700, 256)
+    sprite_buf = 0x8E00
+
+    cases = [(2, 8, 10, 64 + s) for s in range(8)]
+    cases += [(3, 12, 20, 64 + s) for s in range(8)]
+    cases += [(4, 16, 40, 64 + s) for s in range(8)]
+    cases += [(4, 16, 75, 183), (6, 8, 30, 71)]
+
+    for w, h, x, y in cases:
+        # Mix 0x00 transparent bytes with non-zero Mode-1 pixel patterns
+        sprite_data = bytes(0x00 if (i % 3 == 0) else ((i * 53 + 0x11) & 0xFF) for i in range(w * h))
+        vm.write_bytes(sprite_buf, sprite_data)
+
+        for yy in range(y - 1, y + h + 1):
+            vm.write_bytes(vm.cpc_vram_addr(x - 1, yy), b"\xAA" + b"\x55" * w + b"\xAA")
+        vm.write_bytes(vm.cpc_vram_addr(x - 1, y - 1), b"\xAA" * (w + 2))
+        vm.write_bytes(vm.cpc_vram_addr(x - 1, y + h), b"\xAA" * (w + 2))
+
+        t_masked = vm.call(
+            "draw_sprite_masked_at_asm",
+            bc=(y << 8) | x,
+            de=(h << 8) | w,
+            hl=sprite_buf,
+            ix=0x1111,
+            iy=0x2222,
+        )
+        assert vm.cpu.ix == 0x1111 and vm.cpu.iy == 0x2222
+        if (w, h, x, y) == (3, 12, 20, 64):
+            assert t_masked < 3_500, f"draw_sprite_masked_at_asm 3x12 too slow: {t_masked}T"
+        if (w, h, x, y) == (4, 16, 40, 64):
+            assert t_masked < 4_950, f"draw_sprite_masked_at_asm 4x16 too slow: {t_masked}T"
+
+        for row in range(h):
+            actual_row = vm.read_bytes(vm.cpc_vram_addr(x, y + row), w)
+            for col in range(w):
+                sb = sprite_data[row * w + col]
+                expected_b = (0x55 & mask_lut[sb]) | sb
+                assert actual_row[col] == expected_b
+            assert vm.read_u8(vm.cpc_vram_addr(x - 1, y + row)) == 0xAA
+            assert vm.read_u8(vm.cpc_vram_addr(x + w, y + row)) == 0xAA
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, y - 1), w + 2) == b"\xAA" * (w + 2)
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, y + h), w + 2) == b"\xAA" * (w + 2)
