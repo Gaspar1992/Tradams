@@ -3,6 +3,25 @@
 from z80_harness import TradAmsVM
 
 
+def _attach_ay_capture(vm: TradAmsVM) -> list[tuple[int, int]]:
+    """Attach an AY-3-8912 PPI port 0xF4/0xF6 capture hook and return (reg, val) writes."""
+    writes: list[tuple[int, int]] = []
+    state = {"data": 0, "reg": 0}
+
+    def on_out(port: int, val: int) -> None:
+        hi = (port >> 8) & 0xFF
+        if hi == 0xF4:
+            state["data"] = val & 0xFF
+        elif hi == 0xF6:
+            if val == 0xC0:
+                state["reg"] = state["data"]
+            elif val == 0x80:
+                writes.append((state["reg"], state["data"]))
+
+    vm.cpu.set_output_callback(on_out)
+    return writes
+
+
 def test_music_set_theme_loads_track_once(vm: TradAmsVM) -> None:
     """Verify music_set_theme_asm initializes the track and ignores redundant reloads."""
     vm.call("music_set_theme_asm", a=2)
@@ -70,20 +89,7 @@ def test_music_update_loops_at_track_end(vm: TradAmsVM) -> None:
 
 def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
     """Verify SFX updates never mute AY-3-8912 tone channels B and C (bits 1-2 of reg 7)."""
-    ay_state = {"data": 0, "reg": 0, "reg7": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 PPI port writes (0xF4xx data, 0xF6xx latch/write)."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay_state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay_state["reg"] = ay_state["data"]
-            elif val == 0x80 and ay_state["reg"] == 7:
-                ay_state["reg7"].append(ay_state["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
 
     vm.call("sfx_play_shot_asm")
     for _ in range(20):
@@ -93,32 +99,20 @@ def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
     for _ in range(30):
         vm.call("sfx_update_asm")
 
-    assert len(ay_state["reg7"]) > 0
-    assert all((v & 0x06) == 0 for v in ay_state["reg7"]), ay_state["reg7"]
-
+    reg7 = [v for r, v in writes if r == 7]
+    assert len(reg7) > 0
+    assert all((v & 0x06) == 0 for v in reg7), reg7
 
 
 def test_sfx_shot_triggers_and_decays_to_idle(vm: TradAmsVM) -> None:
     """Verify shot SFX writes channel A volume (reg 8) and decays back to 0."""
-    ay = {"data": 0, "reg": 0, "vol_a": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 register 8 (channel A amplitude) writes."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay["reg"] = ay["data"]
-            elif val == 0x80 and ay["reg"] == 8:
-                ay["vol_a"].append(ay["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
     vm.call("sfx_play_shot_asm")
     for _ in range(32):
         vm.call("sfx_update_asm")
-    assert len(ay["vol_a"]) > 1
-    assert ay["vol_a"][-1] == 0
+    vol_a = [v for r, v in writes if r == 8]
+    assert len(vol_a) > 1
+    assert vol_a[-1] == 0
 
 
 def test_music_fade_to_theme_crossfades_out_and_in(vm: TradAmsVM) -> None:
@@ -176,21 +170,7 @@ def test_music_fade_noop_same_theme_and_stop_resets_fade(vm: TradAmsVM) -> None:
 
 def test_ay_write_reg_outputs_register_and_data(vm: TradAmsVM) -> None:
     """Verify ay_write_reg outputs register/data pairs and music fade completes attenuation."""
-    writes = []
-    state = {"data": 0, "reg": 0}
-
-    def on_out(port: int, val: int) -> None:
-        """Record (register, data) pairs latched to the AY-3-8912 PSG."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                state["reg"] = state["data"]
-            elif val == 0x80:
-                writes.append((state["reg"], state["data"]))
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
     vm.call("ay_write_reg", a=9, e=12)
     assert (9, 12) in writes
 
@@ -213,64 +193,38 @@ def test_boss_clear_triggers_music_fade_to_normal(vm: TradAmsVM) -> None:
 
 def test_interruption_function_advances_sfx_at_50hz(vm: TradAmsVM) -> None:
     """Verify interruption_function advances sfx_update_asm once every 6 300Hz calls (50Hz)."""
-    ay = {"data": 0, "reg": 0, "vol_a": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 register 8 (channel A amplitude) writes."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay["reg"] = ay["data"]
-            elif val == 0x80 and ay["reg"] == 8:
-                ay["vol_a"].append(ay["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
     vm.call("sfx_play_shot_asm")
     assert vm.read_u8(vm.addr("sfx_active")) == 1
 
     # First 5 300Hz ticks must not step SFX
     for _ in range(5):
         vm.call("interruption_function")
-    assert ay["vol_a"] == []
+    assert [v for r, v in writes if r == 8] == []
     assert vm.read_u8(vm.addr("sfx_active")) == 1
 
     # 6th 300Hz tick (first 50Hz tick) advances SFX once
     vm.call("interruption_function")
-    assert ay["vol_a"] == [13]
+    assert [v for r, v in writes if r == 8] == [13]
     assert vm.read_u8(vm.addr("sfx_active")) == 1
 
     # Next 5 ticks do not advance SFX; 12th tick advances a second time
     for _ in range(5):
         vm.call("interruption_function")
-    assert ay["vol_a"] == [13]
+    assert [v for r, v in writes if r == 8] == [13]
     vm.call("interruption_function")
-    assert ay["vol_a"] == [13, 12]
+    assert [v for r, v in writes if r == 8] == [13, 12]
 
     # Finish remaining 4 active ticks + 1 stop tick (5 * 6 = 30 more 300Hz ticks)
     for _ in range(30):
         vm.call("interruption_function")
-    assert ay["vol_a"] == [13, 12, 11, 10, 9, 8, 0]
+    assert [v for r, v in writes if r == 8] == [13, 12, 11, 10, 9, 8, 0]
     assert vm.read_u8(vm.addr("sfx_active")) == 0
 
 
 def test_music_update_skips_mixer_write_while_sfx_active(vm: TradAmsVM) -> None:
     """Verify music_update_asm skips writing 0x39 to AY reg 7 on start when sfx_active != 0."""
-    ay = {"data": 0, "reg": 0, "reg7": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 register 7 (mixer) writes."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay["reg"] = ay["data"]
-            elif val == 0x80 and ay["reg"] == 7:
-                ay["reg7"].append(ay["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
 
     # Active SFX: starting music transitions music_on 3 -> 1 without overwriting reg 7
     vm.call("sfx_play_shot_asm")
@@ -279,7 +233,7 @@ def test_music_update_skips_mixer_write_while_sfx_active(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("music_on")) == 3
     vm.call("music_update_asm")
     assert vm.read_u8(vm.addr("music_on")) == 1
-    assert ay["reg7"] == []
+    assert [v for r, v in writes if r == 7] == []
 
     # Idle SFX: starting music writes MUSIC_MIXER (0x39) to reg 7 as expected
     vm.write_u8(vm.addr("sfx_active"), 0)
@@ -287,7 +241,7 @@ def test_music_update_skips_mixer_write_while_sfx_active(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("music_on")) == 3
     vm.call("music_update_asm")
     assert vm.read_u8(vm.addr("music_on")) == 1
-    assert ay["reg7"] == [0x39]
+    assert [v for r, v in writes if r == 7] == [0x39]
 
 
 def test_music_fade_to_theme_during_fade_in_preserves_same_theme_and_switches_different(
@@ -357,25 +311,6 @@ def test_music_fade_track_swap_sets_div_6_and_on_1_without_double_tick(
         assert vm.read_u8(vm.addr("music_on") + 1) == expected_div
         ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
         assert ptr == ptr_after_swap
-
-
-def _attach_ay_capture(vm: TradAmsVM) -> list[tuple[int, int]]:
-    """Attach an AY-3-8912 PPI port 0xF4/0xF6 capture hook and return (reg, val) writes."""
-    writes: list[tuple[int, int]] = []
-    state = {"data": 0, "reg": 0}
-
-    def on_out(port: int, val: int) -> None:
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                state["reg"] = state["data"]
-            elif val == 0x80:
-                writes.append((state["reg"], state["data"]))
-
-    vm.cpu.set_output_callback(on_out)
-    return writes
 
 
 def test_sfx_table_all_8_ids_play_decay_and_preserve_music_mixer(vm: TradAmsVM) -> None:
