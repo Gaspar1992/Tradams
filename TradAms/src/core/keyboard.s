@@ -69,6 +69,7 @@ number_extra_keys = #7
 
 .globl actual_action
 .globl audio_muted
+.globl audio_mute_silenced
 
 
 
@@ -103,6 +104,8 @@ keyboard_function::
 	ld a , (audio_muted)
 	xor #1
 	ld (audio_muted) , a
+	xor a
+	ld (audio_mute_silenced) , a
 	jr _key_m_done
 _key_m_released:
 	xor a
