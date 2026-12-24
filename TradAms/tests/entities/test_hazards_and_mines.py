@@ -388,3 +388,131 @@ def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: T
     for ox, oy in ((30, 84), (40, 100)):
         for dy in range(16):
             assert vm.read_bytes(cpc_vram_addr(ox, oy + dy), 4) == b"\x00\x00\x00\x00"
+
+
+def test_blast_fx_erasure_marks_all_overlapping_layers_dirty(vm: TradAmsVM) -> None:
+    """Verify blast octagon expiration and replacement mark overlapping non-obstacle layers dirty."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_blast_fx_asm")
+    vm.clear_playfield_vram()
+
+    # Place blast center near center emblem (35..45, 86..114) and overlapping layers:
+    # player, enemy, stairs, and a second player mine.
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("spawn_player_mine_asm")  # slot 0 mine at (37, 96) -> will detonate
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=96, h=16, lx=40, ly=96)
+    vm.call("spawn_player_mine_asm")  # slot 1 mine at (41, 100) -> stays active in blast radius
+
+    # Active enemy at (34, 96)
+    vm.call("set_enemy_skills", bc=0)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=34, w=4, y=96, h=16, lx=34, ly=96)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_u8(vm.cpu.hl + 2, 20)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Active stairs at center (exit_position)
+    vm.call("set_stairs_asm")
+
+    # Detonate slot 0 mine -> starts blast FX at (37, 96) with timer=10
+    pm = vm.addr("player_mines")
+    vm.write_u8(pm + 1, 1)
+    vm.call("update_player_mines_asm")
+
+    # Clear all dirty flags, then tick blast_fx_timer down to 0 so update_blast_fx_asm erases octagon
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+
+    for _ in range(10):
+        vm.call("update_blast_fx_asm")
+
+    assert vm.read_u8(vm.addr("floor_heal_needed")) != 0
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0  # stairs
+    assert (vm.read_u8(vm.addr("player_mine_dirty_mask")) & 0x02) != 0  # slot 1 mine
+
+    # Also test start_blast_fx replacement path (second mine explodes while first blast is still active)
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("spawn_player_mine_asm")  # slot 0 mine at (37, 96)
+    vm.write_u8(pm + 1, 1)
+    vm.call("update_player_mines_asm")  # starts blast at (37, 96), timer=10
+
+    # Clear dirty flags, then detonate slot 1 mine while blast is active -> start_blast_fx erases old blast
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(pm + 8 + 1, 1)
+    vm.call("update_player_mines_asm")
+
+    assert vm.read_u8(vm.addr("floor_heal_needed")) != 0
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0
+
+    # Edge clamping check: blast at top-left (4, 40) and bottom-right (75, 180) does not underflow/overflow
+    for bx, by in ((4, 40), (75, 180)):
+        vm.write_u8(vm.addr("blast_fx_x"), bx)
+        vm.write_u8(vm.addr("blast_fx_y"), by)
+        vm.write_u8(vm.addr("blast_fx_x") - 1, 1)  # blast_fx_timer = 1
+        t = vm.call("update_blast_fx_asm")
+        assert t < 40_000
+
+
+def test_moving_enemy_bullet_erasure_marks_overlapping_layers_dirty(vm: TradAmsVM) -> None:
+    """Verify draw_enemy_hazards_asm marks overlapping layers dirty when erasing a moved 1x4 bullet."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.clear_playfield_vram()
+
+    # Place player, enemy, and player mine all overlapping (38, 96)
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("spawn_player_mine_asm")  # mine at (37, 96)
+    vm.call("set_enemy_skills", bc=0)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("rebuild_active_enemies_asm")
+
+    # 1. Idle (unmoved) bullet at (38, 96): x==lx, y==ly -> skips _eh_b_erase and sets no dirty flags
+    hz = vm.addr("enemy_hazards")
+    vm.write_bytes(hz, [1, 2, 0, 45, 38, 1, 38, 96, 4, 96])
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+
+    vm.call("draw_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
+    assert vm.read_box_nonzero_count(38, 96, 1, 4) > 0
+
+    # 2. Moved bullet: (lx=38, ly=96) -> (x=42, y=96) erases old 1x4 AND marks overlapping layers dirty
+    vm.write_u8(hz + 4, 42)  # x = 42, lx remains 38
+    vm.call("draw_enemy_hazards_asm")
+
+    assert vm.read_box_nonzero_count(38, 96, 1, 4) == 0
+    assert vm.read_box_nonzero_count(42, 96, 1, 4) > 0
+    assert vm.read_u8(vm.addr("floor_heal_needed")) != 0
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    assert (vm.read_u8(vm.addr("player_mine_dirty_mask")) & 0x01) != 0
+

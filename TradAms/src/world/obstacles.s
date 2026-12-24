@@ -34,6 +34,7 @@ BOSSES_ROOM    = #9
 .globl frame_redraw_dirty
 .globl blast_fx_x
 .globl blast_fx_y
+.globl extract_entity_last_aabb_asm
 
 room_obstacles_count:: .db #0
 room_obstacles:: .ds 48
@@ -406,6 +407,30 @@ mark_obstacle_dirty_asm::
 ret
 
 ;;===============================================================================
+;; MARK_OBSTACLES_DIRTY_IF_OVERLAP_ASM
+;; Sets bits in obstacle_dirty_mask for active obstacles whose AABB overlaps
+;; a TEntity's (last_x, last_y, width, height) rectangle.
+;; Input:  HL = TEntity ptr | Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+mark_obstacles_dirty_if_overlap_asm::
+	ld a  , (room_obstacles_count)
+	or a
+	ret z
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld c  , a                       ;; C = active obstacle count
+	call extract_entity_last_aabb_asm
+	ld a  , l
+	ld (_obs_y1) , a
+	ld a  , h
+	ld (_obs_y2) , a
+	ld b  , c                       ;; B = active obstacle count
+	jr _mbd_scan
+
+;;===============================================================================
 ;; MARK_OBSTACLES_IN_BLAST_DIRTY_ASM
 ;; Sets bits in obstacle_dirty_mask only for active obstacles whose AABB
 ;; overlaps the expiring blast octagon bounding box at (blast_fx_x, blast_fx_y).
@@ -447,6 +472,7 @@ _mbd_y1_ok:
 	ld a  , #255
 _mbd_y2_ok:
 	ld (_obs_y2) , a
+_mbd_scan:
 	ld c  , #0x01                   ;; C = slot bitmask
 	ld hl , #room_obstacles
 _mbd_loop:

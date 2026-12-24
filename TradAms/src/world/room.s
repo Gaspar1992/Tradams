@@ -667,6 +667,24 @@ _dr_glitch_bar:
 	jp cpct_drawSolidBox_asm
 
 ;;===============================================================================
+;; FUNCTION ERASE_GLITCH_BARS_ASM
+;; Clears the four 4x6 glitch-room artifact bars from VRAM with 0x00.
+;;===============================================================================
+erase_glitch_bars_asm::
+	ld bc , #0x340A
+	xor a
+	call _dr_glitch_bar
+	ld bc , #0x3442
+	xor a
+	call _dr_glitch_bar
+	ld bc , #0xA80A
+	xor a
+	call _dr_glitch_bar
+	ld bc , #0xA842
+	xor a
+	jp _dr_glitch_bar
+
+;;===============================================================================
 ;; FUNCTION DRAW_CONNECTION_ROOM
 ;; Resets EXISTING_DOORS to -1, evaluates actual_room+1 for each of the 4
 ;; directions, updates EXISTING_DOORS (1=open, 0=closed if combat-locked or

@@ -15,6 +15,7 @@
 .globl check_obstacle_collision_asm
 .globl mark_obstacle_dirty_asm
 .globl mark_obstacles_in_blast_dirty_asm
+.globl mark_overlap_dirty_entity_asm
 .globl cpct_drawSolidBox_asm
 .globl fast_get_screen_ptr_asm
 .globl draw_merged_box_asm
@@ -53,6 +54,7 @@ blast_fx_y::    .db #0
 oct_base_x:     .db #0
 oct_base_y:     .db #0
 oct_color:      .db #0
+_blast_dirty_rect: .ds 6
 
 MINE_OCT_COUNT = #12
 ;; 12 segments x 4 bytes: dx (signed), dy (signed), w, h
@@ -404,6 +406,11 @@ _loop_eh_draw:
     cp 9(ix)                        ;; ly
     jr z  , _eh_b_draw
 _eh_b_erase:
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    call mark_overlap_dirty_entity_asm
     ld c  , 6(ix)
     ld b  , 9(ix)
     call _eh_erase_1x4_at
@@ -943,6 +950,7 @@ update_blast_fx_asm::
     ld a  , #0x00
     call render_blast_fx_boxes
     call mark_obstacles_in_blast_dirty_asm
+    call _mark_blast_overlap_dirty
 ret
 
 start_blast_fx:
@@ -953,6 +961,7 @@ start_blast_fx:
     ld a  , #0x00
     call render_blast_fx_boxes
     call mark_obstacles_in_blast_dirty_asm
+    call _mark_blast_overlap_dirty
 _sbf_new:
     ld hl , #blast_fx_x
     ld a  , 0(iy)
@@ -965,6 +974,60 @@ _sbf_new:
     ld a  , #0xF2
     call render_blast_fx_boxes
 ret
+
+;; Computes clamped blast AABB [bx-9..bx+11) x [by-22..by+30) in _blast_dirty_rect
+;; and marks all overlapping non-obstacle layers dirty. Preserves: BC, IX, IY.
+_mark_blast_overlap_dirty:
+    ld a  , (blast_fx_x)
+    sub #9
+    jr nc , _mbod_x1_ok
+    xor a
+_mbod_x1_ok:
+    ld d  , a                       ;; D = x1
+    ld a  , (blast_fx_x)
+    add #11
+    jr c  , _mbod_x2_clamp
+    cp #SCREEN_W
+    jr c  , _mbod_x2_ok
+_mbod_x2_clamp:
+    ld a  , #SCREEN_W
+_mbod_x2_ok:
+    sub d
+    ret c
+    ret z
+    ld e  , a                       ;; E = w = x2 - x1
+    ld hl , #_blast_dirty_rect
+    ld (hl) , d                     ;; +0 = x
+    inc hl
+    ld (hl) , e                     ;; +1 = w
+    inc hl
+    ld (hl) , d                     ;; +2 = lx
+    inc hl
+    ld a  , (blast_fx_y)
+    sub #22
+    jr nc , _mbod_y1_ok
+    xor a
+_mbod_y1_ok:
+    ld d  , a                       ;; D = y1
+    ld a  , (blast_fx_y)
+    add #30
+    jr c  , _mbod_y2_clamp
+    cp #SCREEN_H
+    jr c  , _mbod_y2_ok
+_mbod_y2_clamp:
+    ld a  , #SCREEN_H
+_mbod_y2_ok:
+    sub d
+    ret c
+    ret z
+    ld e  , a                       ;; E = h = y2 - y1
+    ld (hl) , d                     ;; +3 = y
+    inc hl
+    ld (hl) , e                     ;; +4 = h
+    inc hl
+    ld (hl) , d                     ;; +5 = ly
+    ld hl , #_blast_dirty_rect
+    jp mark_overlap_dirty_entity_asm
 
 ;; Input: A = fill byte (#0xFF draw, #0x00 erase)
 render_blast_fx_boxes:
