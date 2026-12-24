@@ -1,5 +1,6 @@
 ---
 import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButton, formatKeyLabel } from '../utils/controlsConfig';
+import { buildKeycapAccessibleName } from '../utils/controlsA11y';
 ---
 
 <div
@@ -71,7 +72,13 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
         </div>
       </div>
 
-      <p id="controls-feedback" class="controls-feedback" aria-live="polite" hidden></p>
+      <p
+        id="controls-feedback"
+        class="controls-feedback"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      ></p>
 
       <div
         id="panel-teclado"
@@ -88,21 +95,29 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
               </tr>
             </thead>
             <tbody>
-              {ACTIONS.map((action) => (
-                <tr data-kb-row={action.id}>
-                  <td>{action.label}</td>
-                  <td class="col-binding">
-                    <button
-                      type="button"
-                      class="keycap-btn"
-                      data-kb-action={action.id}
-                      aria-label={`Cambiar tecla para ${action.label}`}
-                    >
-                      {formatKeyLabel(KEYBOARD_PRESETS.qwerty[action.id])}
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {ACTIONS.map((action) => {
+                const keyLabel = formatKeyLabel(KEYBOARD_PRESETS.qwerty[action.id]);
+                return (
+                  <tr data-kb-row={action.id}>
+                    <td>{action.label}</td>
+                    <td class="col-binding">
+                      <button
+                        type="button"
+                        class="keycap-btn"
+                        data-kb-action={action.id}
+                        aria-label={buildKeycapAccessibleName({
+                          visibleText: keyLabel,
+                          actionLabel: action.label,
+                          inputType: 'keyboard',
+                        })}
+                        aria-pressed="false"
+                      >
+                        {keyLabel}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -139,21 +154,29 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
               </tr>
             </thead>
             <tbody>
-              {ACTIONS.map((action) => (
-                <tr data-gp-row={action.id}>
-                  <td>{action.label}</td>
-                  <td class="col-binding">
-                    <button
-                      type="button"
-                      class="keycap-btn"
-                      data-gp-action={action.id}
-                      aria-label={`Cambiar botón de mando para ${action.label}`}
-                    >
-                      {formatGamepadButton(DEFAULT_GAMEPAD_BINDINGS[action.id])}
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {ACTIONS.map((action) => {
+                const buttonLabel = formatGamepadButton(DEFAULT_GAMEPAD_BINDINGS[action.id]);
+                return (
+                  <tr data-gp-row={action.id}>
+                    <td>{action.label}</td>
+                    <td class="col-binding">
+                      <button
+                        type="button"
+                        class="keycap-btn"
+                        data-gp-action={action.id}
+                        aria-label={buildKeycapAccessibleName({
+                          visibleText: buttonLabel,
+                          actionLabel: action.label,
+                          inputType: 'gamepad',
+                        })}
+                        aria-pressed="false"
+                      >
+                        {buttonLabel}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -237,6 +260,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
     border-color: rgba(56, 189, 248, 0.4);
   }
   .controls-modal-body {
+    position: relative;
     padding: 18px 20px;
     overflow-y: auto;
     display: flex;
@@ -346,8 +370,17 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
     color: var(--cyan);
     font-size: 0.76rem;
   }
-  .controls-feedback[hidden] {
-    display: none;
+  .controls-feedback:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
   .bindings-panel[hidden] {
     display: none;
