@@ -1,3 +1,5 @@
+import { CPC_KEYS, type CpcKeySpec } from './cpcKeyboard.ts';
+
 export type ActionId =
   | 'up'
   | 'down'
@@ -54,46 +56,55 @@ export const DEFAULT_DEADZONE = 0.25;
 export const MIN_DEADZONE = 0.05;
 export const MAX_DEADZONE = 0.7;
 
+function toEmulatorKeySpec(spec: CpcKeySpec): EmulatorKeySpec {
+  return {
+    key: spec.key,
+    code: spec.code,
+    keyCode: spec.keyCode,
+    normalizedKey: spec.normalizedKey,
+  };
+}
+
 export const ACTIONS: readonly ActionDefinition[] = [
   {
     id: 'up',
     label: 'Arriba',
-    target: { key: 'w', code: 'KeyW', keyCode: 87, normalizedKey: 'W' },
+    target: toEmulatorKeySpec(CPC_KEYS.w),
   },
   {
     id: 'down',
     label: 'Abajo',
-    target: { key: 's', code: 'KeyS', keyCode: 83, normalizedKey: 'S' },
+    target: toEmulatorKeySpec(CPC_KEYS.s),
   },
   {
     id: 'left',
     label: 'Izquierda',
-    target: { key: 'a', code: 'KeyA', keyCode: 65, normalizedKey: 'A' },
+    target: toEmulatorKeySpec(CPC_KEYS.a),
   },
   {
     id: 'right',
     label: 'Derecha',
-    target: { key: 'd', code: 'KeyD', keyCode: 68, normalizedKey: 'D' },
+    target: toEmulatorKeySpec(CPC_KEYS.d),
   },
   {
     id: 'shoot',
     label: 'Disparar',
-    target: { key: ' ', code: 'Space', keyCode: 32, normalizedKey: 'Space' },
+    target: toEmulatorKeySpec(CPC_KEYS.space),
   },
   {
     id: 'mine',
     label: 'Colocar mina',
-    target: { key: 'e', code: 'KeyE', keyCode: 69, normalizedKey: 'E' },
+    target: toEmulatorKeySpec(CPC_KEYS.e),
   },
   {
     id: 'dash',
     label: 'Dash defensivo',
-    target: { key: 'q', code: 'KeyQ', keyCode: 81, normalizedKey: 'Q' },
+    target: toEmulatorKeySpec(CPC_KEYS.q),
   },
   {
     id: 'pause',
     label: 'Pausa & minimapa',
-    target: { key: 'Escape', code: 'Escape', keyCode: 27, normalizedKey: 'Escape' },
+    target: toEmulatorKeySpec(CPC_KEYS.escape),
   },
 ] as const;
 

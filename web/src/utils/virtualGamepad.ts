@@ -1,3 +1,9 @@
+import {
+  CPC_KEYS,
+  createSyntheticKeyboardEvent as createSharedSyntheticKeyboardEvent,
+  type CpcKeyId,
+} from './cpcKeyboard.ts';
+
 export interface VirtualKeyDefinition {
   id: string;
   key: string;
@@ -5,17 +11,32 @@ export interface VirtualKeyDefinition {
   keyCode: number;
 }
 
-export const VIRTUAL_KEYS: Readonly<Record<string, VirtualKeyDefinition>> = {
-  w: { id: 'w', key: 'w', code: 'KeyW', keyCode: 87 },
-  a: { id: 'a', key: 'a', code: 'KeyA', keyCode: 65 },
-  s: { id: 's', key: 's', code: 'KeyS', keyCode: 83 },
-  d: { id: 'd', key: 'd', code: 'KeyD', keyCode: 68 },
-  space: { id: 'space', key: ' ', code: 'Space', keyCode: 32 },
-  e: { id: 'e', key: 'e', code: 'KeyE', keyCode: 69 },
-  q: { id: 'q', key: 'q', code: 'KeyQ', keyCode: 81 },
-  escape: { id: 'escape', key: 'Escape', code: 'Escape', keyCode: 27 },
-  c: { id: 'c', key: 'c', code: 'KeyC', keyCode: 67 },
-};
+const VIRTUAL_KEY_IDS: readonly CpcKeyId[] = [
+  'w',
+  'a',
+  's',
+  'd',
+  'space',
+  'e',
+  'q',
+  'escape',
+  'c',
+];
+
+export const VIRTUAL_KEYS: Readonly<Record<string, VirtualKeyDefinition>> = Object.fromEntries(
+  VIRTUAL_KEY_IDS.map((id) => {
+    const spec = CPC_KEYS[id];
+    return [
+      id,
+      {
+        id: spec.id,
+        key: spec.key,
+        code: spec.code,
+        keyCode: spec.keyCode,
+      },
+    ];
+  }),
+);
 
 export const TOUCH_PREF_STORAGE_KEY = 'tradams:touch-controls';
 
@@ -61,15 +82,7 @@ export function createSyntheticKeyboardEvent(
   keyDef: VirtualKeyDefinition,
   EventCtor: typeof KeyboardEvent = KeyboardEvent,
 ): KeyboardEvent {
-  return new EventCtor(type, {
-    key: keyDef.key,
-    code: keyDef.code,
-    keyCode: keyDef.keyCode,
-    which: keyDef.keyCode,
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-  });
+  return createSharedSyntheticKeyboardEvent(type, keyDef, EventCtor);
 }
 
 export interface PointerLikeEvent {
