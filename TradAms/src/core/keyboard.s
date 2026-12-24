@@ -1,18 +1,19 @@
 ;; ============================================================================
 ;; Module: core/keyboard.s
 ;; Description:
-;;   Keyboard matrix & Joystick 0 scanner and action bitmask builder. Scans
-;;   rows 0..9 once via CPCtelera and reads the 6 touched rows (3, 4, 5, 7, 8,
-;;   9) directly from _cpct_keyboardStatusBuffer, packing the 8 bound keys
-;;   (Q=bit7, E=bit6, ESC/P=bit5, SPACE=bit4, A=bit3, D=bit2, W=bit1, S=bit0)
-;;   plus KEY_P pause alias and Joystick 0 row-9 inputs (Up=bit1, Down=bit0,
-;;   Left=bit3, Right=bit2, Fire1=bit4, Fire2=bit7) into actual_action, and
-;;   edge-detecting KEY_M (row 4, bit 6) to toggle audio_muted.
+;;   Reads Amstrad CPC keyboard matrix rows and Joystick 0 directly from
+;;   CPCtelera's _cpct_keyboardStatusBuffer (after ISR-safe
+;;   cpct_scanKeyboard_i_asm) into the 8-bit actual_action bitmask:
+;;     bit 0=S/Down, 1=W/Up, 2=D/Right, 3=A/Left, 4=Space/Fire1,
+;;     5=ESC/P/Joy0 hold, 6=E/Joy0 chord pulse (Mine), 7=Q/Fire2 (Dash).
+;;   Also handles edge-triggered Key_M audio mute toggling (suppressed in
+;;   codes_menu_bucle via key_m_mute_disabled).
 ;;
 ;; Engine Integration:
-;;   - keyboard_function is called at 50Hz (every 6th 300Hz interrupt) from
-;;     interruption_function in core/options.s.
+;;   - Called from the 50 Hz game frame loop / ISR (interruption_function).
+;;   - Writes actual_action (options.s) and toggles audio_muted (sfx.s).
 ;; ============================================================================
+
 .area _DATA
 ;;===============================================================================
 ;; DEFINED STATE
@@ -20,12 +21,15 @@
 
 key_m_prev::          .db #0  ;; Debounce state for Key_M edge detection
 key_m_mute_disabled:: .db #0  ;; Non-zero while codes_menu_bucle uses Key_M as letter M
+joy0_chord_ticks::    .db #0  ;; Consecutive 50Hz ticks with both Joy0 fire buttons held
+joy0_chord_state::    .db #0  ;; 0=idle, 1=chord armed, 2=consumed (pause or lingering release)
+joy0_chord_hold_ticks = #25   ;; 25 * 20ms = 0.5s hold -> Pause (bit 5)
 
 ;;===============================================================================
 ;; CODE SECTION
 ;;===============================================================================
 
-.area _CODE 
+.area _CODE
 
 .globl cpct_scanKeyboard_i_asm
 .globl _cpct_keyboardStatusBuffer
@@ -34,19 +38,18 @@ key_m_mute_disabled:: .db #0  ;; Non-zero while codes_menu_bucle uses Key_M as l
 .globl audio_muted
 .globl audio_mute_silenced
 
-
-
 ;; ============================================================================
 ;; keyboard_function
-;;   Scans the CPC keyboard matrix (rows 0..9) and packs the bound keyboard
-;;   and Joystick 0 action bits into actual_action (bit 7..0 = Q/Fire2, E,
-;;   ESC/P, SPACE/Fire1, A/Left, D/Right, W/Up, S/Down).
+;;   Scans CPC keyboard/joystick rows directly from _cpct_keyboardStatusBuffer
+;;   using ISR-safe cpct_scanKeyboard_i_asm, updates actual_action bitmask
+;;   including Joy0 Fire1+Fire2 chord (short release -> mine, 0.5s hold -> pause),
+;;   and toggles audio_muted on Key_M rising edge when key_m_mute_disabled == 0.
 ;; Inputs: None.
 ;; Outputs: A = C = actual_action bitmask; Z flag set if no bound input pressed.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
 ;; ============================================================================
 keyboard_function::
-	call cpct_scanKeyboard_i_asm          ;; Read KeyBoard (rows 0..9 incl. Joy0)
+	call cpct_scanKeyboard_i_asm        ;; Read KeyBoard (rows 0..9 incl. Joy0, ISR-safe)
 	ld hl , #_cpct_keyboardStatusBuffer + 3
 	ld c , #0                           ;; Bitmask accumulator
 
@@ -133,8 +136,9 @@ _kb_row9:
 	inc hl
 	ld a , (hl)
 	cpl
+	ld b , #0                           ;; B bit 0 = Joy0_Fire1, bit 1 = Joy0_Fire2
 	or a
-	jr z , _kb_done
+	jr z , _j0_not_both                 ;; Still tick chord release when row 9 idle
 	bit 0 , a                           ;; Joy0_Up    (0x0109) -> bit 1 (0x02)
 	jr z , _kb_r9_down
 	set 1 , c
@@ -151,13 +155,69 @@ _kb_r9_right:
 	jr z , _kb_r9_f1
 	set 2 , c
 _kb_r9_f1:
-	bit 4 , a                           ;; Joy0_Fire1 (0x1009) -> bit 4 (0x10)
+	bit 4 , a                           ;; Joy0_Fire1 (0x1009)
 	jr z , _kb_r9_f2
-	set 4 , c
+	set 0 , b
 _kb_r9_f2:
-	bit 5 , a                           ;; Joy0_Fire2 (0x2009) -> bit 7 (0x80)
+	bit 5 , a                           ;; Joy0_Fire2 (0x2009)
+	jr z , _j0_check_chord
+	set 1 , b
+
+_j0_check_chord:
+	ld a , b
+	cp #3                               ;; Both Fire1 and Fire2 held?
+	jr nz , _j0_not_both
+	ld a , (joy0_chord_state)
+	cp #2                               ;; Already consumed by pause hold?
+	jr nz , _j0_chord_tick
+	set 5 , c                           ;; Keep pause asserted while held
+	jr _kb_done
+_j0_chord_tick:
+	ld hl , #joy0_chord_ticks
+	inc (hl)
+	ld a , (hl)
+	cp #joy0_chord_hold_ticks
+	jr c , _j0_chord_arm
+	ld (hl) , #joy0_chord_hold_ticks
+	ld a , #2
+	ld (joy0_chord_state) , a
+	set 5 , c                           ;; 0.5s hold -> Pause (bit 5)
+	jr _kb_done
+_j0_chord_arm:
+	ld a , #1
+	ld (joy0_chord_state) , a
+	jr _kb_done
+_j0_not_both:
+	xor a
+	ld (joy0_chord_ticks) , a
+	ld a , (joy0_chord_state)
+	or a
+	jr z , _j0_single_fire              ;; Idle: pass single Fire1/Fire2 through
+	cp #1
+	jr nz , _j0_chord_consumed
+	set 6 , c                           ;; Short chord released -> Mine pulse (bit 6)
+	ld a , b
+	or a
+	jr z , _j0_chord_clear
+	ld a , #2                           ;; One fire lingering: consume until released
+	ld (joy0_chord_state) , a
+	jr _kb_done
+_j0_chord_consumed:
+	ld a , b
+	or a
+	jr nz , _kb_done                    ;; Wait for both fire buttons to release
+_j0_chord_clear:
+	xor a
+	ld (joy0_chord_state) , a
+	jr _kb_done
+_j0_single_fire:
+	bit 0 , b
+	jr z , _j0_single_f2
+	set 4 , c                           ;; Joy0_Fire1 -> bit 4 (Shoot)
+_j0_single_f2:
+	bit 1 , b
 	jr z , _kb_done
-	set 7 , c
+	set 7 , c                           ;; Joy0_Fire2 -> bit 7 (Dash)
 
 _kb_done:
 	ld a , c
