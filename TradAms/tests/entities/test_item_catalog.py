@@ -230,3 +230,45 @@ def test_active_objects_count_invariant_and_empty_redraw_fast_path(vm: TradAmsVM
     assert vm.read_u8(vm.addr("active_objects_count")) == 0
 
 
+def test_priced_object_price_tag_vram_erase_exact_4x8_box(vm: TradAmsVM) -> None:
+    """Verify both hide_room_objects_asm and store purchase zero the exact 4x8 VRAM box at (x, y + h + 2)."""
+    def fill_enclosing_box(x: int, tag_y: int, sentinel: int) -> None:
+        row = bytes([sentinel] * 6)
+        for yy in range(tag_y - 1, tag_y + 9):
+            vm.write_bytes(vm.cpc_vram_addr(x - 1, yy), row)
+
+    def assert_exact_4x8_erased(x: int, tag_y: int, sentinel: int) -> None:
+        assert vm.read_box_nonzero_count(x, tag_y, 4, 8) == 0
+        # 1-byte / 1-scanline perimeter around (x..x+3, tag_y..tag_y+7) must remain untouched
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, tag_y - 1), 6) == bytes([sentinel] * 6)
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, tag_y + 8), 6) == bytes([sentinel] * 6)
+        for yy in range(tag_y, tag_y + 8):
+            assert vm.read_u8(vm.cpc_vram_addr(x - 1, yy)) == sentinel
+            assert vm.read_u8(vm.cpc_vram_addr(x + 4, yy)) == sentinel
+
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("reset_objects_asm")
+
+    # 1. hide_room_objects_asm erases the exact 4x8 price-tag box at (x, y + h + 2)
+    vm.call("set_priced_object_screen_asm", d=6, bc=(80 << 8) | 30, a=3)
+    obj_ent = vm.read_bytes(vm.addr("all_position_objects"), 6)
+    ox, ow, oy, oh = obj_ent[0], obj_ent[1], obj_ent[3], obj_ent[4]
+    tag_y = oy + oh + 2
+
+    fill_enclosing_box(ox, tag_y, 0xAA)
+    vm.call("hide_room_objects_asm")
+    assert_exact_4x8_erased(ox, tag_y, 0xAA)
+    assert vm.read_u8(vm.addr("all_objects")) == 6
+
+    # 2. Store purchase in objects_collision_asm erases the exact 4x8 price-tag box at (x, y + h + 2)
+    vm.write_u8(vm.addr("player_bag"), 5)
+    vm.write_entity(vm.addr("player_position"), x=ox, w=ow, y=oy, h=oh)
+    fill_enclosing_box(ox, tag_y, 0x55)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects")) == 0
+    assert vm.read_u8(vm.addr("player_bag")) == 2
+    assert_exact_4x8_erased(ox, tag_y, 0x55)
+
+
+
