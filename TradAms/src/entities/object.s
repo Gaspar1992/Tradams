@@ -248,6 +248,10 @@ object_room_variant:: .db #0
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
 .globl check_obstacle_collision_asm
+.globl hud_show_msg_asm
+
+shop_deny_cd::     .db #0
+OBJ_MSG_NEED_BITS:: .db #14, #5, #5, #4, #0, #2, #9, #20, #19, #99 ;; "NEED BITS"
 
 .area _CODE 
 .globl dirty_groups
@@ -467,6 +471,7 @@ _loop_reset_objects_price:
     djnz _loop_reset_objects_price
     xor a
     ld (active_objects_count) , a
+    ld (shop_deny_cd) , a
     ld hl , #dirty_groups
     res 1 , (hl)
 ret
@@ -545,6 +550,8 @@ _fero_dispatch:
 ;; Output: None
 ;;=============================================================
 hide_room_objects_asm::
+    xor a
+    ld (shop_deny_cd) , a
     ld hl , #dirty_groups
     set 1 , (hl)
     ld ix , #hide_single_object
@@ -712,6 +719,12 @@ ret
 ;; Output: None
 ;;=============================================================
 objects_collision_asm::
+    ld hl , #shop_deny_cd
+    ld a  , (hl)
+    or a
+    jr z  , _oc_cd_ok
+    dec (hl)
+_oc_cd_ok:
     ld ix , #collision_single_object
     jp for_each_room_object
 ;;=============================================================
@@ -747,6 +760,16 @@ collision_single_object:
     ld a  , (de)
     cp b
     jr nc , _col_obj_buy
+    ld hl , #shop_deny_cd
+    ld a  , (hl)
+    or a
+    jr nz , _col_obj_deny_done
+    ld (hl) , #25
+    ld a  , #10                 ;; SFX_DENY
+    call sfx_play_id_asm
+    ld hl , #OBJ_MSG_NEED_BITS
+    call hud_show_msg_asm
+_col_obj_deny_done:
     pop de
     pop bc
     pop hl
