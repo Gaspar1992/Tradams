@@ -54,6 +54,8 @@ enemy_draw_y_cache: .ds 8
 .globl active_enemy_count
 .globl active_enemy_list
 .globl ensure_active_enemies_asm
+.globl _ovl_ent_lx2
+.globl _ovl_ent_ly
 
 .area _CODE
 	jp get_indexed_ptr_asm
@@ -695,6 +697,21 @@ mark_enemies_dirty_if_overlap_asm::
 	pop bc
 	pop af
 ret
+
+;;===============================================================================
+;; MARK_ENEMIES_DIRTY_IF_OVERLAP_AABB_ASM
+;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2.
+;; Copies Y bounds to _ovl_ly/_ovl_ly2 (private to enemy_render.s) and runs scan.
+;; Clobbers: AF, BC, DE, HL, IX (preserves IY).
+;;===============================================================================
+mark_enemies_dirty_if_overlap_aabb_asm::
+	ld de , (_ovl_ent_lx2)
+	ld hl , (_ovl_ent_ly)
+	ld (_ovl_ly) , hl
+	xor a
+	ld (_ovl_exclude) , a
+	call _scan_enemy_aabb_overlap_asm
+	jp _commit_enemy_dirty_mask_asm
 
 ;;===============================================================================
 ;; MARK_ENEMIES_DIRTY_FOR_FLOOR_MASK_ASM

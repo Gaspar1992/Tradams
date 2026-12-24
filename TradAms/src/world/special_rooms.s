@@ -902,7 +902,7 @@ ret
 
 ;;===============================================================================
 ;; MARK_SPECIAL_DIRTY_IF_OVERLAP_ASM
-;; Input: HL = TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL.
+;; Input: HL = TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
 ;;===============================================================================
 mark_special_dirty_if_overlap_asm::
     push af
@@ -939,4 +939,33 @@ _msd_done:
     pop hl
 _msd_ret:
     pop af
+ret
+
+;;===============================================================================
+;; MARK_SPECIAL_DIRTY_IF_OVERLAP_AABB_ASM
+;; Fast-path using precomputed Y bounds: C = ly, B = (ly + h) & 0xFF.
+;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
+;;===============================================================================
+mark_special_dirty_if_overlap_aabb_asm::
+    ld a  , (dirty_groups)
+    bit 0 , a
+    ret nz
+    ld a  , (sr_mode)
+    or a
+    jr nz , _msd_aabb_chk
+    ld a  , (room_spikes_count)
+    or a
+    ret z
+_msd_aabb_chk:
+    ld a  , c               ;; A = ly
+    cp #124
+    ret nc                  ;; ly >= 124 -> below special room zone
+    ld a  , b               ;; A = (ly + h) & 0xFF
+    cp c                    ;; 8-bit wrap (ly + h >= 256) iff ((ly + h) & 0xFF) < ly
+    jr c  , _msd_aabb_hit
+    cp #53
+    ret c                   ;; ly + h <= 52 -> above special room zone
+_msd_aabb_hit:
+    ld hl , #dirty_groups
+    set 0 , (hl)
 ret
