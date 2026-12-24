@@ -44,6 +44,21 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(source, /outline-offset:\s*-2px/);
   });
 
+  it('routes missing-WebGL paths through renderRecoveryPanel without legacy showWebGLFallback', () => {
+    assert.doesNotMatch(source, /\bshowWebGLFallback\b/);
+    assert.match(source, /const WEBGL_RECOVERY_CONFIG:\s*RecoveryConfig\s*=\s*\{[\s\S]*?stage:\s*'webgl'[\s\S]*?canRetry:\s*false[\s\S]*?\};/);
+    assert.match(
+      source,
+      /function renderRecoveryPanel\([\s\S]*?clearBootTimers\(\);[\s\S]*?emulatorState = 'error';[\s\S]*?if \(launchOverlayEl\) launchOverlayEl\.hidden = true;[\s\S]*?panel\.setAttribute\('role',\s*'alert'\);/,
+    );
+    const webglRecoveryCalls = source.match(/renderRecoveryPanel\(WEBGL_RECOVERY_CONFIG\)/g) ?? [];
+    assert.equal(
+      webglRecoveryCalls.length,
+      3,
+      'Expected initStage, startBootSequence, and bootEmulator to call renderRecoveryPanel(WEBGL_RECOVERY_CONFIG)',
+    );
+  });
+
   it('passes security verification on built dist directory when present', () => {
     if (!existsSync(distDirPath)) return;
     const result = verifyDistDirectory(distDirPath);

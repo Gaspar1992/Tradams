@@ -1080,6 +1080,15 @@ const latest = allReleases[0];
       canRetry: boolean;
     }
 
+    const WEBGL_RECOVERY_CONFIG: RecoveryConfig = {
+      stage: 'webgl',
+      title: 'WebGL no disponible en este navegador',
+      message:
+        'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
+      statusMessage: 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
+      canRetry: false,
+    };
+
     let isBooting = false;
     let scriptLoadPromise: Promise<boolean> | null = null;
 
@@ -1152,25 +1161,6 @@ const latest = allReleases[0];
         canvas.click();
       }
       return true;
-    }
-
-    function showWebGLFallback() {
-      if (!screenEl) return;
-      clearBootTimers();
-      emulatorState = 'error';
-      if (launchOverlayEl) launchOverlayEl.hidden = true;
-      screenEl.innerHTML = `
-        <div style="padding:28px;color:#e2e8f0;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:12px;">
-          <strong style="color:#38e54d;font-size:1rem;">WebGL no disponible en este navegador</strong>
-          <p style="margin:0;color:#94a3b8;font-size:0.88rem;max-width:460px;">
-            RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Puedes habilitar WebGL o descargar la imagen de disco o cinta directamente.
-          </p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-            <a class="btn primary" href="${dskUrl}" download>Descargar .DSK</a>
-            <a class="btn" href="${cdtUrl}" download>Descargar .CDT</a>
-          </div>
-        </div>`;
-      announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
     }
 
     function syncFullscreenButton() {
@@ -1743,6 +1733,9 @@ const latest = allReleases[0];
 
     function renderRecoveryPanel({ stage, title, message, statusMessage, canRetry }: RecoveryConfig) {
       if (!screenEl) return;
+      clearBootTimers();
+      emulatorState = 'error';
+      if (launchOverlayEl) launchOverlayEl.hidden = true;
 
       const panel = document.createElement('div');
       panel.className = 'emu-recovery';
@@ -1897,14 +1890,7 @@ const latest = allReleases[0];
 
       try {
         if (!hasWebGL()) {
-          renderRecoveryPanel({
-            stage: 'webgl',
-            title: 'WebGL no disponible en este navegador',
-            message:
-              'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
-            statusMessage: 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
-            canRetry: false,
-          });
+          renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
           return false;
         }
 
@@ -1990,7 +1976,7 @@ const latest = allReleases[0];
     async function startBootSequence(options: { isRestart?: boolean } = {}) {
       if (emulatorState === 'booting' && !options.isRestart) return;
       if (!hasWebGL()) {
-        showWebGLFallback();
+        renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
         return;
       }
 
@@ -2045,7 +2031,7 @@ const latest = allReleases[0];
 
     function initStage() {
       if (!hasWebGL()) {
-        showWebGLFallback();
+        renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
         return;
       }
       emulatorState = 'idle';
