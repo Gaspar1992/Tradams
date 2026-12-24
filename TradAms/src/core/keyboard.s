@@ -35,6 +35,7 @@ joy0_chord_hold_ticks = #25   ;; 25 * 20ms = 0.5s hold -> Pause (bit 5)
 .globl _cpct_keyboardStatusBuffer
 
 .globl actual_action
+.globl aim_action
 .globl audio_muted
 .globl audio_mute_silenced
 
@@ -50,7 +51,33 @@ joy0_chord_hold_ticks = #25   ;; 25 * 20ms = 0.5s hold -> Pause (bit 5)
 ;; ============================================================================
 keyboard_function::
 	call cpct_scanKeyboard_i_asm        ;; Read KeyBoard (rows 0..9 incl. Joy0, ISR-safe)
-	ld hl , #_cpct_keyboardStatusBuffer + 3
+	ld hl , #_cpct_keyboardStatusBuffer
+	ld d , #0                           ;; D = aim_action bitmask (3=L, 2=R, 1=U, 0=D)
+	ld a , (hl)                         ;; Row 0 (active-low -> cpl): Up=bit0, Right=bit1, Down=bit2
+	cpl
+	or a
+	jr z , _kb_row1
+	bit 0 , a                           ;; Key_CursorUp (0x0100) -> bit 1 (0x02)
+	jr z , _kb_r0_right
+	set 1 , d
+_kb_r0_right:
+	bit 1 , a                           ;; Key_CursorRight (0x0200) -> bit 2 (0x04)
+	jr z , _kb_r0_down
+	set 2 , d
+_kb_r0_down:
+	bit 2 , a                           ;; Key_CursorDown (0x0400) -> bit 0 (0x01)
+	jr z , _kb_row1
+	set 0 , d
+_kb_row1:
+	inc hl                              ;; Row 1 (active-low): bit 0 = Key_CursorLeft (0x0101)
+	bit 0 , (hl)
+	jr nz , _kb_store_aim
+	set 3 , d
+_kb_store_aim:
+	ld a , d
+	ld (aim_action) , a
+	inc hl                              ;; Row 2 (skip)
+	inc hl                              ;; Row 3
 	ld c , #0                           ;; Bitmask accumulator
 
 	;; Row 3 (active-low): bit 3 (0x08) = KEY_P -> bit 5 (0x20)

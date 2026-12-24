@@ -149,4 +149,181 @@ describe('gamepad evaluation and localStorage persistence', () => {
     );
     assert.deepEqual(dupes, createDefaultControlsConfig());
   });
+
+  it('exposes 4-way directional shoot actions and maps arrows in qwerty/azerty and I/K/J/L in flechas', () => {
+    assert.equal(ACTIONS.length, 12);
+    assert.equal(KEYBOARD_PRESETS.qwerty.shootUp, 'ArrowUp');
+    assert.equal(KEYBOARD_PRESETS.qwerty.shootDown, 'ArrowDown');
+    assert.equal(KEYBOARD_PRESETS.qwerty.shootLeft, 'ArrowLeft');
+    assert.equal(KEYBOARD_PRESETS.qwerty.shootRight, 'ArrowRight');
+
+    assert.equal(KEYBOARD_PRESETS.azerty.shootUp, 'ArrowUp');
+    assert.equal(KEYBOARD_PRESETS.azerty.shootDown, 'ArrowDown');
+    assert.equal(KEYBOARD_PRESETS.azerty.shootLeft, 'ArrowLeft');
+    assert.equal(KEYBOARD_PRESETS.azerty.shootRight, 'ArrowRight');
+
+    assert.equal(KEYBOARD_PRESETS.flechas.shootUp, 'I');
+    assert.equal(KEYBOARD_PRESETS.flechas.shootDown, 'K');
+    assert.equal(KEYBOARD_PRESETS.flechas.shootLeft, 'J');
+    assert.equal(KEYBOARD_PRESETS.flechas.shootRight, 'L');
+
+    // QWERTY arrow aim passes through directly to emulator
+    assert.deepEqual(resolveKeyboardTranslation(KEYBOARD_PRESETS.qwerty, 'ArrowUp'), { mode: 'passthrough' });
+    assert.deepEqual(resolveKeyboardTranslation(KEYBOARD_PRESETS.qwerty, 'ArrowRight'), { mode: 'passthrough' });
+
+    // Flechas remaps I/K/J/L -> ArrowUp/ArrowDown/ArrowLeft/ArrowRight
+    const flechasShootUp = resolveKeyboardTranslation(KEYBOARD_PRESETS.flechas, 'I');
+    assert.equal(flechasShootUp.mode, 'remap');
+    if (flechasShootUp.mode === 'remap') {
+      assert.equal(flechasShootUp.action, 'shootUp');
+      assert.deepEqual(flechasShootUp.target, {
+        key: 'ArrowUp',
+        code: 'ArrowUp',
+        keyCode: 38,
+        normalizedKey: 'ArrowUp',
+      });
+    }
+    const flechasShootRight = resolveKeyboardTranslation(KEYBOARD_PRESETS.flechas, 'L');
+    assert.equal(flechasShootRight.mode, 'remap');
+    if (flechasShootRight.mode === 'remap') {
+      assert.equal(flechasShootRight.action, 'shootRight');
+      assert.deepEqual(flechasShootRight.target, {
+        key: 'ArrowRight',
+        code: 'ArrowRight',
+        keyCode: 39,
+        normalizedKey: 'ArrowRight',
+      });
+    }
+  });
+
+  it('evaluates gamepad right-stick axes[2] and axes[3] independently from left-stick movement', () => {
+    const defaults = createDefaultControlsConfig();
+    const makeButtons = (pressedIndices) =>
+      Array.from({ length: 16 }, (_, idx) => ({
+        pressed: pressedIndices.includes(idx),
+        value: pressedIndices.includes(idx) ? 1 : 0,
+      }));
+
+    // Left stick moving left while right stick aims right and up
+    const twinStick = evaluateGamepadActions(
+      { axes: [-0.8, 0.0, 0.75, -0.6], buttons: makeButtons([]) },
+      defaults.gamepad,
+      0.25,
+    );
+    assert.deepEqual(Array.from(twinStick).sort(), ['left', 'shootRight', 'shootUp']);
+
+    // Right stick within deadzone produces no shoot actions
+    const insideDeadzone = evaluateGamepadActions(
+      { axes: [0.0, 0.5, 0.2, -0.24], buttons: makeButtons([]) },
+      defaults.gamepad,
+      0.25,
+    );
+    assert.deepEqual(Array.from(insideDeadzone).sort(), ['down']);
+
+    // Right stick down + left
+    const downLeft = evaluateGamepadActions(
+      { axes: [0.0, 0.0, -0.9, 0.9], buttons: makeButtons([]) },
+      defaults.gamepad,
+      0.25,
+    );
+    assert.deepEqual(Array.from(downLeft).sort(), ['shootDown', 'shootLeft']);
+  });
+
+  it('migrates legacy 8-action tradams.controls.v1 configs without discarding custom bindings', () => {
+    // 1. Legacy QWERTY -> backfills Arrow keys and preserves qwerty preset
+    const legacyQwerty = parseControlsConfig(
+      JSON.stringify({
+        preset: 'qwerty',
+        keyboard: {
+          up: 'W',
+          down: 'S',
+          left: 'A',
+          right: 'D',
+          shoot: 'Space',
+          mine: 'E',
+          dash: 'Q',
+          pause: 'Escape',
+        },
+        gamepad: { up: 12, down: 13, left: 14, right: 15, shoot: 0, mine: 1, dash: 2, pause: 9 },
+        deadzone: 0.3,
+      }),
+    );
+    assert.equal(legacyQwerty.preset, 'qwerty');
+    assert.deepEqual(legacyQwerty.keyboard, KEYBOARD_PRESETS.qwerty);
+    assert.equal(legacyQwerty.deadzone, 0.3);
+
+    // 2. Legacy Flechas -> backfills I/K/J/L and preserves flechas preset
+    const legacyFlechas = parseControlsConfig(
+      JSON.stringify({
+        preset: 'flechas',
+        keyboard: {
+          up: 'ArrowUp',
+          down: 'ArrowDown',
+          left: 'ArrowLeft',
+          right: 'ArrowRight',
+          shoot: 'Z',
+          mine: 'X',
+          dash: 'C',
+          pause: 'Escape',
+        },
+        deadzone: 0.35,
+      }),
+    );
+    assert.equal(legacyFlechas.preset, 'flechas');
+    assert.deepEqual(legacyFlechas.keyboard, KEYBOARD_PRESETS.flechas);
+    assert.equal(legacyFlechas.deadzone, 0.35);
+
+    // 3. Legacy custom profile -> preserves custom bindings and backfills non-colliding shoot keys
+    const legacyCustom = parseControlsConfig(
+      JSON.stringify({
+        preset: 'personalizado',
+        keyboard: {
+          up: 'W',
+          down: 'S',
+          left: 'A',
+          right: 'D',
+          shoot: 'Space',
+          mine: 'M',
+          dash: 'Shift',
+          pause: 'P',
+        },
+        deadzone: 0.2,
+      }),
+    );
+    assert.equal(legacyCustom.preset, 'personalizado');
+    assert.equal(legacyCustom.keyboard.mine, 'M');
+    assert.equal(legacyCustom.keyboard.dash, 'Shift');
+    assert.equal(legacyCustom.keyboard.pause, 'P');
+    assert.equal(legacyCustom.keyboard.shootUp, 'ArrowUp');
+    assert.equal(legacyCustom.keyboard.shootDown, 'ArrowDown');
+    assert.equal(legacyCustom.keyboard.shootLeft, 'ArrowLeft');
+    assert.equal(legacyCustom.keyboard.shootRight, 'ArrowRight');
+    assert.equal(new Set(Object.values(legacyCustom.keyboard)).size, ACTIONS.length);
+
+    // 4. Legacy custom arrow-movement profile -> backfills I/K/J/L without colliding with Arrow movement
+    const legacyCustomArrows = parseControlsConfig(
+      JSON.stringify({
+        preset: 'personalizado',
+        keyboard: {
+          up: 'ArrowUp',
+          down: 'ArrowDown',
+          left: 'ArrowLeft',
+          right: 'ArrowRight',
+          shoot: 'Space',
+          mine: 'X',
+          dash: 'C',
+          pause: 'P',
+        },
+      }),
+    );
+    assert.equal(legacyCustomArrows.preset, 'personalizado');
+    assert.equal(legacyCustomArrows.keyboard.up, 'ArrowUp');
+    assert.equal(legacyCustomArrows.keyboard.shoot, 'Space');
+    assert.equal(legacyCustomArrows.keyboard.pause, 'P');
+    assert.equal(legacyCustomArrows.keyboard.shootUp, 'I');
+    assert.equal(legacyCustomArrows.keyboard.shootDown, 'K');
+    assert.equal(legacyCustomArrows.keyboard.shootLeft, 'J');
+    assert.equal(legacyCustomArrows.keyboard.shootRight, 'L');
+    assert.equal(new Set(Object.values(legacyCustomArrows.keyboard)).size, ACTIONS.length);
+  });
 });
