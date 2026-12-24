@@ -58,6 +58,7 @@ down_initial_pos:   .db #0x24 , #0xA0
 .globl CONNECTS_COMPARATOR
 .globl CHANGE_ROOM_GLITCH
 .globl glitch_room_active
+.globl erase_glitch_bars_asm
 .globl glitch_room_cleared
 .globl glitch_return_room
 .globl glitch_return_dir
@@ -210,6 +211,7 @@ ret
 _exit_glitch_room:
 	xor a
 	ld (glitch_room_active) , a
+	call erase_glitch_bars_asm
 	ld hl , #glitch_return_room
 	ld de , #actual_room
 	ld bc , #4
