@@ -77,6 +77,7 @@ def test_enemy_dirty_mask_skips_stationary_enemies(vm: TradAmsVM) -> None:
     pos_base = vm.addr("all_enemy_position")
     vm.write_entity(pos_base, x=10, w=4, y=60, h=16)
     vm.write_entity(pos_base + 6, x=50, w=4, y=120, h=16)
+    vm.call("rebuild_active_enemies_asm")
 
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
@@ -102,6 +103,7 @@ def test_eight_enemies_supported_and_drawn_within_budget(vm: TradAmsVM) -> None:
     for i, (x, y) in enumerate(coords):
         vm.write_bytes(vm.addr("all_defined_enemies") + i * 5, [1, hi, lo, 1, 0])
         vm.write_entity(vm.addr("all_enemy_position") + i * 6, x=x, w=4, y=y, h=16)
+    vm.call("rebuild_active_enemies_asm")
 
     # All 8 dirty (room entry)
     vm.write_u8(vm.addr("dirty_groups"), 0xFF)
@@ -118,6 +120,7 @@ def test_eight_enemies_supported_and_drawn_within_budget(vm: TradAmsVM) -> None:
     for i, (x, y) in enumerate(coords):
         vm2.write_bytes(vm2.addr("all_defined_enemies") + i * 5, [1, hi, lo, 1, 0])
         vm2.write_entity(vm2.addr("all_enemy_position") + i * 6, x=x, w=4, y=y, h=16)
+    vm2.call("rebuild_active_enemies_asm")
     vm2.write_u8(vm2.addr("dirty_groups"), 0xFF)
     vm2.write_u8(vm2.addr("enemy_dirty_mask"), 0x0F)
     t_half = vm2.call("draw_all_enemies_asm")

@@ -32,9 +32,13 @@ defined_enemy_params = #5
 
 ;; Scratch bytes for fast inline AABB overlap checks (non-reentrant, single-threaded)
 ;; _ovl_ly and _ovl_ly2 must stay adjacent for 16-bit ld (_ovl_ly), hl stores
-_ovl_ly:      .db #0
-_ovl_ly2:     .db #0
-_ovl_exclude: .db #0
+_ovl_ly:           .db #0
+_ovl_ly2:          .db #0
+_ovl_exclude:      .db #0
+enemy_draw_y::     .ds 8         ;; Cached draw-Y sort keys parallel to enemy_draw_order
+_cme_cleaned_mask: .db #0        ;; Bitmask of active slots erased in Pass A
+_cme_ovl_checked:: .db #0        ;; Bitmask of slots classified in Pass B
+_cme_ovl_masked::  .db #0        ;; Bitmask of classified slots requiring masked draw
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
 .globl enemy_hidden_mask
@@ -50,7 +54,6 @@ _ovl_exclude: .db #0
 .globl check_sprite_draw
 .globl clean_last_position_entity
 .globl update_entity_position
-.globl ai_is_slot_hidden_asm
 .globl check_floor_decor_overlap_asm
 .globl collision_entities_asm
 .globl draw_sprite_at_asm
@@ -103,75 +106,153 @@ _rpo_force_draw:
 
 ;;===============================================================================
 ;; FUNCTION CLEAN_MOVED_ENEMIES_ASM
-;; Erases previous VRAM positions for moved or enemy_clean_mask-flagged enemies,
-;; updates their last coordinates, and fast-draws non-overlapping enemies or
-;; defers overlapping/flashing/Snake enemies to draw_all_enemies_asm.
+;; Pass A: Erases previous VRAM positions for moved or enemy_clean_mask-flagged
+;;   active enemies and updates their last coordinates.
+;; Pass B: Classifies cleaned visible enemies for immediate fast-draw or
+;;   deferred sorted draw, caching overlap decisions for draw_all_enemies_asm.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 clean_moved_enemies_asm::
-	ld ix , #all_defined_enemies
-	ld  b , #max_enemies_by_room
-	ld  c , #0
-_loop_clean_moved_e:
-	push bc
-	ld  a , 0(ix)
+	xor a
+	ld (_cme_cleaned_mask) , a
+	ld (_cme_ovl_checked) , a
+	ld (_cme_ovl_masked) , a
+	ld a  , (active_enemy_count)
 	or a
-	jp z , _next_clean_moved_e
-	call get_enemy_position
+	ret z
+	;; --------------------------------------------------------------------------
+	;; PASS A: Erase all moved or enemy_clean_mask-flagged active enemies
+	;; --------------------------------------------------------------------------
+	ld b  , a
+	ld hl , #active_enemy_list
+_cme_pass_a_loop:
+	ld c  , (hl)                    ;; C = active slot index (0..7)
+	push hl                         ;; Save active_enemy_list ptr ----(1)
+	push bc                         ;; Save (B=rem, C=slot) ---------(2)
+	;; Inline HL = &all_enemy_position[c * 6]
+	ld a  , c
+	add a                           ;; 2*c
+	add c                           ;; 3*c
+	add a                           ;; 6*c
+	ld hl , #all_enemy_position
+	add a , l
+	ld l  , a
+	jr nc , _cme_pa_pos_nc
+	inc h
+_cme_pa_pos_nc:
 	push hl
 	call check_sprite_draw
 	pop hl
-	jr nz , _cme_do_clean
-	push hl
-	ld a  , c
-	ld hl , #ENEMY_BIT_MASKS
-	call get_indexed_ptr_asm
+	jr nz , _cme_pass_a_chk_act
 	ld a  , (enemy_clean_mask)
+	or a
+	jr z  , _cme_pass_a_next
+	push hl
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
 	and (hl)
-	jr z  , _cme_skip_clean
+	jr z  , _cme_pass_a_skip
 	ld a  , (hl)
 	cpl
 	ld hl , #enemy_clean_mask
 	and (hl)
 	ld (hl) , a
 	pop hl
-	jr _cme_do_clean
-_cme_skip_clean:
-	pop hl
-	jp _next_clean_moved_e
-_cme_do_clean:
+_cme_pass_a_chk_act:
+	;; Verify slot is still active in all_defined_enemies[c * 5]
 	push hl
-	ld hl , #frame_redraw_dirty
-	ld (hl) , #1
+	ld a  , c
+	add a
+	add a
+	add c
+	ld hl , #all_defined_enemies
+	add a , l
+	ld l  , a
+	jr nc , _cme_pa_def_nc
+	inc h
+_cme_pa_def_nc:
+	ld a  , (hl)
 	pop hl
+	or a
+	jr z  , _cme_pass_a_next
+	ld a  , #1
+	ld (frame_redraw_dirty) , a
 	push bc
 	push hl
 	call clean_last_position_entity
 	pop hl
 	pop bc
 	call update_entity_position
-	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
-	call ai_is_slot_hidden_asm
-	jp nz , _next_clean_moved_e
-	ld  a , 3(ix)
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+	ld hl , #_cme_cleaned_mask
+	or (hl)
+	ld (hl) , a
+	jr _cme_pass_a_next
+_cme_pass_a_skip:
+	pop hl
+_cme_pass_a_next:
+	pop bc                          ;; Recover (B=rem, C=slot) ------(2)
+	pop hl                          ;; Recover active_enemy_list ptr -(1)
+	inc hl
+	djnz _cme_pass_a_loop
+	;; Early exit if no active enemy needed erasure
+	ld a  , (_cme_cleaned_mask)
+	or a
+	ret z
+	;; --------------------------------------------------------------------------
+	;; PASS B: Classify & fast-draw cleaned visible enemies (all erasures done)
+	;; Iterates only set bits in _cme_cleaned_mask: D = remaining shifted mask,
+	;; E = current slot bitmask (1 << C), C = slot index (0..7).
+	;; --------------------------------------------------------------------------
+	ld d  , a                       ;; D = _cme_cleaned_mask (non-zero)
+	ld e  , #1                      ;; E = 1 << 0
+	ld c  , #0                      ;; C = slot 0
+_cme_pass_b_loop:
+	srl d                           ;; Carry = bit C of _cme_cleaned_mask
+	jr c  , _cme_pass_b_do
+	inc c
+	sla e
+	ld a  , d
+	or a
+	jr nz , _cme_pass_b_loop
+	ret
+_cme_pass_b_do:
+	push de                         ;; Save (D=rem_mask, E=slot_bit) -(1)
+	push bc                         ;; Save (C=slot) -----------------(2)
+	;; If Mole/slot is hidden underground, do not draw or mark dirty
+	ld a  , (enemy_hidden_mask)
+	and e
+	jp nz , _cme_pass_b_next
+	call get_enemy_def_ptr_asm
+	push hl
+	pop ix
+	ld a  , 3(ix)
 	cp #ENEMY_BURROWER
 	jr nz , _cme_chk_flash
-	ld  a , (burrower_hidden)
+	ld a  , (burrower_hidden)
 	or a
-	jr nz , _next_clean_moved_e
+	jp nz , _cme_pass_b_next
 _cme_chk_flash:
-	ld  a , c
+	ld b  , #0
 	ld hl , #enemy_hit_flash
-	call get_indexed_ptr_asm
-	ld  a , (hl)
+	add hl , bc
+	ld a  , (hl)
 	or a
-	jr nz , _cme_defer_dirty
+	jp nz , _cme_defer_uncached
 	call get_enemy_position
 	push hl
 	pop iy
+	;; 1. Floor decor overlap -> defer (non-Overlord is always masked; Overlord checks player)
 	call check_floor_decor_overlap_asm
-	jr nz , _cme_defer_dirty
+	jr z  , _cme_chk_player
+	ld a  , 3(ix)
+	cp #ENEMY_OVERLORD
+	jr nz , _cme_defer_masked
 	push ix
 	push iy
 	ld ix , #player_position
@@ -179,33 +260,73 @@ _cme_chk_flash:
 	pop iy
 	pop ix
 	or a
-	jr nz , _cme_defer_dirty
+	jr nz , _cme_defer_masked
+	jr _cme_defer_unmasked
+_cme_chk_player:
+	;; 2. Player overlap -> always defer with cached masked=1
+	push ix
+	push iy
+	ld ix , #player_position
+	call collision_entities_asm
+	pop iy
+	pop ix
+	or a
+	jr nz , _cme_defer_masked
+	;; 3. Snake Head -> defer with cached masked=1 (draws last at Y=255)
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
-	jr z  , _cme_defer_dirty
+	jr z  , _cme_defer_masked
+	;; 4. Snake Body -> fast-draw immediately (dirty Head if slot 1)
 	cp #ENEMY_SNAKE_BODY
 	jr nz , _cme_chk_other
 	ld a  , c
 	cp #1
 	jr nz , _cme_fast_draw
-	push hl
 	ld hl , #enemy_dirty_mask
 	set 0 , (hl)
 	ld hl , #dirty_groups
 	set 2 , (hl)
-	pop hl
 	jr _cme_fast_draw
 _cme_chk_other:
+	;; 5. Other enemy overlap -> defer if hit (Overlord unmasked, others masked)
 	call _check_and_dirty_other_enemies_asm
 	or a
 	jr z  , _cme_fast_draw
-	jr _cme_defer_dirty
-_cme_fast_draw:
-	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
-	ld b  , #0
-	ld hl , #ENEMY_BIT_MASKS
-	add hl , bc
+	ld a  , 3(ix)
+	cp #ENEMY_OVERLORD
+	jr z  , _cme_defer_unmasked
+_cme_defer_masked:
+	call _mark_enemy_c_dirty
+	pop bc
+	pop de
+	ld hl , #_cme_ovl_checked
 	ld a  , (hl)
+	or e
+	ld (hl) , a
+	ld hl , #_cme_ovl_masked
+	ld a  , (hl)
+	or e
+	ld (hl) , a
+	jr _cme_pass_b_adv
+_cme_defer_unmasked:
+	call _mark_enemy_c_dirty
+	pop bc
+	pop de
+	ld hl , #_cme_ovl_checked
+	ld a  , (hl)
+	or e
+	ld (hl) , a
+	jr _cme_pass_b_adv
+_cme_defer_uncached:
+	call _mark_enemy_c_dirty
+	jr _cme_pass_b_next
+_cme_fast_draw:
+	;; Fast path: immediate draw with zero overlap, skip Y-sort pass
+	pop bc
+	pop de
+	push de
+	push bc
+	ld a  , e
 	cpl
 	ld hl , #enemy_dirty_mask
 	and (hl)
@@ -217,24 +338,24 @@ _cme_fast_draw:
 	ld h  , 1(ix)
 	ld l  , 2(ix)
 	call draw_sprite_at_asm
-	jr _next_clean_moved_e
-_cme_defer_dirty:
-	call _mark_enemy_c_dirty
-_next_clean_moved_e:
-	ld de , #defined_enemy_params
-	add ix , de
-	pop bc
+_cme_pass_b_next:
+	pop bc                          ;; Recover (C=slot) --------------(2)
+	pop de                          ;; Recover (D=rem_mask, E=bit) ---(1)
+_cme_pass_b_adv:
+	ld a  , d
+	or a
+	ret z
 	inc c
-	dec b
-	jp nz , _loop_clean_moved_e
-ret
+	sla e
+	jp _cme_pass_b_loop
 
 ;;===============================================================================
 ;; FUNCTION DRAW_ALL_ENEMIES_ASM
 ;; Renders all enemies flagged in enemy_dirty_mask (when dirty_groups bit 2 is
-;; set) in Y-sorted back-to-front order using transparent masked draws.
+;; set) in Y-sorted back-to-front order using cached draw-Y keys and cached
+;; Pass B overlap decisions when valid.
 ;; Input:  None
-;; Output: None (clears dirty_groups bit 2 and enemy_dirty_mask)
+;; Output: None (clears dirty_groups bit 2, enemy_dirty_mask, and overlap cache)
 ;;===============================================================================
 draw_all_enemies_asm::
 	ld hl , #dirty_groups
@@ -248,65 +369,106 @@ draw_all_enemies_asm::
 	ret z
 	ld (_dae_draw_mask) , a
 _dae_do_draw:
-	ld ix , #all_defined_enemies
-	ld de , #enemy_draw_order
-	ld hl , #ENEMY_BIT_MASKS
-	ld b  , #max_enemies_by_room
-	ld c  , #0
 	xor a
 	ld (_dae_draw_count) , a
+	ld a  , (active_enemy_count)
+	or a
+	jp z  , _dae_exit_clear_cache
+	ld b  , a
+	ld hl , #active_enemy_list
+	ld de , #enemy_draw_order
 _dae_collect:
-	ld a  , 0(ix)
+	ld c  , (hl)                    ;; C = active slot index (0..7)
+	push hl                         ;; Save active_enemy_list ptr ----(1)
+	push bc                         ;; Save (B=rem, C=slot) ---------(2)
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld b  , (hl)                    ;; B = slot bitmask
+	ld a  , (_dae_draw_mask)
+	and b
+	jr z  , _dae_col_next
+	ld a  , (enemy_hidden_mask)
+	and b
+	jr nz , _dae_col_next
+	call get_enemy_def_ptr_asm      ;; HL = &all_defined_enemies[c]
+	ld a  , (hl)
 	or a
 	jr z  , _dae_col_next
-	ld a  , 3(ix)
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)                    ;; A = enemy type
 	cp #ENEMY_BURROWER
 	jr nz , _dae_vis
 	ld a  , (burrower_hidden)
 	or a
 	jr nz , _dae_col_next
 _dae_vis:
-	ld a  , (enemy_hidden_mask)
-	and (hl)
-	jr nz , _dae_col_next
-	ld a  , (_dae_draw_mask)
-	and (hl)
-	jr z  , _dae_col_next
 	ld a  , c
 	ld (de) , a
-	inc de
-	ld a  , (_dae_draw_count)
-	inc a
-	ld (_dae_draw_count) , a
-_dae_col_next:
+	ld a  , (hl)                    ;; A = enemy type
+	cp #ENEMY_SNAKE_HEAD
+	jr nz , _dae_y_from_pos
+	ld a  , #255
+	jr _dae_store_y
+_dae_y_from_pos:
+	call get_enemy_position         ;; HL = &all_enemy_position[c*6]
 	inc hl
-	push bc
-	ld bc , #defined_enemy_params
-	add ix , bc
-	pop bc
-	inc c
+	inc hl
+	inc hl
+	ld a  , (hl)                    ;; A = enemy Y
+_dae_store_y:
+	ld hl , #_dae_draw_count
+	ld c  , (hl)
+	inc (hl)
+	ld b  , #0
+	ld hl , #enemy_draw_y
+	add hl , bc
+	ld (hl) , a
+	inc de
+_dae_col_next:
+	pop bc                          ;; Recover (B=rem, C=slot) ------(2)
+	pop hl                          ;; Recover active_enemy_list ptr -(1)
+	inc hl
 	djnz _dae_collect
 	ld a  , (_dae_draw_count)
 	or a
-	ret z
+	jp z  , _dae_exit_clear_cache
 	cp #2
 	jr c  , _dae_sort_done
 	dec a
 	ld b  , a
-_dae_sort_outer:
+_dae_sort_outer::
 	push bc
-	ld hl , #enemy_draw_order
-	ld de , #enemy_draw_order + 1
+	ld hl , #enemy_draw_y
+	ld de , #enemy_draw_order
 _dae_sort_inner:
-	push bc
-	call _cmp_swap_enemies
-	pop bc
+	ld c  , (hl)                    ;; C = y[i]
+	inc hl                          ;; HL -> &y[i+1]
+	ld a  , (hl)                    ;; A = y[i+1]
+	cp c                            ;; y[i+1] - y[i]
+	jr nc , _dae_no_swap            ;; y[i+1] >= y[i] -> preserve order (stable)
+	;; Swap cached Y keys
+	ld (hl) , c
+	dec hl
+	ld (hl) , a
 	inc hl
+	;; Swap enemy_draw_order slots
+	ex de , hl
+	ld c  , (hl)
+	inc hl
+	ld a  , (hl)
+	ld (hl) , c
+	dec hl
+	ld (hl) , a
+	ex de , hl
+_dae_no_swap:
 	inc de
 	djnz _dae_sort_inner
 	pop bc
 	djnz _dae_sort_outer
-_dae_sort_done:
+_dae_sort_done::
 	ld a  , (_dae_draw_count)
 	ld b  , a
 	ld hl , #enemy_draw_order
@@ -332,6 +494,19 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
+	;; Reuse cached overlap classification when valid for slot C
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+	ld hl , #_cme_ovl_checked
+	and (hl)
+	jr z  , _dse_live_check
+	ld hl , #_cme_ovl_masked
+	and (hl)
+	jr nz , _use_masked_e
+	jr _dse_fast_draw
+_dse_live_check:
 	push ix
 	push iy
 	ld ix , #player_position
@@ -343,6 +518,8 @@ _draw_sorted_sprite_e:
 	ld a  , 3(ix)
 	cp #ENEMY_OVERLORD
 	jr z  , _dse_fast_draw
+	push iy
+	pop hl
 	call check_floor_decor_overlap_asm
 	jr nz , _use_masked_e
 	ld a  , 3(ix)
@@ -376,53 +553,10 @@ _next_sorted_draw_e:
 	pop bc
 	dec b
 	jp nz , _draw_sorted_enemies
-ret
-
-_cmp_swap_enemies:
-	push hl
-	push de
-	ld c  , (hl)
-	call _get_enemy_draw_y
-	ld b  , a
-	pop de
-	push de
-	ld a  , (de)
-	ld c  , a
-	call _get_enemy_draw_y
-	cp b
-	jr nc , _no_swap_e
-	pop de
-	pop hl
-	ld b  , (hl)
-	ld a  , (de)
-	ld (hl) , a
-	ld a  , b
-	ld (de) , a
-	ret
-_no_swap_e:
-	pop de
-	pop hl
-ret
-
-_get_enemy_draw_y:
-	call get_enemy_def_ptr_asm
-	ld a  , (hl)
-	or a
-	ret z
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	cp #ENEMY_SNAKE_HEAD
-	jr nz , _gedy_pos
-	ld a  , #255
-	ret
-_gedy_pos:
-	call get_enemy_position
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
+_dae_exit_clear_cache:
+	xor a
+	ld (_cme_ovl_checked) , a
+	ld (_cme_ovl_masked) , a
 ret
 
 ;;===============================================================================
@@ -460,72 +594,82 @@ _sesc_moved:
 	jp _mark_enemy_c_dirty
 ;;===============================================================================
 ;; _SCAN_ENEMY_AABB_OVERLAP_ASM (module-private helper)
-;; Scans all 8 enemy slots against AABB [D=x, E=x+w, _ovl_ly=y, _ovl_ly2=y+h],
-;; skipping inactive slots (0(ix) == 0) and any slot bit set in _ovl_exclude.
+;; Scans active enemies from active_enemy_list against AABB
+;; [D=x, E=x+w, _ovl_ly=y, _ovl_ly2=y+h], skipping inactive slots (0(def) == 0)
+;; and any slot bit set in _ovl_exclude.
 ;; Input:  D = x, E = x+w, (_ovl_ly) = y, (_ovl_ly2) = y+h, (_ovl_exclude) = skip mask
 ;; Output: A = hit bitmask (Z set if 0, NZ if non-zero)
 ;; Clobbers: AF, BC, HL, IX (preserves DE, IY)
 ;;===============================================================================
 _scan_enemy_aabb_overlap_asm:
-	ld ix , #all_defined_enemies
-	ld hl , #all_enemy_position
-	ld bc , #0x0100             ;; B = slot mask (0x01..0x80), C = hit accumulator
-_ovl_scan_loop:
-	ld a  , 0(ix)
+	ld a  , (active_enemy_count)
 	or a
-	jr z  , _ovl_skip_0
+	ret z
+	ld b  , a
+	ld c  , #0                      ;; C = hit accumulator
+	ld ix , #active_enemy_list
+_ovl_scan_loop:
+	ld a  , 0(ix)                   ;; A = active slot index (0..7)
+	ld l  , a
+	add a                           ;; 2*slot
+	add l                           ;; 3*slot
+	add a                           ;; 6*slot
+	ld hl , #all_enemy_position
+	add a , l
+	ld l  , a
+	jr nc , _ovl_pos_nc
+	inc h
+_ovl_pos_nc:
 	;; X overlap: ex < E && ex+ew > D
 	ld a  , (hl)
 	cp e
-	jr nc , _ovl_skip_0
+	jr nc , _ovl_skip
 	inc hl
 	add (hl)
 	cp d
-	jr c  , _ovl_skip_1
-	jr z  , _ovl_skip_1
+	jr c  , _ovl_skip
+	jr z  , _ovl_skip
 	;; Y overlap: _ovl_ly2 > ey && ey+eh > _ovl_ly
 	inc hl
 	inc hl
 	ld a  , (_ovl_ly2)
 	cp (hl)
-	jr c  , _ovl_skip_3
-	jr z  , _ovl_skip_3
+	jr c  , _ovl_skip
+	jr z  , _ovl_skip
 	ld a  , (hl)
 	inc hl
 	add (hl)
-	push hl
 	ld hl , #_ovl_ly
 	cp (hl)
-	pop hl
-	jr c  , _ovl_skip_4
-	jr z  , _ovl_skip_4
-	ld a  , c
-	or b
-	ld c  , a
-_ovl_skip_4:
-	inc hl
-	inc hl
-	jr _ovl_next
-_ovl_skip_0:
-	inc hl
-_ovl_skip_1:
-	;; Remaining HL stride (5) equals defined_enemy_params (5): advance both HL and IX
+	jr c  , _ovl_skip
+	jr z  , _ovl_skip
+	;; Confirm slot is still active in all_defined_enemies[slot * 5]
+	ld a  , 0(ix)
+	ld l  , a
+	add a                           ;; 2*slot
+	add a                           ;; 4*slot
+	add l                           ;; 5*slot
+	ld hl , #all_defined_enemies
+	add a , l
+	ld l  , a
+	jr nc , _ovl_def_nc
+	inc h
+_ovl_def_nc:
+	ld a  , (hl)
+	or a
+	jr z  , _ovl_skip
 	push bc
-	ld bc , #defined_enemy_params
+	ld b  , #0
+	ld c  , 0(ix)
+	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
-	jr _ovl_next_ix
-_ovl_skip_3:
-	inc hl
-	inc hl
-	inc hl
-_ovl_next:
-	push bc
-	ld bc , #defined_enemy_params
-_ovl_next_ix:
-	add ix , bc
+	ld a  , (hl)
 	pop bc
-	sla b
-	jr nz , _ovl_scan_loop
+	or c
+	ld c  , a
+_ovl_skip:
+	inc ix
+	djnz _ovl_scan_loop
 	ld a  , (_ovl_exclude)
 	cpl
 	and c
@@ -651,7 +795,8 @@ _check_and_dirty_other_enemies_asm:
 
 ;;===============================================================================
 ;; FUNCTION MARK_ENEMY_C_DIRTY_ASM
-;; Sets enemy slot C's bit in enemy_dirty_mask and sets dirty_groups bit 2.
+;; Sets enemy slot C's bit in enemy_dirty_mask, invalidates its cached overlap
+;; bit in _cme_ovl_checked, and sets dirty_groups bit 2.
 ;; Input:  C = enemy slot index (0..7)
 ;; Output: None
 ;; Preserves: AF, BC, DE, HL, IX, IY
@@ -664,9 +809,15 @@ _mark_enemy_c_dirty:
 	ld b  , #0
 	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
-	ld a  , (hl)
+	ld c  , (hl)
 	ld hl , #enemy_dirty_mask
-	or (hl)
+	ld a  , (hl)
+	or c
+	ld (hl) , a
+	ld a  , c
+	cpl
+	ld hl , #_cme_ovl_checked
+	and (hl)
 	ld (hl) , a
 	ld hl , #dirty_groups
 	set 2 , (hl)
@@ -693,6 +844,12 @@ mark_enemies_dirty_if_overlap_asm::
 	ld (_ovl_exclude) , a
 	call _scan_enemy_aabb_overlap_asm
 	call _commit_enemy_dirty_mask_asm
+	jr z  , _med_done
+	cpl
+	ld hl , #_cme_ovl_checked
+	and (hl)
+	ld (hl) , a
+_med_done:
 	pop iy
 	pop ix
 	pop hl

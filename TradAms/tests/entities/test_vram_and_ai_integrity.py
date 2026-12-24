@@ -73,6 +73,7 @@ def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) ->
     vm.call("get_enemy_skills", bc=1)
     vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
 
+    vm.call("rebuild_active_enemies_asm")
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
@@ -98,6 +99,7 @@ def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> No
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=3, y=100, h=12, lx=40, ly=100)
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=38, ly=100)
+    vm.call("rebuild_active_enemies_asm")
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_u8(vm.addr("player_dirty_after"), 0)
@@ -399,6 +401,7 @@ def test_bloque_c_enemy_overlapping_other_enemy_draws_masked(vm: TradAmsVM) -> N
     vm.write_entity(vm.cpu.hl, x=40, w=3, y=100, h=12, lx=40, ly=100)
     vm.call("get_enemy_position", bc=1)
     vm.write_entity(vm.cpu.hl, x=40, w=4, y=101, h=12, lx=40, ly=101)
+    vm.call("rebuild_active_enemies_asm")
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
@@ -462,6 +465,7 @@ def test_overlap_helpers_preserve_registers_stack_and_memory_canaries(vm: TradAm
     for slot in range(8):
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=12 + slot * 6, w=4, y=80, h=16, lx=12 + slot * 6, ly=80)
+    vm.call("rebuild_active_enemies_asm")
 
     # Plant memory canaries right before and after enemy tables/scratch
     canary_pre = pos_base - 4
@@ -524,6 +528,7 @@ def test_overlap_helpers_all_8_slots_and_exact_boundaries(vm: TradAmsVM) -> None
     for slot in range(8):
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
+    vm.call("rebuild_active_enemies_asm")
 
     # Exact adjacency on X (slot 0 at x=8..12, probe at lx=12..16) -> NO overlap
     probe = 0x7000
@@ -643,6 +648,7 @@ def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
     for slot in range(8):
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
+    vm.call("rebuild_active_enemies_asm")
 
     probe = 0x7000
     vm.write_entity(probe, x=64, w=4, y=80, h=16, lx=64, ly=80)
@@ -672,6 +678,7 @@ def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: Tra
     vm.write_bytes(def_base + 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
     vm.call("get_enemy_position", bc=1)
     vm.write_entity(vm.cpu.hl, x=56, w=4, y=60, h=16, lx=54, ly=60)
+    vm.call("rebuild_active_enemies_asm")
 
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
@@ -781,5 +788,251 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     assert vm.read_box_nonzero_count(16, 60, 4, 16) == 0
     assert _snapshot_box_vram(vm, 32, 80, 4, 16) == ref_snaps[1]
     assert _snapshot_box_vram(vm, 52, 80, 4, 16) == ref_snaps[2]
+
+
+def _call_counting_hits(
+    vm: TradAmsVM, symbol: str, watch_symbols: list[str], max_ticks: int = 2_000_000
+) -> tuple[int, dict[str, int]]:
+    """Run a Z80 routine while counting how many times each watched symbol PC is entered."""
+    target = vm.addr(symbol)
+    watch_addrs = {vm.addr(s): s for s in watch_symbols}
+    counts = {s: 0 for s in watch_symbols}
+    sentinel = 0xFFFF
+    sp = 0xC000 - 2
+    vm.cpu.memory[sp] = sentinel & 0xFF
+    vm.cpu.memory[sp + 1] = (sentinel >> 8) & 0xFF
+    vm.cpu.sp = sp
+    vm.cpu.pc = target
+    vm.cpu.set_breakpoint(sentinel)
+    for addr in watch_addrs:
+        vm.cpu.set_breakpoint(addr)
+    elapsed = 0
+    while vm.cpu.pc != sentinel and elapsed < max_ticks:
+        cur_pc = vm.cpu.pc
+        if cur_pc in watch_addrs:
+            counts[watch_addrs[cur_pc]] += 1
+            vm.cpu.clear_breakpoint(cur_pc)
+            vm.cpu.ticks_to_stop = 1
+            vm.cpu.run()
+            elapsed += 1 - vm.cpu.ticks_to_stop
+            vm.cpu.set_breakpoint(cur_pc)
+            continue
+        budget = max_ticks - elapsed
+        vm.cpu.ticks_to_stop = budget
+        vm.cpu.run()
+        step_ticks = budget - vm.cpu.ticks_to_stop
+        if step_ticks <= 0:
+            break
+        elapsed += step_ticks
+    for addr in watch_addrs:
+        vm.cpu.clear_breakpoint(addr)
+    assert vm.cpu.pc == sentinel
+    assert vm.cpu.sp == 0xC000
+    return elapsed, counts
+
+
+def test_draw_all_enemies_cached_y_sort_order_ties_snake_head_and_budget(vm: TradAmsVM) -> None:
+    """Verify draw_all_enemies_asm sorts 8 dirty enemies identically to baseline (ties + Snake Head=255) under 3,000T."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16)
+
+    spr = vm.addr("Tradams_Robot_0")
+    hi, lo = (spr >> 8) & 0xFF, spr & 0xFF
+    def_base = vm.addr("all_defined_enemies")
+    pos_base = vm.addr("all_enemy_position")
+
+    # 8 slots with unsorted Y values, ties at Y=80 (slots 1,5) and Y=112 (slots 0,4),
+    # and ENEMY_SNAKE_HEAD (type 5) in slot 2 with small Y=48 (must sort LAST with key 255).
+    specs = [
+        (1, 12, 112),  # slot 0: Y=112
+        (1, 20, 80),   # slot 1: Y=80 (tie #1)
+        (5, 28, 48),   # slot 2: ENEMY_SNAKE_HEAD -> key 255 (must be last)
+        (1, 36, 144),  # slot 3: Y=144
+        (1, 44, 112),  # slot 4: Y=112 (tie #2, must stay after slot 0)
+        (1, 52, 80),   # slot 5: Y=80 (tie #2, must stay after slot 1)
+        (1, 60, 56),   # slot 6: Y=56
+        (1, 16, 128),  # slot 7: Y=128
+    ]
+    for slot, (etype, x, y) in enumerate(specs):
+        vm.write_bytes(def_base + slot * 5, [1, hi, lo, etype, 0])
+        vm.write_entity(pos_base + slot * 6, x=x, w=4, y=y, h=16)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Measure sort phase T-states directly using breakpoints at _dae_sort_outer -> _dae_sort_done
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+
+    sort_start = vm.addr("_dae_sort_outer")
+    sort_end = vm.addr("_dae_sort_done")
+    sentinel = 0xFFFF
+    sp = 0xC000 - 2
+    vm.cpu.memory[sp] = sentinel & 0xFF
+    vm.cpu.memory[sp + 1] = (sentinel >> 8) & 0xFF
+    vm.cpu.sp = sp
+    vm.cpu.pc = vm.addr("draw_all_enemies_asm")
+    vm.cpu.set_breakpoint(sentinel)
+    vm.cpu.set_breakpoint(sort_start)
+    vm.cpu.set_breakpoint(sort_end)
+    t_elapsed = 0
+    t_sort_begin = None
+    t_sort_finish = None
+    while vm.cpu.pc != sentinel and t_elapsed < 2_000_000:
+        cur_pc = vm.cpu.pc
+        if cur_pc == sort_start and t_sort_begin is None:
+            t_sort_begin = t_elapsed
+            vm.cpu.clear_breakpoint(sort_start)
+            continue
+        if cur_pc == sort_end and t_sort_finish is None:
+            t_sort_finish = t_elapsed
+            vm.cpu.clear_breakpoint(sort_end)
+            continue
+        budget = 2_000_000 - t_elapsed
+        vm.cpu.ticks_to_stop = budget
+        vm.cpu.run()
+        step = budget - vm.cpu.ticks_to_stop
+        if step <= 0:
+            break
+        t_elapsed += step
+    vm.cpu.clear_breakpoint(sort_start)
+    vm.cpu.clear_breakpoint(sort_end)
+    assert vm.cpu.pc == sentinel
+    assert t_sort_begin is not None and t_sort_finish is not None
+    t_sort = t_sort_finish - t_sort_begin
+
+    assert vm.read_u8(vm.addr("_dae_draw_count")) == 8
+    order = list(vm.read_bytes(vm.addr("enemy_draw_order"), 8))
+    keys = list(vm.read_bytes(vm.addr("enemy_draw_y"), 8))
+    assert order == [6, 1, 5, 0, 4, 7, 3, 2]
+    assert keys == [56, 80, 80, 112, 112, 128, 144, 255]
+    assert t_sort < 3_000, f"Cached Y-sort for 8 dirty enemies took {t_sort}T (expected < 3,000T)"
+
+
+def test_snake_boss_vertical_step_no_same_frame_double_draw_and_zero_ghosts(vm: TradAmsVM) -> None:
+    """Verify Snake Boss vertical movement draws each of 6 segments once per frame and leaves zero VRAM ghosts."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.call("set_snake_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=156, h=16)
+
+    # Arrange 6 Snake segments vertically at X=20 (clear of floor art) with 12-line spacing (< 16-line height)
+    # so consecutive segments' bounding boxes overlap vertically during downward steps.
+    pos_base = vm.addr("all_enemy_position")
+    for slot in range(6):
+        y0 = 120 - slot * 12
+        vm.write_entity(pos_base + slot * 6, x=20, w=6 if slot == 0 else 4, y=y0, h=16, lx=20, ly=y0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x3F)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+
+    # Step all 6 segments vertically down by 2 lines for 6 consecutive frames
+    for step in range(1, 7):
+        for slot in range(6):
+            p = pos_base + slot * 6
+            old_y = vm.read_u8(p + 3)
+            vm.write_u8(p + 3, old_y + 2)
+        _, counts_clean = _call_counting_hits(
+            vm, "clean_moved_enemies_asm", ["draw_sprite_at_asm", "draw_sprite_masked_at_asm"]
+        )
+        _, counts_draw = _call_counting_hits(
+            vm, "draw_all_enemies_asm", ["draw_sprite_at_asm", "draw_sprite_masked_at_asm"]
+        )
+        total_draws = (
+            counts_clean["draw_sprite_at_asm"]
+            + counts_clean["draw_sprite_masked_at_asm"]
+            + counts_draw["draw_sprite_at_asm"]
+            + counts_draw["draw_sprite_masked_at_asm"]
+        )
+        # Exactly 6 segments -> 6 total draws (5 body fast-draws + 1 head masked draw), zero double draws!
+        assert total_draws == 6, (
+            f"Step {step}: expected 6 total draws, got {total_draws} "
+            f"(clean={counts_clean}, draw={counts_draw})"
+        )
+
+    # Erase current 6 segment footprints and verify zero ghost pixels remain in playfield VRAM
+    for slot in range(6):
+        p = pos_base + slot * 6
+        x = vm.read_u8(p)
+        w = vm.read_u8(p + 1)
+        y = vm.read_u8(p + 3)
+        h = vm.read_u8(p + 4)
+        assert vm.read_box_nonzero_count(x, y, w, h) > 0
+        vm.erase_box_vram(x, y, w, h)
+    assert vm.find_leftover_playfield_pixels() == []
+
+
+def test_deferred_overlap_cache_reused_and_invalidated_on_external_dirty(vm: TradAmsVM) -> None:
+    """Verify _draw_sorted_sprite_e reuses Pass B overlap cache and falls back to live checks on external dirtying."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+    vm.write_entity(vm.addr("player_position"), x=64, w=4, y=156, h=16)
+
+    spr = vm.addr("Tradams_Robot_0")
+    hi, lo = (spr >> 8) & 0xFF, spr & 0xFF
+    def_base = vm.addr("all_defined_enemies")
+    pos_base = vm.addr("all_enemy_position")
+
+    # 1. Two moved overlapping enemies (slots 0 & 1) deferred by clean_moved_enemies_asm Pass B
+    vm.write_bytes(def_base + 0, [1, hi, lo, 1, 0])
+    vm.write_bytes(def_base + 5, [1, hi, lo, 1, 0])
+    vm.write_entity(pos_base + 0, x=20, w=4, y=80, h=16, lx=18, ly=80)
+    vm.write_entity(pos_base + 6, x=22, w=4, y=84, h=16, lx=24, ly=84)
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("_cme_ovl_checked")) == 0x03
+    assert vm.read_u8(vm.addr("_cme_ovl_masked")) == 0x03
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x03
+
+    overlap_probes = [
+        "collision_entities_asm",
+        "check_floor_decor_overlap_asm",
+        "check_other_enemy_collision_asm",
+        "draw_sprite_masked_at_asm",
+    ]
+    _, counts_cached = _call_counting_hits(vm, "draw_all_enemies_asm", overlap_probes)
+    assert counts_cached["collision_entities_asm"] == 0
+    assert counts_cached["check_floor_decor_overlap_asm"] == 0
+    assert counts_cached["check_other_enemy_collision_asm"] == 0
+    assert counts_cached["draw_sprite_masked_at_asm"] == 2
+    assert vm.read_u8(vm.addr("_cme_ovl_checked")) == 0
+    assert vm.read_u8(vm.addr("_cme_ovl_masked")) == 0
+
+    # 2. External dirtying via mark_enemy_c_dirty_asm invalidates cached bit and triggers live check
+    vm.write_entity(pos_base + 0, x=22, w=4, y=80, h=16, lx=20, ly=80)
+    vm.call("clean_moved_enemies_asm")
+    assert (vm.read_u8(vm.addr("_cme_ovl_checked")) & 0x01) != 0
+    vm.call("mark_enemy_c_dirty_asm", c=0)
+    assert (vm.read_u8(vm.addr("_cme_ovl_checked")) & 0x01) == 0
+
+    _, counts_live = _call_counting_hits(vm, "draw_all_enemies_asm", overlap_probes)
+    assert counts_live["collision_entities_asm"] >= 1
+    assert counts_live["check_floor_decor_overlap_asm"] >= 1
+    assert counts_live["check_other_enemy_collision_asm"] >= 1
+    assert counts_live["draw_sprite_masked_at_asm"] >= 1
+
+    # 3. Floor-art healing between Pass 3 calls dirties stationary enemy and runs live check
+    vm.write_entity(pos_base + 0, x=40, w=4, y=104, h=16, lx=40, ly=104)
+    vm.write_entity(pos_base + 6, x=16, w=4, y=60, h=16, lx=16, ly=60)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("clean_moved_enemies_asm")
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    vm.call("redraw_room_floor_art_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("_cme_ovl_checked")) & 0x01) == 0
+
+    _, counts_floor = _call_counting_hits(vm, "draw_all_enemies_asm", overlap_probes)
+    assert counts_floor["check_floor_decor_overlap_asm"] == 1
+    assert counts_floor["draw_sprite_masked_at_asm"] == 1
+
 
 
