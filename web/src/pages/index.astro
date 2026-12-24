@@ -1103,7 +1103,6 @@ const latest = allReleases[0];
     const restartCancelBtn = document.getElementById('btn-restart-cancel') as HTMLButtonElement | null;
     const restartConfirmBtn = document.getElementById('btn-restart-confirm') as HTMLButtonElement | null;
     let sessionActive = false;
-    let emulatorReady = false;
     let pendingCanvasFocus = false;
 
     function announce(msg: string) {
@@ -1191,7 +1190,7 @@ const latest = allReleases[0];
     }
 
     function markSessionActive() {
-      if ((emulatorReady || emulatorState === 'running') && screenEl?.querySelector('canvas')) {
+      if (emulatorState === 'running' && screenEl?.querySelector('canvas')) {
         sessionActive = true;
       }
     }
@@ -1573,10 +1572,8 @@ const latest = allReleases[0];
 
     function executeRestart() {
       sessionActive = false;
-      emulatorReady = false;
       pendingCanvasFocus = true;
       void startBootSequence({ isRestart: true }).then(() => {
-        emulatorReady = emulatorState === 'running';
         if (focusEmulatorCanvas()) {
           pendingCanvasFocus = false;
         }
