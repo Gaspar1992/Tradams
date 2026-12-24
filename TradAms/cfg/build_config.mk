@@ -140,16 +140,16 @@ Z80CCLINKARGS := -mz80 --no-std-crt0 -Wl-u \
 include $(CPCT_PATH)/cfg/global_functions.mk
 
 # Calculate all subdirectories
-SUBDIRS       := $(filter-out ., $(shell find $(SRCDIR) -type d -print))
+SUBDIRS       := $(filter-out ., $(shell find $(SRCDIR) -type d -print | LC_ALL=C sort))
 OBJDSKINCSDIR := $(OBJDIR)/$(DSKFILESDIR)
 OBJSUBDIRS    := $(OBJDSKINCSDIR) $(foreach DIR, $(SUBDIRS), $(patsubst $(SRCDIR)%, $(OBJDIR)%, $(DIR)))
 
 # Calculate all source files
-CFILES         := $(foreach DIR, $(SUBDIRS), $(wildcard $(DIR)/*.$(C_EXT)))
+CFILES         := $(foreach DIR, $(SUBDIRS), $(sort $(wildcard $(DIR)/*.$(C_EXT))))
 CFILES         := $(IMGCFILES) $(filter-out $(IMGCFILES), $(CFILES))
-ASMFILES       := $(foreach DIR, $(SUBDIRS), $(wildcard $(DIR)/*.$(ASM_EXT)))
-BIN2CFILES     := $(foreach DIR, $(SUBDIRS), $(wildcard $(DIR)/*.$(BIN_EXT)))
-DSKINCSRCFILES := $(wildcard $(DSKFILESDIR)/*)
+ASMFILES       := $(foreach DIR, $(SUBDIRS), $(sort $(wildcard $(DIR)/*.$(ASM_EXT))))
+BIN2CFILES     := $(foreach DIR, $(SUBDIRS), $(sort $(wildcard $(DIR)/*.$(BIN_EXT))))
+DSKINCSRCFILES := $(sort $(wildcard $(DSKFILESDIR)/*))
 
 # Calculate all object files
 BIN_OBJFILES   := $(patsubst %.$(BIN_EXT), %.$(C_EXT), $(BIN2CFILES))
