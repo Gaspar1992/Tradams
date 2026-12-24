@@ -26,7 +26,7 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
-Screen_Start = #0xC000
+.include "src/constants.inc"
 
 TRADAMS_DOWN_DOOR_TILESET: 
     .dw TRADAMS_DOWN_DOOR_1 , TRADAMS_DOWN_DOOR_2

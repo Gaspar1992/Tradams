@@ -19,9 +19,8 @@
 
 .area _DATA
 
-Screen_Start = #0xC000
-OBJECT_ROOM  = #8
-BOSSES_ROOM  = #9
+.include "src/constants.inc"
+.include "src/world/room_constants.inc"
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm

@@ -32,8 +32,9 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
+.include "src/constants.inc"
+
 border_colour  	= #0x1410  	  ;; 0x10 (Border ID), 0x14 (Colour to set: Black).
-palette_size 	= #4		  ;; Number of Colors
 
 
 ;;===============================================================================
