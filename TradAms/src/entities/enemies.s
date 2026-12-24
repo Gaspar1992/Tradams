@@ -238,7 +238,6 @@ enemy_skills_ext:
 	.db #1 , #2 , #8  , #8  , #1 , #0 , #0  , #0   ;; 10: ENEMY_HOPPER
 	.db #1 , #2 , #6  , #6  , #1 , #0 , #0  , #0   ;; 11: ENEMY_MOLE
 
-room_env_variant::   .db #0
 enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 
 ENEMY_SPAWN_SLOTS:
@@ -421,7 +420,7 @@ _ser_placed_ok:
 	ld (hl) , #0
 	ld a  , (breached_room_hard)
 	or a
-	ld a  , (room_env_variant)
+	ld a  , #0
 	jr z  , _ser_var_chk
 	or #EVAR_BREACHED
 _ser_var_chk:
