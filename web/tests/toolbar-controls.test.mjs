@@ -18,4 +18,17 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /Atajo en pantalla completa:/, 'Expected fullscreen shortcut hint line');
     assert.match(source, /<kbd>P<\/kbd>\s*\/\s*<kbd(?:\s+data-control-display="pause")?>ESC<\/kbd>\s*—\s*Pausa &amp; minimapa/, 'Expected P / ESC in CONTROLES card');
   });
+
+  it('uses a single fullscreen sync helper without redundant btnFullscreen alias', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.doesNotMatch(source, /\bbtnFullscreen\b/, 'Expected redundant btnFullscreen alias to be removed');
+    assert.doesNotMatch(source, /\bsyncFullscreenButton\b/, 'Expected syncFullscreenButton to be merged into syncFullscreenState');
+    assert.match(source, /function syncFullscreenState\(/, 'Expected unified syncFullscreenState helper');
+    assert.match(
+      source,
+      /fullscreenchange[\s\S]*?syncFullscreenState\(\{\s*announceChange:\s*true,\s*syncA11y:\s*true\s*\}\)/,
+      'Expected fullscreenchange listener to invoke unified syncFullscreenState once',
+    );
+  });
 });
