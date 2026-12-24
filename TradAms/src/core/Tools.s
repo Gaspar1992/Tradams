@@ -205,6 +205,8 @@ clean_last_position_vram_only_asm::
     jr z , _feb_2
     cp #12
     jr z , _feb_12
+    cp #6
+    jp z , _feb_6
     xor a               ;; A = Black Pixel
     jp cpct_drawSolidBox_asm
 _feb_4:
@@ -301,6 +303,31 @@ _feb12_loop:
     add hl , de
     pop de
     jr _feb12_loop
+_feb_6:
+    ex de , hl
+    ld de , #0x07FB
+    xor a
+_feb6_loop:
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    dec b
+    ret z
+    add hl , de
+    jr nc , _feb6_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _feb6_loop
 
 ;;===============================================================================
 ;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
@@ -1060,7 +1087,8 @@ _fgsp_fallback:
 ;; ============================================================================
 ;; draw_sprite_masked_at_asm
 ;;   Blits a Mode 1 sprite with transparent ink-0 pixels using the 0x9700 mask
-;;   LUT, dispatching to specialized loops for width==4, width%4==0, or generic.
+;;   LUT, dispatching to specialized loops for widths 4, 6, 3, 2, width%4==0,
+;;   or generic.
 ;; Inputs: C = X (bytes), B = Y (lines), E = width (bytes), D = height (lines),
 ;;         HL = sprite ptr.
 ;; Outputs: None.
@@ -1078,9 +1106,15 @@ draw_sprite_masked_at_asm::
     ld a  , c
     cp #4
     jr z  , _dsm_row_exact4
+    cp #6
+    jp z  , _dsm_row_exact6
+    cp #3
+    jp z  , _dsm_row_exact3
+    cp #2
+    jp z  , _dsm_row_exact2
     and #3
     jp nz , _dsm_row_generic
-    jr _dsm_row_4
+    jp _dsm_row_4
 _dsm_row_exact4:
     ld a  , b
     push bc
@@ -1141,6 +1175,178 @@ _dsme_3:
 _dsme_next:
     pop bc
     djnz _dsm_row_exact4
+ret
+
+_dsm_row_exact6:
+    push bc
+    push hl
+    ld b  , #MODE1_MASK_LUT_HI
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_2:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_3
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_3:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_4
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_4:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_5
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_5:
+    pop hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme6_next
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_dsme6_next:
+    pop bc
+    djnz _dsm_row_exact6
+ret
+
+_dsm_row_exact3:
+    push bc
+    push hl
+    ld b  , #MODE1_MASK_LUT_HI
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_2:
+    pop hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme3_next
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_dsme3_next:
+    pop bc
+    djnz _dsm_row_exact3
+ret
+
+_dsm_row_exact2:
+    push bc
+    push hl
+    ld b  , #MODE1_MASK_LUT_HI
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme2_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme2_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme2_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme2_1:
+    pop hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme2_next
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+_dsme2_next:
+    pop bc
+    djnz _dsm_row_exact2
 ret
 
 _dsm_row_4:
