@@ -1,6 +1,6 @@
 """Core engine utilities, Mode 1 rendering primitives, dirty-group observers, and tier progression tests."""
 
-from z80_harness import TradAmsVM
+from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
 def test_get_indexed_ptr_handles_carry_and_preserves_bc(vm: TradAmsVM) -> None:
@@ -294,63 +294,40 @@ def test_fast_erase_and_sprite_blit_exact_vram_match_all_alignments(vm: TradAmsV
 
 def test_keyboard_function_binds_key_p_and_key_esc_to_pause_bit5(vm: TradAmsVM) -> None:
     """Verify keyboard_function sets action bit 5 for both KEY_P (0x0803) and KEY_ESC (0x0408)."""
-    matrix = [0xFF] * 10
-    selected_row = 0
-
-    def on_out(port: int, val: int) -> None:
-        nonlocal selected_row
-        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-            selected_row = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-            return matrix[selected_row]
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
-
-    def press(keycode: int) -> None:
-        row = keycode & 0xFF
-        mask = (keycode >> 8) & 0xFF
-        matrix[row] &= (~mask) & 0xFF
-
-    def reset_matrix() -> None:
-        for i in range(10):
-            matrix[i] = 0xFF
+    kbd = vm.attach_keyboard()
 
     # 1. No keys pressed -> actual_action == 0
-    reset_matrix()
+    kbd.reset()
     vm.call("keyboard_function", ix=0x1234, iy=0x5678)
     assert vm.read_u8(vm.addr("actual_action")) == 0x00
     assert vm.cpu.a == 0x00
     assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
 
     # 2. KEY_P (0x0803) alone -> bit 5 (0x20)
-    reset_matrix()
-    press(0x0803)
+    kbd.reset()
+    kbd.press(0x0803)
     vm.call("keyboard_function", ix=0x1234, iy=0x5678)
     assert vm.read_u8(vm.addr("actual_action")) == 0x20
     assert vm.cpu.a == 0x20
     assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
 
     # 3. KEY_ESC (0x0408) alone -> bit 5 (0x20)
-    reset_matrix()
-    press(0x0408)
+    kbd.reset()
+    kbd.press(0x0408)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x20
 
     # 4. Both KEY_P and KEY_ESC pressed -> bit 5 (0x20)
-    reset_matrix()
-    press(0x0803)
-    press(0x0408)
+    kbd.reset()
+    kbd.press(0x0803)
+    kbd.press(0x0408)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x20
 
     # 5. KEY_P combined with KEY_W (0x0807, bit 1) -> 0x22
-    reset_matrix()
-    press(0x0803)
-    press(0x0807)
+    kbd.reset()
+    kbd.press(0x0803)
+    kbd.press(0x0807)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x22
 
@@ -444,30 +421,7 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
 
 def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -> None:
     """Verify keyboard_function maps CPC Joystick 0 row-9 inputs into actual_action while preserving IX/IY."""
-    matrix = [0xFF] * 10
-    selected_row = 0
-
-    def on_out(port: int, val: int) -> None:
-        nonlocal selected_row
-        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-            selected_row = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-            return matrix[selected_row]
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
-
-    def press(keycode: int) -> None:
-        row = keycode & 0xFF
-        mask = (keycode >> 8) & 0xFF
-        matrix[row] &= (~mask) & 0xFF
-
-    def reset_matrix() -> None:
-        for i in range(10):
-            matrix[i] = 0xFF
+    kbd = vm.attach_keyboard()
 
     joy0_cases = [
         (0x0109, 0x02),  # Joy0_Up    -> bit 1
@@ -478,19 +432,19 @@ def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -
         (0x2009, 0x80),  # Joy0_Fire2 -> bit 7
     ]
     for keycode, expected_bit in joy0_cases:
-        reset_matrix()
-        press(keycode)
+        kbd.reset()
+        kbd.press(keycode)
         vm.call("keyboard_function", ix=0x1357, iy=0x2468)
         assert vm.read_u8(vm.addr("actual_action")) == expected_bit
         assert vm.cpu.a == expected_bit
         assert vm.cpu.ix == 0x1357 and vm.cpu.iy == 0x2468
 
     # Diagonal Joy0 + Fire1 + keyboard Mine (KEY_E 0x0407, bit 6) OR together cleanly
-    reset_matrix()
-    press(0x0809)  # Joy0_Right -> bit 2 (0x04)
-    press(0x0209)  # Joy0_Down  -> bit 0 (0x01)
-    press(0x1009)  # Joy0_Fire1 -> bit 4 (0x10)
-    press(0x0407)  # KEY_E      -> bit 6 (0x40)
+    kbd.reset()
+    kbd.press(0x0809)  # Joy0_Right -> bit 2 (0x04)
+    kbd.press(0x0209)  # Joy0_Down  -> bit 0 (0x01)
+    kbd.press(0x1009)  # Joy0_Fire1 -> bit 4 (0x10)
+    kbd.press(0x0407)  # KEY_E      -> bit 6 (0x40)
     vm.call("keyboard_function", ix=0xABCD, iy=0xEF01)
     assert vm.read_u8(vm.addr("actual_action")) == (0x04 | 0x01 | 0x10 | 0x40)
     assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
@@ -504,8 +458,6 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
         ("main_menu", 0x2009),        # Joy0_Fire2
         ("game_over_bucle", 0x2009),  # Joy0_Fire2
     ):
-        matrix = [0xFF] * 10
-        selected_row = 0
         vsync_ticks = 0
 
         # Scripted frames across VSYNC ticks (rows 0..8 remain 0xFF throughout):
@@ -513,32 +465,14 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
         #   ticks 4..5: Fire released (enters wait-for-press)
         #   ticks 6..7: Fire pressed (triggers start/restart, enters release2 debounce)
         #   ticks 8+  : Fire released (exits menu / game-over loop)
-        def update_matrix_for_tick(tick: int, code: int = fire_keycode) -> None:
-            for i in range(10):
-                matrix[i] = 0xFF
-            if tick in (1, 2, 3, 6, 7):
-                row = code & 0xFF
-                mask = (code >> 8) & 0xFF
-                matrix[row] &= (~mask) & 0xFF
-
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_row
-            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-                selected_row = val & 0x0F
-
-        def on_in(port: int) -> int:
+        def handle_vsync(kbd: CPCKeyboardMatrix, code: int = fire_keycode) -> None:
             nonlocal vsync_ticks
-            hi = port >> 8
-            if hi == 0xF5:
-                vsync_ticks += 1
-                update_matrix_for_tick(vsync_ticks)
-                return 0xFF
-            if hi == 0xF4 and 0 <= selected_row < 10:
-                return matrix[selected_row]
-            return 0xFF
+            vsync_ticks += 1
+            kbd.reset()
+            if vsync_ticks in (1, 2, 3, 6, 7):
+                kbd.press(code)
 
-        vm.cpu.set_output_callback(on_out)
-        vm.cpu.set_input_callback(on_in)
+        kbd = vm.attach_keyboard(on_vsync=handle_vsync)
         vm.call(entry_symbol, max_ticks=5_000_000)
 
         # Must have waited through initial held-fire debounce, press, and post-press release
@@ -546,7 +480,7 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
             f"{entry_symbol} returned too early on 0x{fire_keycode:04X} (ticks={vsync_ticks})"
         )
         # Rows 0..8 were never pressed
-        assert matrix[:9] == [0xFF] * 9
+        assert kbd.matrix[:9] == [0xFF] * 9
 
 
 def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> None:

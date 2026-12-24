@@ -1,4 +1,5 @@
 """Headless Z80 binary test harness for TradAms (reads TradAms.bin + TradAms.noi)."""
+from collections.abc import Callable
 from pathlib import Path
 import re
 import z80
@@ -35,6 +36,31 @@ def load_symbols(noi_path: Path = NOI_PATH) -> dict[str, int]:
     return syms
 
 
+class CPCKeyboardMatrix:
+    """Active-low 10-row Amstrad CPC keyboard matrix (0xFF = all keys released)."""
+
+    def __init__(self) -> None:
+        self.matrix: list[int] = [0xFF] * 10
+        self.selected_row: int = 0
+
+    def press(self, keycode: int) -> None:
+        """Press a CPCtelera keycode (low byte = row 0..9, high byte = bitmask)."""
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        self.matrix[row] &= (~mask) & 0xFF
+
+    def release(self, keycode: int) -> None:
+        """Release a CPCtelera keycode (low byte = row 0..9, high byte = bitmask)."""
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        self.matrix[row] = (self.matrix[row] | mask) & 0xFF
+
+    def reset(self) -> None:
+        """Release all keys across all 10 matrix rows."""
+        for i in range(10):
+            self.matrix[i] = 0xFF
+
+
 class TradAmsVM:
     """Isolated headless Z80 machine loaded with TradAms.bin."""
 
@@ -46,6 +72,41 @@ class TradAmsVM:
         # Ignore I/O writes (PSG / Gate Array) cleanly
         self.cpu.set_input_callback(lambda port: 0xFF)
         self.cpu.set_output_callback(lambda port, val: None)
+
+    def attach_keyboard(
+        self,
+        *,
+        on_vsync: Callable[[CPCKeyboardMatrix], int | None] | None = None,
+        on_row_select: Callable[[int], None] | None = None,
+        on_row_read: Callable[[int, CPCKeyboardMatrix], int | None] | None = None,
+    ) -> CPCKeyboardMatrix:
+        """Wire CPC PPI 8255 keyboard scanning (ports 0xF6/0xF4 and optional 0xF5 VSYNC) to this VM."""
+        kbd = CPCKeyboardMatrix()
+
+        def on_out(port: int, val: int) -> None:
+            if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
+                kbd.selected_row = val & 0x0F
+                if on_row_select is not None:
+                    on_row_select(kbd.selected_row)
+
+        def on_in(port: int) -> int:
+            hi = (port >> 8) & 0xFF
+            if hi == 0xF5:
+                if on_vsync is not None:
+                    res = on_vsync(kbd)
+                    return 0xFF if res is None else (res & 0xFF)
+                return 0xFF
+            if hi == 0xF4 and 0 <= kbd.selected_row < 10:
+                if on_row_read is not None:
+                    res = on_row_read(kbd.selected_row, kbd)
+                    if res is not None:
+                        return res & 0xFF
+                return kbd.matrix[kbd.selected_row]
+            return 0xFF
+
+        self.cpu.set_output_callback(on_out)
+        self.cpu.set_input_callback(on_in)
+        return kbd
 
     def addr(self, symbol: str) -> int:
         """Return the 16-bit memory address for an exported Z80 symbol."""
