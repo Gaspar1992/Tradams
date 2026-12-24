@@ -125,8 +125,8 @@ CharSet::
     StringBuffer::      .db 27 , 27  , 99
 
 .globl cpct_getScreenPtr_asm
-.globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
+.globl fast_get_screen_ptr_asm
 .globl int_to_string_asm
 .globl actual_level
 .globl actual_room
@@ -144,77 +144,72 @@ CharSet::
 ;;================================================================
 ;; DRAW_SENTENCE
 ;; Renders a 99-terminated character-index string starting at
-;; Sentences_values (X, Y), advancing X by 2 bytes per glyph (0 = space).
+;; Sentences_values (X, Y), advancing X by 1 byte per glyph (0 = space).
+;; Uses fast_get_screen_ptr_asm once per sentence, constant-time 2n+4n
+;; CharSet indexing, and a specialized 1x6 Mode 1 VRAM blitter.
 ;; Input:  HL = pointer to 99-terminated sentence
 ;; Output: None
 ;;================================================================
 draw_sentence::
-    ld ix , #First_sentence_x_pos    ;; First Sentence X Pos
-    ld iy , #Sentences_values        ;; Sentence Values
-    ld a , (iy)
-    ld (ix) , a
-_draw_sentence_loop:         
-    ld a , (hl)                     ;; B = Number of Letter
-    cp #99                          ;; IF A = 99
-    ret z                           ;; FINISH SENTENCE
-    push hl                         ;; SAVE HL POINTER
-    or a                            ;; Active Flags
-    jp z , space_char               ;; IF Char is a Space
-    dec a                           ;; Decrement a
-    jr z , next_action              ;; IF A = 0
-    ld b , a                        ;; B = A
-    xor a 
-calculate_pos:
-    add #Chars_Height   ;; A = A + Char Height
-    djnz calculate_pos  ;; IF B = 0
-next_action:
-    ld bc , #0          ;; BC = 0
-    ld c  , a           ;; C = A
-    ld hl , #CharSet    ;; Pointer to Charset
-    add hl , bc         ;; HL = Pos Pointer(HL) + Letter Pos(BC)
-    call draw_letter    ;; Draw Letter
-    pop hl              ;; Recover Sentence Pointer
-    inc hl              ;; Next Char of Sentence
-    jp _draw_sentence_loop    ;; Continue Loop to finish the Sentence
-
-ret
-;;================================================================
-;; DRAW_LETTER
-;; INPUT : HL = LETTER   
-;; ==============================================================
-draw_letter:
-    push hl                     ;; Save Letter Pos
-    ld de , #pvideomem          ;; Screen Start Position
-    ld hl , #Sentences_values   ;; Pointer to Values
-    ld c , (hl)                 ;; X Pos
-    inc hl                      ;; Next Position (Y Pos)
-    ld b , (hl)                 ;; Y Pos
-    dec hl                      ;; Previous Position X Pos
-    ld a , (hl)                 ;; A = Y Pos
-    add #Chars_Width            ;; A = Y Pos + Char Width
-    ;inc a                       ;; Give Space Between Chars
-    ld (hl) , a                 ;; Update HL to next Position
-    call cpct_getScreenPtr_asm  ;; Get Screen Position
-    ;; Return Position in HL
-
-    ex de , hl                  ;; Exchange DE<->HL
-    pop hl                      ;; Recover Letter Sprite Pointer
-    ld c , #Chars_Width         ;; Char Width
-    ld b , #Chars_Height        ;; Char Height
-    call cpct_drawSprite_asm    ;; Draw Char
-
-ret
-;;=====================================================
-;; SPACE_BAR 
-;;=====================================================
-space_char:
-    ld hl , #Sentences_values   ;; Pointer to Values
-    ld a , (hl)                 ;; A = X Pos
-    add #Chars_Width            ;; A = X Pos + Char Width
-    ld (hl) , a                 ;; Update HL to next Position
-    pop hl                      ;; Recover Sentence Pointer
-    inc hl                      ;; Next Char
-    jr _draw_sentence_loop      ;; Continue loop without overwriting First_sentence_x_pos
+    ld a  , (Sentences_values)
+    ld (First_sentence_x_pos) , a
+    ld a  , (hl)
+    cp #99
+    ret z
+    push hl                         ;; Save sentence pointer across screen ptr lookup
+    ld hl , #Sentences_values
+    ld c  , (hl)                    ;; C = X Pos
+    inc hl
+    ld b  , (hl)                    ;; B = Y Pos
+    call fast_get_screen_ptr_asm    ;; HL = starting VRAM pointer (fallback-safe)
+    ex de , hl                      ;; DE = current VRAM column pointer
+    pop hl                          ;; HL = sentence pointer
+_draw_sentence_loop:
+    ld a  , (hl)                    ;; A = char code
+    cp #99                          ;; End of sentence?
+    ret z
+    inc hl                          ;; Next char pointer
+    push hl                         ;; Save sentence pointer
+    ld hl , #Sentences_values
+    inc (hl)                        ;; Advance X Pos by Chars_Width (1)
+    or a                            ;; Space (0)?
+    jr z  , _ds_space_char
+    ;; Constant-time glyph offset: (A - 1) * 6 = 2n + 4n
+    dec a                           ;; A = n (0..38)
+    add a                           ;; A = 2n
+    ld c  , a                       ;; C = 2n
+    add a                           ;; A = 4n
+    add c                           ;; A = 6n
+    ld c  , a
+    ld b  , #0
+    ld hl , #CharSet
+    add hl , bc                     ;; HL = &CharSet[6 * (char - 1)]
+    ;; Specialized 1x6 Mode 1 VRAM blitter (+0x0800/line, +0xC050 on carry)
+    push de                         ;; Preserve top-of-column VRAM pointer
+    ld b  , #Chars_Height - 1       ;; 5 stepped lines + 1 peeled final line
+_ds_blit_loop:
+    ld a  , (hl)
+    ld (de) , a
+    inc hl
+    ld a  , d
+    add #0x08
+    ld d  , a
+    jr nc , _ds_blit_next
+    ld a  , e
+    add #0x50
+    ld e  , a
+    ld a  , d
+    adc #0xC0
+    ld d  , a
+_ds_blit_next:
+    djnz _ds_blit_loop
+    ld a  , (hl)
+    ld (de) , a
+    pop de                          ;; Restore top-of-column VRAM pointer
+_ds_space_char:
+    inc de                          ;; Advance VRAM pointer by 1 byte
+    pop hl                          ;; Restore sentence pointer
+    jp _draw_sentence_loop
 
 ;;======================================================
 ;;  RESET VALUES

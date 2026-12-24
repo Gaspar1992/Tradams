@@ -604,3 +604,37 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     vm.call("reset_attacks_asm")
     assert vm.read_u8(vm.addr("active_attack_count")) == 0
 
+
+def test_perf_hud_dirty_mask_and_fast_text_renderer(vm: TradAmsVM) -> None:
+    """Verify clean-frame hudT < 250T, full HUD redraw drop below 44,112T, and fast 12-char draw_sentence."""
+    _init_playfield(vm, level=16, room_type=1)
+    f0 = run_full_game_frame(vm)
+    f1 = run_full_game_frame(vm)
+
+    # Also verify cooling steady-state clean frame stays under 250T
+    vm.write_u8(vm.addr("player_dash_cd"), 20)
+    run_full_game_frame(vm)
+    f_cool = run_full_game_frame(vm)
+
+    # 12-character draw_sentence at Y=12 (crossing 8-line boundary): text and digits
+    msg_addr = 0x9000
+    sv_addr = vm.addr("Sentences_values")
+    vm.write_bytes(msg_addr, [18, 21, 14, 0, 3, 15, 13, 16, 12, 5, 20, 5, 99])  # "RUN COMPLETE"
+    vm.write_bytes(sv_addr, [34, 12, 0])
+    t_text12 = vm.call("draw_sentence", hl=msg_addr)
+
+    vm.write_bytes(msg_addr, [27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 27, 28, 99])  # "012345678901"
+    vm.write_bytes(sv_addr, [34, 12, 0])
+    t_digits12 = vm.call("draw_sentence", hl=msg_addr)
+
+    print(
+        f"\n[PERF] HUD & Text: clean_hudT={f1['hud']}T (cool={f_cool['hud']}T) | "
+        f"full_hudT={f0['hud']:,}T | draw_sentence(12, Y=12): text={t_text12:,}T digits={t_digits12:,}T"
+    )
+    assert f1["hud"] < 250, f"Clean-frame hudT={f1['hud']}T (expected <250T)"
+    assert f_cool["hud"] < 250, f"Clean cooling-frame hudT={f_cool['hud']}T (expected <250T)"
+    assert f0["hud"] < 36_000, f"Full HUD redraw hudT={f0['hud']:,}T (expected << 44,112T baseline)"
+    assert t_text12 < 7_000, f"12-char text draw_sentence took {t_text12:,}T"
+    assert t_digits12 < 7_000, f"12-digit draw_sentence took {t_digits12:,}T"
+
+
