@@ -592,3 +592,134 @@ def test_gameplay_sfx_call_sites_trigger_expected_ids(vm: TradAmsVM) -> None:
 
     vm.call("set_damage_cooldown")
     assert vm.read_u8(vm.addr("sfx_active")) == 3
+
+
+def test_audio_muted_silences_psg_once_then_emits_zero_writes(vm: TradAmsVM) -> None:
+    """Verify muted mode writes AY regs 8, 9, 10 to 0 once and emits zero PSG writes on later ticks."""
+    writes = _attach_ay_capture(vm)
+
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("music_update_asm")
+    vm.call("sfx_play_id_asm", a=2)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    writes.clear()
+
+    # Mute via RAM and run first 300Hz tick -> must silence regs 8, 9, 10 once and latch
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 0
+    vm.call("music_update_asm")
+    assert writes == [(8, 0), (9, 0), (10, 0)]
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    # Subsequent 300Hz music ticks and 50Hz SFX ticks must perform zero PSG writes
+    writes.clear()
+    for _ in range(3):
+        for _ in range(6):
+            vm.call("music_update_asm")
+        vm.call("sfx_update_asm")
+    assert writes == [], f"Expected zero PSG writes while muted, got {writes}"
+
+
+def test_sfx_play_id_ignored_while_muted_and_preserves_registers(vm: TradAmsVM) -> None:
+    """Verify sfx_play_id_asm ignores SFX triggers while muted and preserves BC, DE, IX, IY."""
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    for sfx_id in range(1, 9):
+        vm.call(
+            "sfx_play_id_asm",
+            a=sfx_id,
+            bc=0x1122,
+            de=0x3344,
+            ix=0x5566,
+            iy=0x7788,
+        )
+        assert vm.cpu.bc == 0x1122
+        assert vm.cpu.de == 0x3344
+        assert vm.cpu.ix == 0x5566
+        assert vm.cpu.iy == 0x7788
+        assert vm.read_u8(vm.addr("sfx_active")) == 0
+        assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    # Compatibility wrappers must also be ignored while muted
+    vm.call("sfx_play_shot_asm", bc=0xAAAA, de=0xBBBB, ix=0xCCCC, iy=0xDDDD)
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.ix, vm.cpu.iy) == (0xAAAA, 0xBBBB, 0xCCCC, 0xDDDD)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+    vm.call("sfx_play_explosion_asm", bc=0x1234, de=0x5678, ix=0x9ABC, iy=0xDEF0)
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.ix, vm.cpu.iy) == (0x1234, 0x5678, 0x9ABC, 0xDEF0)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+
+def test_audio_unmute_and_theme_switch_while_muted_resumes_cleanly(vm: TradAmsVM) -> None:
+    """Verify unmuting clears the latch, resumes music, and starts a theme switched while muted."""
+    writes = _attach_ay_capture(vm)
+
+    # Start theme 0 and play one tick
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("music_update_asm")
+    writes.clear()
+
+    # Mute and latch silence
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.call("music_update_asm")
+    assert writes == [(8, 0), (9, 0), (10, 0)]
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
+
+    # Switch to boss theme (2) while muted -> stays silent with zero PSG writes
+    writes.clear()
+    vm.call("music_set_theme_asm", a=2)
+    assert vm.read_u8(vm.addr("music_theme")) == 2
+    assert vm.read_u8(vm.addr("music_on")) == 3
+    for _ in range(6):
+        vm.call("music_update_asm")
+    vm.call("sfx_update_asm")
+    assert writes == []
+
+    # Unmute -> clears latch and immediately starts theme 2 with audible output
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.call("music_update_asm")
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 0
+    assert vm.read_u8(vm.addr("music_on")) == 1
+    vol_b = [v for r, v in writes if r == 9]
+    vol_c = [v for r, v in writes if r == 10]
+    assert vol_b and vol_b[-1] > 0, f"Expected audible Channel B after unmute, got {writes}"
+    assert vol_c and vol_c[-1] > 0, f"Expected audible Channel C after unmute, got {writes}"
+
+    # Re-muting must trigger one fresh silence pass
+    writes.clear()
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.call("sfx_update_asm")
+    assert writes == [(8, 0), (9, 0), (10, 0)]
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
+    writes.clear()
+    vm.call("music_update_asm")
+    assert writes == []
+
+
+def test_keyboard_key_m_toggle_resets_audio_mute_silenced_latch(vm: TradAmsVM) -> None:
+    """Verify toggling KEY_M clears audio_mute_silenced so every mute edge silences once."""
+    kbd_state = {"line": 0, "m_pressed": False}
+
+    def on_out(port: int, val: int) -> None:
+        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
+            kbd_state["line"] = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
+            return 0xFF ^ 0x40  # Key_M = 0x4004
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    # Simulate stale latch before pressing Key_M
+    vm.write_u8(vm.addr("audio_mute_silenced"), 1)
+    kbd_state["m_pressed"] = True
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 0
+
