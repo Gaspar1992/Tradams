@@ -424,6 +424,7 @@ def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: T
     for slot in range(8):
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=24 + slot * 6, w=4, y=100, h=16, lx=24 + slot * 6, ly=100)
+    vm.call("rebuild_active_enemies_asm")
     vm.write_entity(vm.addr("player_position"), x=10, w=4, y=60, h=16, lx=10, ly=60)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
 
