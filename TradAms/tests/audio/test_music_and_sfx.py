@@ -463,24 +463,12 @@ def test_audio_muted_forces_ay_volumes_to_zero(vm: TradAmsVM) -> None:
 
 def test_keyboard_key_m_toggles_audio_muted_once_per_press_release(vm: TradAmsVM) -> None:
     """Verify keyboard_function toggles audio_muted once per Key_M (0x4004) press-and-release."""
-    kbd_state = {"line": 0, "m_pressed": False}
-
-    def on_out(port: int, val: int) -> None:
-        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
-            kbd_state["line"] = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
-            return 0xFF ^ 0x40  # Key_M = 0x4004 (line 4, bit 6, active-low)
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
+    kbd = vm.attach_keyboard()
 
     assert vm.read_u8(vm.addr("audio_muted")) == 0
 
     # Press Key_M -> toggles 0 -> 1
-    kbd_state["m_pressed"] = True
+    kbd.press(0x4004)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 1
 
@@ -490,12 +478,12 @@ def test_keyboard_key_m_toggles_audio_muted_once_per_press_release(vm: TradAmsVM
     assert vm.read_u8(vm.addr("audio_muted")) == 1
 
     # Release Key_M -> stays 1 and resets debounce
-    kbd_state["m_pressed"] = False
+    kbd.reset()
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 1
 
     # Second press Key_M -> toggles 1 -> 0
-    kbd_state["m_pressed"] = True
+    kbd.press(0x4004)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 0
 
