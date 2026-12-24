@@ -496,6 +496,134 @@ def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -
     assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
 
 
+def test_keyboard_function_all_bindings_flags_and_tstate_budget(vm: TradAmsVM) -> None:
+    """Verify all 16 bound inputs, multi-key/Joy0 masks, Z/NZ flags, IX/IY, and post-scan T-state budget."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def press(keycode: int) -> None:
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        matrix[row] &= (~mask) & 0xFF
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    # 1. Idle frame: actual_action == 0, A == C == 0, Z flag set (F & 0x40), IX/IY preserved
+    reset_matrix()
+    t_scan = vm.call("cpct_scanKeyboard_asm")
+    t_idle = vm.call("keyboard_function", ix=0x1357, iy=0x2468)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert vm.cpu.a == 0x00 and vm.cpu.c == 0x00
+    assert (vm.cpu.f & 0x40) != 0, "Expected Z flag set when no bound key is pressed"
+    assert vm.cpu.ix == 0x1357 and vm.cpu.iy == 0x2468
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    # 2. All 15 action-mapped inputs individually
+    action_bindings = [
+        (0x0803, 0x20),  # KEY_P      (row 3, bit 3) -> bit 5
+        (0x8005, 0x10),  # KEY_SPACE  (row 5, bit 7) -> bit 4
+        (0x0407, 0x40),  # KEY_E      (row 7, bit 2) -> bit 6
+        (0x0807, 0x02),  # KEY_W      (row 7, bit 3) -> bit 1
+        (0x1007, 0x01),  # KEY_S      (row 7, bit 4) -> bit 0
+        (0x2007, 0x04),  # KEY_D      (row 7, bit 5) -> bit 2
+        (0x0408, 0x20),  # KEY_ESC    (row 8, bit 2) -> bit 5
+        (0x0808, 0x80),  # KEY_Q      (row 8, bit 3) -> bit 7
+        (0x2008, 0x08),  # KEY_A      (row 8, bit 5) -> bit 3
+        (0x0109, 0x02),  # Joy0_Up    (row 9, bit 0) -> bit 1
+        (0x0209, 0x01),  # Joy0_Down  (row 9, bit 1) -> bit 0
+        (0x0409, 0x08),  # Joy0_Left  (row 9, bit 2) -> bit 3
+        (0x0809, 0x04),  # Joy0_Right (row 9, bit 3) -> bit 2
+        (0x1009, 0x10),  # Joy0_Fire1 (row 9, bit 4) -> bit 4
+        (0x2009, 0x80),  # Joy0_Fire2 (row 9, bit 5) -> bit 7
+    ]
+    for keycode, expected_mask in action_bindings:
+        reset_matrix()
+        press(keycode)
+        vm.call("keyboard_function", ix=0xBEEF, iy=0xCAFE)
+        assert vm.read_u8(vm.addr("actual_action")) == expected_mask, (
+            f"Keycode 0x{keycode:04X}: expected 0x{expected_mask:02X}, got 0x{vm.read_u8(vm.addr('actual_action')):02X}"
+        )
+        assert vm.cpu.a == expected_mask and vm.cpu.c == expected_mask
+        assert (vm.cpu.f & 0x40) == 0, f"Expected NZ flag for keycode 0x{keycode:04X}"
+        assert vm.cpu.ix == 0xBEEF and vm.cpu.iy == 0xCAFE
+        assert vm.read_u8(vm.addr("audio_muted")) == 0
+
+    # 3. 16th bound input: KEY_M (0x4004) toggles audio_muted without setting actual_action
+    reset_matrix()
+    press(0x4004)
+    vm.call("keyboard_function", ix=0x1111, iy=0x2222)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert vm.cpu.a == 0x00 and vm.cpu.c == 0x00
+    assert (vm.cpu.f & 0x40) != 0
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("key_m_prev")) == 1
+    assert vm.cpu.ix == 0x1111 and vm.cpu.iy == 0x2222
+
+    # Release KEY_M to reset key_m_prev
+    reset_matrix()
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    # 4. Unbound keys across all rows must not set any action bit or toggle audio_muted
+    reset_matrix()
+    matrix[0] = 0x00
+    matrix[1] = 0x00
+    matrix[2] = 0x00
+    matrix[3] = 0x08  # all bits pressed except bit 3 (KEY_P)
+    matrix[4] = 0x40  # all bits pressed except bit 6 (KEY_M)
+    matrix[5] = 0x80  # all bits pressed except bit 7 (KEY_SPACE)
+    matrix[6] = 0x00
+    matrix[7] = 0x3C  # all bits pressed except bits 2..5 (E/W/S/D)
+    matrix[8] = 0x2C  # all bits pressed except bits 2,3,5 (ESC/Q/A)
+    matrix[9] = 0x3F  # all bits pressed except bits 0..5 (Joy0)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert (vm.cpu.f & 0x40) != 0
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+
+    # 5. Combined multi-key + Joy0 masks OR cleanly (overlapping keyboard + Joy0 + pause aliases)
+    reset_matrix()
+    for kc in (0x0803, 0x0408, 0x0807, 0x0109, 0x2008, 0x0409, 0x1009, 0x0808):
+        press(kc)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == (0x20 | 0x02 | 0x08 | 0x10 | 0x80)
+    assert (vm.cpu.f & 0x40) == 0
+
+    # 6. All 16 bound inputs pressed simultaneously -> 0xFF, audio_muted toggles 1 -> 0, tight T-state budget
+    reset_matrix()
+    for kc, _ in action_bindings:
+        press(kc)
+    press(0x4004)
+    t_all = vm.call("keyboard_function", ix=0xABCD, iy=0xEF01)
+    assert vm.read_u8(vm.addr("actual_action")) == 0xFF
+    assert vm.cpu.a == 0xFF and vm.cpu.c == 0xFF
+    assert (vm.cpu.f & 0x40) == 0
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
+
+    post_scan_idle = t_idle - t_scan
+    post_scan_all = t_all - t_scan
+    assert post_scan_idle < 350, f"Idle post-scan overhead too high: {post_scan_idle} T-states"
+    assert post_scan_all < 700, f"All-pressed post-scan overhead too high: {post_scan_all} T-states"
+
+
 def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsVM) -> None:
     """Verify main_menu and game_over_bucle debounce held Joy0_Fire1/Fire2 and advance with rows 0..8 idle."""
     for entry_symbol, fire_keycode in (
