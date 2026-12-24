@@ -44,6 +44,32 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(source, /outline-offset:\s*-2px/);
   });
 
+  it('uses CSS grid flow on .stage and relative positioning on .launch-overlay to prevent reflow clipping', () => {
+    const stageBlock = source.match(/\.stage\s*\{[^}]*\}/)?.[0] ?? '';
+    const screenBlock = source.match(/#cpc-screen\s*\{[^}]*\}/)?.[0] ?? '';
+    const overlayBlock = source.match(/\.launch-overlay\s*\{[^}]*\}/)?.[0] ?? '';
+
+    assert.match(stageBlock, /display:\s*grid;/);
+    assert.match(screenBlock, /grid-area:\s*1\s*\/\s*1;/);
+    assert.match(overlayBlock, /grid-area:\s*1\s*\/\s*1;/);
+    assert.match(overlayBlock, /position:\s*relative;/);
+    assert.doesNotMatch(overlayBlock, /position:\s*absolute;/);
+  });
+
+  it('constrains mounted .rvmLogo and its image responsively inside #cpc-screen', () => {
+    const logoBlock = source.match(/#cpc-screen :global\(\.rvmLogo\)\s*\{[^}]*\}/)?.[0] ?? '';
+    const logoImgBlock = source.match(/#cpc-screen :global\(\.rvmLogo img\)\s*\{[^}]*\}/)?.[0] ?? '';
+    const logoPBlock = source.match(/#cpc-screen :global\(\.rvmLogo p\)\s*\{[^}]*\}/)?.[0] ?? '';
+
+    assert.match(logoBlock, /max-height:\s*calc\(100%\s*-\s*16px\);/);
+    assert.match(logoBlock, /max-width:\s*calc\(100%\s*-\s*16px\);/);
+    assert.match(logoBlock, /padding:\s*clamp\(10px,\s*3vw,\s*30px\);/);
+    assert.match(logoImgBlock, /width:\s*clamp\(64px,\s*24vw,\s*200px\);/);
+    assert.match(logoImgBlock, /max-height:\s*100%;/);
+    assert.match(logoImgBlock, /object-fit:\s*contain;/);
+    assert.match(logoPBlock, /font-size:\s*clamp\(0\.75rem,\s*2\.5vw,\s*1rem\);/);
+  });
+
   it('passes security verification on built dist directory when present', () => {
     if (!existsSync(distDirPath)) return;
     const result = verifyDistDirectory(distDirPath);
