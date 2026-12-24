@@ -995,6 +995,11 @@ const latest = allReleases[0];
 
   <script>
     import { createVirtualGamepadController } from '../utils/virtualGamepad';
+    import {
+      createDiskBlobCache,
+      waitForEmulatorReady,
+      type DiskFetchResult,
+    } from '../utils/emulatorBoot';
 
     interface RvmController {
       worker?: Worker;
@@ -1089,11 +1094,12 @@ const latest = allReleases[0];
 
     const WARP_FRAMES = 50 * 8;
     const BOOT_DURATION_MS = (WARP_FRAMES / 50) * 1000;
+    const diskBlobCache = createDiskBlobCache();
 
     type EmulatorState = 'idle' | 'booting' | 'running' | 'error';
     let emulatorState: EmulatorState = 'idle';
-    let bootIntervalId: number | null = null;
-    let bootFinishTimeoutId: number | null = null;
+    let cancelBootReadiness: (() => void) | null = null;
+    let activeBootGeneration = 0;
     const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
     const btnFullscreen = fullscreenBtn;
     const btnPause = document.getElementById('btn-pause') as HTMLButtonElement | null;
@@ -1111,13 +1117,10 @@ const latest = allReleases[0];
     }
 
     function clearBootTimers() {
-      if (bootIntervalId !== null) {
-        window.clearInterval(bootIntervalId);
-        bootIntervalId = null;
-      }
-      if (bootFinishTimeoutId !== null) {
-        window.clearTimeout(bootFinishTimeoutId);
-        bootFinishTimeoutId = null;
+      if (cancelBootReadiness) {
+        const cancel = cancelBootReadiness;
+        cancelBootReadiness = null;
+        cancel();
       }
     }
 
@@ -1770,7 +1773,7 @@ const latest = allReleases[0];
         retryBtn.className = 'btn primary emu-retry-btn';
         retryBtn.textContent = 'Reintentar carga';
         retryBtn.addEventListener('click', () => {
-          void bootEmulator({ allowScriptReload: true });
+          void startBootSequence({ isRestart: true });
         });
         actions.appendChild(retryBtn);
       }
@@ -1869,28 +1872,45 @@ const latest = allReleases[0];
     async function validateDiskImage(
       url: string,
       timeoutMs = NETWORK_TIMEOUT_MS,
-    ): Promise<{ ok: true } | { ok: false; status?: number }> {
-      if (!url) {
-        return { ok: false };
-      }
-      const controller = new AbortController();
-      const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) {
-          return { ok: false, status: response.status };
-        }
-        return { ok: true };
-      } catch {
-        return { ok: false };
-      } finally {
-        window.clearTimeout(timerId);
-      }
+    ): Promise<DiskFetchResult> {
+      return diskBlobCache.fetchAndCacheDisk(url, timeoutMs);
     }
 
-    async function bootEmulator(options: { allowScriptReload?: boolean } = {}): Promise<boolean> {
+    function launchRvmSession(rvmPlayer: RvmPlayerFn, diskUrlToUse: string) {
+      teardownEmulator();
+      if (!screenEl) return null;
+      screenEl.innerHTML = '';
+      const session: EmulatorSession = {
+        controller: null,
+        listeners: [],
+        disposed: false,
+      };
+      const controller = captureListeners(document, session, () =>
+        captureListeners(window, session, () =>
+          rvmPlayer(screenEl, {
+            disk: {
+              type: 'dsk',
+              url: diskUrlToUse,
+            },
+            command: 'run"tradams\n',
+            warpFrames: WARP_FRAMES,
+          }),
+        ),
+      );
+      session.controller = controller ?? null;
+      activeSession = session;
+      activeController = controller ?? null;
+      if (controller) {
+        wrapControllerInitAudio(controller, session);
+      }
+      return controller ?? null;
+    }
+
+    async function bootEmulator(
+      options: { allowScriptReload?: boolean; onMilestone?: (stage: 'disk') => void } = {},
+    ): Promise<boolean> {
       if (!screenEl || isBooting) return false;
-      const { allowScriptReload = false } = options;
+      const { allowScriptReload = false, onMilestone } = options;
 
       isBooting = true;
       setBootControlsBusy(true);
@@ -1926,6 +1946,7 @@ const latest = allReleases[0];
           return false;
         }
 
+        onMilestone?.('disk');
         const diskCheck = await validateDiskImage(dskUrl);
         if (!diskCheck.ok) {
           const detail = diskCheck.status ? `HTTP ${diskCheck.status}` : 'error de red';
@@ -1940,30 +1961,16 @@ const latest = allReleases[0];
         }
 
         try {
-          teardownEmulator();
-          screenEl.innerHTML = '';
-          const session: EmulatorSession = {
-            controller: null,
-            listeners: [],
-            disposed: false,
-          };
-          const controller = captureListeners(document, session, () =>
-            captureListeners(window, session, () =>
-              rvmPlayer(screenEl, {
-                disk: {
-                  type: 'dsk',
-                  url: dskUrl,
-                },
-                command: 'run"tradams\n',
-                warpFrames: WARP_FRAMES,
-              }),
-            ),
-          );
-          session.controller = controller ?? null;
-          activeSession = session;
-          activeController = controller ?? null;
-          if (controller) {
-            wrapControllerInitAudio(controller, session);
+          try {
+            launchRvmSession(rvmPlayer, diskCheck.diskUrl);
+          } catch (blobErr) {
+            if (!diskCheck.isBlobUrl) {
+              throw blobErr;
+            }
+            // Fall back to the original disk URL if RVMPlayer rejects a blob: URL.
+            teardownEmulator();
+            diskBlobCache.invalidate(dskUrl);
+            launchRvmSession(rvmPlayer, dskUrl);
           }
         } catch {
           teardownEmulator();
@@ -1995,7 +2002,9 @@ const latest = allReleases[0];
       }
 
       clearBootTimers();
+      const bootGeneration = ++activeBootGeneration;
       emulatorState = 'booting';
+      emulatorReady = false;
 
       if (launchOverlayEl) launchOverlayEl.hidden = false;
       if (launchIdleEl) launchIdleEl.hidden = true;
@@ -2007,7 +2016,16 @@ const latest = allReleases[0];
         : 'Iniciando Amstrad CPC 6128...';
       updateBootProgress(0, initialPhase, true);
 
-      const started = await bootEmulator({ allowScriptReload: true });
+      const started = await bootEmulator({
+        allowScriptReload: true,
+        onMilestone: (stage) => {
+          if (bootGeneration !== activeBootGeneration) return;
+          if (stage === 'disk') {
+            updateBootProgress(25, 'Cargando disco TradAms.dsk...');
+          }
+        },
+      });
+      if (bootGeneration !== activeBootGeneration) return;
       if (!started) {
         clearBootTimers();
         emulatorState = 'error';
@@ -2015,32 +2033,37 @@ const latest = allReleases[0];
         return;
       }
 
-      const bootStartedAt = performance.now();
-      const phases = [
-        { at: 0, text: initialPhase },
-        { at: 28, text: 'Cargando disco TradAms.dsk...' },
-        { at: 62, text: 'Ejecutando run"tradams...' },
-        { at: 88, text: 'Sincronizando audio y teclado...' },
-      ];
+      const readiness = waitForEmulatorReady({
+        screenEl,
+        controller: activeController,
+        fallbackTimeoutMs: BOOT_DURATION_MS,
+        onMilestone: (milestone) => {
+          if (bootGeneration !== activeBootGeneration) return;
+          if (milestone === 'mount') {
+            updateBootProgress(55, 'Ejecutando run"tradams...');
+          } else if (milestone === 'render') {
+            updateBootProgress(85, 'Sincronizando audio y teclado...');
+          }
+        },
+      });
+      cancelBootReadiness = readiness.cancel;
 
-      bootIntervalId = window.setInterval(() => {
-        const elapsed = performance.now() - bootStartedAt;
-        const pct = Math.min(99, (elapsed / BOOT_DURATION_MS) * 100);
-        let phaseText = phases[0].text;
-        for (const phase of phases) {
-          if (pct >= phase.at) phaseText = phase.text;
-        }
-        updateBootProgress(pct, phaseText);
-      }, 100);
+      const readinessResult = await readiness.promise;
+      if (cancelBootReadiness === readiness.cancel) {
+        cancelBootReadiness = null;
+      }
+      if (bootGeneration !== activeBootGeneration || !readinessResult.ready) {
+        return;
+      }
 
-      bootFinishTimeoutId = window.setTimeout(() => {
-        clearBootTimers();
-        updateBootProgress(100);
-        emulatorState = 'running';
-        if (launchOverlayEl) launchOverlayEl.hidden = true;
-        focusEmulatorCanvas();
-        announce('Emulador Amstrad CPC 6128 listo. Teclado y audio activos.');
-      }, BOOT_DURATION_MS);
+      updateBootProgress(100);
+      emulatorState = 'running';
+      emulatorReady = true;
+      if (launchOverlayEl) launchOverlayEl.hidden = true;
+      if (focusEmulatorCanvas()) {
+        pendingCanvasFocus = false;
+      }
+      announce('Emulador Amstrad CPC 6128 listo. Teclado y audio activos.');
     }
 
     function initStage() {
@@ -2177,7 +2200,10 @@ const latest = allReleases[0];
       }
     });
 
-    window.addEventListener('pagehide', teardownEmulator);
+    window.addEventListener('pagehide', () => {
+      teardownEmulator();
+      diskBlobCache.invalidate();
+    });
     syncFullscreenButton();
 
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
