@@ -87,6 +87,15 @@ CharSet::
                 ;;   G   A   M    E   _   P    A   U    S    E   D   FN
     Game_Paused: .db 7 , 1 , 13 , 5 , 0 , 16 , 1 , 21 , 19 , 5 , 4 , 99
     Pause_Map_Label: .db 13 , 1 , 16 , 99
+                ;;   P   _  R    E  S    U    M    E  _  _  R    _  R    E  S    T    A  R    T    _  _  X    _  T    I  T    L    E  FN
+    Pause_Actions:
+        .db 16 , 0 , 18 , 5 , 19 , 21 , 13 , 5 , 0 , 0 , 18 , 0 , 18 , 5 , 19 , 20 , 1 , 18 , 20 , 0 , 0 , 24 , 0 , 20 , 9 , 20 , 12 , 5 , 99
+                ;;   R    E  S    T    A  R    T    ?    _  Y    _  O    R    _  N    FN
+    Pause_Confirm_Restart:
+        .db 18 , 5 , 19 , 20 , 1 , 18 , 20 , 39 , 0 , 25 , 0 , 15 , 18 , 0 , 14 , 99
+                ;;   E  X    I  T    _  R    U    N    ?    _  Y    _  O    R    _  N    FN
+    Pause_Confirm_Title:
+        .db 5 , 24 , 9 , 20 , 0 , 18 , 21 , 14 , 39 , 0 , 25 , 0 , 15 , 18 , 0 , 14 , 99
                 ;;   P    R    E    S   S    _   A   N    Y    _   K    E   Y    FN
     Press_any:   .db 16 , 18 , 5 , 19 , 19 , 0 , 1 , 14 , 25 , 0 , 11 , 5 , 25 , 99
     KEY_W:       .db 23 , 99
@@ -537,26 +546,107 @@ _dcs_draw:
     call reset_values
 ret
 
+_pause_draw_line:
+    ;; Entry: C = X, B = Y, HL = 99-terminated string ptr
+    push hl
+    ld hl , #Sentences_values
+    ld (hl) , c
+    inc hl
+    ld (hl) , b
+    inc hl
+    ld (hl) , #0
+    pop hl
+    call draw_sentence
+    jp reset_values
+
+_pause_confirm_frame:
+    ;; 4 box specs: X, Y, W, H, Color
+    .db #30 , #160 , #20 , #1  , #0x0F  ;; Top border
+    .db #30 , #171 , #20 , #1  , #0x0F  ;; Bottom border
+    .db #30 , #161 , #1  , #10 , #0x08  ;; Left border
+    .db #49 , #161 , #1  , #10 , #0x01  ;; Right border
+
 ;;======================================================
 ;;  DRAW_PAUSE_SCREEN
-;;  Renders "GAME PAUSED" and the procedural floor minimap.
+;;  Renders "GAME PAUSED", the procedural floor minimap, and the
+;;  "P RESUME  R RESTART  X TITLE" action strip below Y=141.
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
 draw_pause_screen::
-    ld ix , #Sentences_values
-    ld 0(ix) , #pause_text_pos_x
-    ld 1(ix) , #pause_text_pos_y
-    ld 2(ix) , #0
+    ld c  , #pause_text_pos_x
+    ld b  , #pause_text_pos_y
     ld hl , #Game_Paused
-    call draw_sentence
+    call _pause_draw_line
     call draw_pause_minimap_asm
-    call reset_values
-ret
+    ld c  , #24
+    ld b  , #148
+    ld e  , #32
+    ld d  , #10
+    xor a
+    call _dpm_draw_box
+    ld c  , #26
+    ld b  , #150
+    ld hl , #Pause_Actions
+    jp _pause_draw_line
+
+;;======================================================
+;;  DRAW_PAUSE_CONFIRM_ASM
+;;  Draws the inline confirmation box ("RESTART? Y OR N" or
+;;  "EXIT RUN? Y OR N") below the pause action strip.
+;;  Input:  A = 1 (restart), A = 2 (title exit)
+;;  Output: None
+;;======================================================
+draw_pause_confirm_asm::
+    push af
+    call clear_pause_confirm_asm
+    ld hl , #_pause_confirm_frame
+    ld b  , #4
+_dpc_border_loop:
+    push bc
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    inc hl
+    ld a  , (hl)
+    inc hl
+    push hl
+    call _dpm_draw_box
+    pop hl
+    pop bc
+    djnz _dpc_border_loop
+    pop af
+    cp #2
+    ld hl , #Pause_Confirm_Restart
+    jr nz , _dpc_draw
+    ld hl , #Pause_Confirm_Title
+_dpc_draw:
+    ld c  , #32
+    ld b  , #163
+    jp _pause_draw_line
+
+;;======================================================
+;;  CLEAR_PAUSE_CONFIRM_ASM
+;;  Erases the inline pause confirmation row (X=24..55, Y=160..171).
+;;  Input:  None
+;;  Output: None
+;;======================================================
+clear_pause_confirm_asm::
+    ld c  , #24
+    ld b  , #160
+    ld e  , #32
+    ld d  , #12
+    xor a
+    jp _dpm_draw_box
 
 ;;======================================================
 ;;  CLEAR_PAUSE_SCREEN
-;;  Erases "GAME PAUSED" and the minimap bounding box.
+;;  Erases "GAME PAUSED", the minimap bounding box, the action strip,
+;;  and the inline confirmation row.
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
@@ -568,8 +658,13 @@ clear_pause_screen::
     ld hl , #Game_Paused
     call clear_sentence
     call _clear_pause_minimap_box
-    call reset_values
-ret
+    ld c  , #24
+    ld b  , #148
+    ld e  , #32
+    ld d  , #24
+    xor a
+    call _dpm_draw_box
+    jp reset_values
 
 _dpm_min_col: .db #0
 _dpm_max_col: .db #0

@@ -560,3 +560,160 @@ def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> Non
     assert vm.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
     assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12
+
+
+def _run_pause_script(vm: TradAmsVM, key_schedule: dict[int, list[int]]) -> tuple[int, int]:
+    """Run pause_bucle with a per-VSYNC-tick scripted CPC keyboard matrix; return (A, vsync_ticks)."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+    vsync_ticks = 0
+
+    def update_matrix(tick: int) -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+        for keycode in key_schedule.get(tick, ()):
+            row = keycode & 0xFF
+            mask = (keycode >> 8) & 0xFF
+            matrix[row] &= (~mask) & 0xFF
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        nonlocal vsync_ticks
+        hi = port >> 8
+        if hi == 0xF5:
+            vsync_ticks += 1
+            update_matrix(vsync_ticks)
+            return 0xFF
+        if hi == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+    vm.call("pause_bucle", max_ticks=10_000_000)
+    return vm.cpu.a, vsync_ticks
+
+
+def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> None:
+    """Verify pause_bucle handles P/ESC resume, R/X confirmation, N/ESC cancel, and M mute toggle."""
+    KEY_P = 0x0803
+    KEY_ESC = 0x0408
+    KEY_R = 0x0406
+    KEY_X = 0x8007
+    KEY_Y = 0x0805
+    KEY_N = 0x4005
+    KEY_M = 0x4004
+
+    # 1. Resume via P (held on entry -> released -> pressed -> released) -> A = 0
+    vm1 = TradAmsVM()
+    vm1.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(vm1, {1: [KEY_P], 2: [KEY_P], 5: [KEY_P]})
+    assert ret_a == 0
+    assert ticks >= 6
+    assert vm1.read_u8(vm1.addr("music_pause_duck")) == 0
+
+    # 2. Press R -> cancel with N -> press R -> cancel with ESC -> resume with P -> A = 0
+    vm2 = TradAmsVM()
+    vm2.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(
+        vm2,
+        {
+            1: [KEY_P],      # Initial pause key held
+            4: [KEY_R],      # Trigger restart confirmation
+            8: [KEY_N],      # Cancel with N
+            13: [KEY_R],     # Trigger restart confirmation again
+            17: [KEY_ESC],   # Cancel with ESC (must NOT resume)
+            22: [KEY_P],     # Now resume cleanly with P
+        },
+    )
+    assert ret_a == 0
+    assert ticks >= 23
+    assert vm2.read_u8(vm2.addr("music_pause_duck")) == 0
+
+    # 3. Confirmed restart: R -> Y -> returns A = 1, restores music_pause_duck
+    vm3 = TradAmsVM()
+    vm3.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(vm3, {1: [KEY_P], 4: [KEY_R], 8: [KEY_Y]})
+    assert ret_a == 1
+    assert ticks >= 9
+    assert vm3.read_u8(vm3.addr("music_pause_duck")) == 0
+
+    # 4. Confirmed title exit: X -> Y -> returns A = 2, restores music_pause_duck
+    vm4 = TradAmsVM()
+    vm4.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(vm4, {1: [KEY_P], 4: [KEY_X], 8: [KEY_Y]})
+    assert ret_a == 2
+    assert ticks >= 9
+    assert vm4.read_u8(vm4.addr("music_pause_duck")) == 0
+
+    # 5. Pressing M while paused toggles audio_muted without triggering title exit
+    vm5 = TradAmsVM()
+    vm5.call("initialize_player_asm")
+    vm5.write_u8(vm5.addr("audio_muted"), 0)
+    vm5.write_u8(vm5.addr("key_m_prev"), 0)
+    ret_a, ticks = _run_pause_script(vm5, {1: [KEY_P], 4: [KEY_M], 8: [KEY_P]})
+    assert ret_a == 0
+    assert vm5.read_u8(vm5.addr("audio_muted")) == 1
+
+
+def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm and pause_exit_to_title_asm reset run state and keep max_unlocked_tier."""
+    ga_writes: list[tuple[int, int]] = []
+    ga_pen = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal ga_pen
+        if (port >> 8) == 0x7F:
+            if (val & 0xC0) == 0x00:
+                ga_pen = val & 0x1F
+            elif (val & 0xC0) == 0x40:
+                ga_writes.append((ga_pen, val))
+
+    # 1. Restart preparation (A = 1 path)
+    vm.cpu.set_output_callback(on_out)
+    vm.call("initialize_player_asm")
+    init_life = vm.read_u8(vm.addr("player_life"))
+    vm.write_u8(vm.addr("max_unlocked_tier"), 3)
+    vm.write_u8(vm.addr("actual_level"), 6)
+    vm.write_u8(vm.addr("change_level"), 1)
+    vm.write_u8(vm.addr("music_pause_duck"), 6)
+    vm.write_u8(vm.addr("SEED"), 0x42)
+    vm.write_u8(vm.addr("player_life"), 1)
+    vm.call("player_add_shot_flag_asm", a=0x07)
+    ga_writes.clear()
+
+    vm.call("pause_restart_prepare_asm")
+    assert vm.read_u8(vm.addr("music_pause_duck")) == 0
+    assert vm.read_u8(vm.addr("actual_level")) == 0
+    assert vm.read_u8(vm.addr("change_level")) == 0
+    assert vm.read_u8(vm.addr("SEED")) != 0x42
+    assert vm.read_u8(vm.addr("player_life")) == init_life
+    assert vm.read_u8(vm.addr("player_shot_flags")) == 0
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 3
+    # palette_GREEN inks written: (0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)
+    for pen, hw_color in ((0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)):
+        assert (pen, hw_color) in ga_writes
+
+    # 2. Title exit preparation (A = 2 path)
+    vm2 = TradAmsVM()
+    ga_writes.clear()
+    vm2.cpu.set_output_callback(on_out)
+    vm2.write_u8(vm2.addr("max_unlocked_tier"), 4)
+    vm2.write_u8(vm2.addr("actual_level"), 9)
+    vm2.write_u8(vm2.addr("change_level"), 1)
+    vm2.write_u8(vm2.addr("music_pause_duck"), 6)
+    vm2.write_bytes(0xC000, b"\x55" * 0x4000)
+
+    vm2.call("pause_exit_to_title_asm")
+    assert vm2.read_u8(vm2.addr("music_pause_duck")) == 0
+    assert vm2.read_u8(vm2.addr("actual_level")) == 0
+    assert vm2.read_u8(vm2.addr("change_level")) == 0
+    assert vm2.read_u8(vm2.addr("max_unlocked_tier")) == 4
+    assert vm2.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
+    for pen, hw_color in ((0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)):
+        assert (pen, hw_color) in ga_writes
+
