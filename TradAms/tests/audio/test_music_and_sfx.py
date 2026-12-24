@@ -504,6 +504,70 @@ def test_keyboard_key_m_toggles_audio_muted_once_per_press_release(vm: TradAmsVM
     assert vm.read_u8(vm.addr("audio_muted")) == 0
 
 
+def test_keyboard_key_m_mute_suppressed_when_disabled_and_in_codes_menu(vm: TradAmsVM) -> None:
+    """Verify key_m_mute_disabled prevents Key_M from toggling audio_muted and is toggled by codes_menu_bucle."""
+    kbd_state = {"line": 0, "m_pressed": True}
+
+    def on_out(port: int, val: int) -> None:
+        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
+            kbd_state["line"] = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
+            return 0xFF ^ 0x40  # Key_M = 0x4004
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    # 1. With key_m_mute_disabled == 1, Key_M does not toggle audio_muted and clears stale key_m_prev
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.write_u8(vm.addr("key_m_prev"), 1)
+    vm.write_u8(vm.addr("key_m_mute_disabled"), 1)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    # 2. Re-enabling mute resumes normal Key_M toggling
+    vm.write_u8(vm.addr("key_m_mute_disabled"), 0)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.read_u8(vm.addr("key_m_prev")) == 1
+
+    # 3. codes_menu_bucle sets key_m_mute_disabled = 1 while active, reads Key_M as letter M (13), and clears it on exit
+    kbd_buf_addr = vm.addr("_cpct_keyboardStatusBuffer")
+    vm.write_bytes(kbd_buf_addr, [0xFF] * 10)
+    vsync_ticks = 0
+    observed_disabled_flags: list[int] = []
+
+    def on_codes_in(port: int) -> int:
+        nonlocal vsync_ticks
+        if (port >> 8) == 0xF5:
+            vsync_ticks += 1
+            observed_disabled_flags.append(vm.read_u8(vm.addr("key_m_mute_disabled")))
+            matrix = [0xFF] * 10
+            if vsync_ticks == 3:
+                matrix[4] &= (~0x40) & 0xFF  # Key_M -> CharSet index 13
+            elif vsync_ticks == 5:
+                matrix[8] &= (~0x04) & 0xFF  # Key_Esc -> exit codes_menu_bucle
+            vm.write_bytes(kbd_buf_addr, matrix)
+        return 0xFF
+
+    vm.cpu.set_output_callback(lambda port, val: None)
+    vm.cpu.set_input_callback(on_codes_in)
+    vm.call("codes_menu_bucle", max_ticks=5_000_000)
+
+    assert observed_disabled_flags and all(flag == 1 for flag in observed_disabled_flags)
+    assert vm.read_u8(vm.addr("key_m_mute_disabled")) == 0
+    assert vm.read_u8(vm.addr("code_input_len")) == 1
+    assert vm.read_u8(vm.addr("code_input_buf")) == 13
+
+
 def test_music_pause_duck_attenuates_and_restores_volume(vm: TradAmsVM) -> None:
     """Verify music_pause_duck == 6 reduces Channel B/C AY volumes by 6 (clamped at 0) and restores when cleared."""
     writes = _attach_ay_capture(vm)

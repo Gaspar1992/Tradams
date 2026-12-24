@@ -30,7 +30,8 @@ number_actions 	= #8		  ;; Number of Used Keys
 key_p_code      = #0x0803     ;; KEY_P (Pause alias) | 5
 key_m_code      = #0x4004     ;; KEY_M (Audio mute toggle)
 
-key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
+key_m_prev::          .db #0  ;; Debounce state for Key_M edge detection
+key_m_mute_disabled:: .db #0  ;; Non-zero while codes_menu_bucle uses Key_M as letter M
 joy0_up_code    = #0x0109     ;; Joy0_Up             | 1
 joy0_down_code  = #0x0209     ;; Joy0_Down           | 0
 joy0_left_code  = #0x0409     ;; Joy0_Left           | 3
@@ -64,7 +65,7 @@ number_extra_keys = #7
 
 .area _CODE 
 
-.globl cpct_scanKeyboard_asm
+.globl cpct_scanKeyboard_i_asm
 .globl cpct_isKeyPressed_asm
 
 .globl actual_action
@@ -82,7 +83,7 @@ number_extra_keys = #7
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
 ;; ============================================================================
 keyboard_function::
-	call cpct_scanKeyboard_asm  ;; Read KeyBoard (rows 0..9 incl. Joy0)
+	call cpct_scanKeyboard_i_asm ;; Read KeyBoard (rows 0..9 incl. Joy0, ISR-safe)
 	ld hl , #keys			    ;; Keys
 	ld b , #number_actions		;; Prepare to KeyBoard Function
 	ld c , #0					;; Bitmask accumulator
@@ -91,6 +92,9 @@ keyboard_function::
 	ld b , #number_extra_keys
 	call or_key_check			;; OR active extra bindings into C
 	push bc						;; Save bitmask in C
+	ld a , (key_m_mute_disabled)
+	or a
+	jr nz , _key_m_released
 	ld hl , #key_m_code			;; Audio mute toggle: KEY_M (0x4004)
 	call cpct_isKeyPressed_asm
 	or a
