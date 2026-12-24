@@ -192,7 +192,8 @@ ai_is_slot_hidden_asm::
 ;;===============================================================================
 ;; AI_STEP_SNAKE_PATROL_ASM
 ;; Input:  IX = all_defined_enemies[c], C = slot index
-;; Output: IY = enemy_position (moved with Snake wall-safe steering)
+;; Output: IY = enemy_position (moved with Snake wall-safe steering),
+;;         A = 1 (NZ) if reverted on obstacle, 0 (Z) if clear
 ;; Preserves: BC, IX
 ;;===============================================================================
 ai_step_snake_patrol_asm::
@@ -209,6 +210,15 @@ ai_step_snake_patrol_asm::
 	pop bc
 _assp_dir_ok:
 	pop bc
+;;===============================================================================
+;; AI_MOVE_4WAY_DIR_ASM
+;; Moves an enemy one step along its 4-way direction in 4(IX) using speed from
+;; get_enemy_skills and move_entity_safe_asm (fall-through from Snake patrol).
+;; Input:  IX = all_defined_enemies[c], C = slot index
+;; Output: IY = enemy_position, A = 1 (NZ) if reverted on obstacle, 0 (Z) if clear
+;; Preserves: BC, IX
+;;===============================================================================
+ai_move_4way_dir_asm::
 	push bc
 	call get_enemy_skills
 	pop bc
