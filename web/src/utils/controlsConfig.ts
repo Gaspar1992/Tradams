@@ -10,7 +10,8 @@ export type ActionId =
   | 'shootRight'
   | 'mine'
   | 'dash'
-  | 'pause';
+  | 'pause'
+  | 'mute';
 
 export type PresetName = 'qwerty' | 'azerty' | 'flechas' | 'personalizado';
 export type BuiltinPresetName = Exclude<PresetName, 'personalizado'>;
@@ -119,6 +120,11 @@ export const ACTIONS: readonly ActionDefinition[] = [
     label: 'Pausa & minimapa',
     target: { key: 'Escape', code: 'Escape', keyCode: 27, normalizedKey: 'Escape' },
   },
+  {
+    id: 'mute',
+    label: 'Silenciar audio',
+    target: { key: 'm', code: 'KeyM', keyCode: 77, normalizedKey: 'M' },
+  },
 ] as const;
 
 export const ACTION_BY_ID: Readonly<Record<ActionId, ActionDefinition>> = Object.fromEntries(
@@ -141,6 +147,7 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     mine: 'E',
     dash: 'Q',
     pause: 'Escape',
+    mute: 'M',
   },
   azerty: {
     up: 'Z',
@@ -155,6 +162,7 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     mine: 'E',
     dash: 'A',
     pause: 'Escape',
+    mute: 'M',
   },
   flechas: {
     up: 'ArrowUp',
@@ -169,6 +177,7 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     mine: 'X',
     dash: 'C',
     pause: 'Escape',
+    mute: 'M',
   },
 };
 
@@ -185,6 +194,7 @@ export const DEFAULT_GAMEPAD_BINDINGS: Readonly<GamepadBindings> = {
   mine: 1,
   dash: 2,
   pause: 9,
+  mute: 8,
 };
 
 const GAMEPAD_BUTTON_LABELS: Readonly<Record<number, string>> = {
@@ -508,6 +518,27 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
       if (!chosen) return fallback;
       keyboard[actionId] = chosen;
       usedKeys.add(chosen);
+    }
+
+    const fallbackMutePool = ['M', 'N', 'K', 'L', 'F10', 'F9', 'F8', 'F7'];
+    if (keyboardObj.mute === undefined) {
+      const defaultKey = fallback.keyboard.mute;
+      const chosen = !usedKeys.has(defaultKey)
+        ? defaultKey
+        : fallbackMutePool.find((k) => !usedKeys.has(k));
+      if (!chosen) return fallback;
+      keyboard.mute = chosen;
+      usedKeys.add(chosen);
+    } else {
+      const candidate = normalizeKeyboardKey(
+        typeof keyboardObj.mute === 'string' ? keyboardObj.mute : '',
+      );
+      if (candidate && !usedKeys.has(candidate)) {
+        keyboard.mute = candidate;
+        usedKeys.add(candidate);
+      } else {
+        return fallback;
+      }
     }
 
     const gamepad: GamepadBindings = { ...fallback.gamepad };

@@ -20,7 +20,8 @@
 ;;===============================================================================
 
 key_m_prev::          .db #0  ;; Debounce state for Key_M edge detection
-key_m_mute_disabled:: .db #0  ;; Non-zero while codes_menu_bucle uses Key_M as letter M
+key_m_mute_disabled::    .db #0 ;; Non-zero while codes_menu_bucle uses Key_M as letter M
+audio_mute_hud_pending:: .db #0 ;; Pending row-2 HUD toast flag (consumed outside ISR)
 joy0_chord_ticks::    .db #0  ;; Consecutive 50Hz ticks with both Joy0 fire buttons held
 joy0_chord_state::    .db #0  ;; 0=idle, 1=chord armed, 2=consumed (pause or lingering release)
 joy0_chord_hold_ticks = #25   ;; 25 * 20ms = 0.5s hold -> Pause (bit 5)
@@ -103,6 +104,8 @@ _kb_row4:
 	ld (audio_muted) , a
 	xor a
 	ld (audio_mute_silenced) , a
+	ld a , #1
+	ld (audio_mute_hud_pending) , a
 	jr _kb_row5
 _key_m_released:
 	xor a

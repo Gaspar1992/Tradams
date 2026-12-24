@@ -151,7 +151,7 @@ describe('gamepad evaluation and localStorage persistence', () => {
   });
 
   it('exposes 4-way directional shoot actions and maps arrows in qwerty/azerty and I/K/J/L in flechas', () => {
-    assert.equal(ACTIONS.length, 12);
+    assert.equal(ACTIONS.length, 13);
     assert.equal(KEYBOARD_PRESETS.qwerty.shootUp, 'ArrowUp');
     assert.equal(KEYBOARD_PRESETS.qwerty.shootDown, 'ArrowDown');
     assert.equal(KEYBOARD_PRESETS.qwerty.shootLeft, 'ArrowLeft');
@@ -325,5 +325,29 @@ describe('gamepad evaluation and localStorage persistence', () => {
     assert.equal(legacyCustomArrows.keyboard.shootLeft, 'J');
     assert.equal(legacyCustomArrows.keyboard.shootRight, 'L');
     assert.equal(new Set(Object.values(legacyCustomArrows.keyboard)).size, ACTIONS.length);
+  });
+
+  it('includes mute (KeyM / Btn 8) in all presets and preserves legacy 8-action saved configs', () => {
+    assert.equal(KEYBOARD_PRESETS.qwerty.mute, 'M');
+    assert.equal(KEYBOARD_PRESETS.azerty.mute, 'M');
+    assert.equal(KEYBOARD_PRESETS.flechas.mute, 'M');
+    const legacyWithM = parseControlsConfig(
+      JSON.stringify({
+        preset: 'personalizado',
+        keyboard: {
+          up: 'W',
+          down: 'S',
+          left: 'A',
+          right: 'D',
+          shoot: 'Space',
+          mine: 'E',
+          dash: 'M',
+          pause: 'Escape',
+        },
+      }),
+    );
+    assert.equal(legacyWithM.keyboard.dash, 'M');
+    assert.notEqual(legacyWithM.keyboard.mute, 'M');
+    assert.equal(new Set(Object.values(legacyWithM.keyboard)).size, ACTIONS.length);
   });
 });
