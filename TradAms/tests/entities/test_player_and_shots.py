@@ -81,6 +81,7 @@ def test_shot_pierce_keeps_bullet_alive_and_uses_cooldown(vm: TradAmsVM) -> None
     # Spawn a Robot enemy in slot 0 at (40, 80) with 20 HP
     base = vm.addr("all_defined_enemies")
     vm.write_bytes(base, [1, 0, 0, 1, 0])  # active=1, type=1 (ROBOT)
+    vm.call("rebuild_active_enemies_asm")
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
     vm.call("get_enemy_skills", bc=0)
@@ -175,6 +176,7 @@ def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> N
 
     base = vm.addr("all_defined_enemies")
     vm.write_bytes(base, [1, 0, 0, 1, 0])  # ROBOT
+    vm.call("rebuild_active_enemies_asm")
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=42, w=4, y=72, h=16)
     vm.call("get_enemy_skills", bc=0)

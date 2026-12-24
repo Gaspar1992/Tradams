@@ -138,6 +138,7 @@ defineEnemy h
 max_enemies_by_room = #8
 
 active_enemy_count:: .db #0
+enemy_list_dirty::   .db #0
 active_enemy_list::  .ds 8
 
 enemy_ai_tick::       .db #0
@@ -760,6 +761,7 @@ _loop_reset_ai_mod:
 	ld (enemy_dirty_mask) , a
 	ld (enemy_clean_mask) , a
 	ld (active_enemy_count) , a
+	ld (enemy_list_dirty) , a
 ret
 
 ;;===============================================================================
@@ -790,6 +792,8 @@ _next_rae:
 	add hl , de
 	pop de
 	djnz _loop_rae
+	xor a
+	ld (enemy_list_dirty) , a
 	ld a  , c
 	ld (active_enemy_count) , a
 	or a

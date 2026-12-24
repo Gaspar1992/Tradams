@@ -604,3 +604,95 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     vm.call("reset_attacks_asm")
     assert vm.read_u8(vm.addr("active_attack_count")) == 0
 
+
+def test_perf_dirty_active_lists_and_guarded_enemy_loops(vm: TradAmsVM) -> None:
+    """Verify dirty-flagged active lists and guarded enemy loops eliminate redundant scans in empty and combat frames."""
+    _init_playfield(vm, level=8, room_type=1)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
+
+    # 1. Cleared room (0 enemies): all guarded routines early-out in < 80T (vs 775T-1,246T unguarded)
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+    assert vm.read_u8(vm.addr("enemy_list_dirty")) == 0
+    t_eu_empty = vm.call("enemies_update_asm")
+    t_pec_empty = vm.call("player_enemies_collision_asm")
+    t_mine_empty = vm.call("mine_check_enemy_contact_asm", iy=vm.addr("player_position"))
+    t_solid_empty = vm.call("check_solid_enemy_collision_asm", iy=vm.addr("player_position"))
+    assert t_eu_empty < 80, f"enemies_update_asm empty-room too slow: {t_eu_empty}T"
+    assert t_pec_empty < 80, f"player_enemies_collision_asm empty-room too slow: {t_pec_empty}T"
+    assert t_mine_empty < 50, f"mine_check_enemy_contact_asm empty-room too slow: {t_mine_empty}T"
+    assert t_solid_empty < 50, f"check_solid_enemy_collision_asm empty-room too slow: {t_solid_empty}T"
+
+    # 2. Steady-state combat (4 enemies, 2 non-overlapping bullets): dirty rebuild once, clean thereafter
+    spawn_n_active_enemies(vm, 4)
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 4
+    assert vm.read_u8(vm.addr("enemy_list_dirty")) == 0
+
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 20, 2, 1, 1, 2, 20, 2, 1])
+    vm.write_u8(vm.addr("active_attack_count"), 2)
+    for slot, (bx, by) in ((0, (36, 92)), (1, (40, 92))):
+        vm.call("get_attack_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6, lx=bx, ly=by)
+    assert vm.read_u8(vm.addr("attack_list_dirty")) == 1
+
+    # First bullet collision pass scans all_attacks and clears attack_list_dirty
+    t_bec_dirty = vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(vm.addr("attack_list_dirty")) == 0
+
+    # Steady-state bullet collision pass skips both enemy rebuild and 10-slot attack scan
+    t_bec_clean = vm.call("enemies_bullet_collision_asm")
+    assert t_bec_dirty - t_bec_clean >= 800, (
+        f"Expected dirty->clean enemies_bullet_collision_asm saving >=800T, "
+        f"got dirty={t_bec_dirty}T clean={t_bec_clean}T"
+    )
+
+    # Steady-state enemies_update_asm skips entry & exit rebuilds when enemy_list_dirty == 0
+    vm.write_bytes(vm.addr("enemy_stun_timer"), [10] * 8)
+    vm.write_u8(vm.addr("enemy_ai_tick"), 1)
+    vm.write_u8(vm.addr("miner_ai_tick"), 1)
+    t_eu_clean = vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("enemy_list_dirty")) == 0
+    vm.write_bytes(vm.addr("enemy_stun_timer"), [10] * 8)
+    vm.write_u8(vm.addr("enemy_ai_tick"), 1)
+    vm.write_u8(vm.addr("miner_ai_tick"), 1)
+    vm.write_u8(vm.addr("enemy_list_dirty"), 1)
+    t_eu_dirty = vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("enemy_list_dirty")) == 0
+    assert t_eu_dirty - t_eu_clean >= 750, (
+        f"Expected dirty->clean enemies_update_asm saving >=750T, "
+        f"got dirty={t_eu_dirty}T clean={t_eu_clean}T"
+    )
+
+    # Compact active_enemy_list collision loops with 4 active enemies
+    t_pec_4 = vm.call("player_enemies_collision_asm")
+    t_mine_4 = vm.call("mine_check_enemy_contact_asm", iy=vm.addr("player_position"))
+    t_solid_4 = vm.call("check_solid_enemy_collision_asm", iy=vm.addr("player_position"))
+    assert t_pec_4 < 1_000, f"player_enemies_collision_asm (4 enemies) too slow: {t_pec_4}T"
+    assert t_mine_4 < 1_800, f"mine_check_enemy_contact_asm (4 enemies) too slow: {t_mine_4}T"
+    assert t_solid_4 < 2_500, f"check_solid_enemy_collision_asm (4 enemies) too slow: {t_solid_4}T"
+
+    # 3. Enemy death in enemies_update_asm marks enemy_list_dirty and rebuilds on exit
+    vm.call("get_enemy_skills", c=3)
+    vm.write_u8(vm.cpu.hl + 2, 0)  # Kill slot 3
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+    assert vm.read_u8(vm.addr("enemy_list_dirty")) == 0
+
+    # 4. Bullet deactivation sets attack_list_dirty; next collision pass clears it
+    vm.call("get_attack_position", bc=0)
+    vm.call("disabled_actual_attack", ix=atk, iy=vm.cpu.hl)
+    assert vm.read_u8(vm.addr("attack_list_dirty")) == 1
+    assert vm.read_u8(vm.addr("active_attack_count")) == 1
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(vm.addr("attack_list_dirty")) == 0
+
+    print(
+        f"\n[PERF] Guarded/dirty active lists: "
+        f"empty(eu={t_eu_empty}T, pec={t_pec_empty}T, mine={t_mine_empty}T, solid={t_solid_empty}T) | "
+        f"4-enemy(eu_clean={t_eu_clean}T vs dirty={t_eu_dirty}T, "
+        f"bec_clean={t_bec_clean}T vs dirty={t_bec_dirty}T, "
+        f"pec={t_pec_4}T, mine={t_mine_4}T, solid={t_solid_4}T)"
+    )
+
+

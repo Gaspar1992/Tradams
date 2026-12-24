@@ -46,6 +46,7 @@ def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
     vm.call("reset_attacks_asm")
     base = vm.addr("all_defined_enemies")
     vm.write_bytes(base, [1, 0, 0, 1, 0])  # ROBOT
+    vm.call("rebuild_active_enemies_asm")
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
     vm.call("get_enemy_skills", bc=0)
