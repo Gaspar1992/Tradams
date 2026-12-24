@@ -143,6 +143,7 @@ SHOT_BOUNCE    = #0x04
 .globl init_mask_lut_asm
 .globl check_solid_enemy_collision_asm
 .globl actual_action
+.globl aim_action
 .globl trigger_border_flash_asm
 
 .globl number_of_bag_parameters
@@ -195,6 +196,8 @@ _third_init_loop:
 	ld hl , #player_dash_cd
 	ld (hl) , a
 	ld hl , #actual_action
+	ld (hl) , a
+	ld hl , #aim_action
 	ld (hl) , a
 	jp init_run_boss_pool_asm
 
@@ -362,19 +365,58 @@ _pu_chk_dash_btn:
 	bit 7 , a
 	call nz , player_try_dash_asm
 	call dash_control_asm
-	ld hl , #actual_action		;; Actual Action Pointer
-	ld a , (hl)					;; Action Bitmask
-	or a 						;; Active Flags
-	ret z						;; Return IF A = 0
-	call move_player_bitmask
-	ld hl , #actual_action
-	ld a , (hl)
+	ld a  , (actual_action)
+	ld b  , a
+	ld a  , (aim_action)
+	or b
+	ret z						;; Return if both actual_action and aim_action == 0
+	ld a  , b
+	or a
+	call nz , move_player_bitmask
+	ld a  , (aim_action)
+	or a
+	jr z  , _pu_chk_fire
+	call apply_aim_direction
+	call player_attack
+	jr _pu_chk_mine
+_pu_chk_fire:
+	ld a  , (actual_action)
 	bit 4 , a
 	call nz , player_attack
-	ld hl , #actual_action
-	ld a , (hl)
+_pu_chk_mine:
+	ld a  , (actual_action)
 	bit 6 , a
 	call nz , player_place_mine
+ret
+
+;;===============================================================================
+;; FUNCTION APPLY_AIM_DIRECTION
+;; Resolves non-zero aim_action (bit0=Down, bit1=Up, bit2=Right, bit3=Left) into
+;; player_vision and refreshes select_player_sprite + frame_redraw_dirty on change.
+;; Input:  A = aim_action (non-zero)
+;; Output: None
+;;===============================================================================
+apply_aim_direction:
+	ld b  , #0					;; 0 = Down
+	bit 0 , a
+	jr nz , _aad_apply
+	inc b						;; 1 = Up
+	bit 1 , a
+	jr nz , _aad_apply
+	inc b						;; 2 = Right
+	bit 2 , a
+	jr nz , _aad_apply
+	inc b						;; 3 = Left
+_aad_apply:
+	ld hl , #player_vision
+	ld (hl) , b
+	inc hl
+	ld a  , (hl)				;; A = last_vision
+	cp b
+	ret z						;; Facing unchanged -> skip redraw
+	call select_player_sprite
+	ld a  , #1
+	ld (frame_redraw_dirty) , a
 ret
 
 ;;===============================================================================
@@ -620,16 +662,27 @@ _check_bit_vert:
 	jr z , _check_bit_up
 	ld c , (hl)
 	ld d , #0					;; D = active vertical dir (0=Down)
-	jr _update_vision
+	jr _check_vision_lock
 _check_bit_up:
 	bit 1 , d					;; W (Up)
-	jr z , _no_vert_dir
+	jr z , _no_vert_input
 	ld a , (hl)
 	neg
 	ld c , a
 	ld d , #1					;; D = active vertical dir (1=Up)
-	jr _update_vision
-_no_vert_dir:
+	jr _check_vision_lock
+_no_vert_input:
+	ld d , #0xFF				;; D = no vertical dir
+_check_vision_lock:
+	ld a , (actual_action)
+	bit 4 , a					;; SPACE / Joy0_Fire1 held?
+	jr nz , _do_move_axes		;; Strafe-lock: keep player_vision
+	ld a , (aim_action)
+	or a						;; Any cursor aim key held?
+	jr nz , _do_move_axes		;; Aim override: keep player_vision
+	ld a , d
+	cp #0xFF
+	jr nz , _update_vision
 	ld a , e
 	cp #0xFF
 	jr z , _do_move_axes		;; Neither axis active -> keep vision

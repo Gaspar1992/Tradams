@@ -496,6 +496,59 @@ def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -
     assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
 
 
+def test_keyboard_function_polls_cpc_cursor_keys_into_aim_action(vm: TradAmsVM) -> None:
+    """Verify keyboard_function maps the 4 CPC cursor keys into aim_action without mutating actual_action."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def press(keycode: int) -> None:
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        matrix[row] &= (~mask) & 0xFF
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    cursor_cases = [
+        (0x0400, 0x01),  # Key_CursorDown  -> bit 0
+        (0x0100, 0x02),  # Key_CursorUp    -> bit 1
+        (0x0200, 0x04),  # Key_CursorRight -> bit 2
+        (0x0101, 0x08),  # Key_CursorLeft  -> bit 3
+    ]
+    for keycode, expected_aim in cursor_cases:
+        reset_matrix()
+        press(keycode)
+        vm.call("keyboard_function", ix=0x1122, iy=0x3344)
+        assert vm.read_u8(vm.addr("aim_action")) == expected_aim
+        assert vm.read_u8(vm.addr("actual_action")) == 0x00
+        assert vm.cpu.a == 0x00
+        assert vm.cpu.ix == 0x1122 and vm.cpu.iy == 0x3344
+
+    # Simultaneous WASD movement (KEY_A = 0x2008, bit 3) + Key_CursorRight (0x0200, bit 2)
+    reset_matrix()
+    press(0x2008)  # KEY_A
+    press(0x0200)  # Key_CursorRight
+    vm.call("keyboard_function", ix=0x5566, iy=0x7788)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x08
+    assert vm.read_u8(vm.addr("aim_action")) == 0x04
+    assert vm.cpu.a == 0x08
+    assert vm.cpu.ix == 0x5566 and vm.cpu.iy == 0x7788
+
+
 def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsVM) -> None:
     """Verify main_menu and game_over_bucle debounce held Joy0_Fire1/Fire2 and advance with rows 0..8 idle."""
     for entry_symbol, fire_keycode in (
