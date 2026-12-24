@@ -12,29 +12,30 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
 >
   <div class="controls-modal" data-purpose="controls-modal">
     <div class="controls-modal-header">
-      <h2 id="controls-modal-title">CONFIGURAR CONTROLES</h2>
+      <h2 id="controls-modal-title" data-i18n="modal.title">CONFIGURAR CONTROLES</h2>
       <button
         type="button"
         id="controls-close-btn"
         class="controls-close-btn"
         aria-label="Cerrar modal"
+        data-i18n-aria="modal.closeAria"
       >
         ×
       </button>
     </div>
 
     <div class="controls-modal-body">
-      <div class="preset-row" role="group" aria-label="Preajustes de teclado">
+      <div class="preset-row" role="group" aria-label="Preajustes de teclado" data-i18n-aria="modal.presetsAria">
         <button type="button" class="preset-btn active" data-preset="qwerty" aria-pressed="true">
           QWERTY
         </button>
         <button type="button" class="preset-btn" data-preset="azerty" aria-pressed="false">
           AZERTY
         </button>
-        <button type="button" class="preset-btn" data-preset="flechas" aria-pressed="false">
+        <button type="button" class="preset-btn" data-preset="flechas" aria-pressed="false" data-i18n="modal.presetArrows">
           Flechas
         </button>
-        <button type="button" class="preset-btn" data-preset="personalizado" aria-pressed="false">
+        <button type="button" class="preset-btn" data-preset="personalizado" aria-pressed="false" data-i18n="modal.presetCustom">
           Personalizado
         </button>
       </div>
@@ -42,10 +43,10 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
       <div class="controller-status-bar">
         <div class="controller-status" id="gamepad-status">
           <span class="status-dot" id="gamepad-status-dot" aria-hidden="true"></span>
-          <span id="gamepad-status-text">Sin mando conectado</span>
+          <span id="gamepad-status-text" data-i18n="modal.gamepadNone">Sin mando conectado</span>
         </div>
 
-        <div class="input-tabs" role="tablist" aria-label="Modo de entrada">
+        <div class="input-tabs" role="tablist" aria-label="Modo de entrada" data-i18n-aria="modal.inputTabsAria">
           <button
             type="button"
             class="input-tab-btn active"
@@ -54,6 +55,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
             aria-selected="true"
             aria-controls="panel-teclado"
             data-tab="teclado"
+            data-i18n="modal.tabKeyboard"
           >
             Teclado
           </button>
@@ -65,6 +67,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
             aria-selected="false"
             aria-controls="panel-mando"
             data-tab="mando"
+            data-i18n="modal.tabGamepad"
           >
             Mando (Gamepad)
           </button>
@@ -83,14 +86,14 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
           <table class="bindings-table">
             <thead>
               <tr>
-                <th scope="col">Acción</th>
-                <th scope="col" class="col-binding">Tecla asignada</th>
+                <th scope="col" data-i18n="modal.colAction">Acción</th>
+                <th scope="col" class="col-binding" data-i18n="modal.colKey">Tecla asignada</th>
               </tr>
             </thead>
             <tbody>
               {ACTIONS.map((action) => (
                 <tr data-kb-row={action.id}>
-                  <td>{action.label}</td>
+                  <td data-i18n={`action.${action.id}`}>{action.label}</td>
                   <td class="col-binding">
                     <button
                       type="button"
@@ -116,7 +119,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
         hidden
       >
         <div class="deadzone-row">
-          <label for="gamepad-deadzone">Zona muerta stick izquierdo</label>
+          <label for="gamepad-deadzone" data-i18n="modal.deadzoneLabel">Zona muerta stick izquierdo</label>
           <div class="deadzone-control">
             <input
               type="range"
@@ -134,14 +137,14 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
           <table class="bindings-table">
             <thead>
               <tr>
-                <th scope="col">Acción</th>
-                <th scope="col" class="col-binding">Botón asignado</th>
+                <th scope="col" data-i18n="modal.colAction">Acción</th>
+                <th scope="col" class="col-binding" data-i18n="modal.colButton">Botón asignado</th>
               </tr>
             </thead>
             <tbody>
               {ACTIONS.map((action) => (
                 <tr data-gp-row={action.id}>
-                  <td>{action.label}</td>
+                  <td data-i18n={`action.${action.id}`}>{action.label}</td>
                   <td class="col-binding">
                     <button
                       type="button"
@@ -157,17 +160,17 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
             </tbody>
           </table>
         </div>
-        <p class="gamepad-note">
+        <p class="gamepad-note" data-i18n="modal.gamepadNote">
           El stick izquierdo y la cruceta (D-Pad) controlan el movimiento automáticamente.
         </p>
       </div>
     </div>
 
     <div class="controls-modal-footer">
-      <button type="button" id="controls-reset-btn" class="modal-btn secondary">
+      <button type="button" id="controls-reset-btn" class="modal-btn secondary" data-i18n="modal.reset">
         Restablecer
       </button>
-      <button type="button" id="controls-save-btn" class="modal-btn save">
+      <button type="button" id="controls-save-btn" class="modal-btn save" data-i18n="modal.save">
         Guardar
       </button>
     </div>

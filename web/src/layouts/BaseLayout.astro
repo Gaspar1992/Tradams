@@ -115,7 +115,7 @@ const jsonLd = {
       a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
       .site-header {
         width: 100%;
-        max-width: 960px;
+        max-width: 1080px;
       }
       .nav {
         width: 100%;
@@ -123,7 +123,7 @@ const jsonLd = {
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 10px 14px;
         padding: 16px 0;
         border-bottom: 1px solid var(--border);
         margin-bottom: 24px;
@@ -138,6 +138,7 @@ const jsonLd = {
         color: var(--accent);
         text-decoration: none;
         text-shadow: 0 0 10px rgba(56, 229, 77, 0.35);
+        flex-shrink: 0;
       }
       .brand:hover,
       .brand:focus-visible {
@@ -151,19 +152,20 @@ const jsonLd = {
       }
       .nav-links {
         display: flex;
-        gap: 14px;
+        gap: 4px;
         flex-wrap: wrap;
-        font-size: 0.9rem;
+        font-size: 0.82rem;
       }
       .nav-links a {
         display: inline-flex;
         align-items: center;
         min-height: 44px;
-        padding: 6px 12px;
+        padding: 6px 9px;
         border-radius: 6px;
         border: 1px solid transparent;
         color: var(--text);
         text-decoration: none;
+        white-space: nowrap;
       }
       .nav-links a.active,
       .nav-links a:hover,
@@ -172,6 +174,43 @@ const jsonLd = {
         color: var(--accent);
         text-decoration: none;
         background: rgba(56, 229, 77, 0.08);
+      }
+      .lang-switcher {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px;
+        gap: 2px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        flex-shrink: 0;
+      }
+      .lang-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 10px;
+        border-radius: 4px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        cursor: pointer;
+        transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+      }
+      .lang-btn:hover {
+        color: var(--accent);
+      }
+      .lang-btn[aria-pressed='true'] {
+        color: var(--accent);
+        background: rgba(56, 229, 77, 0.14);
+        border-color: rgba(56, 229, 77, 0.65);
+        font-weight: 700;
       }
       main {
         width: 100%;
@@ -320,19 +359,23 @@ const jsonLd = {
     </style>
   </head>
   <body>
-    <a href="#main-content" class="skip-link">Saltar al contenido principal</a>
+    <a href="#main-content" class="skip-link" data-i18n="skip.main">Saltar al contenido principal</a>
     <header class="site-header">
-      <nav class="nav" aria-label="Navegación principal">
+      <nav class="nav" aria-label="Navegación principal" data-i18n-aria="nav.aria">
         <a href={`${base}/`} class="brand">
           <img src={`${base}/favicon.svg`} alt="" width="24" height="24" class="brand-icon" />
           <span>TRADAMS</span>
         </a>
         <div class="nav-links">
-          <a href={`${base}/`} class={!isReleases && !isTesting && !isEngineering ? 'active' : ''} aria-current={!isReleases && !isTesting && !isEngineering ? 'page' : undefined}>Jugar CPC 6128</a>
-          <a href={`${base}/releases`} class={isReleases ? 'active' : ''} aria-current={isReleases ? 'page' : undefined}>Evolutivo &amp; Devlog</a>
-          <a href={`${base}/testing`} class={isTesting ? 'active' : ''} aria-current={isTesting ? 'page' : undefined}>Testing &amp; Benchmarks</a>
-          <a href={`${base}/engineering`} class={isEngineering ? 'active' : ''} aria-current={isEngineering ? 'page' : undefined}>Ingeniería Z80</a>
-          <a href="https://github.com/Gaspar1992/Tradams/releases" target="_blank" rel="noreferrer">Lanzamientos en GitHub</a>
+          <a href={`${base}/`} class={!isReleases && !isTesting && !isEngineering ? 'active' : ''} aria-current={!isReleases && !isTesting && !isEngineering ? 'page' : undefined} data-i18n="nav.play">Jugar CPC 6128</a>
+          <a href={`${base}/releases`} class={isReleases ? 'active' : ''} aria-current={isReleases ? 'page' : undefined} data-i18n="nav.releases">Evolutivo &amp; Devlog</a>
+          <a href={`${base}/testing`} class={isTesting ? 'active' : ''} aria-current={isTesting ? 'page' : undefined} data-i18n="nav.testing">Testing &amp; Benchmarks</a>
+          <a href={`${base}/engineering`} class={isEngineering ? 'active' : ''} aria-current={isEngineering ? 'page' : undefined} data-i18n="nav.engineering">Ingeniería Z80</a>
+          <a href="https://github.com/Gaspar1992/Tradams/releases" target="_blank" rel="noreferrer" data-i18n="nav.githubReleases">Lanzamientos en GitHub</a>
+        </div>
+        <div class="lang-switcher" role="group" aria-label="Selector de idioma" data-i18n-aria="nav.langSwitcher">
+          <button type="button" class="lang-btn" id="lang-es" data-locale-btn="es" aria-pressed="true">ES</button>
+          <button type="button" class="lang-btn" id="lang-en" data-locale-btn="en" aria-pressed="false">EN</button>
         </div>
       </nav>
     </header>
@@ -340,11 +383,47 @@ const jsonLd = {
       <slot />
     </main>
     <footer class="site-footer">
-      <span>TradAms · Roguelike Z80 para Amstrad CPC 6128</span>
+      <span data-i18n="footer.tagline">TradAms · Roguelike Z80 para Amstrad CPC 6128</span>
       <span class="site-footer-links">
-        <a href="https://github.com/Gaspar1992/Tradams" target="_blank" rel="noreferrer">Repositorio GitHub</a>
-        <a href="https://github.com/Gaspar1992/Tradams/blob/master/docs/README.md" target="_blank" rel="noreferrer">Documentación Académica</a>
+        <a href="https://github.com/Gaspar1992/Tradams" target="_blank" rel="noreferrer" data-i18n="footer.repo">Repositorio GitHub</a>
+        <a href="https://github.com/Gaspar1992/Tradams/blob/master/docs/README.md" target="_blank" rel="noreferrer" data-i18n="footer.docs">Documentación Académica</a>
       </span>
     </footer>
+    <script>
+      import {
+        LOCALE_CHANGE_EVENT,
+        applyDocumentTranslations,
+        resolveInitialLocale,
+        writeStoredLocale,
+        type Locale,
+      } from '../utils/i18n';
+
+      const langButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-locale-btn]'));
+
+      function applyLocale(locale: Locale, persist = false) {
+        if (persist) {
+          writeStoredLocale(locale);
+        }
+        document.documentElement.lang = locale;
+        langButtons.forEach((btn) => {
+          const isSelected = btn.dataset.localeBtn === locale;
+          btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+        });
+        applyDocumentTranslations(document, locale);
+        window.dispatchEvent(new CustomEvent<{ locale: Locale }>(LOCALE_CHANGE_EVENT, { detail: { locale } }));
+      }
+
+      langButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetLocale = btn.dataset.localeBtn;
+          if (targetLocale === 'es' || targetLocale === 'en') {
+            applyLocale(targetLocale, true);
+          }
+        });
+      });
+
+      const initialLocale = resolveInitialLocale();
+      applyLocale(initialLocale, false);
+    </script>
   </body>
 </html>
