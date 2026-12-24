@@ -995,6 +995,11 @@ const latest = allReleases[0];
 
   <script>
     import { createVirtualGamepadController } from '../utils/virtualGamepad';
+    import {
+      CPC_KEYS,
+      createSyntheticKeyboardEvent,
+      resolveEmulatorDispatchTarget,
+    } from '../utils/cpcKeyboard';
 
     interface RvmController {
       worker?: Worker;
@@ -2128,24 +2133,15 @@ const latest = allReleases[0];
     });
 
     btnPause?.addEventListener('click', () => {
-      const canvas = screenEl?.querySelector('canvas') ?? null;
       focusEmulatorCanvas();
-      const target: EventTarget = canvas ?? screenEl ?? window;
-      const eventInit: KeyboardEventInit = {
-        key: 'p',
-        code: 'KeyP',
-        keyCode: 80,
-        which: 80,
-        bubbles: true,
-        cancelable: true,
-      };
+      const target = resolveEmulatorDispatchTarget(screenEl, window);
       if (pauseReleaseTimer !== undefined) {
         window.clearTimeout(pauseReleaseTimer);
       }
-      target.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+      target.dispatchEvent(createSyntheticKeyboardEvent('keydown', CPC_KEYS.p));
       pauseReleaseTimer = window.setTimeout(() => {
         pauseReleaseTimer = undefined;
-        target.dispatchEvent(new KeyboardEvent('keyup', eventInit));
+        target.dispatchEvent(createSyntheticKeyboardEvent('keyup', CPC_KEYS.p));
       }, 100);
       announce('Pausa y minimapa alternados (tecla P).');
     });
@@ -2245,27 +2241,10 @@ const latest = allReleases[0];
     let gamepadRafId: number | null = null;
     let gpCapturePrevButtons: boolean[] = [];
 
-    function getEmulatorDispatchTarget(): EventTarget {
-      return screenEl?.querySelector('canvas') ?? screenEl ?? window;
-    }
-
     function dispatchEmulatorKey(type: 'keydown' | 'keyup', targetSpec: EmulatorKeySpec) {
-      const event = new KeyboardEvent(type, {
-        key: targetSpec.key,
-        code: targetSpec.code,
-        keyCode: targetSpec.keyCode,
-        which: targetSpec.keyCode,
-        bubbles: true,
-        cancelable: true,
-      });
-      if (event.keyCode !== targetSpec.keyCode) {
-        Object.defineProperty(event, 'keyCode', { value: targetSpec.keyCode });
-      }
-      if (event.which !== targetSpec.keyCode) {
-        Object.defineProperty(event, 'which', { value: targetSpec.keyCode });
-      }
+      const event = createSyntheticKeyboardEvent(type, targetSpec);
       syntheticEvents.add(event);
-      getEmulatorDispatchTarget().dispatchEvent(event);
+      resolveEmulatorDispatchTarget(screenEl, window).dispatchEvent(event);
     }
 
     function releaseAllSyntheticKeys() {
