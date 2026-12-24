@@ -337,3 +337,132 @@ def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsV
     vm.call("draw_sentence", hl=msg_addr)
     assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
     assert vm.read_u8(sv_addr) == 25
+
+
+def test_hud_dirty_mask_clean_frame_skips_loops_and_tracks_updates(vm: TradAmsVM) -> None:
+    """Verify clean draw_player_hud_asm skips life/consumables/stats and tracks player.s dirty updates."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+
+    # Initial draw processes all dirty sections and clears hud_dirty_mask
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+    # Clean frame must skip draw_player_life_hud, consumable_objects_hud, and draw_player_stats_hud
+    bps = (
+        vm.addr("draw_player_life_hud"),
+        vm.addr("consumable_objects_hud"),
+        vm.addr("draw_player_stats_hud"),
+    )
+    for bp in bps:
+        vm.cpu.set_breakpoint(bp)
+    try:
+        t_clean = vm.call("draw_player_hud_asm", max_ticks=50_000)
+        assert t_clean < 150, f"Clean draw_player_hud_asm took {t_clean}T (expected <150T)"
+
+        # Direct combat-cue changes still update VRAM on clean frames without hitting skipped sections
+        vm.write_u8(vm.addr("player_dash_cd"), 20)
+        vm.call("draw_player_hud_asm", max_ticks=50_000)
+        assert vm.read_u8(vm.addr("hud_last_dash_ready")) == 0
+    finally:
+        for bp in bps:
+            vm.cpu.clear_breakpoint(bp)
+
+    # player_add_skills_values_asm (life and non-life) sets hud_dirty_mask non-zero
+    vm.call("player_add_skills_values_asm", a=2, e=0xFF)
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+    vm.call("player_add_skills_values_asm", a=4, e=1)
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+    # player_add_consumables_values_asm sets hud_dirty_mask non-zero
+    vm.call("player_add_consumables_values_asm", a=0, e=1)
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+
+def test_consumable_objects_hud_never_reads_player_bag_plus_3(vm: TradAmsVM) -> None:
+    """Verify consumable_objects_hud reads only player_bag[0..2] and resets iterator/value to 0."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+
+    bag_addr = vm.addr("player_bag")
+    sentinel = 0xA5
+    vm.write_bytes(bag_addr, [12, 34, 56])
+    vm.write_u8(bag_addr + 3, sentinel)
+
+    # Step through draw_player_hud_asm instruction-by-instruction and assert
+    # player_bag_it never reaches 3 and player_bag_value never loads the sentinel at player_bag+3.
+    it_addr = vm.addr("player_bag_it")
+    val_addr = vm.addr("player_bag_value")
+
+    sentinel_ret = 0xFFFF
+    sp = 0xC000 - 2
+    vm.cpu.memory[sp] = sentinel_ret & 0xFF
+    vm.cpu.memory[sp + 1] = (sentinel_ret >> 8) & 0xFF
+    vm.cpu.sp = sp
+    vm.cpu.pc = vm.addr("draw_player_hud_asm")
+    vm.cpu.set_breakpoint(sentinel_ret)
+
+    steps = 0
+    while vm.cpu.pc != sentinel_ret and steps < 50_000:
+        vm.cpu.ticks_to_stop = 1
+        vm.cpu.run()
+        assert vm.read_u8(it_addr) < 3, f"player_bag_it reached {vm.read_u8(it_addr)} (out of bounds)"
+        assert vm.read_u8(val_addr) != sentinel, "consumable_objects_hud read sentinel from player_bag + 3"
+        steps += 1
+
+    assert vm.cpu.pc == sentinel_ret
+    assert vm.read_u8(it_addr) == 0
+    assert vm.read_u8(val_addr) == 0
+    assert vm.read_u8(bag_addr + 3) == sentinel
+
+
+def test_draw_sentence_pixel_exact_vram_across_y_coordinates(vm: TradAmsVM) -> None:
+    """Verify pixel-exact VRAM output of draw_sentence at Y=0, 1, 12 (8-line boundary), and 100."""
+    charset_addr = vm.addr("CharSet")
+    sv_addr = vm.addr("Sentences_values")
+    msg_addr = 0x9000
+    # Letters + spaces + all digits 0..9 + punctuation ('A', ' ', '0'..'9', ' ', 'Z', '!', '?')
+    codes = [1, 0, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 0, 26, 38, 39]
+    vm.write_bytes(msg_addr, codes + [99])
+
+    for use_lut in (False, True):
+        if use_lut:
+            vm.call("init_mask_lut_asm")
+        else:
+            vm.write_u8(vm.addr("mask_lut_ready"), 0)
+
+        for y_pos in (0, 1, 12, 100):
+            x_start = 10
+            # Pre-fill target strip with sentinel 0x5A so we verify spaces do not overwrite VRAM
+            for yy in range(y_pos, y_pos + 6):
+                vm.write_bytes(vm.cpc_vram_addr(x_start, yy), [0x5A] * len(codes))
+
+            vm.write_bytes(sv_addr, [x_start, y_pos, 0])
+            vm.call("draw_sentence", hl=msg_addr)
+
+            assert vm.read_u8(vm.addr("First_sentence_x_pos")) == x_start
+            assert vm.read_u8(sv_addr) == x_start + len(codes)
+
+            for idx, code in enumerate(codes):
+                x = x_start + idx
+                for row in range(6):
+                    actual = vm.read_u8(vm.cpc_vram_addr(x, y_pos + row))
+                    if code == 0:
+                        expected = 0x5A
+                    else:
+                        expected = vm.read_u8(charset_addr + (code - 1) * 6 + row)
+                    assert actual == expected, (
+                        f"VRAM mismatch (use_lut={use_lut}) at code={code}, x={x}, y={y_pos + row}: "
+                        f"got 0x{actual:02X}, expected 0x{expected:02X}"
+                    )
+
