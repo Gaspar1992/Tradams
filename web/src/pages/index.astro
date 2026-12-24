@@ -1106,6 +1106,22 @@ const latest = allReleases[0];
     let emulatorReady = false;
     let pendingCanvasFocus = false;
 
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      if (!sessionActive) return;
+      event.preventDefault();
+      event.returnValue = '';
+    }
+
+    function setSessionActive(active: boolean) {
+      if (sessionActive === active) return;
+      sessionActive = active;
+      if (active) {
+        window.addEventListener('beforeunload', handleBeforeUnload);
+      } else {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      }
+    }
+
     function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
     }
@@ -1192,7 +1208,7 @@ const latest = allReleases[0];
 
     function markSessionActive() {
       if ((emulatorReady || emulatorState === 'running') && screenEl?.querySelector('canvas')) {
-        sessionActive = true;
+        setSessionActive(true);
       }
     }
 
@@ -1572,7 +1588,7 @@ const latest = allReleases[0];
     }
 
     function executeRestart() {
-      sessionActive = false;
+      setSessionActive(false);
       emulatorReady = false;
       pendingCanvasFocus = true;
       void startBootSequence({ isRestart: true }).then(() => {
@@ -1642,6 +1658,7 @@ const latest = allReleases[0];
     }
 
     function teardownEmulator() {
+      setSessionActive(false);
       const session = activeSession;
       const controller = activeController ?? session?.controller ?? null;
 
@@ -2119,12 +2136,6 @@ const latest = allReleases[0];
       } else {
         cancelRestart();
       }
-    });
-
-    window.addEventListener('beforeunload', (event) => {
-      if (!sessionActive) return;
-      event.preventDefault();
-      event.returnValue = '';
     });
 
     btnPause?.addEventListener('click', () => {
