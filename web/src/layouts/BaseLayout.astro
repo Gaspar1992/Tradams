@@ -346,5 +346,10 @@ const jsonLd = {
         <a href="https://github.com/Gaspar1992/Tradams/blob/master/docs/README.md" target="_blank" rel="noreferrer">Documentación Académica</a>
       </span>
     </footer>
+    <script>
+      import { registerTradamsServiceWorker } from '../utils/serviceWorker';
+
+      void registerTradamsServiceWorker(import.meta.env.BASE_URL);
+    </script>
   </body>
 </html>

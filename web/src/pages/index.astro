@@ -90,10 +90,32 @@ const latest = allReleases[0];
       </div>
 
       <div class="launch-footer" aria-hidden="true">
-        <span class="launch-status-pill">
-          <span class="launch-status-dot"></span>
-          <span id="launch-footer-text">CPC 6128 listo</span>
-        </span>
+        <div class="launch-footer-status">
+          <span class="launch-status-pill">
+            <span class="launch-status-dot"></span>
+            <span id="launch-footer-text">CPC 6128 listo</span>
+          </span>
+          <span
+            id="launch-offline-pill"
+            class="launch-offline-pill"
+            data-offline-mode="hidden"
+            hidden
+          >
+            <svg
+              class="launch-offline-icon"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline>
+            </svg>
+            <span id="launch-offline-text">Listo sin conexión</span>
+          </span>
+        </div>
         <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
       </div>
     </div>
@@ -509,27 +531,70 @@ const latest = allReleases[0];
       right: 0;
       bottom: 0;
       z-index: 2;
-      height: 34px;
-      padding: 0 14px;
+      min-height: 36px;
+      padding: 4px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
       background: rgba(7, 11, 8, 0.95);
       border-top: 1px solid rgba(30, 58, 47, 0.85);
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       color: var(--muted);
+    }
+    .launch-footer-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
     }
     .launch-status-pill {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      color: rgba(56, 229, 77, 0.88);
+      gap: 6px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      background: rgba(6, 78, 59, 0.45);
+      border: 1px solid rgba(36, 92, 64, 0.75);
+      color: rgba(110, 231, 183, 0.95);
+      font-weight: 500;
+      white-space: nowrap;
     }
     .launch-status-dot {
-      width: 7px;
-      height: 7px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
       background: var(--accent);
+      flex-shrink: 0;
+    }
+    .launch-offline-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      background: rgba(4, 16, 18, 0.92);
+      border: 1px solid rgba(14, 116, 144, 0.72);
+      color: rgba(103, 232, 249, 0.94);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .launch-offline-pill[hidden] {
+      display: none;
+    }
+    .launch-offline-pill[data-offline-mode="offline"] {
+      background: rgba(12, 25, 32, 0.95);
+      border-color: rgba(56, 189, 248, 0.75);
+      color: #bae6fd;
+    }
+    .launch-offline-icon {
+      width: 12px;
+      height: 12px;
+      color: #22d3ee;
+      flex-shrink: 0;
+    }
+    .launch-offline-pill[data-offline-mode="offline"] .launch-offline-icon {
+      color: var(--cyan);
     }
     @media (max-width: 520px) {
       .launch-overlay {
@@ -1027,6 +1092,11 @@ const latest = allReleases[0];
       type ControlsConfig,
       type EmulatorKeySpec,
     } from '../utils/controlsConfig';
+    import {
+      SW_READY_EVENT,
+      getOfflineRecoveryConfig,
+      resolveOfflineBadgeState,
+    } from '../utils/serviceWorker';
 
     type RvmPlayerFn = (
       container: HTMLElement,
@@ -1065,6 +1135,8 @@ const latest = allReleases[0];
     const bootProgressFillEl = document.getElementById('boot-progress-fill') as HTMLElement | null;
     const bootProgressPctEl = document.getElementById('boot-progress-pct');
     const launchFooterTextEl = document.getElementById('launch-footer-text');
+    const launchOfflinePillEl = document.getElementById('launch-offline-pill');
+    const launchOfflineTextEl = document.getElementById('launch-offline-text');
     const dskUrl = screenEl?.dataset.dskUrl ?? '';
     const cdtUrl = screenEl?.dataset.cdtUrl ?? '';
     const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1869,7 +1941,7 @@ const latest = allReleases[0];
     async function validateDiskImage(
       url: string,
       timeoutMs = NETWORK_TIMEOUT_MS,
-    ): Promise<{ ok: true } | { ok: false; status?: number }> {
+    ): Promise<{ ok: true; fromCache?: boolean } | { ok: false; status?: number; offline?: boolean }> {
       if (!url) {
         return { ok: false };
       }
@@ -1878,11 +1950,21 @@ const latest = allReleases[0];
       try {
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) {
-          return { ok: false, status: response.status };
+          return { ok: false, status: response.status, offline: !navigator.onLine };
         }
         return { ok: true };
       } catch {
-        return { ok: false };
+        if ('caches' in window) {
+          try {
+            const cached = await caches.match(url);
+            if (cached && cached.ok) {
+              return { ok: true, fromCache: true };
+            }
+          } catch {
+            // Fall through to offline/network failure handling.
+          }
+        }
+        return { ok: false, offline: !navigator.onLine };
       } finally {
         window.clearTimeout(timerId);
       }
@@ -1915,12 +1997,12 @@ const latest = allReleases[0];
 
         const rvmPlayer = getRvmPlayer();
         if (typeof rvmPlayer !== 'function') {
+          const cdnRecovery = getOfflineRecoveryConfig('cdn', { online: navigator.onLine });
           renderRecoveryPanel({
             stage: 'cdn',
-            title: 'No se pudo cargar el emulador RVMPlayer',
-            message:
-              'No se pudo conectar con cdn.rvmplayer.org. Comprueba tu conexión o bloqueador de contenido, reintenta la carga o descarga el juego para emulador local.',
-            statusMessage: 'No se pudo cargar el emulador RVMPlayer desde cdn.rvmplayer.org.',
+            title: cdnRecovery.title,
+            message: cdnRecovery.message,
+            statusMessage: cdnRecovery.statusMessage,
             canRetry: true,
           });
           return false;
@@ -1928,12 +2010,15 @@ const latest = allReleases[0];
 
         const diskCheck = await validateDiskImage(dskUrl);
         if (!diskCheck.ok) {
-          const detail = diskCheck.status ? `HTTP ${diskCheck.status}` : 'error de red';
+          const diskRecovery = getOfflineRecoveryConfig('disk', {
+            online: navigator.onLine && !diskCheck.offline,
+            status: diskCheck.status,
+          });
           renderRecoveryPanel({
             stage: 'disk',
-            title: 'No se pudo descargar la imagen de disco (.DSK)',
-            message: `No se pudo obtener TradAms.dsk (${detail}). Comprueba tu conexión, reintenta la carga o descarga el juego para emulador local.`,
-            statusMessage: `No se pudo descargar TradAms.dsk (${detail}).`,
+            title: diskRecovery.title,
+            message: diskRecovery.message,
+            statusMessage: diskRecovery.statusMessage,
             canRetry: true,
           });
           return false;
@@ -2043,7 +2128,52 @@ const latest = allReleases[0];
       }, BOOT_DURATION_MS);
     }
 
+    let swOfflineReady = Boolean(window.__tradamsSwReady);
+
+    function syncOfflineIndicator() {
+      if (!launchOfflinePillEl || !launchOfflineTextEl) return;
+      const state = resolveOfflineBadgeState({
+        swReady: swOfflineReady,
+        online: navigator.onLine,
+      });
+      launchOfflinePillEl.hidden = !state.visible;
+      launchOfflinePillEl.dataset.offlineMode = state.mode;
+      if (state.label) {
+        launchOfflineTextEl.textContent = state.label;
+      }
+    }
+
+    function initOfflineIndicator() {
+      syncOfflineIndicator();
+
+      window.addEventListener(SW_READY_EVENT, () => {
+        swOfflineReady = true;
+        syncOfflineIndicator();
+      });
+
+      window.addEventListener('online', syncOfflineIndicator);
+      window.addEventListener('offline', syncOfflineIndicator);
+
+      if ('serviceWorker' in navigator) {
+        if (navigator.serviceWorker.controller) {
+          swOfflineReady = true;
+          syncOfflineIndicator();
+        }
+        navigator.serviceWorker.ready
+          .then((registration) => {
+            if (registration.active) {
+              swOfflineReady = true;
+              syncOfflineIndicator();
+            }
+          })
+          .catch(() => {
+            // Ignore when SW registration is unavailable.
+          });
+      }
+    }
+
     function initStage() {
+      initOfflineIndicator();
       if (!hasWebGL()) {
         showWebGLFallback();
         return;
