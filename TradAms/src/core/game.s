@@ -410,7 +410,7 @@ _asc_next:
     xor a
 ret
 
-codes_menu_bucle:
+codes_menu_bucle::
     xor a
     ld (code_input_len) , a
     ld hl , #code_input_buf
@@ -429,7 +429,7 @@ codes_menu_bucle:
 _cmb_wait_rel0:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _cmb_wait_rel0
 _cmb_loop:
     call wait_vsync_reset_raster
@@ -437,7 +437,16 @@ _cmb_loop:
     ld hl , #0x0408                 ;; Key_Esc
     call cpct_isKeyPressed_asm
     jp nz , _cmb_exit
+    ld hl , #0x1009                 ;; Joy0_Fire1 -> exit to main_menu
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_exit
+    ld hl , #0x2009                 ;; Joy0_Fire2 -> exit to main_menu
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_exit
     ld hl , #0x0402                 ;; Key_Return
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_submit
+    ld hl , #0x4000                 ;; Key_Enter (numeric keypad)
     call cpct_isKeyPressed_asm
     jp nz , _cmb_submit
     ld hl , #0x8009                 ;; Key_Del
@@ -492,7 +501,7 @@ _cmb_del:
 _cmb_wait_rel:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _cmb_wait_rel
     jp _cmb_loop
 _cmb_submit:
@@ -505,6 +514,11 @@ _cmb_wait_status:
     pop bc
     djnz _cmb_wait_status
 _cmb_exit:
+_cmb_exit_wait_rel:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _cmb_exit_wait_rel
     call wait_vsync_reset_raster
     call clear_screen_asm
 ret
@@ -653,7 +667,29 @@ _level_wait_loop:
     call clear_screen_asm
 ret
 
-pause_bucle:
+;; ============================================================================
+;; is_pause_resume_input_asm
+;;   Returns non-zero (NZ) if actual_action bit 5 (KEY_P/KEY_ESC/chord hold)
+;;   or either Joystick 0 fire button (0x1009 / 0x2009) is currently pressed.
+;; Inputs: None.
+;; Outputs: A != 0 (NZ) if active, A == 0 (Z) if released.
+;; Preserves: IX, IY (clobbers A, BC, D, HL).
+;; ============================================================================
+is_pause_resume_input_asm:
+    ld a  , (actual_action)
+    bit 5 , a
+    ret nz
+    call cpct_scanKeyboard_asm
+    ld hl , #0x1009                 ;; Joy0_Fire1
+    call cpct_isKeyPressed_asm
+    or a
+    ret nz
+    ld hl , #0x2009                 ;; Joy0_Fire2
+    call cpct_isKeyPressed_asm
+    or a
+ret
+
+pause_bucle::
     ld a  , #6
     ld (music_pause_duck) , a
     call wait_vsync_reset_raster
@@ -661,21 +697,15 @@ pause_bucle:
     call draw_pause_screen
 _pause_wait_rel1:
     call wait_vsync_reset_raster
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
+    call is_pause_resume_input_asm
     jr nz , _pause_wait_rel1
 _pause_wait_press:
     call wait_vsync_reset_raster
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
+    call is_pause_resume_input_asm
     jr z , _pause_wait_press
 _pause_wait_rel2:
     call wait_vsync_reset_raster
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
+    call is_pause_resume_input_asm
     jr nz , _pause_wait_rel2
     call wait_vsync_reset_raster
     call clear_pause_screen
@@ -691,6 +721,7 @@ _pause_wait_rel2:
     call draw_all_enemies_asm
     call draw_player_asm
     xor a
+    ld (actual_action) , a
     ld (music_pause_duck) , a
 ret
 

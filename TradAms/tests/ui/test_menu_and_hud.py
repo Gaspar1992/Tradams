@@ -20,14 +20,21 @@ def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
     vram_q = vm.cpu.hl
     assert vm.read_u8(vram_q) != 0
 
+    # Verify Joystick 0 chord hint at x=27, y=170 renders inside clearable area
+    vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(170 << 8) | 27)
+    vram_joy_hint = vm.cpu.hl
+    assert vm.read_u8(vram_joy_hint) != 0
+
     vm2 = TradAmsVM()
     vm2.write_u8(vram_w, 0xAA)
     vm2.write_u8(vram_q, 0xAA)
+    vm2.write_u8(vram_joy_hint, 0xAA)
     for addr in pause_vram:
         vm2.write_u8(addr, 0xAA)
     vm2.call("clear_main_menu_sentences")
     assert vm2.read_u8(vram_w) == 0
     assert vm2.read_u8(vram_q) == 0
+    assert vm2.read_u8(vram_joy_hint) == 0
     for addr in pause_vram:
         assert vm2.read_u8(addr) == 0
 
