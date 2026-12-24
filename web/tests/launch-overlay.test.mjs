@@ -38,6 +38,14 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(source, /warpFrames:\s*WARP_FRAMES/);
   });
 
+  it('uses emulatorState as the single source of truth without dead emulatorReady flag', () => {
+    assert.doesNotMatch(source, /\bemulatorReady\b/);
+    assert.match(
+      source,
+      /function markSessionActive\(\)\s*\{\s*if \(emulatorState === 'running' && screenEl\?\.querySelector\('canvas'\)\)/,
+    );
+  });
+
   it('defines stage :focus-within styling and inset canvas focus outline', () => {
     assert.match(source, /\.stage:focus-within\s*\{/);
     assert.match(source, /#cpc-screen :global\(canvas:focus\)/);
