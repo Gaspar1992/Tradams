@@ -101,6 +101,33 @@ export const ACTION_BY_ID: Readonly<Record<ActionId, ActionDefinition>> = Object
   ACTIONS.map((action) => [action.id, action]),
 ) as Record<ActionId, ActionDefinition>;
 
+const LOCALIZED_ACTION_LABELS: Readonly<Record<'es' | 'en', Readonly<Record<ActionId, string>>>> = {
+  es: {
+    up: 'Arriba',
+    down: 'Abajo',
+    left: 'Izquierda',
+    right: 'Derecha',
+    shoot: 'Disparar',
+    mine: 'Colocar mina',
+    dash: 'Dash defensivo',
+    pause: 'Pausa & minimapa',
+  },
+  en: {
+    up: 'Up',
+    down: 'Down',
+    left: 'Left',
+    right: 'Right',
+    shoot: 'Shoot',
+    mine: 'Place mine',
+    dash: 'Defensive dash',
+    pause: 'Pause & minimap',
+  },
+};
+
+export function getActionLabel(actionId: ActionId, locale: 'es' | 'en' = 'es'): string {
+  return LOCALIZED_ACTION_LABELS[locale]?.[actionId] ?? ACTION_BY_ID[actionId].label;
+}
+
 const NATIVE_EMULATOR_KEYS = new Set<string>(ACTIONS.map((action) => action.target.normalizedKey));
 
 export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<KeyboardBindings>>> = {

@@ -1,0 +1,544 @@
+export type Locale = 'es' | 'en';
+
+export const LOCALE_STORAGE_KEY = 'tradams.locale.v1';
+export const LOCALE_CHANGE_EVENT = 'tradams:localechange';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+const ES_TRANSLATIONS = {
+  // Layout & Navigation
+  'skip.main': 'Saltar al contenido principal',
+  'nav.aria': 'Navegación principal',
+  'nav.play': 'Jugar CPC 6128',
+  'nav.releases': 'Evolutivo & Devlog',
+  'nav.testing': 'Testing & Benchmarks',
+  'nav.engineering': 'Ingeniería Z80',
+  'nav.githubReleases': 'Lanzamientos en GitHub',
+  'nav.langSwitcher': 'Selector de idioma',
+  'footer.tagline': 'TradAms · Roguelike Z80 para Amstrad CPC 6128',
+  'footer.repo': 'Repositorio GitHub',
+  'footer.docs': 'Documentación Académica',
+
+  // Hero & Stage
+  'hero.subtitle': 'Roguelike en ensamblador Z80 para Amstrad CPC 6128 · CPCtelera · Mode 1 · AY-3-8912',
+  'stage.screenAria': 'Pantalla del emulador Amstrad CPC 6128',
+  'stage.overlayAria': 'Inicio del emulador Amstrad CPC 6128',
+
+  // Launch overlay
+  'launch.subtitle': 'AMSTRAD CPC 6128 · AUDIO AY-3-8912',
+  'launch.cta': 'Jugar en CPC 6128',
+  'launch.hintPrefix': 'Haz clic o pulsa',
+  'launch.hintSuffix': 'para iniciar con audio y teclado activos',
+  'launch.keysAria': 'Resumen de controles',
+  'launch.keyMove': 'Moverse',
+  'launch.keyShoot': 'Disparar',
+  'launch.keyMine': 'Mina',
+  'launch.keyDash': 'Dash',
+  'launch.footerReady': 'CPC 6128 listo',
+  'launch.footerBooting': 'Arrancando CPC 6128...',
+
+  // Boot phases
+  'boot.starting': 'Iniciando Amstrad CPC 6128...',
+  'boot.restarting': 'Reiniciando Amstrad CPC 6128...',
+  'boot.loadingDisk': 'Cargando disco TradAms.dsk...',
+  'boot.running': 'Ejecutando run"tradams...',
+  'boot.syncing': 'Sincronizando audio y teclado...',
+  'boot.readyAnnounce': 'Emulador Amstrad CPC 6128 listo. Teclado y audio activos.',
+
+  // Virtual gamepad
+  'vpad.sectionAria': 'Controles táctiles virtuales',
+  'vpad.dpadAria': 'Cruceta direccional WASD',
+  'vpad.upAria': 'Arriba (W)',
+  'vpad.leftAria': 'Izquierda (A)',
+  'vpad.rightAria': 'Derecha (D)',
+  'vpad.downAria': 'Abajo (S)',
+  'vpad.actionsAria': 'Botones de acción',
+  'vpad.shootAria': 'Disparar (SPACE)',
+  'vpad.shootSub': 'Disparar',
+  'vpad.mineAria': 'Colocar mina (E)',
+  'vpad.mineSub': 'Mina',
+  'vpad.dashAria': 'Dash defensivo (Q)',
+  'vpad.dashSub': 'Dash',
+  'vpad.pauseAria': 'Pausa y minimapa (ESC)',
+  'vpad.pauseSub': 'Pausa',
+  'vpad.codeAria': 'Introducir código en menú (C)',
+  'vpad.codeSub': 'Código',
+  'vpad.shownAnnounce': 'Controles táctiles mostrados.',
+  'vpad.hiddenAnnounce': 'Controles táctiles ocultos.',
+
+  // Toolbar
+  'toolbar.aria': 'Controles del emulador y descargas',
+  'toolbar.focus': 'Activar Audio & Teclado',
+  'toolbar.controls': 'Configurar Controles',
+  'toolbar.restart': 'Reiniciar CPC',
+  'toolbar.pause': 'Pausar / Minimapa (P)',
+  'toolbar.fullscreenEnter': 'Pantalla Completa',
+  'toolbar.fullscreenExit': 'Salir de Pantalla Completa',
+  'toolbar.downloadDsk': 'Descargar .DSK',
+  'toolbar.downloadCdt': 'Descargar .CDT',
+  'toolbar.changelogCount': 'Ver Evolutivo ({count} Releases)',
+  'toolbar.touchControls': 'Controles Táctiles',
+  'toolbar.hintPrefix': 'Atajo en pantalla completa:',
+  'toolbar.hintOr': 'o',
+  'toolbar.hintSuffix': 'para Pausa & minimapa · El foco vuelve automáticamente al juego',
+
+  // Restart dialog
+  'restart.title': '¿Reiniciar el Amstrad CPC?',
+  'restart.body': 'Se perderá la partida actual y el progreso de tiers desbloqueados en memoria RAM.',
+  'restart.hint': 'Pulsa Escape o Cancelar para volver al teclado del emulador.',
+  'restart.cancel': 'Cancelar',
+  'restart.confirm': 'Confirmar reinicio',
+  'restart.cancelledAnnounce': 'Reinicio cancelado.',
+
+  // Telemetry strip
+  'telemetry.latestVersion': 'Última versión:',
+  'telemetry.readDevlog': 'Leer devlog técnico →',
+  'telemetry.binary': 'Binario (.bin)',
+  'telemetry.maxAddr': 'Dirección máxima',
+  'telemetry.freeRam': 'RAM Libre',
+  'telemetry.z80Tests': 'Tests Z80',
+  'telemetry.passed': 'superados',
+
+  // Controls & Tier codes cards
+  'controls.heading': 'CONTROLES',
+  'controls.move': ' — Moverse',
+  'controls.shoot': ' — Disparar',
+  'controls.mine': ' — Colocar mina',
+  'controls.dash': ' — Dash defensivo',
+  'controls.pause': ' — Pausa & minimapa',
+  'controls.code': ' (en menú) — Introducir código',
+  'tiers.heading': 'CÓDIGOS DE TIER',
+  'tiers.t1': ' — Tier 1 (hasta Nivel 4)',
+  'tiers.t2': ' — Tier 2 (hasta Nivel 8)',
+  'tiers.t3': ' — Tier 3 (hasta Nivel 12)',
+  'tiers.t4': ' — Tier 4 (hasta Nivel 16)',
+
+  // Controls modal
+  'modal.title': 'CONFIGURAR CONTROLES',
+  'modal.closeAria': 'Cerrar modal',
+  'modal.presetsAria': 'Preajustes de teclado',
+  'modal.presetArrows': 'Flechas',
+  'modal.presetCustom': 'Personalizado',
+  'modal.gamepadNone': 'Sin mando conectado',
+  'modal.gamepadDetected': 'Mando detectado: {label}',
+  'modal.inputTabsAria': 'Modo de entrada',
+  'modal.tabKeyboard': 'Teclado',
+  'modal.tabGamepad': 'Mando (Gamepad)',
+  'modal.colAction': 'Acción',
+  'modal.colKey': 'Tecla asignada',
+  'modal.colButton': 'Botón asignado',
+  'modal.deadzoneLabel': 'Zona muerta stick izquierdo',
+  'modal.gamepadNote': 'El stick izquierdo y la cruceta (D-Pad) controlan el movimiento automáticamente.',
+  'modal.reset': 'Restablecer',
+  'modal.save': 'Guardar',
+  'modal.pressKey': 'Pulsa tecla...',
+  'modal.pressButton': 'Pulsa botón...',
+  'modal.changeKeyAria': 'Cambiar tecla para {action}',
+  'modal.changeButtonAria': 'Cambiar botón de mando para {action}',
+  'modal.openedAnnounce': 'Modal de configuración de controles abierto.',
+  'modal.savedAnnounce': 'Configuración de controles guardada.',
+  'modal.resetFeedback': 'Controles restablecidos a los valores por defecto (QWERTY).',
+  'modal.resetAnnounce': 'Controles restablecidos a QWERTY por defecto.',
+  'modal.presetApplied': 'Preajuste {label} aplicado.',
+  'modal.presetAppliedAnnounce': 'Preajuste de teclado {label} aplicado.',
+  'modal.promptKey': 'Pulsa una tecla para "{action}"...',
+  'modal.promptButton': 'Pulsa un botón del mando para "{action}"...',
+  'modal.connectGamepadHint': 'Conecta un mando y pulsa un botón para reasignar.',
+  'modal.noGamepadAnnounce': 'No hay ningún mando conectado.',
+  'modal.deadzoneAnnounce': 'Zona muerta ajustada al {pct}%.',
+  'modal.assigned': '{action} asignado a {input}.',
+  'modal.assignedSwapped': '{action} asignado a {input} (intercambiado con {swapped}).',
+  'modal.gamepadConnectedAnnounce': 'Mando conectado: {label}.',
+  'modal.gamepadDisconnectedAnnounce': 'Mando desconectado.',
+
+  // Action names
+  'action.up': 'Arriba',
+  'action.down': 'Abajo',
+  'action.left': 'Izquierda',
+  'action.right': 'Derecha',
+  'action.shoot': 'Disparar',
+  'action.mine': 'Colocar mina',
+  'action.dash': 'Dash defensivo',
+  'action.pause': 'Pausa & minimapa',
+
+  // Recovery panels & runtime feedback
+  'recovery.retry': 'Reintentar carga',
+  'recovery.retrying': 'Reintentando...',
+  'recovery.retryingRvmAnnounce': 'Reintentando carga de RVMPlayer...',
+  'recovery.networkError': 'error de red',
+  'recovery.webglTitle': 'WebGL no disponible en este navegador',
+  'recovery.webglMessage':
+    'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
+  'recovery.webglStatus': 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
+  'recovery.cdnTitle': 'No se pudo cargar el emulador RVMPlayer',
+  'recovery.cdnMessage':
+    'No se pudo conectar con cdn.rvmplayer.org. Comprueba tu conexión o bloqueador de contenido, reintenta la carga o descarga el juego para emulador local.',
+  'recovery.cdnStatus': 'No se pudo cargar el emulador RVMPlayer desde cdn.rvmplayer.org.',
+  'recovery.diskTitle': 'No se pudo descargar la imagen de disco (.DSK)',
+  'recovery.diskMessage':
+    'No se pudo obtener TradAms.dsk ({detail}). Comprueba tu conexión, reintenta la carga o descarga el juego para emulador local.',
+  'recovery.diskStatus': 'No se pudo descargar TradAms.dsk ({detail}).',
+  'recovery.runtimeTitle': 'Error al iniciar el emulador Amstrad CPC 6128',
+  'recovery.runtimeMessage':
+    'RVMPlayer encontró un error inesperado al arrancar TradAms. Reintenta la carga o descarga el juego para emulador local.',
+  'recovery.runtimeStatus': 'Error al iniciar el emulador Amstrad CPC 6128.',
+
+  // Emulator a11y & runtime announcements
+  'emu.canvasAria': 'Pantalla interactiva del emulador Amstrad CPC 6128 TradAms',
+  'emu.logoAria': 'Iniciar emulador Amstrad CPC 6128',
+  'emu.logoActivated': 'Emulador Amstrad CPC 6128 activado.',
+  'emu.volumeAria': 'Volumen del emulador Amstrad CPC',
+  'emu.ctrlPause': 'Pausar emulador',
+  'emu.ctrlMute': 'Silenciar audio',
+  'emu.ctrlCrt': 'Alternar filtro CRT',
+  'emu.ctrlAbout': 'Acerca de RVMPlayer',
+  'emu.ctrlFullscreen': 'Pantalla completa',
+  'emu.ctrlUnknown': 'Control del emulador',
+  'emu.pausedAnnounce': 'Emulador en pausa.',
+  'emu.resumedAnnounce': 'Emulador reanudado.',
+  'emu.mutedAnnounce': 'Audio silenciado.',
+  'emu.unmutedAnnounce': 'Audio activado.',
+  'emu.crtOnAnnounce': 'Filtro CRT activado.',
+  'emu.crtOffAnnounce': 'Filtro CRT desactivado.',
+  'emu.aboutDialogAria': 'Acerca de Retro Virtual Machine Player',
+  'emu.aboutClose': 'Cerrar',
+  'emu.aboutOpenedAnnounce': 'Cuadro de diálogo Acerca de RVMPlayer abierto.',
+  'emu.aboutClosedAnnounce': 'Cuadro de diálogo Acerca de RVMPlayer cerrado.',
+  'emu.fullscreenOnAnnounce': 'Pantalla completa activada.',
+  'emu.fullscreenOffAnnounce': 'Pantalla completa desactivada.',
+  'emu.startedAnnounce': 'Emulador Amstrad CPC 6128 iniciado.',
+  'emu.focusActiveAnnounce': 'Teclado y audio del emulador activados.',
+  'emu.focusIdleAnnounce': 'Pulsa Jugar en CPC 6128 para iniciar el emulador.',
+  'emu.focusBootingAnnounce': 'El emulador Amstrad CPC 6128 se está iniciando.',
+  'emu.pauseToggledAnnounce': 'Pausa y minimapa alternados (tecla P).',
+  'emu.fullscreenExitUnsupported': 'Tu navegador no permite salir de pantalla completa desde este botón.',
+  'emu.fullscreenUnsupported': 'Tu navegador no admite el modo de pantalla completa.',
+  'emu.fullscreenError': 'No se pudo cambiar el modo de pantalla completa en este navegador.',
+} as const;
+
+export type TranslationKey = keyof typeof ES_TRANSLATIONS;
+
+const EN_TRANSLATIONS: Record<TranslationKey, string> = {
+  // Layout & Navigation
+  'skip.main': 'Skip to main content',
+  'nav.aria': 'Main navigation',
+  'nav.play': 'Play CPC 6128',
+  'nav.releases': 'Changelog & Devlog',
+  'nav.testing': 'Testing & Benchmarks',
+  'nav.engineering': 'Z80 Engineering',
+  'nav.githubReleases': 'GitHub Releases',
+  'nav.langSwitcher': 'Language switcher',
+  'footer.tagline': 'TradAms · Z80 Roguelike for Amstrad CPC 6128',
+  'footer.repo': 'GitHub Repository',
+  'footer.docs': 'Academic Documentation',
+
+  // Hero & Stage
+  'hero.subtitle': 'Z80 Assembly Roguelike for Amstrad CPC 6128 · CPCtelera · Mode 1 · AY-3-8912',
+  'stage.screenAria': 'Amstrad CPC 6128 emulator screen',
+  'stage.overlayAria': 'Amstrad CPC 6128 emulator launcher',
+
+  // Launch overlay
+  'launch.subtitle': 'AMSTRAD CPC 6128 · AY-3-8912 AUDIO',
+  'launch.cta': 'Play on CPC 6128',
+  'launch.hintPrefix': 'Click or press',
+  'launch.hintSuffix': 'to start with audio and keyboard active',
+  'launch.keysAria': 'Controls summary',
+  'launch.keyMove': 'Move',
+  'launch.keyShoot': 'Shoot',
+  'launch.keyMine': 'Mine',
+  'launch.keyDash': 'Dash',
+  'launch.footerReady': 'CPC 6128 ready',
+  'launch.footerBooting': 'Booting CPC 6128...',
+
+  // Boot phases
+  'boot.starting': 'Starting Amstrad CPC 6128...',
+  'boot.restarting': 'Restarting Amstrad CPC 6128...',
+  'boot.loadingDisk': 'Loading TradAms.dsk disk...',
+  'boot.running': 'Running run"tradams...',
+  'boot.syncing': 'Syncing audio and keyboard...',
+  'boot.readyAnnounce': 'Amstrad CPC 6128 emulator ready. Keyboard and audio active.',
+
+  // Virtual gamepad
+  'vpad.sectionAria': 'Virtual touch controls',
+  'vpad.dpadAria': 'WASD directional pad',
+  'vpad.upAria': 'Up (W)',
+  'vpad.leftAria': 'Left (A)',
+  'vpad.rightAria': 'Right (D)',
+  'vpad.downAria': 'Down (S)',
+  'vpad.actionsAria': 'Action buttons',
+  'vpad.shootAria': 'Shoot (SPACE)',
+  'vpad.shootSub': 'Shoot',
+  'vpad.mineAria': 'Place mine (E)',
+  'vpad.mineSub': 'Mine',
+  'vpad.dashAria': 'Defensive dash (Q)',
+  'vpad.dashSub': 'Dash',
+  'vpad.pauseAria': 'Pause and minimap (ESC)',
+  'vpad.pauseSub': 'Pause',
+  'vpad.codeAria': 'Enter code in menu (C)',
+  'vpad.codeSub': 'Code',
+  'vpad.shownAnnounce': 'Touch controls shown.',
+  'vpad.hiddenAnnounce': 'Touch controls hidden.',
+
+  // Toolbar
+  'toolbar.aria': 'Emulator controls and downloads',
+  'toolbar.focus': 'Activate Audio & Keyboard',
+  'toolbar.controls': 'Configure Controls',
+  'toolbar.restart': 'Restart CPC',
+  'toolbar.pause': 'Pause / Minimap (P)',
+  'toolbar.fullscreenEnter': 'Fullscreen',
+  'toolbar.fullscreenExit': 'Exit Fullscreen',
+  'toolbar.downloadDsk': 'Download .DSK',
+  'toolbar.downloadCdt': 'Download .CDT',
+  'toolbar.changelogCount': 'View Changelog ({count} Releases)',
+  'toolbar.touchControls': 'Touch Controls',
+  'toolbar.hintPrefix': 'Fullscreen shortcut:',
+  'toolbar.hintOr': 'or',
+  'toolbar.hintSuffix': 'for Pause & minimap · Focus returns automatically to the game',
+
+  // Restart dialog
+  'restart.title': 'Restart the Amstrad CPC?',
+  'restart.body': 'Your current run and unlocked tier progress stored in RAM will be lost.',
+  'restart.hint': 'Press Escape or Cancel to return to the emulator keyboard.',
+  'restart.cancel': 'Cancel',
+  'restart.confirm': 'Confirm restart',
+  'restart.cancelledAnnounce': 'Restart cancelled.',
+
+  // Telemetry strip
+  'telemetry.latestVersion': 'Latest release:',
+  'telemetry.readDevlog': 'Read technical devlog →',
+  'telemetry.binary': 'Binary (.bin)',
+  'telemetry.maxAddr': 'Highest address',
+  'telemetry.freeRam': 'Free RAM',
+  'telemetry.z80Tests': 'Z80 Tests',
+  'telemetry.passed': 'passed',
+
+  // Controls & Tier codes cards
+  'controls.heading': 'CONTROLS',
+  'controls.move': ' — Move',
+  'controls.shoot': ' — Shoot',
+  'controls.mine': ' — Place mine',
+  'controls.dash': ' — Defensive dash',
+  'controls.pause': ' — Pause & minimap',
+  'controls.code': ' (in menu) — Enter code',
+  'tiers.heading': 'TIER CODES',
+  'tiers.t1': ' — Tier 1 (up to Level 4)',
+  'tiers.t2': ' — Tier 2 (up to Level 8)',
+  'tiers.t3': ' — Tier 3 (up to Level 12)',
+  'tiers.t4': ' — Tier 4 (up to Level 16)',
+
+  // Controls modal
+  'modal.title': 'CONFIGURE CONTROLS',
+  'modal.closeAria': 'Close modal',
+  'modal.presetsAria': 'Keyboard presets',
+  'modal.presetArrows': 'Arrows',
+  'modal.presetCustom': 'Custom',
+  'modal.gamepadNone': 'No gamepad connected',
+  'modal.gamepadDetected': 'Gamepad detected: {label}',
+  'modal.inputTabsAria': 'Input mode',
+  'modal.tabKeyboard': 'Keyboard',
+  'modal.tabGamepad': 'Gamepad',
+  'modal.colAction': 'Action',
+  'modal.colKey': 'Assigned key',
+  'modal.colButton': 'Assigned button',
+  'modal.deadzoneLabel': 'Left stick deadzone',
+  'modal.gamepadNote': 'The left stick and D-Pad control movement automatically.',
+  'modal.reset': 'Reset',
+  'modal.save': 'Save',
+  'modal.pressKey': 'Press key...',
+  'modal.pressButton': 'Press button...',
+  'modal.changeKeyAria': 'Change key for {action}',
+  'modal.changeButtonAria': 'Change gamepad button for {action}',
+  'modal.openedAnnounce': 'Controls configuration modal opened.',
+  'modal.savedAnnounce': 'Controls configuration saved.',
+  'modal.resetFeedback': 'Controls reset to default values (QWERTY).',
+  'modal.resetAnnounce': 'Controls reset to QWERTY defaults.',
+  'modal.presetApplied': 'Preset {label} applied.',
+  'modal.presetAppliedAnnounce': 'Keyboard preset {label} applied.',
+  'modal.promptKey': 'Press a key for "{action}"...',
+  'modal.promptButton': 'Press a gamepad button for "{action}"...',
+  'modal.connectGamepadHint': 'Connect a gamepad and press a button to remap.',
+  'modal.noGamepadAnnounce': 'No gamepad is connected.',
+  'modal.deadzoneAnnounce': 'Deadzone set to {pct}%.',
+  'modal.assigned': '{action} assigned to {input}.',
+  'modal.assignedSwapped': '{action} assigned to {input} (swapped with {swapped}).',
+  'modal.gamepadConnectedAnnounce': 'Gamepad connected: {label}.',
+  'modal.gamepadDisconnectedAnnounce': 'Gamepad disconnected.',
+
+  // Action names
+  'action.up': 'Up',
+  'action.down': 'Down',
+  'action.left': 'Left',
+  'action.right': 'Right',
+  'action.shoot': 'Shoot',
+  'action.mine': 'Place mine',
+  'action.dash': 'Defensive dash',
+  'action.pause': 'Pause & minimap',
+
+  // Recovery panels & runtime feedback
+  'recovery.retry': 'Retry loading',
+  'recovery.retrying': 'Retrying...',
+  'recovery.retryingRvmAnnounce': 'Retrying RVMPlayer load...',
+  'recovery.networkError': 'network error',
+  'recovery.webglTitle': 'WebGL unavailable in this browser',
+  'recovery.webglMessage':
+    'RVMPlayer requires WebGL to render the Amstrad CPC 6128. Enable WebGL in your browser or download the game for a local emulator.',
+  'recovery.webglStatus': 'WebGL is unavailable; use the DSK or CDT download links.',
+  'recovery.cdnTitle': 'Could not load the RVMPlayer emulator',
+  'recovery.cdnMessage':
+    'Could not connect to cdn.rvmplayer.org. Check your connection or content blocker, retry loading, or download the game for a local emulator.',
+  'recovery.cdnStatus': 'Could not load the RVMPlayer emulator from cdn.rvmplayer.org.',
+  'recovery.diskTitle': 'Could not download disk image (.DSK)',
+  'recovery.diskMessage':
+    'Could not fetch TradAms.dsk ({detail}). Check your connection, retry loading, or download the game for a local emulator.',
+  'recovery.diskStatus': 'Could not download TradAms.dsk ({detail}).',
+  'recovery.runtimeTitle': 'Error starting the Amstrad CPC 6128 emulator',
+  'recovery.runtimeMessage':
+    'RVMPlayer encountered an unexpected error while booting TradAms. Retry loading or download the game for a local emulator.',
+  'recovery.runtimeStatus': 'Error starting the Amstrad CPC 6128 emulator.',
+
+  // Emulator a11y & runtime announcements
+  'emu.canvasAria': 'Interactive Amstrad CPC 6128 TradAms emulator screen',
+  'emu.logoAria': 'Start Amstrad CPC 6128 emulator',
+  'emu.logoActivated': 'Amstrad CPC 6128 emulator activated.',
+  'emu.volumeAria': 'Amstrad CPC emulator volume',
+  'emu.ctrlPause': 'Pause emulator',
+  'emu.ctrlMute': 'Mute audio',
+  'emu.ctrlCrt': 'Toggle CRT filter',
+  'emu.ctrlAbout': 'About RVMPlayer',
+  'emu.ctrlFullscreen': 'Fullscreen',
+  'emu.ctrlUnknown': 'Emulator control',
+  'emu.pausedAnnounce': 'Emulator paused.',
+  'emu.resumedAnnounce': 'Emulator resumed.',
+  'emu.mutedAnnounce': 'Audio muted.',
+  'emu.unmutedAnnounce': 'Audio unmuted.',
+  'emu.crtOnAnnounce': 'CRT filter enabled.',
+  'emu.crtOffAnnounce': 'CRT filter disabled.',
+  'emu.aboutDialogAria': 'About Retro Virtual Machine Player',
+  'emu.aboutClose': 'Close',
+  'emu.aboutOpenedAnnounce': 'About RVMPlayer dialog opened.',
+  'emu.aboutClosedAnnounce': 'About RVMPlayer dialog closed.',
+  'emu.fullscreenOnAnnounce': 'Fullscreen enabled.',
+  'emu.fullscreenOffAnnounce': 'Fullscreen exited.',
+  'emu.startedAnnounce': 'Amstrad CPC 6128 emulator started.',
+  'emu.focusActiveAnnounce': 'Emulator keyboard and audio activated.',
+  'emu.focusIdleAnnounce': 'Press Play on CPC 6128 to start the emulator.',
+  'emu.focusBootingAnnounce': 'The Amstrad CPC 6128 emulator is starting.',
+  'emu.pauseToggledAnnounce': 'Pause and minimap toggled (P key).',
+  'emu.fullscreenExitUnsupported': 'Your browser does not allow exiting fullscreen from this button.',
+  'emu.fullscreenUnsupported': 'Your browser does not support fullscreen mode.',
+  'emu.fullscreenError': 'Could not toggle fullscreen mode in this browser.',
+};
+
+export const TRANSLATIONS: Readonly<Record<Locale, Readonly<Record<TranslationKey, string>>>> = {
+  es: ES_TRANSLATIONS,
+  en: EN_TRANSLATIONS,
+};
+
+export function normalizeLocale(raw: string | null | undefined): Locale | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === 'es' || cleaned === 'en') {
+    return cleaned;
+  }
+  return null;
+}
+
+export function detectBrowserLocale(browserLang?: string | null): Locale {
+  if (typeof browserLang === 'string') {
+    const cleaned = browserLang.trim().toLowerCase();
+    if (cleaned === 'es' || cleaned.startsWith('es-') || cleaned.startsWith('es_')) {
+      return 'es';
+    }
+  }
+  return 'en';
+}
+
+export function readStoredLocale(storage?: StorageLike | null): Locale | null {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) return null;
+  try {
+    return normalizeLocale(target.getItem(LOCALE_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredLocale(locale: Locale, storage?: StorageLike | null): void {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) return;
+  try {
+    target.setItem(LOCALE_STORAGE_KEY, locale);
+  } catch {
+    // Ignore storage access errors in private browsing or restricted contexts.
+  }
+}
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveInitialLocale(options: {
+  storage?: StorageLike | null;
+  browserLang?: string | null;
+} = {}): Locale {
+  const stored = readStoredLocale(options.storage);
+  if (stored) return stored;
+
+  const browserLang =
+    options.browserLang !== undefined
+      ? options.browserLang
+      : typeof navigator !== 'undefined'
+        ? navigator.language
+        : '';
+  return detectBrowserLocale(browserLang);
+}
+
+export function t(
+  key: TranslationKey,
+  locale: Locale,
+  params?: Record<string, string | number>,
+): string {
+  const dict = TRANSLATIONS[locale] ?? TRANSLATIONS.es;
+  let value = dict[key] ?? TRANSLATIONS.es[key] ?? key;
+  if (params) {
+    for (const [paramKey, paramValue] of Object.entries(params)) {
+      value = value.replaceAll(`{${paramKey}}`, String(paramValue));
+    }
+  }
+  return value;
+}
+
+export function applyDocumentTranslations(root: ParentNode, locale: Locale): void {
+  root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n as TranslationKey | undefined;
+    if (!key || !(key in TRANSLATIONS.es)) return;
+    const params =
+      el.dataset.i18nCount !== undefined ? { count: el.dataset.i18nCount } : undefined;
+    el.textContent = t(key, locale, params);
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-i18n-aria]').forEach((el) => {
+    const key = el.dataset.i18nAria as TranslationKey | undefined;
+    if (!key || !(key in TRANSLATIONS.es)) return;
+    el.setAttribute('aria-label', t(key, locale));
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-i18n-suffix]').forEach((el) => {
+    const key = el.dataset.i18nSuffix as TranslationKey | undefined;
+    if (!key || !(key in TRANSLATIONS.es)) return;
+    const translated = t(key, locale);
+    const lastNode = el.lastChild;
+    if (lastNode && lastNode.nodeType === 3) {
+      lastNode.textContent = translated;
+    } else {
+      el.appendChild(document.createTextNode(translated));
+    }
+  });
+}

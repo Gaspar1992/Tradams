@@ -25,7 +25,7 @@ const latest = allReleases[0];
 
   <header class="hero">
     <h1>TRADAMS</h1>
-    <p class="subtitle">
+    <p class="subtitle" data-i18n="hero.subtitle">
       Roguelike en ensamblador Z80 para Amstrad CPC 6128 · CPCtelera · Mode 1 · AY-3-8912
     </p>
   </header>
@@ -35,6 +35,7 @@ const latest = allReleases[0];
       id="cpc-screen"
       role="region"
       aria-label="Pantalla del emulador Amstrad CPC 6128"
+      data-i18n-aria="stage.screenAria"
       data-dsk-url={`${base}/TradAms.dsk`}
       data-cdt-url={`${base}/TradAms.cdt`}
     ></div>
@@ -44,36 +45,37 @@ const latest = allReleases[0];
       class="launch-overlay"
       role="region"
       aria-label="Inicio del emulador Amstrad CPC 6128"
+      data-i18n-aria="stage.overlayAria"
     >
       <div class="crt-scanlines" aria-hidden="true"></div>
 
       <div id="launch-panel" class="launch-panel">
         <div id="launch-idle" class="launch-view">
           <p class="launch-title">TRADAMS</p>
-          <p class="launch-subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
+          <p class="launch-subtitle" data-i18n="launch.subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
 
           <button id="btn-launch-cpc" class="launch-cta" type="button">
             <svg class="launch-play-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M4 2.5v11l9-5.5-9-5.5z" fill="currentColor"></path>
             </svg>
-            <span>Jugar en CPC 6128</span>
+            <span data-i18n="launch.cta">Jugar en CPC 6128</span>
           </button>
 
           <p class="launch-hint">
-            Haz clic o pulsa <kbd>Enter</kbd> para iniciar con audio y teclado activos
+            <span data-i18n="launch.hintPrefix">Haz clic o pulsa</span> <kbd>Enter</kbd> <span data-i18n="launch.hintSuffix">para iniciar con audio y teclado activos</span>
           </p>
 
-          <div class="launch-keys" aria-label="Resumen de controles">
-            <span class="launch-key-item"><kbd>WASD</kbd> Moverse</span>
-            <span class="launch-key-item"><kbd>SPACE</kbd> Disparar</span>
-            <span class="launch-key-item"><kbd>E</kbd> Mina</span>
-            <span class="launch-key-item"><kbd>Q</kbd> Dash</span>
+          <div class="launch-keys" aria-label="Resumen de controles" data-i18n-aria="launch.keysAria">
+            <span class="launch-key-item"><kbd>WASD</kbd> <span data-i18n="launch.keyMove">Moverse</span></span>
+            <span class="launch-key-item"><kbd>SPACE</kbd> <span data-i18n="launch.keyShoot">Disparar</span></span>
+            <span class="launch-key-item"><kbd>E</kbd> <span data-i18n="launch.keyMine">Mina</span></span>
+            <span class="launch-key-item"><kbd>Q</kbd> <span data-i18n="launch.keyDash">Dash</span></span>
           </div>
         </div>
 
         <div id="launch-boot" class="launch-view" hidden>
-          <p class="launch-subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
-          <p id="boot-phase-label" class="boot-phase">Iniciando Amstrad CPC 6128...</p>
+          <p class="launch-subtitle" data-i18n="launch.subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
+          <p id="boot-phase-label" class="boot-phase" data-i18n="boot.starting">Iniciando Amstrad CPC 6128...</p>
           <div
             id="boot-progressbar"
             class="boot-progress-track"
@@ -92,7 +94,7 @@ const latest = allReleases[0];
       <div class="launch-footer" aria-hidden="true">
         <span class="launch-status-pill">
           <span class="launch-status-dot"></span>
-          <span id="launch-footer-text">CPC 6128 listo</span>
+          <span id="launch-footer-text" data-i18n="launch.footerReady">CPC 6128 listo</span>
         </span>
         <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
       </div>
@@ -104,16 +106,18 @@ const latest = allReleases[0];
     id="virtual-gamepad"
     class="virtual-gamepad"
     aria-label="Controles táctiles virtuales"
+    data-i18n-aria="vpad.sectionAria"
     hidden
   >
     <div class="virtual-gamepad-layout">
-      <div class="dpad" role="group" aria-label="Cruceta direccional WASD">
+      <div class="dpad" role="group" aria-label="Cruceta direccional WASD" data-i18n-aria="vpad.dpadAria">
         <div aria-hidden="true"></div>
         <button
           type="button"
           class="gamepad-btn dpad-btn"
           data-virtual-key="w"
           aria-label="Arriba (W)"
+          data-i18n-aria="vpad.upAria"
         >
           <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M8 3l5 6H3l5-6z" />
@@ -127,6 +131,7 @@ const latest = allReleases[0];
           class="gamepad-btn dpad-btn"
           data-virtual-key="a"
           aria-label="Izquierda (A)"
+          data-i18n-aria="vpad.leftAria"
         >
           <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M3 8l6-5v10L3 8z" />
@@ -141,6 +146,7 @@ const latest = allReleases[0];
           class="gamepad-btn dpad-btn"
           data-virtual-key="d"
           aria-label="Derecha (D)"
+          data-i18n-aria="vpad.rightAria"
         >
           <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M13 8l-6 5V3l6 5z" />
@@ -154,6 +160,7 @@ const latest = allReleases[0];
           class="gamepad-btn dpad-btn"
           data-virtual-key="s"
           aria-label="Abajo (S)"
+          data-i18n-aria="vpad.downAria"
         >
           <span class="gamepad-key">S</span>
           <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -163,66 +170,71 @@ const latest = allReleases[0];
         <div aria-hidden="true"></div>
       </div>
 
-      <div class="action-pad" role="group" aria-label="Botones de acción">
+      <div class="action-pad" role="group" aria-label="Botones de acción" data-i18n-aria="vpad.actionsAria">
         <button
           type="button"
           class="gamepad-btn action-btn primary"
           data-virtual-key="space"
           aria-label="Disparar (SPACE)"
+          data-i18n-aria="vpad.shootAria"
         >
           <span class="gamepad-key">SPACE</span>
-          <span class="gamepad-sub">Disparar</span>
+          <span class="gamepad-sub" data-i18n="vpad.shootSub">Disparar</span>
         </button>
         <button
           type="button"
           class="gamepad-btn action-btn"
           data-virtual-key="e"
           aria-label="Colocar mina (E)"
+          data-i18n-aria="vpad.mineAria"
         >
           <span class="gamepad-key">E</span>
-          <span class="gamepad-sub">Mina</span>
+          <span class="gamepad-sub" data-i18n="vpad.mineSub">Mina</span>
         </button>
         <button
           type="button"
           class="gamepad-btn action-btn"
           data-virtual-key="q"
           aria-label="Dash defensivo (Q)"
+          data-i18n-aria="vpad.dashAria"
         >
           <span class="gamepad-key">Q</span>
-          <span class="gamepad-sub">Dash</span>
+          <span class="gamepad-sub" data-i18n="vpad.dashSub">Dash</span>
         </button>
         <button
           type="button"
           class="gamepad-btn action-btn utility"
           data-virtual-key="escape"
           aria-label="Pausa y minimapa (ESC)"
+          data-i18n-aria="vpad.pauseAria"
         >
           <span class="gamepad-key">ESC</span>
-          <span class="gamepad-sub">Pausa</span>
+          <span class="gamepad-sub" data-i18n="vpad.pauseSub">Pausa</span>
         </button>
         <button
           type="button"
           class="gamepad-btn action-btn utility action-wide"
           data-virtual-key="c"
           aria-label="Introducir código en menú (C)"
+          data-i18n-aria="vpad.codeAria"
         >
           <span class="gamepad-key">C</span>
-          <span class="gamepad-sub">Código</span>
+          <span class="gamepad-sub" data-i18n="vpad.codeSub">Código</span>
         </button>
       </div>
     </div>
   </section>
 
-  <div class="toolbar" role="toolbar" aria-label="Controles del emulador y descargas">
-    <button type="button" class="btn primary" id="btn-focus">Activar Audio &amp; Teclado</button>
-    <button type="button" class="btn" id="btn-controls">Configurar Controles</button>
-    <button type="button" class="btn" id="btn-restart">Reiniciar CPC</button>
+  <div class="toolbar" role="toolbar" aria-label="Controles del emulador y descargas" data-i18n-aria="toolbar.aria">
+    <button type="button" class="btn primary" id="btn-focus" data-i18n="toolbar.focus">Activar Audio &amp; Teclado</button>
+    <button type="button" class="btn" id="btn-controls" data-i18n="toolbar.controls">Configurar Controles</button>
+    <button type="button" class="btn" id="btn-restart" data-i18n="toolbar.restart">Reiniciar CPC</button>
     <button type="button" class="btn" id="btn-pause">
       <svg class="btn-icon" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
         <rect x="6" y="5" width="4" height="14" rx="1"></rect>
         <rect x="14" y="5" width="4" height="14" rx="1"></rect>
       </svg>
-      <span>Pausar / Minimapa (P)</span>
+      <span data-i18n="toolbar.pause">Pausar / Minimapa (P)</span>
     </button>
     <button type="button" class="btn" id="btn-fullscreen" aria-pressed="false">
       <svg class="btn-icon" data-icon="enter" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -231,11 +243,11 @@ const latest = allReleases[0];
       <svg class="btn-icon" data-icon="exit" aria-hidden="true" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"></path>
       </svg>
-      <span class="btn-label">Pantalla Completa</span>
+      <span class="btn-label" data-i18n="toolbar.fullscreenEnter">Pantalla Completa</span>
     </button>
-    <a class="btn" href={`${base}/TradAms.dsk`} download>Descargar .DSK</a>
-    <a class="btn" href={`${base}/TradAms.cdt`} download>Descargar .CDT</a>
-    <a class="btn" href={`${base}/releases`}>Ver Evolutivo ({allReleases.length} Releases)</a>
+    <a class="btn" href={`${base}/TradAms.dsk`} download data-i18n="toolbar.downloadDsk">Descargar .DSK</a>
+    <a class="btn" href={`${base}/TradAms.cdt`} download data-i18n="toolbar.downloadCdt">Descargar .CDT</a>
+    <a class="btn" href={`${base}/releases`} data-i18n="toolbar.changelogCount" data-i18n-count={String(allReleases.length)}>Ver Evolutivo ({allReleases.length} Releases)</a>
     <button
       class="btn btn-touch-toggle"
       id="btn-touch-controls"
@@ -244,11 +256,11 @@ const latest = allReleases[0];
       aria-controls="virtual-gamepad"
     >
       <span class="touch-dot" aria-hidden="true"></span>
-      Controles Táctiles
+      <span data-i18n="toolbar.touchControls">Controles Táctiles</span>
     </button>
   </div>
   <p class="toolbar-hint">
-    Atajo en pantalla completa: <kbd>P</kbd> o <kbd>ESC</kbd> para Pausa &amp; minimapa · El foco vuelve automáticamente al juego
+    <span data-i18n="toolbar.hintPrefix">Atajo en pantalla completa:</span> <kbd>P</kbd> <span data-i18n="toolbar.hintOr">o</span> <kbd>ESC</kbd> <span data-i18n="toolbar.hintSuffix">para Pausa &amp; minimapa · El foco vuelve automáticamente al juego</span>
   </p>
 
   <dialog
@@ -257,58 +269,58 @@ const latest = allReleases[0];
     aria-labelledby="restart-dialog-title"
     aria-describedby="restart-dialog-desc restart-dialog-hint"
   >
-    <h2 id="restart-dialog-title">¿Reiniciar el Amstrad CPC?</h2>
-    <p id="restart-dialog-desc" class="restart-dialog-body">
+    <h2 id="restart-dialog-title" data-i18n="restart.title">¿Reiniciar el Amstrad CPC?</h2>
+    <p id="restart-dialog-desc" class="restart-dialog-body" data-i18n="restart.body">
       Se perderá la partida actual y el progreso de tiers desbloqueados en memoria RAM.
     </p>
-    <p id="restart-dialog-hint" class="restart-dialog-hint">
+    <p id="restart-dialog-hint" class="restart-dialog-hint" data-i18n="restart.hint">
       Pulsa Escape o Cancelar para volver al teclado del emulador.
     </p>
     <div class="restart-dialog-actions">
-      <button class="btn primary" id="btn-restart-cancel" type="button" autofocus>Cancelar</button>
-      <button class="btn danger" id="btn-restart-confirm" type="button">Confirmar reinicio</button>
+      <button class="btn primary" id="btn-restart-cancel" type="button" autofocus data-i18n="restart.cancel">Cancelar</button>
+      <button class="btn danger" id="btn-restart-confirm" type="button" data-i18n="restart.confirm">Confirmar reinicio</button>
     </div>
   </dialog>
 
   {latest && (
     <section class="card telemetry-strip">
       <div class="telemetry-head">
-        <span>Última versión: <strong>{latest.data.version}</strong> — <span lang="en">{latest.data.title}</span></span>
-        <a href={`${base}/releases/${latest.id}`}>Leer devlog técnico →</a>
+        <span><span data-i18n="telemetry.latestVersion">Última versión:</span> <strong>{latest.data.version}</strong> — <span lang="en">{latest.data.title}</span></span>
+        <a href={`${base}/releases/${latest.id}`} data-i18n="telemetry.readDevlog">Leer devlog técnico →</a>
       </div>
       <div class="stats">
-        <div><span>Binario (.bin)</span><strong>{(latest.data.binBytes / 1024).toFixed(1)} KB</strong></div>
-        <div><span>Dirección máxima</span><strong>{latest.data.highestAddr}</strong></div>
-        <div><span>RAM Libre</span><strong>{latest.data.freeRamKb} KB</strong></div>
-        <div><span>Tests Z80</span><strong>{latest.data.testsCount} superados</strong></div>
+        <div><span data-i18n="telemetry.binary">Binario (.bin)</span><strong>{(latest.data.binBytes / 1024).toFixed(1)} KB</strong></div>
+        <div><span data-i18n="telemetry.maxAddr">Dirección máxima</span><strong>{latest.data.highestAddr}</strong></div>
+        <div><span data-i18n="telemetry.freeRam">RAM Libre</span><strong>{latest.data.freeRamKb} KB</strong></div>
+        <div><span data-i18n="telemetry.z80Tests">Tests Z80</span><strong>{latest.data.testsCount} <span data-i18n="telemetry.passed">superados</span></strong></div>
       </div>
     </section>
   )}
 
   <section class="grid">
     <div class="card" id="controls-card">
-      <h2>CONTROLES</h2>
+      <h2 data-i18n="controls.heading">CONTROLES</h2>
       <ul>
-        <li>
+        <li data-i18n-suffix="controls.move">
           <kbd data-control-display="up">W</kbd>
           <kbd data-control-display="left">A</kbd>
           <kbd data-control-display="down">S</kbd>
           <kbd data-control-display="right">D</kbd> — Moverse
         </li>
-        <li><kbd data-control-display="shoot">SPACE</kbd> — Disparar</li>
-        <li><kbd data-control-display="mine">E</kbd> — Colocar mina</li>
-        <li><kbd data-control-display="dash">Q</kbd> — Dash defensivo</li>
-        <li><kbd>P</kbd> / <kbd data-control-display="pause">ESC</kbd> — Pausa &amp; minimapa</li>
-        <li><kbd>C</kbd> (en menú) — Introducir código</li>
+        <li data-i18n-suffix="controls.shoot"><kbd data-control-display="shoot">SPACE</kbd> — Disparar</li>
+        <li data-i18n-suffix="controls.mine"><kbd data-control-display="mine">E</kbd> — Colocar mina</li>
+        <li data-i18n-suffix="controls.dash"><kbd data-control-display="dash">Q</kbd> — Dash defensivo</li>
+        <li data-i18n-suffix="controls.pause"><kbd>P</kbd> / <kbd data-control-display="pause">ESC</kbd> — Pausa &amp; minimapa</li>
+        <li data-i18n-suffix="controls.code"><kbd>C</kbd> (en menú) — Introducir código</li>
       </ul>
     </div>
     <div class="card">
-      <h2>CÓDIGOS DE TIER</h2>
+      <h2 data-i18n="tiers.heading">CÓDIGOS DE TIER</h2>
       <ul>
-        <li><code>T1R4</code> — Tier 1 (hasta Nivel 4)</li>
-        <li><code>T2R8</code> — Tier 2 (hasta Nivel 8)</li>
-        <li><code>T312</code> — Tier 3 (hasta Nivel 12)</li>
-        <li><code>T416</code> — Tier 4 (hasta Nivel 16)</li>
+        <li data-i18n-suffix="tiers.t1"><code>T1R4</code> — Tier 1 (hasta Nivel 4)</li>
+        <li data-i18n-suffix="tiers.t2"><code>T2R8</code> — Tier 2 (hasta Nivel 8)</li>
+        <li data-i18n-suffix="tiers.t3"><code>T312</code> — Tier 3 (hasta Nivel 12)</li>
+        <li data-i18n-suffix="tiers.t4"><code>T416</code> — Tier 4 (hasta Nivel 16)</li>
       </ul>
     </div>
   </section>
@@ -995,6 +1007,13 @@ const latest = allReleases[0];
 
   <script>
     import { createVirtualGamepadController } from '../utils/virtualGamepad';
+    import {
+      LOCALE_CHANGE_EVENT,
+      resolveInitialLocale,
+      t,
+      type Locale,
+      type TranslationKey,
+    } from '../utils/i18n';
 
     interface RvmController {
       worker?: Worker;
@@ -1018,6 +1037,7 @@ const latest = allReleases[0];
       evaluateGamepadActions,
       formatGamepadButton,
       formatKeyLabel,
+      getActionLabel,
       normalizeKeyboardKey,
       parseControlsConfig,
       resolveKeyboardTranslation,
@@ -1027,6 +1047,12 @@ const latest = allReleases[0];
       type ControlsConfig,
       type EmulatorKeySpec,
     } from '../utils/controlsConfig';
+
+    let currentLocale: Locale = resolveInitialLocale();
+
+    function tr(key: TranslationKey, params?: Record<string, string | number>): string {
+      return t(key, currentLocale, params);
+    }
 
     type RvmPlayerFn = (
       container: HTMLElement,
@@ -1072,16 +1098,16 @@ const latest = allReleases[0];
 
     type RecoveryStage = 'webgl' | 'cdn' | 'disk' | 'runtime';
 
-    interface RecoveryConfig {
+    interface RecoveryState {
       stage: RecoveryStage;
-      title: string;
-      message: string;
-      statusMessage: string;
+      diskStatus?: number;
       canRetry: boolean;
     }
 
     let isBooting = false;
     let scriptLoadPromise: Promise<boolean> | null = null;
+    let activeRecovery: RecoveryState | null = null;
+    let activeBootPhaseKey: TranslationKey | null = null;
 
     function getRvmPlayer(): RvmPlayerFn | undefined {
       return (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
@@ -1159,18 +1185,7 @@ const latest = allReleases[0];
       clearBootTimers();
       emulatorState = 'error';
       if (launchOverlayEl) launchOverlayEl.hidden = true;
-      screenEl.innerHTML = `
-        <div style="padding:28px;color:#e2e8f0;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:12px;">
-          <strong style="color:#38e54d;font-size:1rem;">WebGL no disponible en este navegador</strong>
-          <p style="margin:0;color:#94a3b8;font-size:0.88rem;max-width:460px;">
-            RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Puedes habilitar WebGL o descargar la imagen de disco o cinta directamente.
-          </p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-            <a class="btn primary" href="${dskUrl}" download>Descargar .DSK</a>
-            <a class="btn" href="${cdtUrl}" download>Descargar .CDT</a>
-          </div>
-        </div>`;
-      announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
+      renderRecoveryPanel({ stage: 'webgl', canRetry: false });
     }
 
     function syncFullscreenButton() {
@@ -1178,7 +1193,8 @@ const latest = allReleases[0];
       const isFullscreen = Boolean(document.fullscreenElement);
       btnFullscreen.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
       const label = btnFullscreen.querySelector('.btn-label');
-      const nextText = isFullscreen ? 'Salir de Pantalla Completa' : 'Pantalla Completa';
+      const exitLabel = tr('toolbar.fullscreenExit') || 'Salir de Pantalla Completa';
+      const nextText = isFullscreen ? exitLabel : tr('toolbar.fullscreenEnter');
       if (label) {
         label.textContent = nextText;
       } else {
@@ -1238,58 +1254,58 @@ const latest = allReleases[0];
         const isPlayIcon = pathD.startsWith('M8,5.14V19.14');
         const currentPressed = link.getAttribute('aria-pressed');
         const pressed = isPlayIcon ? 'true' : (currentPressed === 'true' ? 'true' : 'false');
-        return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+        return { kind: 'pause', label: tr('emu.ctrlPause'), toggle: true, pressed };
       }
 
       // Mute/Unmute control (.rvmLeft index 1)
       if (pathD.startsWith('M14,3.23V5.29') || pathD.startsWith('M12,4L9.91,6.09')) {
         const muted = pathD.startsWith('M12,4L9.91,6.09');
-        return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed: muted ? 'true' : 'false' };
+        return { kind: 'mute', label: tr('emu.ctrlMute'), toggle: true, pressed: muted ? 'true' : 'false' };
       }
 
       // Monitor/CRT control (.rvmRight index 0)
       if (pathD.startsWith('M21,16H3V4H21') || pathD.startsWith('M8.16,3L6.75,4.41')) {
         const crtEnabled = pathD.startsWith('M21,16H3V4H21');
-        return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed: crtEnabled ? 'true' : 'false' };
+        return { kind: 'crt', label: tr('emu.ctrlCrt'), toggle: true, pressed: crtEnabled ? 'true' : 'false' };
       }
 
       // About/Info control (.rvmRight index 1)
       if (pathD.startsWith('M5 3H19C20.1 3')) {
-        return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
+        return { kind: 'about', label: tr('emu.ctrlAbout'), toggle: false, pressed: null, haspopup: 'dialog' };
       }
 
       // Fullscreen control (.rvmRight index 2)
       if (pathD.startsWith('M5,5H10V7H7V10H5V5') || pathD.startsWith('M14,14H19V16H16V19H14V14')) {
         const isFullscreen = Boolean(document.fullscreenElement) || pathD.startsWith('M14,14H19V16H16V19H14V14');
-        return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+        return { kind: 'fullscreen', label: tr('emu.ctrlFullscreen'), toggle: true, pressed: isFullscreen ? 'true' : 'false' };
       }
 
       // Position-based fallbacks if a future CDN update changes SVG paths
       if (isLeft) {
         if (index === 0) {
           const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+          return { kind: 'pause', label: tr('emu.ctrlPause'), toggle: true, pressed };
         }
         if (index === 1) {
           const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed };
+          return { kind: 'mute', label: tr('emu.ctrlMute'), toggle: true, pressed };
         }
       }
       if (isRight) {
         if (index === 0) {
           const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
+          return { kind: 'crt', label: tr('emu.ctrlCrt'), toggle: true, pressed };
         }
         if (index === 1) {
-          return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
+          return { kind: 'about', label: tr('emu.ctrlAbout'), toggle: false, pressed: null, haspopup: 'dialog' };
         }
         if (index === 2) {
           const isFullscreen = Boolean(document.fullscreenElement);
-          return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+          return { kind: 'fullscreen', label: tr('emu.ctrlFullscreen'), toggle: true, pressed: isFullscreen ? 'true' : 'false' };
         }
       }
 
-      return { kind: 'unknown', label: 'Control del emulador', toggle: false, pressed: null };
+      return { kind: 'unknown', label: tr('emu.ctrlUnknown'), toggle: false, pressed: null };
     }
 
     let wasAboutOpen = false;
@@ -1325,7 +1341,7 @@ const latest = allReleases[0];
       if (about) {
         setAttrIfChanged(about, 'role', 'dialog');
         setAttrIfChanged(about, 'aria-modal', 'true');
-        setAttrIfChanged(about, 'aria-label', 'Acerca de Retro Virtual Machine Player');
+        setAttrIfChanged(about, 'aria-label', tr('emu.aboutDialogAria'));
         setAttrIfChanged(about, 'lang', 'en');
 
         let closeBtn = about.querySelector<HTMLButtonElement>('[data-a11y-about-close]');
@@ -1333,9 +1349,7 @@ const latest = allReleases[0];
           closeBtn = document.createElement('button');
           closeBtn.type = 'button';
           closeBtn.className = 'btn rvm-about-close';
-          closeBtn.lang = 'es';
           closeBtn.dataset.a11yAboutClose = '1';
-          closeBtn.textContent = 'Cerrar';
           closeBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -1343,6 +1357,8 @@ const latest = allReleases[0];
           });
           about.appendChild(closeBtn);
         }
+        closeBtn.lang = currentLocale;
+        closeBtn.textContent = tr('emu.aboutClose');
       }
 
       if (isOpen) {
@@ -1350,7 +1366,7 @@ const latest = allReleases[0];
         setAttrIfChanged(aboutBg, 'aria-hidden', null);
         if (!wasAboutOpen) {
           wasAboutOpen = true;
-          announce('Cuadro de diálogo Acerca de RVMPlayer abierto.');
+          announce(tr('emu.aboutOpenedAnnounce'));
           const closeBtn = about?.querySelector<HTMLButtonElement>('[data-a11y-about-close]');
           closeBtn?.focus();
         }
@@ -1362,7 +1378,7 @@ const latest = allReleases[0];
         setAttrIfChanged(aboutBg, 'aria-hidden', 'true');
         if (wasAboutOpen) {
           wasAboutOpen = false;
-          announce('Cuadro de diálogo Acerca de RVMPlayer cerrado.');
+          announce(tr('emu.aboutClosedAnnounce'));
           if (forceRestoreFocus || hadFocusInside) {
             trigger?.focus();
           }
@@ -1378,20 +1394,20 @@ const latest = allReleases[0];
         setAttrIfChanged(
           canvas,
           'aria-label',
-          'Pantalla interactiva del emulador Amstrad CPC 6128 TradAms',
+          tr('emu.canvasAria'),
         );
       });
       root.querySelectorAll<HTMLElement>('.rvmLogo').forEach((logo) => {
         setAttrIfChanged(logo, 'role', 'button');
         setAttrIfChanged(logo, 'tabindex', '0');
-        setAttrIfChanged(logo, 'aria-label', 'Iniciar emulador Amstrad CPC 6128');
+        setAttrIfChanged(logo, 'aria-label', tr('emu.logoAria'));
         logo.querySelectorAll('p').forEach((p) => {
           setAttrIfChanged(p, 'lang', 'en');
         });
         if (!logo.dataset.a11yBound) {
           logo.dataset.a11yBound = '1';
           logo.addEventListener('click', () => {
-            announce('Emulador Amstrad CPC 6128 activado.');
+            announce(tr('emu.logoActivated'));
           });
           logo.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
@@ -1406,7 +1422,7 @@ const latest = allReleases[0];
         setAttrIfChanged(img, 'aria-hidden', 'true');
       });
       root.querySelectorAll('input[type="range"]').forEach((input) => {
-        setAttrIfChanged(input, 'aria-label', 'Volumen del emulador Amstrad CPC');
+        setAttrIfChanged(input, 'aria-label', tr('emu.volumeAria'));
       });
       root.querySelectorAll<HTMLAnchorElement>('.rvmLeft a, .rvmRight a, a:not([href])').forEach((link) => {
         const control = identifyEmulatorControl(link);
@@ -1432,18 +1448,18 @@ const latest = allReleases[0];
             if (kind === 'pause') {
               const nextPressed = link.getAttribute('aria-pressed') === 'true' ? 'false' : 'true';
               setAttrIfChanged(link, 'aria-pressed', nextPressed);
-              announce(nextPressed === 'true' ? 'Emulador en pausa.' : 'Emulador reanudado.');
+              announce(nextPressed === 'true' ? tr('emu.pausedAnnounce') : tr('emu.resumedAnnounce'));
             } else if (kind === 'mute') {
               setTimeout(() => {
                 patchEmulatorA11y(screenEl);
                 const muted = link.getAttribute('aria-pressed') === 'true';
-                announce(muted ? 'Audio silenciado.' : 'Audio activado.');
+                announce(muted ? tr('emu.mutedAnnounce') : tr('emu.unmutedAnnounce'));
               }, 0);
             } else if (kind === 'crt') {
               setTimeout(() => {
                 patchEmulatorA11y(screenEl);
                 const crt = link.getAttribute('aria-pressed') === 'true';
-                announce(crt ? 'Filtro CRT activado.' : 'Filtro CRT desactivado.');
+                announce(crt ? tr('emu.crtOnAnnounce') : tr('emu.crtOffAnnounce'));
               }, 0);
             } else if (kind === 'about') {
               setTimeout(() => {
@@ -1474,7 +1490,7 @@ const latest = allReleases[0];
       patchEmulatorA11y(screenEl);
       if (announceChange && isFullscreen !== lastFullscreenState) {
         lastFullscreenState = isFullscreen;
-        announce(isFullscreen ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
+        announce(isFullscreen ? tr('emu.fullscreenOnAnnounce') : tr('emu.fullscreenOffAnnounce'));
       } else {
         lastFullscreenState = isFullscreen;
       }
@@ -1584,7 +1600,7 @@ const latest = allReleases[0];
     }
 
     function cancelRestart() {
-      announce('Reinicio cancelado.');
+      announce(tr('restart.cancelledAnnounce'));
       focusEmulatorCanvas();
     }
 
@@ -1741,8 +1757,45 @@ const latest = allReleases[0];
       return svg;
     }
 
-    function renderRecoveryPanel({ stage, title, message, statusMessage, canRetry }: RecoveryConfig) {
+    function getRecoveryCopy(state: RecoveryState): {
+      title: string;
+      message: string;
+      statusMessage: string;
+    } {
+      if (state.stage === 'webgl') {
+        return {
+          title: tr('recovery.webglTitle'),
+          message: tr('recovery.webglMessage'),
+          statusMessage: tr('recovery.webglStatus'),
+        };
+      }
+      if (state.stage === 'cdn') {
+        return {
+          title: tr('recovery.cdnTitle'),
+          message: tr('recovery.cdnMessage'),
+          statusMessage: tr('recovery.cdnStatus'),
+        };
+      }
+      if (state.stage === 'disk') {
+        const detail = state.diskStatus ? `HTTP ${state.diskStatus}` : tr('recovery.networkError');
+        return {
+          title: tr('recovery.diskTitle'),
+          message: tr('recovery.diskMessage', { detail }),
+          statusMessage: tr('recovery.diskStatus', { detail }),
+        };
+      }
+      return {
+        title: tr('recovery.runtimeTitle'),
+        message: tr('recovery.runtimeMessage'),
+        statusMessage: tr('recovery.runtimeStatus'),
+      };
+    }
+
+    function renderRecoveryPanel(state: RecoveryState, announceStatus = true) {
       if (!screenEl) return;
+      activeRecovery = state;
+      const { stage, canRetry } = state;
+      const { title, message, statusMessage } = getRecoveryCopy(state);
 
       const panel = document.createElement('div');
       panel.className = 'emu-recovery';
@@ -1768,7 +1821,9 @@ const latest = allReleases[0];
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'btn primary emu-retry-btn';
-        retryBtn.textContent = 'Reintentar carga';
+        retryBtn.textContent = isBooting ? tr('recovery.retrying') : tr('recovery.retry');
+        retryBtn.disabled = isBooting;
+        retryBtn.setAttribute('aria-busy', isBooting ? 'true' : 'false');
         retryBtn.addEventListener('click', () => {
           void bootEmulator({ allowScriptReload: true });
         });
@@ -1779,19 +1834,21 @@ const latest = allReleases[0];
       dskLink.className = canRetry ? 'btn' : 'btn primary';
       dskLink.href = dskUrl;
       dskLink.setAttribute('download', '');
-      dskLink.textContent = 'Descargar .DSK';
+      dskLink.textContent = tr('toolbar.downloadDsk');
       actions.appendChild(dskLink);
 
       const cdtLink = document.createElement('a');
       cdtLink.className = 'btn';
       cdtLink.href = cdtUrl;
       cdtLink.setAttribute('download', '');
-      cdtLink.textContent = 'Descargar .CDT';
+      cdtLink.textContent = tr('toolbar.downloadCdt');
       actions.appendChild(cdtLink);
 
       panel.appendChild(actions);
       screenEl.replaceChildren(panel);
-      announce(statusMessage);
+      if (announceStatus) {
+        announce(statusMessage);
+      }
     }
 
     function setBootControlsBusy(busy: boolean) {
@@ -1802,7 +1859,7 @@ const latest = allReleases[0];
       if (retryBtn) {
         retryBtn.disabled = busy;
         retryBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
-        retryBtn.textContent = busy ? 'Reintentando...' : 'Reintentar carga';
+        retryBtn.textContent = busy ? tr('recovery.retrying') : tr('recovery.retry');
       }
     }
 
@@ -1897,49 +1954,33 @@ const latest = allReleases[0];
 
       try {
         if (!hasWebGL()) {
-          renderRecoveryPanel({
-            stage: 'webgl',
-            title: 'WebGL no disponible en este navegador',
-            message:
-              'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
-            statusMessage: 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
-            canRetry: false,
-          });
+          renderRecoveryPanel({ stage: 'webgl', canRetry: false });
           return false;
         }
 
         if (typeof getRvmPlayer() !== 'function' && allowScriptReload) {
-          announce('Reintentando carga de RVMPlayer...');
+          announce(tr('recovery.retryingRvmAnnounce'));
           await ensureRvmPlayerLoaded();
         }
 
         const rvmPlayer = getRvmPlayer();
         if (typeof rvmPlayer !== 'function') {
-          renderRecoveryPanel({
-            stage: 'cdn',
-            title: 'No se pudo cargar el emulador RVMPlayer',
-            message:
-              'No se pudo conectar con cdn.rvmplayer.org. Comprueba tu conexión o bloqueador de contenido, reintenta la carga o descarga el juego para emulador local.',
-            statusMessage: 'No se pudo cargar el emulador RVMPlayer desde cdn.rvmplayer.org.',
-            canRetry: true,
-          });
+          renderRecoveryPanel({ stage: 'cdn', canRetry: true });
           return false;
         }
 
         const diskCheck = await validateDiskImage(dskUrl);
         if (!diskCheck.ok) {
-          const detail = diskCheck.status ? `HTTP ${diskCheck.status}` : 'error de red';
           renderRecoveryPanel({
             stage: 'disk',
-            title: 'No se pudo descargar la imagen de disco (.DSK)',
-            message: `No se pudo obtener TradAms.dsk (${detail}). Comprueba tu conexión, reintenta la carga o descarga el juego para emulador local.`,
-            statusMessage: `No se pudo descargar TradAms.dsk (${detail}).`,
+            diskStatus: diskCheck.status,
             canRetry: true,
           });
           return false;
         }
 
         try {
+          activeRecovery = null;
           teardownEmulator();
           screenEl.innerHTML = '';
           const session: EmulatorSession = {
@@ -1967,19 +2008,12 @@ const latest = allReleases[0];
           }
         } catch {
           teardownEmulator();
-          renderRecoveryPanel({
-            stage: 'runtime',
-            title: 'Error al iniciar el emulador Amstrad CPC 6128',
-            message:
-              'RVMPlayer encontró un error inesperado al arrancar TradAms. Reintenta la carga o descarga el juego para emulador local.',
-            statusMessage: 'Error al iniciar el emulador Amstrad CPC 6128.',
-            canRetry: true,
-          });
+          renderRecoveryPanel({ stage: 'runtime', canRetry: true });
           return false;
         }
 
         patchEmulatorA11y(screenEl);
-        announce('Emulador Amstrad CPC 6128 iniciado.');
+        announce(tr('emu.startedAnnounce'));
         return true;
       } finally {
         isBooting = false;
@@ -1995,51 +2029,56 @@ const latest = allReleases[0];
       }
 
       clearBootTimers();
+      activeRecovery = null;
       emulatorState = 'booting';
 
       if (launchOverlayEl) launchOverlayEl.hidden = false;
       if (launchIdleEl) launchIdleEl.hidden = true;
       if (launchBootEl) launchBootEl.hidden = false;
-      if (launchFooterTextEl) launchFooterTextEl.textContent = 'Arrancando CPC 6128...';
+      if (launchFooterTextEl) launchFooterTextEl.textContent = tr('launch.footerBooting');
 
-      const initialPhase = options.isRestart
-        ? 'Reiniciando Amstrad CPC 6128...'
-        : 'Iniciando Amstrad CPC 6128...';
-      updateBootProgress(0, initialPhase, true);
+      const initialPhaseKey: TranslationKey = options.isRestart
+        ? 'boot.restarting'
+        : 'boot.starting';
+      activeBootPhaseKey = initialPhaseKey;
+      updateBootProgress(0, tr(initialPhaseKey), true);
 
       const started = await bootEmulator({ allowScriptReload: true });
       if (!started) {
         clearBootTimers();
+        activeBootPhaseKey = null;
         emulatorState = 'error';
         if (launchOverlayEl) launchOverlayEl.hidden = true;
         return;
       }
 
       const bootStartedAt = performance.now();
-      const phases = [
-        { at: 0, text: initialPhase },
-        { at: 28, text: 'Cargando disco TradAms.dsk...' },
-        { at: 62, text: 'Ejecutando run"tradams...' },
-        { at: 88, text: 'Sincronizando audio y teclado...' },
+      const phases: Array<{ at: number; key: TranslationKey }> = [
+        { at: 0, key: initialPhaseKey },
+        { at: 28, key: 'boot.loadingDisk' },
+        { at: 62, key: 'boot.running' },
+        { at: 88, key: 'boot.syncing' },
       ];
 
       bootIntervalId = window.setInterval(() => {
         const elapsed = performance.now() - bootStartedAt;
         const pct = Math.min(99, (elapsed / BOOT_DURATION_MS) * 100);
-        let phaseText = phases[0].text;
+        let phaseKey = phases[0].key;
         for (const phase of phases) {
-          if (pct >= phase.at) phaseText = phase.text;
+          if (pct >= phase.at) phaseKey = phase.key;
         }
-        updateBootProgress(pct, phaseText);
+        activeBootPhaseKey = phaseKey;
+        updateBootProgress(pct, tr(phaseKey));
       }, 100);
 
       bootFinishTimeoutId = window.setTimeout(() => {
         clearBootTimers();
+        activeBootPhaseKey = null;
         updateBootProgress(100);
         emulatorState = 'running';
         if (launchOverlayEl) launchOverlayEl.hidden = true;
         focusEmulatorCanvas();
-        announce('Emulador Amstrad CPC 6128 listo. Teclado y audio activos.');
+        announce(tr('boot.readyAnnounce'));
       }, BOOT_DURATION_MS);
     }
 
@@ -2073,14 +2112,14 @@ const latest = allReleases[0];
     document.getElementById('btn-focus')?.addEventListener('click', () => {
       if (focusEmulatorCanvas({ click: true })) {
         markSessionActive();
-        announce('Teclado y audio del emulador activados.');
+        announce(tr('emu.focusActiveAnnounce'));
         return;
       }
       if (emulatorState === 'idle') {
         launchBtnEl?.focus();
-        announce('Pulsa Jugar en CPC 6128 para iniciar el emulador.');
+        announce(tr('emu.focusIdleAnnounce'));
       } else if (emulatorState === 'booting') {
-        announce('El emulador Amstrad CPC 6128 se está iniciando.');
+        announce(tr('emu.focusBootingAnnounce'));
       }
     });
 
@@ -2094,9 +2133,7 @@ const latest = allReleases[0];
         restartDialog.showModal();
         restartCancelBtn?.focus();
       } else {
-        const confirmed = window.confirm(
-          '¿Reiniciar el Amstrad CPC?\n\nSe perderá la partida actual y el progreso de tiers desbloqueados en memoria RAM.',
-        );
+        const confirmed = window.confirm(`${tr('restart.title')}\n\n${tr('restart.body')}`);
         if (confirmed) {
           executeRestart();
         } else {
@@ -2147,7 +2184,7 @@ const latest = allReleases[0];
         pauseReleaseTimer = undefined;
         target.dispatchEvent(new KeyboardEvent('keyup', eventInit));
       }, 100);
-      announce('Pausa y minimapa alternados (tecla P).');
+      announce(tr('emu.pauseToggledAnnounce'));
     });
 
     btnFullscreen?.addEventListener('click', async () => {
@@ -2155,14 +2192,14 @@ const latest = allReleases[0];
       try {
         if (document.fullscreenElement) {
           if (typeof document.exitFullscreen !== 'function') {
-            announce('Tu navegador no permite salir de pantalla completa desde este botón.');
+            announce(tr('emu.fullscreenExitUnsupported'));
             focusEmulatorCanvas();
             return;
           }
           await document.exitFullscreen();
         } else {
           if (typeof screenEl.requestFullscreen !== 'function') {
-            announce('Tu navegador no admite el modo de pantalla completa.');
+            announce(tr('emu.fullscreenUnsupported'));
             focusEmulatorCanvas();
             return;
           }
@@ -2172,7 +2209,7 @@ const latest = allReleases[0];
         focusEmulatorCanvas();
       } catch {
         syncFullscreenButton();
-        announce('No se pudo cambiar el modo de pantalla completa en este navegador.');
+        announce(tr('emu.fullscreenError'));
         focusEmulatorCanvas();
       }
     });
@@ -2192,6 +2229,7 @@ const latest = allReleases[0];
           markSessionActive();
         },
         announce,
+        getAnnouncement: (visible) => tr(visible ? 'vpad.shownAnnounce' : 'vpad.hiddenAnnounce'),
       });
     }
 
@@ -2312,7 +2350,11 @@ const latest = allReleases[0];
         if (!actionId) return;
         const isCapturing = capturingKbAction === actionId;
         btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = isCapturing ? 'Pulsa tecla...' : formatKeyLabel(config.keyboard[actionId]);
+        btn.textContent = isCapturing ? tr('modal.pressKey') : formatKeyLabel(config.keyboard[actionId]);
+        btn.setAttribute(
+          'aria-label',
+          tr('modal.changeKeyAria', { action: getActionLabel(actionId, currentLocale) }),
+        );
         const row = btn.closest('tr');
         row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
       });
@@ -2322,7 +2364,11 @@ const latest = allReleases[0];
         if (!actionId) return;
         const isCapturing = capturingGpAction === actionId;
         btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = isCapturing ? 'Pulsa botón...' : formatGamepadButton(config.gamepad[actionId]);
+        btn.textContent = isCapturing ? tr('modal.pressButton') : formatGamepadButton(config.gamepad[actionId]);
+        btn.setAttribute(
+          'aria-label',
+          tr('modal.changeButtonAria', { action: getActionLabel(actionId, currentLocale) }),
+        );
         const row = btn.closest('tr');
         row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
       });
@@ -2371,12 +2417,12 @@ const latest = allReleases[0];
       if (pad) {
         gamepadStatusEl.classList.add('connected');
         const label = pad.id ? pad.id.trim() : 'Standard Gamepad';
-        const fullText = `Mando detectado: ${label}`;
+        const fullText = tr('modal.gamepadDetected', { label });
         gamepadStatusText.textContent = fullText;
         gamepadStatusText.title = fullText;
       } else {
         gamepadStatusEl.classList.remove('connected');
-        gamepadStatusText.textContent = 'Sin mando conectado';
+        gamepadStatusText.textContent = tr('modal.gamepadNone');
         gamepadStatusText.removeAttribute('title');
       }
     }
@@ -2405,7 +2451,7 @@ const latest = allReleases[0];
       modalOverlay.hidden = false;
       const firstFocusable = getModalFocusableElements()[0] ?? closeModalBtn;
       firstFocusable?.focus();
-      announce('Modal de configuración de controles abierto.');
+      announce(tr('modal.openedAnnounce'));
     }
 
     function closeControlsModal(announceClose = false) {
@@ -2416,7 +2462,7 @@ const latest = allReleases[0];
       setFeedback(null);
       modalOverlay.hidden = true;
       if (announceClose) {
-        announce('Configuración de controles guardada.');
+        announce(tr('modal.savedAnnounce'));
       }
       (lastFocusedBeforeModal ?? controlsBtn)?.focus();
     }
@@ -2443,8 +2489,8 @@ const latest = allReleases[0];
       saveControlsConfig(config);
       updateControlsCard();
       renderModalState();
-      setFeedback('Controles restablecidos a los valores por defecto (QWERTY).');
-      announce('Controles restablecidos a QWERTY por defecto.');
+      setFeedback(tr('modal.resetFeedback'));
+      announce(tr('modal.resetAnnounce'));
     });
 
     presetButtons.forEach((btn) => {
@@ -2458,8 +2504,8 @@ const latest = allReleases[0];
           updateControlsCard();
           renderModalState();
           const label = btn.textContent?.trim() ?? preset;
-          setFeedback(`Preajuste ${label} aplicado.`);
-          announce(`Preajuste de teclado ${label} aplicado.`);
+          setFeedback(tr('modal.presetApplied', { label }));
+          announce(tr('modal.presetAppliedAnnounce', { label }));
         }
       });
     });
@@ -2481,7 +2527,7 @@ const latest = allReleases[0];
         } else {
           capturingKbAction = actionId;
           capturingGpAction = null;
-          setFeedback(`Pulsa una tecla para "${ACTION_BY_ID[actionId].label}"...`);
+          setFeedback(tr('modal.promptKey', { action: getActionLabel(actionId, currentLocale) }));
         }
         renderModalState();
       });
@@ -2493,8 +2539,8 @@ const latest = allReleases[0];
         if (!actionId) return;
         const pad = getConnectedGamepad();
         if (!pad) {
-          setFeedback('Conecta un mando y pulsa un botón para reasignar.');
-          announce('No hay ningún mando conectado.');
+          setFeedback(tr('modal.connectGamepadHint'));
+          announce(tr('modal.noGamepadAnnounce'));
           return;
         }
         if (capturingGpAction === actionId) {
@@ -2504,7 +2550,7 @@ const latest = allReleases[0];
           capturingGpAction = actionId;
           capturingKbAction = null;
           gpCapturePrevButtons = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.5));
-          setFeedback(`Pulsa un botón del mando para "${ACTION_BY_ID[actionId].label}"...`);
+          setFeedback(tr('modal.promptButton', { action: getActionLabel(actionId, currentLocale) }));
           ensureGamepadLoop();
         }
         renderModalState();
@@ -2518,7 +2564,7 @@ const latest = allReleases[0];
       };
       saveControlsConfig(config);
       renderModalState();
-      announce(`Zona muerta ajustada al ${Math.round(config.deadzone * 100)}%.`);
+      announce(tr('modal.deadzoneAnnounce', { pct: Math.round(config.deadzone * 100) }));
     });
 
     function isEditableElement(el: Element | null): boolean {
@@ -2568,10 +2614,14 @@ const latest = allReleases[0];
             updateControlsCard();
             renderModalState();
             const keyLabel = formatKeyLabel(normalized);
-            const actionLabel = ACTION_BY_ID[targetAction].label;
+            const actionLabel = getActionLabel(targetAction, currentLocale);
             const msg = swappedWith
-              ? `${actionLabel} asignado a ${keyLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
-              : `${actionLabel} asignado a ${keyLabel}.`;
+              ? tr('modal.assignedSwapped', {
+                  action: actionLabel,
+                  input: keyLabel,
+                  swapped: getActionLabel(swappedWith, currentLocale),
+                })
+              : tr('modal.assigned', { action: actionLabel, input: keyLabel });
             setFeedback(msg);
             announce(msg);
             return;
@@ -2672,10 +2722,14 @@ const latest = allReleases[0];
               saveControlsConfig(config);
               renderModalState();
               const btnLabel = formatGamepadButton(idx);
-              const actionLabel = ACTION_BY_ID[targetAction].label;
+              const actionLabel = getActionLabel(targetAction, currentLocale);
               const msg = swappedWith
-                ? `${actionLabel} asignado a ${btnLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
-                : `${actionLabel} asignado a ${btnLabel}.`;
+                ? tr('modal.assignedSwapped', {
+                    action: actionLabel,
+                    input: btnLabel,
+                    swapped: getActionLabel(swappedWith, currentLocale),
+                  })
+                : tr('modal.assigned', { action: actionLabel, input: btnLabel });
               setFeedback(msg);
               announce(msg);
               break;
@@ -2713,7 +2767,7 @@ const latest = allReleases[0];
       ensureGamepadLoop();
       const pad = getConnectedGamepad();
       if (pad) {
-        announce(`Mando conectado: ${pad.id || 'Standard Gamepad'}.`);
+        announce(tr('modal.gamepadConnectedAnnounce', { label: pad.id || 'Standard Gamepad' }));
       }
     });
 
@@ -2724,7 +2778,33 @@ const latest = allReleases[0];
         window.cancelAnimationFrame(gamepadRafId);
         gamepadRafId = null;
       }
-      announce('Mando desconectado.');
+      announce(tr('modal.gamepadDisconnectedAnnounce'));
+    });
+
+    window.addEventListener(LOCALE_CHANGE_EVENT, (event) => {
+      const nextLocale = (event as CustomEvent<{ locale?: Locale }>).detail?.locale;
+      if (nextLocale !== 'es' && nextLocale !== 'en') return;
+      currentLocale = nextLocale;
+      syncFullscreenButton();
+      patchEmulatorA11y(screenEl);
+      updateGamepadStatusUI();
+      renderModalState();
+      if (capturingKbAction) {
+        setFeedback(tr('modal.promptKey', { action: getActionLabel(capturingKbAction, currentLocale) }));
+      } else if (capturingGpAction) {
+        setFeedback(tr('modal.promptButton', { action: getActionLabel(capturingGpAction, currentLocale) }));
+      }
+      if (emulatorState === 'booting') {
+        if (launchFooterTextEl) launchFooterTextEl.textContent = tr('launch.footerBooting');
+        if (activeBootPhaseKey && bootPhaseEl) {
+          bootPhaseEl.textContent = tr(activeBootPhaseKey);
+        }
+      } else if (emulatorState === 'idle' && launchFooterTextEl) {
+        launchFooterTextEl.textContent = tr('launch.footerReady');
+      }
+      if (activeRecovery) {
+        renderRecoveryPanel(activeRecovery, false);
+      }
     });
 
     window.addEventListener('blur', () => {
