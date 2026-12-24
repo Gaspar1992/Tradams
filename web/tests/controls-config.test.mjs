@@ -149,4 +149,70 @@ describe('gamepad evaluation and localStorage persistence', () => {
     );
     assert.deepEqual(dupes, createDefaultControlsConfig());
   });
+
+  it('includes mute (KeyM / Btn 8) in all presets and preserves legacy 8-action saved configs', () => {
+    assert.equal(KEYBOARD_PRESETS.qwerty.mute, 'M');
+    assert.equal(KEYBOARD_PRESETS.azerty.mute, 'M');
+    assert.equal(KEYBOARD_PRESETS.flechas.mute, 'M');
+
+    const remappedMute = resolveKeyboardTranslation({ ...KEYBOARD_PRESETS.qwerty, mute: 'N' }, 'N');
+    assert.equal(remappedMute.mode, 'remap');
+    if (remappedMute.mode === 'remap') {
+      assert.equal(remappedMute.action, 'mute');
+      assert.deepEqual(remappedMute.target, { key: 'm', code: 'KeyM', keyCode: 77, normalizedKey: 'M' });
+    }
+    assert.deepEqual(resolveKeyboardTranslation({ ...KEYBOARD_PRESETS.qwerty, mute: 'N' }, 'M'), { mode: 'block' });
+
+    // Legacy 8-action config without mute inherits default M and Btn 8 without resetting layout
+    const legacy = parseControlsConfig(
+      JSON.stringify({
+        preset: 'personalizado',
+        keyboard: {
+          up: 'I',
+          down: 'K',
+          left: 'J',
+          right: 'L',
+          shoot: 'Space',
+          mine: 'U',
+          dash: 'O',
+          pause: 'Escape',
+        },
+        gamepad: {
+          up: 12,
+          down: 13,
+          left: 14,
+          right: 15,
+          shoot: 0,
+          mine: 1,
+          dash: 2,
+          pause: 9,
+        },
+        deadzone: 0.3,
+      }),
+    );
+    assert.equal(legacy.keyboard.up, 'I');
+    assert.equal(legacy.keyboard.mute, 'M');
+    assert.equal(legacy.gamepad.mute, 8);
+    assert.equal(legacy.deadzone, 0.3);
+
+    // Legacy 8-action config where user already bound M to dash still preserves layout with non-colliding mute key
+    const legacyWithM = parseControlsConfig(
+      JSON.stringify({
+        preset: 'personalizado',
+        keyboard: {
+          up: 'W',
+          down: 'S',
+          left: 'A',
+          right: 'D',
+          shoot: 'Space',
+          mine: 'E',
+          dash: 'M',
+          pause: 'Escape',
+        },
+      }),
+    );
+    assert.equal(legacyWithM.keyboard.dash, 'M');
+    assert.notEqual(legacyWithM.keyboard.mute, 'M');
+    assert.equal(new Set(Object.values(legacyWithM.keyboard)).size, ACTIONS.length);
+  });
 });

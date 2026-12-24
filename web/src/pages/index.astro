@@ -202,12 +202,21 @@ const latest = allReleases[0];
         </button>
         <button
           type="button"
-          class="gamepad-btn action-btn utility action-wide"
+          class="gamepad-btn action-btn utility"
           data-virtual-key="c"
           aria-label="Introducir código en menú (C)"
         >
           <span class="gamepad-key">C</span>
           <span class="gamepad-sub">Código</span>
+        </button>
+        <button
+          type="button"
+          class="gamepad-btn action-btn utility"
+          data-virtual-key="m"
+          aria-label="Silenciar audio (M)"
+        >
+          <span class="gamepad-key">M</span>
+          <span class="gamepad-sub">Audio</span>
         </button>
       </div>
     </div>
@@ -224,6 +233,42 @@ const latest = allReleases[0];
       </svg>
       <span>Pausar / Minimapa (P)</span>
     </button>
+    <div class="audio-control-group" role="group" aria-label="Controles de audio">
+      <button
+        type="button"
+        class="audio-mute-btn"
+        id="btn-mute"
+        aria-pressed="false"
+        aria-label="Silenciar audio (M)"
+      >
+        <svg class="btn-icon" data-icon="unmuted" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg class="btn-icon" data-icon="muted" aria-hidden="true" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <line x1="23" y1="9" x2="17" y2="15"></line>
+          <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+        <span class="mute-label"><span class="mute-action-text">Silenciar</span> (<span data-control-display="mute">M</span>)</span>
+      </button>
+      <span class="audio-divider" aria-hidden="true"></span>
+      <div class="volume-slider-wrap">
+        <input
+          type="range"
+          id="volume-slider"
+          class="volume-slider"
+          min="0"
+          max="100"
+          step="1"
+          value="100"
+          aria-label="Volumen de audio"
+          aria-valuetext="100%"
+        />
+        <span id="volume-readout" class="volume-readout" aria-hidden="true">100%</span>
+      </div>
+    </div>
     <button type="button" class="btn" id="btn-fullscreen" aria-pressed="false">
       <svg class="btn-icon" data-icon="enter" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
@@ -248,7 +293,7 @@ const latest = allReleases[0];
     </button>
   </div>
   <p class="toolbar-hint">
-    Atajo en pantalla completa: <kbd>P</kbd> o <kbd>ESC</kbd> para Pausa &amp; minimapa · El foco vuelve automáticamente al juego
+    Atajo en pantalla completa: <kbd>P</kbd> o <kbd data-control-display="pause">ESC</kbd> para Pausa &amp; minimapa · <kbd data-control-display="mute">M</kbd> para silenciar audio · El foco vuelve automáticamente al juego
   </p>
 
   <dialog
@@ -300,6 +345,7 @@ const latest = allReleases[0];
         <li><kbd data-control-display="dash">Q</kbd> — Dash defensivo</li>
         <li><kbd>P</kbd> / <kbd data-control-display="pause">ESC</kbd> — Pausa &amp; minimapa</li>
         <li><kbd>C</kbd> (en menú) — Introducir código</li>
+        <li><kbd data-control-display="mute">M</kbd> — Silenciar audio</li>
       </ul>
     </div>
     <div class="card">
@@ -721,6 +767,121 @@ const latest = allReleases[0];
     .btn-icon[hidden] {
       display: none;
     }
+    .audio-control-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 36px;
+      padding: 4px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--btn-border);
+      background: var(--panel);
+      color: var(--text);
+      max-width: 100%;
+    }
+    .audio-control-group.is-muted {
+      border-color: var(--accent);
+      background: #102a1d;
+    }
+    .audio-mute-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 4px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 0.85rem;
+      line-height: 1.2;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.15s ease;
+    }
+    .audio-mute-btn:hover {
+      color: var(--accent);
+    }
+    .audio-mute-btn:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 2px;
+    }
+    .audio-mute-btn[aria-pressed="true"] {
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .audio-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+    .volume-slider-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .volume-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 84px;
+      height: 6px;
+      border-radius: 9999px;
+      background: linear-gradient(to right, var(--accent) 0%, var(--accent) 100%, var(--border) 100%, var(--border) 100%);
+      outline: none;
+      cursor: pointer;
+    }
+    .volume-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 9999px;
+      background: var(--accent);
+      border: 1.5px solid #06090d;
+      box-shadow: 0 0 8px rgba(56, 229, 77, 0.75);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+    .volume-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+    .volume-slider::-moz-range-thumb {
+      width: 13px;
+      height: 13px;
+      border-radius: 9999px;
+      background: var(--accent);
+      border: 1.5px solid #06090d;
+      box-shadow: 0 0 8px rgba(56, 229, 77, 0.75);
+      cursor: pointer;
+    }
+    .volume-slider:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 3px;
+    }
+    .volume-slider:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .volume-readout {
+      font-size: 0.78rem;
+      color: var(--accent);
+      min-width: 34px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .audio-control-group.is-fallback .volume-readout {
+      color: var(--muted);
+    }
+    @media (max-width: 480px) {
+      .audio-control-group {
+        gap: 8px;
+        padding: 4px 10px;
+      }
+      .volume-slider {
+        width: 72px;
+      }
+    }
     .toolbar-hint {
       margin: 0 0 18px;
       text-align: center;
@@ -995,6 +1156,15 @@ const latest = allReleases[0];
 
   <script>
     import { createVirtualGamepadController } from '../utils/virtualGamepad';
+    import {
+      getDisplayVolume,
+      getEffectiveGain,
+      readAudioConfig,
+      setAudioVolume,
+      toggleAudioMute,
+      writeAudioConfig,
+      type AudioConfig,
+    } from '../utils/audioConfig';
 
     interface RvmController {
       worker?: Worker;
@@ -1048,6 +1218,9 @@ const latest = allReleases[0];
       controller: RvmController | null;
       listeners: TrackedListener[];
       disposed: boolean;
+      audioContext: AudioContext | null;
+      gainNode: GainNode | null;
+      audioMode: 'pending' | 'webaudio' | 'fallback';
     }
 
     let activeController: RvmController | null = null;
@@ -1097,6 +1270,13 @@ const latest = allReleases[0];
     const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
     const btnFullscreen = fullscreenBtn;
     const btnPause = document.getElementById('btn-pause') as HTMLButtonElement | null;
+    const audioGroupEl = document.querySelector<HTMLElement>('.audio-control-group');
+    const btnMute = document.getElementById('btn-mute') as HTMLButtonElement | null;
+    const volumeSlider = document.getElementById('volume-slider') as HTMLInputElement | null;
+    const volumeReadout = document.getElementById('volume-readout') as HTMLElement | null;
+    let audioConfig: AudioConfig = readAudioConfig(typeof window !== 'undefined' ? window.localStorage : null);
+    let syncingInternalMute = false;
+    let isSliderPointerActive = false;
     let pauseReleaseTimer: number | undefined;
     let lastFullscreenState = Boolean(document.fullscreenElement);
     const restartDialog = document.getElementById('restart-confirm-dialog') as HTMLDialogElement | null;
@@ -1171,6 +1351,119 @@ const latest = allReleases[0];
           </div>
         </div>`;
       announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
+    }
+
+    function isAudioFallbackActive(): boolean {
+      if (activeSession?.audioMode === 'fallback') return true;
+      if (
+        typeof AudioContext === 'undefined' &&
+        typeof (window as Window & { webkitAudioContext?: unknown }).webkitAudioContext === 'undefined'
+      ) {
+        return true;
+      }
+      return false;
+    }
+
+    function syncAudioUI() {
+      const displayPct = getDisplayVolume(audioConfig);
+      const fallbackActive = isAudioFallbackActive();
+      const muteKeyLabel = formatKeyLabel(config?.keyboard?.mute ?? 'M');
+
+      audioGroupEl?.classList.toggle('is-muted', audioConfig.muted);
+      audioGroupEl?.classList.toggle('is-fallback', fallbackActive);
+
+      if (btnMute) {
+        setAttrIfChanged(btnMute, 'aria-pressed', audioConfig.muted ? 'true' : 'false');
+        setAttrIfChanged(
+          btnMute,
+          'aria-label',
+          audioConfig.muted
+            ? `Activar audio (${muteKeyLabel})`
+            : `Silenciar audio (${muteKeyLabel})`,
+        );
+        const actionText = btnMute.querySelector<HTMLElement>('.mute-action-text');
+        if (actionText) {
+          actionText.textContent = audioConfig.muted ? 'Activar' : 'Silenciar';
+        }
+        const unmutedIcon = btnMute.querySelector<SVGElement>('[data-icon="unmuted"]');
+        const mutedIcon = btnMute.querySelector<SVGElement>('[data-icon="muted"]');
+        if (unmutedIcon) unmutedIcon.toggleAttribute('hidden', audioConfig.muted);
+        if (mutedIcon) mutedIcon.toggleAttribute('hidden', !audioConfig.muted);
+      }
+
+      if (volumeSlider) {
+        volumeSlider.disabled = fallbackActive;
+        setAttrIfChanged(volumeSlider, 'aria-disabled', fallbackActive ? 'true' : null);
+        if (fallbackActive) {
+          volumeSlider.title = 'Control de volumen no disponible en modo de respaldo; usa el botón Silenciar.';
+        } else {
+          volumeSlider.removeAttribute('title');
+        }
+        volumeSlider.value = String(displayPct);
+        setAttrIfChanged(
+          volumeSlider,
+          'aria-valuetext',
+          audioConfig.muted ? 'Silenciado (0%)' : `${displayPct}%`,
+        );
+        const fillPct = fallbackActive ? 0 : displayPct;
+        volumeSlider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${fillPct}%, var(--border) ${fillPct}%, var(--border) 100%)`;
+      }
+
+      if (volumeReadout) {
+        volumeReadout.textContent = fallbackActive ? (audioConfig.muted ? 'OFF' : 'ON') : `${displayPct}%`;
+      }
+    }
+
+    function syncFallbackInternalMute(desiredMuted: boolean) {
+      const muteLink = screenEl?.querySelector<HTMLAnchorElement>('[data-a11y-kind="mute"]');
+      if (!muteLink) return;
+      const currentMuted = muteLink.getAttribute('aria-pressed') === 'true';
+      if (currentMuted !== desiredMuted) {
+        syncingInternalMute = true;
+        try {
+          muteLink.click();
+        } finally {
+          window.setTimeout(() => {
+            syncingInternalMute = false;
+          }, 0);
+        }
+      }
+    }
+
+    function applyAudioToSession(session: EmulatorSession | null = activeSession, smooth = true) {
+      if (!session || session.disposed) return;
+
+      if (session.audioMode === 'webaudio' && session.gainNode && session.audioContext) {
+        const targetGain = getEffectiveGain(audioConfig);
+        const { gain } = session.gainNode;
+        const now = session.audioContext.currentTime;
+        try {
+          if (smooth && typeof gain.setTargetAtTime === 'function') {
+            gain.setTargetAtTime(targetGain, now, 0.015);
+          } else if (typeof gain.setValueAtTime === 'function') {
+            gain.setValueAtTime(targetGain, now);
+          } else {
+            gain.value = targetGain;
+          }
+        } catch {
+          gain.value = targetGain;
+        }
+        return;
+      }
+
+      if (session.audioMode === 'fallback') {
+        syncFallbackInternalMute(audioConfig.muted);
+      }
+    }
+
+    function persistAndApplyAudio(next: AudioConfig, options: { announceText?: string; smooth?: boolean } = {}) {
+      audioConfig = next;
+      writeAudioConfig(audioConfig, window.localStorage);
+      syncAudioUI();
+      applyAudioToSession(activeSession, options.smooth ?? true);
+      if (options.announceText) {
+        announce(options.announceText);
+      }
     }
 
     function syncFullscreenButton() {
@@ -1437,6 +1730,11 @@ const latest = allReleases[0];
               setTimeout(() => {
                 patchEmulatorA11y(screenEl);
                 const muted = link.getAttribute('aria-pressed') === 'true';
+                if (!syncingInternalMute && activeSession?.audioMode === 'fallback') {
+                  audioConfig = { ...audioConfig, muted };
+                  writeAudioConfig(audioConfig, window.localStorage);
+                  syncAudioUI();
+                }
                 announce(muted ? 'Audio silenciado.' : 'Audio activado.');
               }, 0);
             } else if (kind === 'crt') {
@@ -1588,8 +1886,69 @@ const latest = allReleases[0];
       focusEmulatorCanvas();
     }
 
+    function attachSessionGainNode(
+      ctx: AudioContext,
+      session: EmulatorSession,
+      origConnect: AudioNode['connect'],
+    ): GainNode | null {
+      if (session.gainNode && session.audioContext === ctx) {
+        return session.gainNode;
+      }
+      if (typeof ctx.createGain !== 'function') return null;
+      try {
+        const gainNode = ctx.createGain();
+        origConnect.call(gainNode, ctx.destination);
+        session.audioContext = ctx;
+        session.gainNode = gainNode;
+        session.audioMode = 'webaudio';
+        applyAudioToSession(session, false);
+        syncAudioUI();
+        return gainNode;
+      } catch {
+        return null;
+      }
+    }
+
+    function interceptAudioConnect<T>(session: EmulatorSession, fn: () => T): T {
+      const audioNodeProto = typeof AudioNode !== 'undefined' ? AudioNode.prototype : undefined;
+      const origConnect = audioNodeProto?.connect;
+      if (!audioNodeProto || typeof origConnect !== 'function') {
+        return fn();
+      }
+
+      const wrappedConnect = function (this: AudioNode, destination: unknown, ...rest: unknown[]) {
+        if (!session.disposed && destination && this.context && destination === this.context.destination) {
+          const ctx = this.context as AudioContext;
+          if (this !== session.gainNode) {
+            const gainNode = attachSessionGainNode(ctx, session, origConnect);
+            if (gainNode) {
+              return (origConnect as (...args: unknown[]) => unknown).call(this, gainNode, ...rest);
+            }
+          }
+        }
+        return (origConnect as (...args: unknown[]) => unknown).call(this, destination, ...rest);
+      };
+
+      audioNodeProto.connect = wrappedConnect as typeof audioNodeProto.connect;
+      try {
+        return fn();
+      } finally {
+        audioNodeProto.connect = origConnect;
+      }
+    }
+
+    function activateAudioFallback(session: EmulatorSession) {
+      if (session.disposed || session.gainNode) return;
+      session.audioMode = 'fallback';
+      syncAudioUI();
+      syncFallbackInternalMute(audioConfig.muted);
+    }
+
     function wrapControllerInitAudio(controller: RvmController, session: EmulatorSession) {
-      if (typeof controller.initAudio !== 'function') return;
+      if (typeof controller.initAudio !== 'function') {
+        activateAudioFallback(session);
+        return;
+      }
       const origInitAudio = controller.initAudio.bind(controller);
       controller.initAudio = () => {
         if (session.disposed) return;
@@ -1598,15 +1957,22 @@ const latest = allReleases[0];
         const origAddModule = audioWorkletProto?.addModule;
 
         if (!audioWorkletProto || typeof origAddModule !== 'function') {
-          captureListeners(window, session, () => origInitAudio());
+          captureListeners(window, session, () =>
+            interceptAudioConnect(session, () => origInitAudio()),
+          );
+          if (!session.gainNode) {
+            activateAudioFallback(session);
+          }
           return;
         }
 
+        let workletModulePending = false;
         const wrappedAddModule = function (
           this: AudioWorklet,
           moduleURL: string | URL,
           options?: WorkletOptions,
         ): Promise<void> {
+          workletModulePending = true;
           const promise = origAddModule.call(this, moduleURL, options);
           const origThen = promise.then.bind(promise);
           promise.then = function <TResult1 = void, TResult2 = never>(
@@ -1617,14 +1983,26 @@ const latest = allReleases[0];
               typeof onFulfilled === 'function'
                 ? (value: void) => {
                     if (session.disposed) return undefined as unknown as TResult1;
-                    return captureListeners(window, session, () => onFulfilled(value));
+                    const result = captureListeners(window, session, () =>
+                      interceptAudioConnect(session, () => onFulfilled(value)),
+                    );
+                    if (!session.gainNode) {
+                      activateAudioFallback(session);
+                    }
+                    return result;
                   }
                 : onFulfilled;
             const guardedRejected =
               typeof onRejected === 'function'
-                ? onRejected
+                ? (err: unknown) => {
+                    if (!session.disposed && !session.gainNode) {
+                      activateAudioFallback(session);
+                    }
+                    return onRejected(err);
+                  }
                 : (err: unknown) => {
                     if (session.disposed) return undefined as unknown as TResult2;
+                    activateAudioFallback(session);
                     throw err;
                   };
             return origThen(guardedFulfilled, guardedRejected);
@@ -1634,9 +2012,15 @@ const latest = allReleases[0];
 
         audioWorkletProto.addModule = wrappedAddModule;
         try {
-          captureListeners(window, session, () => origInitAudio());
+          captureListeners(window, session, () =>
+            interceptAudioConnect(session, () => origInitAudio()),
+          );
         } finally {
           audioWorkletProto.addModule = origAddModule;
+        }
+
+        if (!workletModulePending && !session.gainNode) {
+          activateAudioFallback(session);
         }
       };
     }
@@ -1647,6 +2031,8 @@ const latest = allReleases[0];
 
       if (session) {
         session.disposed = true;
+        session.gainNode = null;
+        session.audioContext = null;
       }
 
       if (controller) {
@@ -1946,6 +2332,9 @@ const latest = allReleases[0];
             controller: null,
             listeners: [],
             disposed: false,
+            audioContext: null,
+            gainNode: null,
+            audioMode: 'pending',
           };
           const controller = captureListeners(document, session, () =>
             captureListeners(window, session, () =>
@@ -1979,6 +2368,8 @@ const latest = allReleases[0];
         }
 
         patchEmulatorA11y(screenEl);
+        syncAudioUI();
+        applyAudioToSession(activeSession, false);
         announce('Emulador Amstrad CPC 6128 iniciado.');
         return true;
       } finally {
@@ -2150,6 +2541,43 @@ const latest = allReleases[0];
       announce('Pausa y minimapa alternados (tecla P).');
     });
 
+    btnMute?.addEventListener('click', () => {
+      const next = toggleAudioMute(audioConfig);
+      persistAndApplyAudio(next, {
+        announceText: next.muted
+          ? 'Audio silenciado.'
+          : `Audio activado al ${getDisplayVolume(next)}%.`,
+      });
+      focusEmulatorCanvas();
+    });
+
+    volumeSlider?.addEventListener('pointerdown', () => {
+      isSliderPointerActive = true;
+    });
+
+    volumeSlider?.addEventListener('input', () => {
+      const parsed = Number.parseInt(volumeSlider.value, 10);
+      const next = setAudioVolume(audioConfig, parsed);
+      persistAndApplyAudio(next, { smooth: true });
+    });
+
+    volumeSlider?.addEventListener('change', () => {
+      const pct = getDisplayVolume(audioConfig);
+      announce(audioConfig.muted ? 'Audio silenciado (0%).' : `Volumen ajustado al ${pct}%.`);
+      if (isSliderPointerActive) {
+        isSliderPointerActive = false;
+        focusEmulatorCanvas();
+      }
+    });
+
+    const releaseSliderFocus = () => {
+      if (!isSliderPointerActive) return;
+      isSliderPointerActive = false;
+      focusEmulatorCanvas();
+    };
+    volumeSlider?.addEventListener('pointerup', releaseSliderFocus);
+    volumeSlider?.addEventListener('pointercancel', releaseSliderFocus);
+
     btnFullscreen?.addEventListener('click', async () => {
       if (!screenEl) return;
       try {
@@ -2282,11 +2710,12 @@ const latest = allReleases[0];
 
     function updateControlsCard() {
       for (const action of ACTIONS) {
-        const el = document.querySelector<HTMLElement>(`[data-control-display="${action.id}"]`);
-        if (el) {
-          el.textContent = formatKeyLabel(config.keyboard[action.id]);
-        }
+        const label = formatKeyLabel(config.keyboard[action.id]);
+        document.querySelectorAll<HTMLElement>(`[data-control-display="${action.id}"]`).forEach((el) => {
+          el.textContent = label;
+        });
       }
+      syncAudioUI();
     }
 
     function setFeedback(message: string | null) {

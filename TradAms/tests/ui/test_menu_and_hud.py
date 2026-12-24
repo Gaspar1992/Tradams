@@ -337,3 +337,63 @@ def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsV
     vm.call("draw_sentence", hl=msg_addr)
     assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
     assert vm.read_u8(sv_addr) == 25
+
+
+def test_main_menu_draws_and_clears_m_mute_keycap(vm: TradAmsVM) -> None:
+    """Verify M keycap (x=16, y=156) and MUTE label (x=20, y=156) render and clear cleanly."""
+    vm.call("draw_main_senteces_menu")
+    mute_vram = []
+    for x_pos in (16, 20):
+        vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(156 << 8) | x_pos)
+        assert vm.read_u8(vm.cpu.hl) != 0, f"Expected non-zero glyph at x={x_pos}, y=156"
+        mute_vram.append(vm.cpu.hl)
+
+    vm.call("clear_main_menu_sentences")
+    for addr in mute_vram:
+        assert vm.read_u8(addr) == 0
+
+
+def test_audio_mute_toggle_dispatches_row2_hud_banner_outside_isr(vm: TradAmsVM) -> None:
+    """Verify Key_M sets audio_mute_hud_pending and hud_update_msg_asm shows a 50-tick row-2 banner."""
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 0
+
+    kbd_state = {"line": 0, "m_pressed": True}
+
+    def on_out(port: int, val: int) -> None:
+        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
+            kbd_state["line"] = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
+            return 0xFF ^ 0x40  # Key_M = 0x4004
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    # Toggle mute ON via keyboard_function (ISR path): sets pending flag without drawing yet
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 1
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+    # Main loop dispatches HUD message safely via hud_update_msg_asm ("AUDIO OFF")
+    vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_box_nonzero_count(30, 12, 20, 6) > 0
+
+    # Release and press Key_M again -> toggles mute OFF and dispatches "AUDIO ON"
+    kbd_state["m_pressed"] = False
+    vm.call("keyboard_function")
+    kbd_state["m_pressed"] = True
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 1
+
+    vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_box_nonzero_count(30, 12, 20, 6) > 0
