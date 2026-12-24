@@ -1022,10 +1022,12 @@ const latest = allReleases[0];
       parseControlsConfig,
       resolveKeyboardTranslation,
       serializeControlsConfig,
+      shouldPollGamepad,
       type ActionId,
       type BuiltinPresetName,
       type ControlsConfig,
       type EmulatorKeySpec,
+      type EmulatorLifecycleState,
     } from '../utils/controlsConfig';
 
     type RvmPlayerFn = (
@@ -1090,7 +1092,7 @@ const latest = allReleases[0];
     const WARP_FRAMES = 50 * 8;
     const BOOT_DURATION_MS = (WARP_FRAMES / 50) * 1000;
 
-    type EmulatorState = 'idle' | 'booting' | 'running' | 'error';
+    type EmulatorState = EmulatorLifecycleState;
     let emulatorState: EmulatorState = 'idle';
     let bootIntervalId: number | null = null;
     let bootFinishTimeoutId: number | null = null;
@@ -1158,6 +1160,7 @@ const latest = allReleases[0];
       if (!screenEl) return;
       clearBootTimers();
       emulatorState = 'error';
+      stopGamepadLoop();
       if (launchOverlayEl) launchOverlayEl.hidden = true;
       screenEl.innerHTML = `
         <div style="padding:28px;color:#e2e8f0;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:12px;">
@@ -1642,6 +1645,7 @@ const latest = allReleases[0];
     }
 
     function teardownEmulator() {
+      stopGamepadLoop();
       const session = activeSession;
       const controller = activeController ?? session?.controller ?? null;
 
@@ -1996,6 +2000,7 @@ const latest = allReleases[0];
 
       clearBootTimers();
       emulatorState = 'booting';
+      stopGamepadLoop();
 
       if (launchOverlayEl) launchOverlayEl.hidden = false;
       if (launchIdleEl) launchIdleEl.hidden = true;
@@ -2011,6 +2016,7 @@ const latest = allReleases[0];
       if (!started) {
         clearBootTimers();
         emulatorState = 'error';
+        stopGamepadLoop();
         if (launchOverlayEl) launchOverlayEl.hidden = true;
         return;
       }
@@ -2039,6 +2045,7 @@ const latest = allReleases[0];
         emulatorState = 'running';
         if (launchOverlayEl) launchOverlayEl.hidden = true;
         focusEmulatorCanvas();
+        ensureGamepadLoop();
         announce('Emulador Amstrad CPC 6128 listo. Teclado y audio activos.');
       }, BOOT_DURATION_MS);
     }
@@ -2049,6 +2056,7 @@ const latest = allReleases[0];
         return;
       }
       emulatorState = 'idle';
+      stopGamepadLoop();
       if (launchOverlayEl) launchOverlayEl.hidden = false;
       if (launchIdleEl) launchIdleEl.hidden = false;
       if (launchBootEl) launchBootEl.hidden = true;
@@ -2242,6 +2250,7 @@ const latest = allReleases[0];
     const syntheticEvents = new WeakSet<Event>();
     const heldKeyboardActions = new Map<string, ActionId>();
     const heldGamepadActions = new Set<ActionId>();
+    const nextGamepadActions = new Set<ActionId>();
     let gamepadRafId: number | null = null;
     let gpCapturePrevButtons: boolean[] = [];
 
@@ -2339,6 +2348,7 @@ const latest = allReleases[0];
       activeTab = nextTab;
       capturingKbAction = null;
       capturingGpAction = null;
+      stopGamepadLoop();
       setFeedback(null);
 
       tabButtons.forEach((btn) => {
@@ -2393,12 +2403,12 @@ const latest = allReleases[0];
 
     function openControlsModal() {
       if (!modalOverlay || isModalOpen) return;
-      releaseAllSyntheticKeys();
       lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
       isModalOpen = true;
       capturingKbAction = null;
       capturingGpAction = null;
       highlightedAction = null;
+      stopGamepadLoop();
       setFeedback(null);
       updateGamepadStatusUI();
       renderModalState();
@@ -2419,6 +2429,11 @@ const latest = allReleases[0];
         announce('Configuración de controles guardada.');
       }
       (lastFocusedBeforeModal ?? controlsBtn)?.focus();
+      if (canPollGamepad()) {
+        ensureGamepadLoop();
+      } else {
+        stopGamepadLoop();
+      }
     }
 
     controlsBtn?.addEventListener('click', openControlsModal);
@@ -2440,6 +2455,7 @@ const latest = allReleases[0];
       capturingKbAction = null;
       capturingGpAction = null;
       highlightedAction = null;
+      stopGamepadLoop();
       saveControlsConfig(config);
       updateControlsCard();
       renderModalState();
@@ -2481,6 +2497,7 @@ const latest = allReleases[0];
         } else {
           capturingKbAction = actionId;
           capturingGpAction = null;
+          stopGamepadLoop();
           setFeedback(`Pulsa una tecla para "${ACTION_BY_ID[actionId].label}"...`);
         }
         renderModalState();
@@ -2499,6 +2516,7 @@ const latest = allReleases[0];
         }
         if (capturingGpAction === actionId) {
           capturingGpAction = null;
+          stopGamepadLoop();
           setFeedback(null);
         } else {
           capturingGpAction = actionId;
@@ -2650,12 +2668,34 @@ const latest = allReleases[0];
       true,
     );
 
+    function canPollGamepad(pad: Gamepad | null = getConnectedGamepad()): boolean {
+      return shouldPollGamepad({
+        isDocumentVisible: !document.hidden,
+        hasConnectedGamepad: pad !== null,
+        emulatorState,
+        isModalOpen,
+        capturingGpAction,
+      });
+    }
+
+    function stopGamepadLoop() {
+      if (gamepadRafId !== null) {
+        window.cancelAnimationFrame(gamepadRafId);
+        gamepadRafId = null;
+      }
+      releaseAllSyntheticKeys();
+    }
+
     function pollGamepadFrame() {
+      gamepadRafId = null;
       const pad = getConnectedGamepad();
       if (!pad) {
-        gamepadRafId = null;
         releaseAllSyntheticKeys();
         updateGamepadStatusUI();
+        return;
+      }
+      if (!canPollGamepad(pad)) {
+        releaseAllSyntheticKeys();
         return;
       }
 
@@ -2684,14 +2724,14 @@ const latest = allReleases[0];
           gpCapturePrevButtons = pressedNow;
         }
       } else {
-        const nextPressed = evaluateGamepadActions(pad, config.gamepad, config.deadzone);
+        const nextPressed = evaluateGamepadActions(pad, config.gamepad, config.deadzone, nextGamepadActions);
         for (const actionId of nextPressed) {
           if (!heldGamepadActions.has(actionId)) {
             heldGamepadActions.add(actionId);
             dispatchEmulatorKey('keydown', ACTION_BY_ID[actionId].target);
           }
         }
-        for (const actionId of Array.from(heldGamepadActions)) {
+        for (const actionId of heldGamepadActions) {
           if (!nextPressed.has(actionId)) {
             heldGamepadActions.delete(actionId);
             dispatchEmulatorKey('keyup', ACTION_BY_ID[actionId].target);
@@ -2699,11 +2739,13 @@ const latest = allReleases[0];
         }
       }
 
-      gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
+      if (canPollGamepad(pad)) {
+        gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
+      }
     }
 
     function ensureGamepadLoop() {
-      if (gamepadRafId === null && getConnectedGamepad()) {
+      if (gamepadRafId === null && canPollGamepad()) {
         gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
       }
     }
@@ -2718,11 +2760,11 @@ const latest = allReleases[0];
     });
 
     window.addEventListener('gamepaddisconnected', () => {
-      releaseAllSyntheticKeys();
       updateGamepadStatusUI();
-      if (!getConnectedGamepad() && gamepadRafId !== null) {
-        window.cancelAnimationFrame(gamepadRafId);
-        gamepadRafId = null;
+      if (!canPollGamepad()) {
+        stopGamepadLoop();
+      } else {
+        releaseAllSyntheticKeys();
       }
       announce('Mando desconectado.');
     });
@@ -2733,7 +2775,9 @@ const latest = allReleases[0];
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        releaseAllSyntheticKeys();
+        stopGamepadLoop();
+      } else {
+        ensureGamepadLoop();
       }
     });
 
