@@ -2,6 +2,7 @@
 import { getCollection } from 'astro:content';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ControlsModal from '../components/ControlsModal.astro';
+import { getTitleLangAttr } from '../utils/releaseLang';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const allReleases = (await getCollection('releases')).sort((a, b) => b.data.order - a.data.order);
@@ -273,7 +274,7 @@ const latest = allReleases[0];
   {latest && (
     <section class="card telemetry-strip">
       <div class="telemetry-head">
-        <span>Última versión: <strong>{latest.data.version}</strong> — <span lang="en">{latest.data.title}</span></span>
+        <span>Última versión: <strong>{latest.data.version}</strong> — <span lang={getTitleLangAttr(latest.data.titleLang)}>{latest.data.title}</span></span>
         <a href={`${base}/releases/${latest.id}`}>Leer devlog técnico →</a>
       </div>
       <div class="stats">
