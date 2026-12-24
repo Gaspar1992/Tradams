@@ -289,3 +289,73 @@ def test_secret_wall_randomizes_across_rng_seeds_and_draws_multistroke_crack(vm:
     # Left glitch accent notch (bx+0, by+6..by+7) = 0x0F
     assert vm.read_u8(vm.cpc_vram_addr(bx, by + 6)) == 0x0F
 
+
+def test_temple_and_bet_denial_banners_sfx_and_debounce(vm: TradAmsVM) -> None:
+    """Verify Temple (<2 HP) and Bet (<2 bits) set sr_cooldown=25, play SFX_DENY (10), and show NEED 2HP / NEED BITS."""
+    def _render_symbol_row2(sym: str) -> list[bytes]:
+        tmp = TradAmsVM()
+        tmp.call("hud_show_msg_asm", hl=tmp.addr(sym))
+        return [tmp.read_bytes(tmp.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    need_hp_vram = _render_symbol_row2("SR_MSG_NEED_HP")
+    need_bits_vram = _render_symbol_row2("SR_MSG_NEED_BITS")
+
+    # Temple denial with 1 HP (< 2)
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("player_life"), 1)
+    vm.write_u8(vm.addr("sr_mode"), 2)      # TEMPLE
+    vm.write_u8(vm.addr("sr_cooldown"), 0)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("update_special_room_asm")
+
+    assert vm.read_u8(vm.addr("player_life")) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 2
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 25
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == need_hp_vram
+
+    # Next frame in Temple: debounced by sr_cooldown
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("update_special_room_asm")
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+    # Bet denial with 1 bit (< 2)
+    vm.write_u8(vm.addr("player_bag"), 1)
+    vm.write_u8(vm.addr("sr_mode"), 3)      # BET
+    vm.write_u8(vm.addr("sr_mode") + 2, 3)  # sr_uses = 3
+    vm.write_u8(vm.addr("sr_cooldown"), 0)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("update_special_room_asm")
+
+    assert vm.read_u8(vm.addr("player_bag")) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 3
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 25
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == need_bits_vram
+
+    # Next frame in Bet: debounced by sr_cooldown
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("update_special_room_asm")
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+

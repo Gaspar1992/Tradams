@@ -265,6 +265,8 @@ set_new_initial_pos:
 	xor a
 	ld hl , #actual_action
 	ld (hl) , a
+	ld (door_deny_cd) , a
+	ld (shop_deny_cd) , a
 	ld hl , #door_entry_cd
 	ld (hl) , #15
 ret
@@ -375,6 +377,8 @@ ret
 .globl enter_store_banner_asm
 .globl setup_room_spikes_asm
 .globl door_entry_cd
+.globl door_deny_cd
+.globl shop_deny_cd
 .globl actual_action
 .globl spawn_puzzle_wave_asm
 .globl music_room_theme_asm

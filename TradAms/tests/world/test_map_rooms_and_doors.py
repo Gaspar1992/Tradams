@@ -587,3 +587,102 @@ def test_dr_patch_doors_matches_initial_room_construction(vm: TradAmsVM) -> None
             f"_dr_patch_doors mismatch at (x=0x{slot[0]:02X}, y=0x{slot[1]:02X})"
         )
 
+
+def test_locked_door_denial_banner_sfx_debounce_and_room_entry_reset(vm: TradAmsVM) -> None:
+    """Verify locked door with 0 keys plays SFX_DENY (10), shows NEED KEY, debounces 25 ticks, and resets on room entry."""
+    ref = TradAmsVM()
+    ref.call("hud_show_msg_asm", hl=ref.addr("DOOR_MSG_NEED_KEY"))
+    expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("player_bag") + 1, 0)  # 0 keys
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("door_deny_cd"), 0)
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x0F)
+    vm.write_bytes(vm.addr("EXISTING_DOORS"), [0, 0xFF, 0xFF, 0xFF])  # locked left door
+    lx = vm.read_u8(vm.addr("left_door_position"))
+    ly = vm.read_u8(vm.addr("left_door_position") + 3)
+    vm.write_entity(vm.addr("player_position"), x=lx, w=4, y=ly, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("doors_collision_asm")
+
+    assert vm.read_u8(vm.addr("EXISTING_DOORS")) == 0
+    assert vm.read_u8(vm.addr("change_room")) == 0
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 25
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == expected_row2
+
+    # Next frame while still pushing into door: debounced (no SFX or banner spam)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+    # Tick down remaining 24 frames: on the 24th frame cd drops 1->0 and re-triggers denial
+    for _ in range(23):
+        vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 25
+
+    # Room transition via update_actual_room resets door_deny_cd and shop_deny_cd to 0
+    vm.write_u8(vm.addr("shop_deny_cd"), 20)
+    vm.write_u8(vm.addr("change_room"), 1)  # CONNECT_RIGHT
+    vm.write_bytes(0x9000, [2, 0x0F, 1, 1])  # finished connector room
+    vm.call("update_actual_room", hl=0x9000, ix=vm.addr("actual_room"))
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 0
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 0
+
+
+def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAmsVM) -> None:
+    """Verify touching an unaffordable shop item plays SFX_DENY (10), shows NEED BITS, and debounces 25 ticks."""
+    ref = TradAmsVM()
+    ref.call("hud_show_msg_asm", hl=ref.addr("OBJ_MSG_NEED_BITS"))
+    expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("player_bag"), 1)  # < price 2
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("objects_collision_asm")
+
+    assert vm.read_u8(vm.addr("all_objects")) != 0
+    assert vm.read_u8(vm.addr("player_bag")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 25
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == expected_row2
+
+    # Next frame while still touching item: debounced
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+    # Leaving the room (hide_room_objects_asm) clears shop_deny_cd
+    vm.call("hide_room_objects_asm")
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 0
+
+
