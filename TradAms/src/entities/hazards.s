@@ -27,6 +27,8 @@
 .globl try_blast_locked_doors_asm
 .globl destroy_obstacles_near_asm
 .globl extract_entity_last_aabb_asm
+.globl _ovl_ent_lx2
+.globl _ovl_ent_ly
 
 enemy_bullet_sprite:
     .db #0x66, #0xff, #0xff, #0x66
@@ -777,7 +779,29 @@ _mm_active:
     ;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _mh_ly=ly, _mh_ly2=ly+h]
     call extract_entity_last_aabb_asm
     ld (_mh_ly) , hl
+    call _mm_scan_body
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    pop af
+ret
 
+;;===============================================================================
+;; MARK_MINES_DIRTY_IF_OVERLAP_AABB_ASM
+;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2.
+;; Clobbers: AF, BC, DE, HL, IX (preserves IY).
+;;===============================================================================
+mark_mines_dirty_if_overlap_aabb_asm::
+    ld a  , (enemy_mines_active)
+    ld hl , #player_mines_active
+    or (hl)
+    ret z
+    ld de , (_ovl_ent_lx2)
+    ld hl , (_ovl_ent_ly)
+    ld (_mh_ly) , hl
+_mm_scan_body:
     ld a  , (enemy_mines_active)
     or a
     jr z  , _mm_chk_player
@@ -817,7 +841,7 @@ _mm_eh_next:
 _mm_chk_player:
     ld a  , (player_mines_active)
     or a
-    jr z  , _mm_done
+    ret z
     ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _mm_pm_loop:
@@ -854,13 +878,6 @@ _mm_pm_next:
     pop de
     sla c
     djnz _mm_pm_loop
-_mm_done:
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 
 ;;===============================================================================

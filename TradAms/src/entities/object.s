@@ -242,6 +242,9 @@ object_room_variant:: .db #0
 .globl Sentences_values
 .globl int_to_string_asm
 .globl draw_sentence
+.globl _ovl_ent_lx2
+.globl _ovl_ent_ly
+.globl extract_entity_last_aabb_asm
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
 .globl check_obstacle_collision_asm
@@ -803,17 +806,43 @@ mark_objects_dirty_if_overlap_asm::
     push af
     ld a  , (dirty_groups)
     bit 1 , a
-    jp nz , _mod_ret
+    jr nz , _mod_ret
     ld a  , (active_objects_count)
     or a
-    jp z  , _mod_ret
+    jr z  , _mod_ret
     push bc
     push de
     push hl
     push ix
     push iy
-    push hl
-    pop ix                      ;; IX = cleaned TEntity
+    call extract_entity_last_aabb_asm
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , hl
+    call _mod_scan_aabb
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+_mod_ret:
+    pop af
+ret
+
+;;===============================================================================
+;; MARK_OBJECTS_DIRTY_IF_OVERLAP_AABB_ASM
+;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2:
+;;   0(ix) = lx + w, 1(ix) = lx, 2(ix) = ly, 3(ix) = ly + h.
+;; Clobbers: AF, BC, DE, HL, IX, IY.
+;;===============================================================================
+mark_objects_dirty_if_overlap_aabb_asm::
+    ld a  , (dirty_groups)
+    bit 1 , a
+    ret nz
+    ld a  , (active_objects_count)
+    or a
+    ret z
+_mod_scan_aabb:
+    ld ix , #_ovl_ent_lx2       ;; IX -> [lx+w, lx, ly, ly+h]
     ld hl , #all_objects
     ld b  , #number_of_objects
     ld c  , #0
@@ -852,10 +881,9 @@ _mod_x_chk:
     ld a  , 0(iy)
     add e
     dec a
-    cp 2(ix)
+    cp 1(ix)
     jr c  , _mod_no_hit
-    ld a  , 2(ix)
-    add 1(ix)
+    ld a  , 0(ix)
     dec a
     cp 0(iy)
     jr c  , _mod_no_hit
@@ -874,10 +902,9 @@ _mod_y_chk:
     ld a  , 3(iy)
     add d
     dec a
-    cp 5(ix)
+    cp 2(ix)
     jr c  , _mod_no_hit
-    ld a  , 5(ix)
-    add 4(ix)
+    ld a  , 3(ix)
     dec a
     cp 3(iy)
     jr c  , _mod_no_hit
@@ -885,7 +912,7 @@ _mod_y_chk:
     pop hl
     ld hl , #dirty_groups
     set 1 , (hl)
-    jr _mod_done
+    ret
 _mod_no_hit:
     pop bc
     pop hl
@@ -893,12 +920,4 @@ _mod_next:
     inc hl
     inc c
     djnz _mod_loop
-_mod_done:
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-_mod_ret:
-    pop af
 ret

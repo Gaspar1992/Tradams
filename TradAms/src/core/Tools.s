@@ -34,6 +34,18 @@ MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 mask_lut_ready:: .db #0
 _dmb_fill:       .db #0
+;; Shared precomputed AABB scratch for mark_overlap_dirty_entity_asm fast-paths.
+;; Kept separate from enemy_render.s (_ovl_ly/_ovl_ly2) so non-erase enemy
+;; overlap checks cannot collide with erase bookkeeping.
+;; Layout (little-endian 16-bit pair order for ld (nn),de and ld (nn),bc):
+;;   +0 _ovl_ent_lx2 : lx + w  (E)
+;;   +1 _ovl_ent_lx  : lx      (D)
+;;   +2 _ovl_ent_ly  : ly      (C / L)
+;;   +3 _ovl_ent_ly2 : ly + h  (B / H)
+_ovl_ent_lx2::   .db #0
+_ovl_ent_lx::    .db #0
+_ovl_ent_ly::    .db #0
+_ovl_ent_ly2::   .db #0
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -41,10 +53,10 @@ _dmb_fill:       .db #0
 .globl StringBuffer
 .globl check_obstacle_collision_asm
 
-.globl mark_special_dirty_if_overlap_asm
-.globl mark_objects_dirty_if_overlap_asm
-.globl mark_enemies_dirty_if_overlap_asm
-.globl mark_mines_dirty_if_overlap_asm
+.globl mark_special_dirty_if_overlap_aabb_asm
+.globl mark_objects_dirty_if_overlap_aabb_asm
+.globl mark_enemies_dirty_if_overlap_aabb_asm
+.globl mark_mines_dirty_if_overlap_aabb_asm
 .globl player_position
 .globl set_stairs
 .globl exit_position
@@ -155,17 +167,53 @@ ret
 ;; Preserves: AF, BC, DE, HL, IX, IY.
 ;; ============================================================================
 mark_overlap_dirty_entity_asm::
-    call mark_floor_heal
-    call mark_special_dirty_if_overlap_asm
-    call mark_objects_dirty_if_overlap_asm
-    call mark_enemies_dirty_if_overlap_asm
-    call mark_player_dirty_if_overlap_asm
     push af
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    ;; Extract last-position AABB once: D = lx, E = lx + w, C = ly, B = ly + h.
+    ;; HL advances by +5 to (orig_TEntity + 5) for the player self-clean check.
+    inc hl                          ;; +1 = w
+    ld a  , (hl)                    ;; A = w
+    inc hl                          ;; +2 = lx
+    ld d  , (hl)                    ;; D = lx
+    add d
+    ld e  , a                       ;; E = lx + w
+    inc hl                          ;; +3 = y
+    inc hl                          ;; +4 = h
+    ld a  , (hl)                    ;; A = h
+    inc hl                          ;; +5 = ly
+    ld c  , (hl)                    ;; C = ly
+    add c
+    ld b  , a                       ;; B = ly + h
+    ;; Publish shared AABB scratch for object / enemy / mine fast-paths
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , bc
+    ;; 1. Floor decor (reads D, E, B, C; preserves BC, DE, HL)
+    call _mark_floor_heal_aabb
+    ;; 2. Player overlap (reads HL=orig+5, D, E, B, C; preserves BC, DE)
+    call _mark_player_dirty_aabb
+    ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE)
     ld a  , (set_stairs)
     or a
-    call nz , _mark_stairs_dirty_if_overlap
+    call nz , _mark_stairs_dirty_aabb
+    ;; 4. Special room / spikes overlap (reads C=ly, B=ly+h; preserves BC, DE)
+    call mark_special_dirty_if_overlap_aabb_asm
+    ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_objects_dirty_if_overlap_aabb_asm
+    ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_enemies_dirty_if_overlap_aabb_asm
+    ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_mines_dirty_if_overlap_aabb_asm
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
     pop af
-    jp   mark_mines_dirty_if_overlap_asm
+ret
 
 ;; ============================================================================
 ;; clean_last_position_entity
@@ -306,21 +354,17 @@ _feb12_loop:
 ;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
 ;; Input: HL => cleaned TEntity (x,w,lx,y,h,ly). Sets player_dirty_after=1 if
 ;; the cleaned rect overlaps player_position (ignoring self-clean of player).
+;; Exits immediately when player_dirty_after is already non-zero.
 ;; Preserves: AF, BC, DE, HL, IX, IY.
 ;;===============================================================================
 mark_player_dirty_if_overlap_asm:
     push af
+    ld a  , (player_dirty_after)
+    or a
+    jr nz , _mpd_ret_af
     push bc
     push de
     push hl
-    ld de , #player_position
-    ld a  , h
-    cp d
-    jr nz , _mpd_chk
-    ld a  , l
-    cp e
-    jr z  , _mpd_done
-_mpd_chk:
     inc hl
     ld a  , (hl)                    ;; w
     inc hl
@@ -331,94 +375,89 @@ _mpd_chk:
     inc hl
     ld a  , (hl)                    ;; h
     inc hl
-    ld b  , (hl)                    ;; B = ly
-    add b
-    ld c  , a                       ;; C = ly + h
+    ld c  , (hl)                    ;; C = ly
+    add c
+    ld b  , a                       ;; B = ly + h
+    call _mark_player_dirty_aabb_chk
+    pop hl
+    pop de
+    pop bc
+_mpd_ret_af:
+    pop af
+ret
 
+;; Fast-path: HL = cleaned TEntity + 5, D = lx, E = lx + w, C = ly, B = ly + h.
+;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
+_mark_player_dirty_aabb:
+    ld a  , (player_dirty_after)
+    or a
+    ret nz
+_mark_player_dirty_aabb_chk:
+    ld a  , h
+    cp #>(player_position + 5)
+    jr nz , _mpd_aabb_test
+    ld a  , l
+    cp #<(player_position + 5)
+    ret z
+_mpd_aabb_test:
     ld hl , #player_position
     ld a  , (hl)                    ;; px
     cp e
-    jr nc , _mpd_done
+    ret nc
     inc hl
     add (hl)                        ;; px + pw
     dec hl
     cp d
-    jr c  , _mpd_done
-    jr z  , _mpd_done
+    ret c
+    ret z
     inc hl
     inc hl
     inc hl
     ld a  , (hl)                    ;; py
-    cp c
-    jr nc , _mpd_done
+    cp b
+    ret nc
     inc hl
     add (hl)                        ;; py + ph
-    cp b
-    jr c  , _mpd_done
-    jr z  , _mpd_done
+    cp c
+    ret c
+    ret z
     ld a  , #1
     ld (player_dirty_after) , a
-_mpd_done:
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 
 ;;===============================================================================
-;; _MARK_STAIRS_DIRTY_IF_OVERLAP
-;; Input: HL => cleaned TEntity (x,w,lx,y,h,ly); caller guarantees set_stairs != 0
-;; and preserves AF. Sets dirty_groups bit 3 if the cleaned rect overlaps
-;; exit_position. Preserves: BC, DE, HL, IX, IY.
+;; _MARK_STAIRS_DIRTY_AABB
+;; Fast-path: D = lx, E = lx + w, C = ly, B = ly + h; caller guarantees
+;; set_stairs != 0. Sets dirty_groups bit 3 if the cleaned rect overlaps
+;; exit_position. Preserves: BC, DE, IX, IY (clobbers AF, HL).
 ;;===============================================================================
-_mark_stairs_dirty_if_overlap:
+_mark_stairs_dirty_aabb:
     ld a  , (dirty_groups)
     bit 3 , a
     ret nz
-    push bc
-    push de
-    push hl
-    inc hl
-    ld a  , (hl)                    ;; w
-    inc hl
-    ld d  , (hl)                    ;; D = lx
-    add d
-    ld e  , a                       ;; E = lx + w
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; h
-    inc hl
-    ld b  , (hl)                    ;; B = ly
-    add b
-    ld c  , a                       ;; C = ly + h
-
     ld hl , #exit_position
     ld a  , (hl)                    ;; ex
     cp e
-    jr nc , _msd_done
+    ret nc
     inc hl
     add (hl)                        ;; ex + ew
     dec hl
     cp d
-    jr c  , _msd_done
-    jr z  , _msd_done
+    ret c
+    ret z
     inc hl
     inc hl
     inc hl
     ld a  , (hl)                    ;; ey
-    cp c
-    jr nc , _msd_done
+    cp b
+    ret nc
     inc hl
     add (hl)                        ;; ey + eh
-    cp b
-    jr c  , _msd_done
-    jr z  , _msd_done
+    cp c
+    ret c
+    ret z
     ld hl , #dirty_groups
     set 3 , (hl)
-_msd_done:
-    pop hl
-    pop de
-    pop bc
 ret
 
 ;; ============================================================================
@@ -447,9 +486,13 @@ ret
 ;;===============================================================================
 ;; FUNCTION MARK_FLOOR_HEAL (per-piece rect overlap, preserves all registers)
 ;; Input: HL => TEntity (x,w,lx,y,h,ly). Sets one bit per decoration piece touched.
+;; Exits immediately when floor_heal_needed == 0x7F (all 7 pieces already dirty).
 ;;===============================================================================
 mark_floor_heal:
     push af
+    ld  a , (floor_heal_needed)
+    cp  #0x7F
+    jr  z , _mfh_ret_af
     push bc
     push de
     push hl
@@ -461,13 +504,26 @@ mark_floor_heal:
     ld  e , a            ;; E = lx + width
     inc hl
     inc hl
-    inc hl
-    ld  b , (hl)         ;; B = ly
-    dec hl
     ld  a , (hl)         ;; height
     inc hl
-    add b
-    ld  c , a            ;; C = ly + height
+    ld  c , (hl)         ;; C = ly
+    add c
+    ld  b , a            ;; B = ly + height
+    call _mark_floor_heal_body
+    pop hl
+    pop de
+    pop bc
+_mfh_ret_af:
+    pop af
+ret
+
+;; Fast-path: D = lx, E = lx + w, C = ly, B = ly + h.
+;; Preserves: BC, DE, HL, IX, IY (clobbers only AF).
+_mark_floor_heal_aabb:
+    ld  a , (floor_heal_needed)
+    cp  #0x7F
+    ret z
+_mark_floor_heal_body:
     ld  a , #6
     cp  e
     jr  nc , _mfh_n0
@@ -475,9 +531,9 @@ mark_floor_heal:
     cp  #10
     jr  nc , _mfh_n0
     ld  a , #44
-    cp  c
+    cp  b
     jr  nc , _mfh_n0
-    ld  a , b
+    ld  a , c
     cp  #52
     jr  nc , _mfh_n0
     ld  a , (floor_heal_needed)
@@ -491,9 +547,9 @@ _mfh_n0:
     cp  #74
     jr  nc , _mfh_n1
     ld  a , #44
-    cp  c
+    cp  b
     jr  nc , _mfh_n1
-    ld  a , b
+    ld  a , c
     cp  #52
     jr  nc , _mfh_n1
     ld  a , (floor_heal_needed)
@@ -507,9 +563,9 @@ _mfh_n1:
     cp  #10
     jr  nc , _mfh_n2
     ld  a , #170
-    cp  c
+    cp  b
     jr  nc , _mfh_n2
-    ld  a , b
+    ld  a , c
     cp  #178
     jr  nc , _mfh_n2
     ld  a , (floor_heal_needed)
@@ -523,9 +579,9 @@ _mfh_n2:
     cp  #74
     jr  nc , _mfh_n3
     ld  a , #170
-    cp  c
+    cp  b
     jr  nc , _mfh_n3
-    ld  a , b
+    ld  a , c
     cp  #178
     jr  nc , _mfh_n3
     ld  a , (floor_heal_needed)
@@ -539,9 +595,9 @@ _mfh_n3:
     cp  #20
     jr  nc , _mfh_n4
     ld  a , #108
-    cp  c
+    cp  b
     jr  nc , _mfh_n4
-    ld  a , b
+    ld  a , c
     cp  #109
     jr  nc , _mfh_n4
     ld  a , (floor_heal_needed)
@@ -555,9 +611,9 @@ _mfh_n4:
     cp  #70
     jr  nc , _mfh_n5
     ld  a , #108
-    cp  c
+    cp  b
     jr  nc , _mfh_n5
-    ld  a , b
+    ld  a , c
     cp  #109
     jr  nc , _mfh_n5
     ld  a , (floor_heal_needed)
@@ -571,9 +627,9 @@ _mfh_n5:
     cp  #40
     jr  nc , _mfh_n6
     ld  a , #46
-    cp  c
+    cp  b
     jr  nc , _mfh_n6
-    ld  a , b
+    ld  a , c
     cp  #60
     jr  nc , _mfh_n6
     ld  a , (floor_heal_needed)
@@ -587,9 +643,9 @@ _mfh_n6:
     cp  #40
     jr  nc , _mfh_n7
     ld  a , #154
-    cp  c
+    cp  b
     jr  nc , _mfh_n7
-    ld  a , b
+    ld  a , c
     cp  #168
     jr  nc , _mfh_n7
     ld  a , (floor_heal_needed)
@@ -603,19 +659,15 @@ _mfh_n7:
     cp  #45
     jr  nc , _mfh_n8
     ld  a , #86
-    cp  c
+    cp  b
     jr  nc , _mfh_n8
-    ld  a , b
+    ld  a , c
     cp  #114
     jr  nc , _mfh_n8
     ld  a , (floor_heal_needed)
     or  #64
     ld  (floor_heal_needed) , a
 _mfh_n8:
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 ;;===============================================================================
 ;; FUNCTION POSITION_ENTITY
