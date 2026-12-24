@@ -36,7 +36,8 @@
 ;; JUMPER_JUMPS_BEFORE_TIRED jumps it gets tired and only then takes damage.
 ;; The AI runs on the enemy stagger (every 2nd frame), so one tick = 2 frames.
 ;;===============================================================================
-ENEMY_JUMPER              = #3
+.include "src/entities/enemy_constants.inc"
+
 JUMPER_CROUCH_TICKS       = #10
 JUMPER_JUMP_TICKS         = #8
 JUMPER_LAND_TICKS         = #5

@@ -29,6 +29,9 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
+.include "src/constants.inc"
+.include "src/world/room_constants.inc"
+
 TRADAMS_TILE_SET::
     .dw TRADAMS_TILE_1  ,   TRADAMS_TILE_2
     .dw TRADAMS_TILE_3  ,   TRADAMS_TILE_4 
@@ -252,7 +255,6 @@ Vertical_Construction_2: 	.db #5 , #4 , #5 , #5
 
 Tile_Width      = #4       ;; TileSet Width
 Tile_Height     = #16      ;; TileSet Height
-Screen_Start    = #0xC000  ;; Screen Start
 N_Tile_WIDTH    = #20	   ;; Number of Tiles (Width Screen)
 
 ;; INITIAL CONSTRUCTION POS (YX)
@@ -346,13 +348,10 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl frame_redraw_dirty
 .globl draw_room_floor_art
 .globl draw_secret_wall_crack_asm
-INITIAL_ROOM = #10
 
 .globl room_combat_locked
 .globl room_obstacles_count
 .globl draw_room_obstacles_asm
-
-palette_size 	= #4		  ;; Number of Colors
 
 
 .area _CODE 
@@ -791,18 +790,6 @@ _get_tile_value:
     ld d , (hl)                     ;; D = Second Middle Tile Part
 	ex de , hl 						;; Exchange DE <-> HL
 ret
-;;===============================================================================
-;; FUNCTION CHANGE_ROOM_ASM:
-;;===============================================================================
-CONNECTOR_ROOM      = #1       ;; ID 1
-PUZZLE_ROOM         = #2       ;; ID 2 
-TEMPLE_ROOM         = #3       ;; ID 3 
-SURVIVE_ROOM        = #4       ;; ID 4
-HIDDEN_ROOM         = #5       ;; ID 5
-STORE_ROOM          = #6       ;; ID 6
-BET_ROOM            = #7       ;; ID 7
-OBJECT_ROOM         = #8       ;; ID 8
-BOSSES_ROOM         = #9       ;; ID 9 
 ;;===============================================================================
 ;; FUNCTION RESET_GENERATED_ROOMS_ASM
 ;; Clears NUMBER_OF_GENERATED_ROOMS to 0 and zeroes all previously used

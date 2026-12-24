@@ -15,12 +15,7 @@
 
 .area _DATA
 
-ENEMY_BURROWER   = #4
-ENEMY_SNAKE_HEAD = #5
-ENEMY_SNAKE_BODY = #6
-ENEMY_OVERLORD   = #7
-max_enemies_by_room  = #8
-defined_enemy_params = #5
+.include "src/entities/enemy_constants.inc"
 
 .globl all_defined_enemies
 .globl all_enemy_position

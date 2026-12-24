@@ -19,10 +19,9 @@
 
 .area _DATA
 
+.include "src/world/room_constants.inc"
+
 MAX_ROOM_OBSTACLES = 8
-CONNECTOR_ROOM = #1
-SURVIVE_ROOM   = #4
-BOSSES_ROOM    = #9
 
 .globl actual_room
 .globl actual_level
