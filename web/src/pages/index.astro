@@ -2481,7 +2481,7 @@ const latest = allReleases[0];
         } else {
           capturingKbAction = actionId;
           capturingGpAction = null;
-          setFeedback(`Pulsa una tecla para "${ACTION_BY_ID[actionId].label}"...`);
+          setFeedback(`Pulsa una tecla para "${ACTION_BY_ID[actionId].label}" (pulsa Esc para cancelar)...`);
         }
         renderModalState();
       });
@@ -2551,30 +2551,56 @@ const latest = allReleases[0];
 
         if (isModalOpen) {
           if (capturingKbAction) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            const normalized = normalizeKeyboardKey(e.key);
-            if (!normalized) return;
-            const targetAction = capturingKbAction;
-            const { keyboard, swappedWith } = assignKeyboardBinding(config.keyboard, targetAction, normalized);
-            config = {
-              ...config,
-              keyboard,
-              preset: detectPreset(keyboard),
-            };
-            capturingKbAction = null;
-            highlightedAction = targetAction;
-            saveControlsConfig(config);
-            updateControlsCard();
-            renderModalState();
-            const keyLabel = formatKeyLabel(normalized);
-            const actionLabel = ACTION_BY_ID[targetAction].label;
-            const msg = swappedWith
-              ? `${actionLabel} asignado a ${keyLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
-              : `${actionLabel} asignado a ${keyLabel}.`;
-            setFeedback(msg);
-            announce(msg);
-            return;
+            if (e.key === 'Escape' || e.key === 'Esc') {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              const cancelledLabel = ACTION_BY_ID[capturingKbAction].label;
+              capturingKbAction = null;
+              renderModalState();
+              const cancelMsg = `Asignación de tecla para ${cancelledLabel} cancelada.`;
+              setFeedback(cancelMsg);
+              announce(cancelMsg);
+              return;
+            }
+
+            if (e.key === 'Tab') {
+              const cancelledLabel = ACTION_BY_ID[capturingKbAction].label;
+              capturingKbAction = null;
+              renderModalState();
+              const cancelMsg = `Asignación de tecla para ${cancelledLabel} cancelada.`;
+              setFeedback(cancelMsg);
+              announce(cancelMsg);
+            } else {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              const normalized = normalizeKeyboardKey(e.key);
+              if (!normalized) {
+                const ignoredMsg = 'Esa tecla no se puede asignar. Pulsa otra tecla o Esc para cancelar.';
+                setFeedback(ignoredMsg);
+                announce(ignoredMsg);
+                return;
+              }
+              const targetAction = capturingKbAction;
+              const { keyboard, swappedWith } = assignKeyboardBinding(config.keyboard, targetAction, normalized);
+              config = {
+                ...config,
+                keyboard,
+                preset: detectPreset(keyboard),
+              };
+              capturingKbAction = null;
+              highlightedAction = targetAction;
+              saveControlsConfig(config);
+              updateControlsCard();
+              renderModalState();
+              const keyLabel = formatKeyLabel(normalized);
+              const actionLabel = ACTION_BY_ID[targetAction].label;
+              const msg = swappedWith
+                ? `${actionLabel} asignado a ${keyLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
+                : `${actionLabel} asignado a ${keyLabel}.`;
+              setFeedback(msg);
+              announce(msg);
+              return;
+            }
           }
 
           if (e.key === 'Escape') {
@@ -2599,6 +2625,7 @@ const latest = allReleases[0];
           return;
         }
 
+        if (e.key === 'Tab') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (!isEmulatorStageFocused(e.target)) return;
 
