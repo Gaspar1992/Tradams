@@ -2,6 +2,7 @@
 import { getCollection } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import ScrollRegion from '../../components/ScrollRegion.astro';
+import { getTitleLangAttr } from '../../utils/releaseLang';
 import { assertValidReleaseUrl } from '../../utils/releaseUrl';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -82,7 +83,7 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
           </div>
         </div>
 
-        <h3><a href={`${base}/releases/${r.id}`} lang="en">{r.data.title}</a></h3>
+        <h3><a href={`${base}/releases/${r.id}`} lang={getTitleLangAttr(r.data.titleLang)}>{r.data.title}</a></h3>
 
         <ul class="highlights">
           {r.data.highlights.map((h) => <li>{h}</li>)}

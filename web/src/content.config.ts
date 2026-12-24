@@ -8,6 +8,7 @@ const releases = defineCollection({
     version: z.string(),
     order: z.number(),
     title: z.string(),
+    titleLang: z.enum(['es', 'en']).default('es'),
     date: z.string(),
     commit: z.string(),
     highestAddr: z.string(),
