@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
+import {
+  KEYBOARD_PRESETS,
+  normalizeKeyboardKey,
+  resolveKeyboardTranslation,
+} from '../src/utils/controlsConfig.ts';
 import {
   TOUCH_PREF_STORAGE_KEY,
   VIRTUAL_KEYS,
   createVirtualGamepadController,
   detectTouchDevice,
+  resolveDpadDirections,
 } from '../src/utils/virtualGamepad.ts';
 
 class MockEventTarget {
@@ -374,5 +381,322 @@ describe('createVirtualGamepadController', () => {
     btnSpace.dispatchEvent(createPointerEvent('pointerdown', 30, { pointerType: 'mouse', button: 2 }));
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
     assert.equal(harness.dispatchedEvents.length, 0);
+  });
+});
+
+function createMockDpad(rect = { left: 0, top: 0, width: 120, height: 120 }) {
+  const target = new MockEventTarget();
+  const classes = new Set();
+  const capturedPointers = [];
+  const thumb = { style: { transform: 'translate(0px, 0px)' } };
+
+  const makeIndicator = (dataset) => {
+    const indClasses = new Set();
+    return {
+      dataset,
+      classes: indClasses,
+      classList: {
+        add(token) {
+          indClasses.add(token);
+        },
+        remove(token) {
+          indClasses.delete(token);
+        },
+      },
+    };
+  };
+
+  const indicators = {
+    w: makeIndicator({ dpadKey: 'w' }),
+    a: makeIndicator({ dpadKey: 'a' }),
+    s: makeIndicator({ dpadKey: 's' }),
+    d: makeIndicator({ dpadKey: 'd' }),
+    nw: makeIndicator({ dpadDir: 'nw' }),
+    ne: makeIndicator({ dpadDir: 'ne' }),
+    sw: makeIndicator({ dpadDir: 'sw' }),
+    se: makeIndicator({ dpadDir: 'se' }),
+  };
+
+  return {
+    classes,
+    capturedPointers,
+    thumb,
+    indicators,
+    classList: {
+      add(token) {
+        classes.add(token);
+      },
+      remove(token) {
+        classes.delete(token);
+      },
+    },
+    getBoundingClientRect: () => rect,
+    querySelector(selector) {
+      if (selector === '[data-dpad-thumb]') return thumb;
+      return null;
+    },
+    querySelectorAll() {
+      return Object.values(indicators);
+    },
+    setPointerCapture(pointerId) {
+      capturedPointers.push(pointerId);
+    },
+    addEventListener: target.addEventListener.bind(target),
+    removeEventListener: target.removeEventListener.bind(target),
+    dispatchEvent: target.dispatchEvent.bind(target),
+  };
+}
+
+function createUnifiedGamepadHarness({ onSyntheticEvent } = {}) {
+  const dpad = createMockDpad({ left: 100, top: 100, width: 120, height: 120 });
+  const actionKeys = ['space', 'e', 'q', 'escape', 'c'];
+  const buttons = new Map();
+  for (const keyId of actionKeys) {
+    buttons.set(keyId, createMockButton(keyId));
+  }
+
+  const panelTarget = new MockEventTarget();
+  const panel = {
+    hidden: false,
+    querySelector(selector) {
+      if (selector === '[data-virtual-dpad]') return dpad;
+      return null;
+    },
+    querySelectorAll() {
+      return Array.from(buttons.values());
+    },
+    addEventListener: panelTarget.addEventListener.bind(panelTarget),
+    removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
+    dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
+  };
+
+  const dispatchedEvents = [];
+  const canvasTarget = {
+    dispatchEvent(event) {
+      dispatchedEvents.push(event);
+      return true;
+    },
+  };
+
+  const winTarget = new MockEventTarget();
+  const win = {
+    matchMedia: () => ({ matches: true }),
+    navigator: { maxTouchPoints: 5 },
+    addEventListener: winTarget.addEventListener.bind(winTarget),
+    removeEventListener: winTarget.removeEventListener.bind(winTarget),
+    dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
+  };
+
+  const docTarget = new MockEventTarget();
+  const doc = {
+    hidden: false,
+    addEventListener: docTarget.addEventListener.bind(docTarget),
+    removeEventListener: docTarget.removeEventListener.bind(docTarget),
+    dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
+  };
+
+  const controller = createVirtualGamepadController({
+    panel,
+    getEventTarget: () => canvasTarget,
+    onSyntheticEvent,
+    win,
+    doc,
+    storage: createMockStorage(),
+    EventCtor: MockKeyboardEvent,
+  });
+
+  return { dpad, buttons, panel, dispatchedEvents, win, doc, controller };
+}
+
+function createPositionedPointerEvent(type, pointerId, clientX, clientY, extra = {}) {
+  return {
+    ...createPointerEvent(type, pointerId, extra),
+    clientX,
+    clientY,
+  };
+}
+
+describe('resolveDpadDirections', () => {
+  it('resolves all 8 cardinal and diagonal sectors and releases inside deadzone', () => {
+    const r = 60;
+    // Center deadzone (< 0.22 * 60 = 13.2)
+    assert.deepEqual(resolveDpadDirections(0, 0, r).keys, []);
+    assert.deepEqual(resolveDpadDirections(8, -8, r).keys, []);
+    assert.equal(resolveDpadDirections(5, 5, r).active, false);
+
+    // 4 cardinals
+    assert.deepEqual(resolveDpadDirections(0, -40, r).keys, ['w']);
+    assert.deepEqual(resolveDpadDirections(40, 0, r).keys, ['d']);
+    assert.deepEqual(resolveDpadDirections(0, 40, r).keys, ['s']);
+    assert.deepEqual(resolveDpadDirections(-40, 0, r).keys, ['a']);
+
+    // 4 diagonals
+    assert.deepEqual(resolveDpadDirections(35, -35, r).keys, ['w', 'd']);
+    assert.equal(resolveDpadDirections(35, -35, r).direction, 'ne');
+    assert.deepEqual(resolveDpadDirections(35, 35, r).keys, ['s', 'd']);
+    assert.equal(resolveDpadDirections(35, 35, r).direction, 'se');
+    assert.deepEqual(resolveDpadDirections(-35, 35, r).keys, ['s', 'a']);
+    assert.equal(resolveDpadDirections(-35, 35, r).direction, 'sw');
+    assert.deepEqual(resolveDpadDirections(-35, -35, r).keys, ['w', 'a']);
+    assert.equal(resolveDpadDirections(-35, -35, r).direction, 'nw');
+  });
+});
+
+describe('unified 8-way sliding D-pad, multi-touch isolation, and preset bypass', () => {
+  it('slides smoothly across cardinals, diagonals, and deadzone without releasing pointer', () => {
+    const harness = createUnifiedGamepadHarness();
+    // D-pad center is at (160, 160), radius = 60
+    const { dpad } = harness;
+
+    // Press North (W)
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 160, 120));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['w']);
+    assert.equal(dpad.classes.has('is-active'), true);
+    assert.equal(dpad.indicators.w.classes.has('is-active'), true);
+    assert.equal(dpad.indicators.d.classes.has('is-active'), false);
+    assert.equal(dpad.indicators.ne.classes.has('is-active'), false);
+
+    // Slide to North-East (W + D) — W stays held, D added
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 195, 125));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 'w']);
+    assert.equal(dpad.indicators.w.classes.has('is-active'), true);
+    assert.equal(dpad.indicators.d.classes.has('is-active'), true);
+    assert.equal(dpad.indicators.ne.classes.has('is-active'), true);
+    assert.notEqual(dpad.thumb.style.transform, 'translate(0px, 0px)');
+
+    // Slide to West (A only) — W and D released, A pressed; W indicator must NOT light up
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 120, 160));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['a']);
+    assert.equal(dpad.indicators.a.classes.has('is-active'), true);
+    assert.equal(dpad.indicators.w.classes.has('is-active'), false);
+    assert.equal(dpad.indicators.ne.classes.has('is-active'), false);
+
+    // Slide into center deadzone — A released while pointer remains tracked
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 162, 161));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Slide to South-West (S + A)
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 125, 195));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['a', 's']);
+    assert.equal(dpad.indicators.sw.classes.has('is-active'), true);
+
+    // Release pointer
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 125, 195));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(dpad.classes.has('is-active'), false);
+    assert.equal(dpad.indicators.sw.classes.has('is-active'), false);
+    assert.equal(dpad.thumb.style.transform, 'translate(0px, 0px)');
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:KeyW',
+        'keydown:KeyD',
+        'keyup:KeyW',
+        'keyup:KeyD',
+        'keydown:KeyA',
+        'keyup:KeyA',
+        'keydown:KeyS',
+        'keydown:KeyA',
+        'keyup:KeyS',
+        'keyup:KeyA',
+      ],
+    );
+  });
+
+  it('keeps multi-touch action buttons (SPACE, E, Q) independent while sliding on D-pad', () => {
+    const harness = createUnifiedGamepadHarness();
+    const { dpad, buttons } = harness;
+
+    // Left thumb holds diagonal NE (W + D) on pointer 10
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 10, 195, 125));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 'w']);
+
+    // Right thumb presses SPACE (pointer 11), E (pointer 12), and Q (pointer 13)
+    buttons.get('space').dispatchEvent(createPointerEvent('pointerdown', 11));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 'space', 'w']);
+
+    // Left thumb slides to SE (S + D) while SPACE remains held
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 10, 195, 195));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 's', 'space']);
+
+    buttons.get('e').dispatchEvent(createPointerEvent('pointerdown', 12));
+    buttons.get('q').dispatchEvent(createPointerEvent('pointerdown', 13));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 'e', 'q', 's', 'space']);
+
+    // Release action buttons independently — D-pad movement stays held
+    buttons.get('space').dispatchEvent(createPointerEvent('pointerup', 11));
+    buttons.get('e').dispatchEvent(createPointerEvent('pointercancel', 12));
+    buttons.get('q').dispatchEvent(createPointerEvent('lostpointercapture', 13));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 's']);
+
+    // Release D-pad via fullscreenchange
+    harness.doc.dispatchEvent({ type: 'fullscreenchange' });
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(dpad.classes.has('is-active'), false);
+  });
+
+  it('registers synthetic touch events so they bypass keyboard remapping under flechas and azerty presets', () => {
+    const syntheticEvents = new WeakSet();
+    const harness = createUnifiedGamepadHarness({
+      onSyntheticEvent: (event) => syntheticEvents.add(event),
+    });
+
+    // Simulate index.astro's capture-phase keyboard translator for a given preset
+    const wouldPassThroughToEmulator = (presetName, event) => {
+      if (syntheticEvents.has(event)) return true;
+      const normalized = normalizeKeyboardKey(event.key);
+      if (!normalized) return true;
+      const resolution = resolveKeyboardTranslation(KEYBOARD_PRESETS[presetName], normalized);
+      return resolution.mode === 'passthrough';
+    };
+
+    // Trigger diagonal W+D on D-pad and SPACE, E, Q, ESC, C on action pad
+    harness.dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 195, 125));
+    harness.dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 125, 195));
+    harness.dpad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 125, 195));
+    for (const keyId of ['space', 'e', 'q', 'escape', 'c']) {
+      harness.buttons.get(keyId).dispatchEvent(createPointerEvent('pointerdown', 2));
+      harness.buttons.get(keyId).dispatchEvent(createPointerEvent('pointerup', 2));
+    }
+
+    assert.ok(harness.dispatchedEvents.length >= 16);
+    for (const event of harness.dispatchedEvents) {
+      assert.equal(syntheticEvents.has(event), true, `Expected ${event.type}:${event.code} in syntheticEvents`);
+      assert.equal(
+        wouldPassThroughToEmulator('flechas', event),
+        true,
+        `Expected ${event.code} to bypass flechas preset remapper`,
+      );
+      assert.equal(
+        wouldPassThroughToEmulator('azerty', event),
+        true,
+        `Expected ${event.code} to bypass azerty preset remapper`,
+      );
+    }
+
+    // Verify physical keyboard events are STILL blocked/remapped as expected
+    const physicalW = new MockKeyboardEvent('keydown', { key: 'w', code: 'KeyW', keyCode: 87 });
+    const physicalA = new MockKeyboardEvent('keydown', { key: 'a', code: 'KeyA', keyCode: 65 });
+    assert.equal(wouldPassThroughToEmulator('flechas', physicalW), false);
+    assert.equal(wouldPassThroughToEmulator('azerty', physicalW), false);
+    assert.equal(wouldPassThroughToEmulator('azerty', physicalA), false);
+  });
+
+  it('mounts #virtual-gamepad and #btn-exit-fullscreen inside #emulator-stage and targets stageEl for fullscreen', () => {
+    const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const stageStart = source.indexOf('id="emulator-stage"');
+    const statusIdx = source.indexOf('id="emu-status"');
+    const gamepadIdx = source.indexOf('id="virtual-gamepad"');
+    const exitBtnIdx = source.indexOf('id="btn-exit-fullscreen"');
+
+    assert.ok(stageStart !== -1, 'Expected #emulator-stage');
+    assert.ok(exitBtnIdx > stageStart && exitBtnIdx < statusIdx, 'Expected #btn-exit-fullscreen inside #emulator-stage');
+    assert.ok(gamepadIdx > stageStart && gamepadIdx < statusIdx, 'Expected #virtual-gamepad inside #emulator-stage');
+    assert.match(source, /const fullscreenTarget = stageEl \?\? screenEl;/, 'Expected fullscreen to target #emulator-stage');
+    assert.match(source, /fullscreenTarget\.requestFullscreen/, 'Expected requestFullscreen() on #emulator-stage');
+    assert.match(source, /onSyntheticEvent:\s*\(event\)\s*=>\s*\{\s*syntheticEvents\.add\(event\);/, 'Expected syntheticEvents wiring');
   });
 });
