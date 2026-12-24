@@ -30,7 +30,8 @@ number_actions 	= #8		  ;; Number of Used Keys
 key_p_code      = #0x0803     ;; KEY_P (Pause alias) | 5
 key_m_code      = #0x4004     ;; KEY_M (Audio mute toggle)
 
-key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
+key_m_prev::             .db #0 ;; Debounce state for Key_M edge detection
+audio_mute_hud_pending:: .db #0 ;; Pending row-2 HUD toast flag (consumed outside ISR)
 joy0_up_code    = #0x0109     ;; Joy0_Up             | 1
 joy0_down_code  = #0x0209     ;; Joy0_Down           | 0
 joy0_left_code  = #0x0409     ;; Joy0_Left           | 3
@@ -103,6 +104,8 @@ keyboard_function::
 	ld a , (audio_muted)
 	xor #1
 	ld (audio_muted) , a
+	ld a , #1
+	ld (audio_mute_hud_pending) , a
 	jr _key_m_done
 _key_m_released:
 	xor a

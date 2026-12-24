@@ -6,7 +6,8 @@ export type ActionId =
   | 'shoot'
   | 'mine'
   | 'dash'
-  | 'pause';
+  | 'pause'
+  | 'mute';
 
 export type PresetName = 'qwerty' | 'azerty' | 'flechas' | 'personalizado';
 export type BuiltinPresetName = Exclude<PresetName, 'personalizado'>;
@@ -95,6 +96,11 @@ export const ACTIONS: readonly ActionDefinition[] = [
     label: 'Pausa & minimapa',
     target: { key: 'Escape', code: 'Escape', keyCode: 27, normalizedKey: 'Escape' },
   },
+  {
+    id: 'mute',
+    label: 'Silenciar audio',
+    target: { key: 'm', code: 'KeyM', keyCode: 77, normalizedKey: 'M' },
+  },
 ] as const;
 
 export const ACTION_BY_ID: Readonly<Record<ActionId, ActionDefinition>> = Object.fromEntries(
@@ -113,6 +119,7 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     mine: 'E',
     dash: 'Q',
     pause: 'Escape',
+    mute: 'M',
   },
   azerty: {
     up: 'Z',
@@ -123,6 +130,7 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     mine: 'E',
     dash: 'A',
     pause: 'Escape',
+    mute: 'M',
   },
   flechas: {
     up: 'ArrowUp',
@@ -133,6 +141,7 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     mine: 'X',
     dash: 'C',
     pause: 'Escape',
+    mute: 'M',
   },
 };
 
@@ -145,6 +154,7 @@ export const DEFAULT_GAMEPAD_BINDINGS: Readonly<GamepadBindings> = {
   mine: 1,
   dash: 2,
   pause: 9,
+  mute: 8,
 };
 
 const GAMEPAD_BUTTON_LABELS: Readonly<Record<number, string>> = {
@@ -358,10 +368,14 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
 
     const keyboard: KeyboardBindings = { ...fallback.keyboard };
     const usedKeys = new Set<string>();
+    const missingOptionalKeyboardActions: ActionId[] = [];
     for (const action of ACTIONS) {
-      const candidate = normalizeKeyboardKey(
-        typeof keyboardObj[action.id] === 'string' ? (keyboardObj[action.id] as string) : '',
-      );
+      const rawValue = keyboardObj[action.id];
+      if (rawValue === undefined && action.id === 'mute') {
+        missingOptionalKeyboardActions.push(action.id);
+        continue;
+      }
+      const candidate = normalizeKeyboardKey(typeof rawValue === 'string' ? rawValue : '');
       if (candidate && !usedKeys.has(candidate)) {
         keyboard[action.id] = candidate;
         usedKeys.add(candidate);
@@ -370,8 +384,23 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
       }
     }
 
+    const fallbackKeyPool = ['M', 'N', 'K', 'L', 'F10', 'F9', 'F8', 'F7'];
+    for (const actionId of missingOptionalKeyboardActions) {
+      const defaultKey = fallback.keyboard[actionId];
+      if (!usedKeys.has(defaultKey)) {
+        keyboard[actionId] = defaultKey;
+        usedKeys.add(defaultKey);
+      } else {
+        const spare = fallbackKeyPool.find((k) => !usedKeys.has(k));
+        if (!spare) return fallback;
+        keyboard[actionId] = spare;
+        usedKeys.add(spare);
+      }
+    }
+
     const gamepad: GamepadBindings = { ...fallback.gamepad };
     const usedButtons = new Set<number>();
+    const missingGamepadActions: ActionId[] = [];
     for (const action of ACTIONS) {
       const candidate = gamepadObj[action.id];
       if (
@@ -384,7 +413,23 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
         gamepad[action.id] = candidate;
         usedButtons.add(candidate);
       } else {
-        gamepad[action.id] = fallback.gamepad[action.id];
+        missingGamepadActions.push(action.id);
+      }
+    }
+
+    for (const actionId of missingGamepadActions) {
+      const defaultBtn = fallback.gamepad[actionId];
+      if (!usedButtons.has(defaultBtn)) {
+        gamepad[actionId] = defaultBtn;
+        usedButtons.add(defaultBtn);
+      } else {
+        for (let btn = 0; btn <= 31; btn += 1) {
+          if (!usedButtons.has(btn)) {
+            gamepad[actionId] = btn;
+            usedButtons.add(btn);
+            break;
+          }
+        }
       }
     }
 

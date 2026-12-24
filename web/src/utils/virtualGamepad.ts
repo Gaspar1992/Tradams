@@ -15,6 +15,7 @@ export const VIRTUAL_KEYS: Readonly<Record<string, VirtualKeyDefinition>> = {
   q: { id: 'q', key: 'q', code: 'KeyQ', keyCode: 81 },
   escape: { id: 'escape', key: 'Escape', code: 'Escape', keyCode: 27 },
   c: { id: 'c', key: 'c', code: 'KeyC', keyCode: 67 },
+  m: { id: 'm', key: 'm', code: 'KeyM', keyCode: 77 },
 };
 
 export const TOUCH_PREF_STORAGE_KEY = 'tradams:touch-controls';
