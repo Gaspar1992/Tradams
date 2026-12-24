@@ -337,3 +337,39 @@ def test_draw_sentence_preserves_first_sentence_x_pos_across_spaces(vm: TradAmsV
     vm.call("draw_sentence", hl=msg_addr)
     assert vm.read_u8(vm.addr("First_sentence_x_pos")) == 20
     assert vm.read_u8(sv_addr) == 25
+
+
+def test_pause_action_strip_and_confirm_prompts_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
+    """Verify pause action cues (below Y=141) and inline confirmation prompts render and erase cleanly."""
+    vm.clear_playfield_vram()
+    assert vm.call("draw_pause_screen") < 200_000
+
+    # Action strip "P RESUME  R RESTART  X TITLE" renders at X=26..53, Y=150..155
+    assert vm.read_box_nonzero_count(26, 150, 28, 6) > 40
+    # Confirmation row starts clean before R/X is pressed
+    assert vm.read_box_nonzero_count(24, 160, 32, 12) == 0
+
+    # Confirmation for restart (A=1 -> "RESTART? Y OR N")
+    assert vm.call("draw_pause_confirm_asm", a=1) < 100_000
+    assert vm.read_u8(vm.cpc_vram_addr(30, 160)) == 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(30, 171)) == 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(30, 165)) == 0x08
+    assert vm.read_u8(vm.cpc_vram_addr(49, 165)) == 0x01
+    restart_vram = b"".join(vm.read_bytes(vm.cpc_vram_addr(32, y), 16) for y in range(163, 169))
+    assert any(restart_vram)
+
+    # clear_pause_confirm_asm erases only the confirmation row, keeping the action strip intact
+    assert vm.call("clear_pause_confirm_asm") < 50_000
+    assert vm.read_box_nonzero_count(24, 160, 32, 12) == 0
+    assert vm.read_box_nonzero_count(26, 150, 28, 6) > 40
+
+    # Confirmation for title exit (A=2 -> "EXIT RUN? Y OR N") renders distinct text
+    assert vm.call("draw_pause_confirm_asm", a=2) < 100_000
+    title_vram = b"".join(vm.read_bytes(vm.cpc_vram_addr(32, y), 16) for y in range(163, 169))
+    assert any(title_vram)
+    assert title_vram != restart_vram
+
+    # clear_pause_screen erases both action strip and confirmation row cleanly
+    assert vm.call("clear_pause_screen") < 200_000
+    assert vm.read_box_nonzero_count(24, 148, 32, 24) == 0
+
