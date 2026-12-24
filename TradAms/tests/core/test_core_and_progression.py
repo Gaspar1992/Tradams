@@ -496,8 +496,41 @@ def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -
     assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
 
 
+def test_keyboard_function_keeps_interrupts_masked_in_isr(vm: TradAmsVM) -> None:
+    """Verify keyboard_function uses cpct_scanKeyboard_i_asm and keeps IFF1/IFF2 disabled."""
+    assert "cpct_scanKeyboard_i_asm" in vm.symbols
+    assert "cpct_scanKeyboard_asm" not in vm.symbols
+
+    matrix = [0xFF] * 10
+    matrix[7] &= (~0x08) & 0xFF  # KEY_W (0x0807) -> bit 1 (0x02)
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+    vm.cpu.iff1 = False
+    vm.cpu.iff2 = False
+
+    vm.call("keyboard_function", ix=0x1234, iy=0x5678)
+    assert vm.cpu.iff1 is False, "keyboard_function re-enabled interrupts (IFF1=1) inside ISR"
+    assert vm.cpu.iff2 is False
+    assert vm.read_u8(vm.addr("actual_action")) == 0x02
+    assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
+
+
 def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsVM) -> None:
     """Verify main_menu and game_over_bucle debounce held Joy0_Fire1/Fire2 and advance with rows 0..8 idle."""
+    kbd_buf_addr = vm.addr("_cpct_keyboardStatusBuffer")
+
     for entry_symbol, fire_keycode in (
         ("main_menu", 0x1009),        # Joy0_Fire1
         ("game_over_bucle", 0x1009),  # Joy0_Fire1
@@ -505,8 +538,8 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
         ("game_over_bucle", 0x2009),  # Joy0_Fire2
     ):
         matrix = [0xFF] * 10
-        selected_row = 0
         vsync_ticks = 0
+        vm.write_bytes(kbd_buf_addr, matrix)
 
         # Scripted frames across VSYNC ticks (rows 0..8 remain 0xFF throughout):
         #   ticks 1..3: Fire held on entry (must wait in release1 debounce)
@@ -520,24 +553,16 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
                 row = code & 0xFF
                 mask = (code >> 8) & 0xFF
                 matrix[row] &= (~mask) & 0xFF
-
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_row
-            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-                selected_row = val & 0x0F
+            vm.write_bytes(kbd_buf_addr, matrix)
 
         def on_in(port: int) -> int:
             nonlocal vsync_ticks
-            hi = port >> 8
-            if hi == 0xF5:
+            if (port >> 8) == 0xF5:
                 vsync_ticks += 1
                 update_matrix_for_tick(vsync_ticks)
-                return 0xFF
-            if hi == 0xF4 and 0 <= selected_row < 10:
-                return matrix[selected_row]
             return 0xFF
 
-        vm.cpu.set_output_callback(on_out)
+        vm.cpu.set_output_callback(lambda port, val: None)
         vm.cpu.set_input_callback(on_in)
         vm.call(entry_symbol, max_ticks=5_000_000)
 

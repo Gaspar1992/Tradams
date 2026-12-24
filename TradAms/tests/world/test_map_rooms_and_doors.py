@@ -454,32 +454,22 @@ def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
         vm_run.write_u8(vm_run.addr("SEED"), 0x08)
         vm_run.write_u8(vm_run.addr("menu_entropy_tick"), 0)
 
-        selected_row = 0
-        scan_count = 0
-        trigger_scan: int | None = None
-        tick_addr = vm_run.addr("menu_entropy_tick")
-
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_row, scan_count
-            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-                selected_row = val & 0x0F
-                if selected_row == 0:
-                    scan_count += 1
+        kbd_buf_addr = vm_run.addr("_cpct_keyboardStatusBuffer")
+        vm_run.write_bytes(kbd_buf_addr, [0xFF] * 10)
+        vsync_ticks = 0
 
         def on_in(port: int) -> int:
-            nonlocal trigger_scan
-            if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-                # Press Key_Space (0x8005 -> row 5, bit 7 active-low) for a single scan
-                # once menu_entropy_tick reaches wait_frames, then release for _mm_wait_release2.
-                if selected_row == 5 and vm_run.read_u8(tick_addr) == wait_frames:
-                    if trigger_scan is None:
-                        trigger_scan = scan_count
-                    if scan_count == trigger_scan:
-                        return (~0x80) & 0xFF
-                return 0xFF
+            nonlocal vsync_ticks
+            if (port >> 8) == 0xF5:
+                vsync_ticks += 1
+                matrix = [0xFF] * 10
+                # VSYNC #1: before draw_main_menu; VSYNC #2: _mm_wait_release1;
+                # VSYNC #(2 + wait_frames): wait_frames-th menu_bucle iteration -> press Key_Space (0x8005).
+                if vsync_ticks == 2 + wait_frames:
+                    matrix[5] &= (~0x80) & 0xFF
+                vm_run.write_bytes(kbd_buf_addr, matrix)
             return 0xFF
 
-        vm_run.cpu.set_output_callback(on_out)
         vm_run.cpu.set_input_callback(on_in)
 
         vm_run.call("main_menu", max_ticks=5_000_000)
