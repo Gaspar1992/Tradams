@@ -72,11 +72,24 @@ export function createSyntheticKeyboardEvent(
   });
 }
 
+export type VirtualGamepadPressSource = 'pointer' | 'keyboard' | 'click';
+
+export const DEFAULT_CLICK_RELEASE_DELAY_MS = 80;
+const CLICK_SUPPRESSION_WINDOW_MS = 400;
+
 export interface PointerLikeEvent {
+  type?: string;
   pointerId: number;
   pointerType?: string;
   button?: number;
   preventDefault(): void;
+}
+
+export interface KeyboardLikeEvent {
+  key: string;
+  repeat?: boolean;
+  preventDefault(): void;
+  stopPropagation?(): void;
 }
 
 export interface VirtualButtonElement {
@@ -118,12 +131,13 @@ export interface VirtualGamepadControllerOptions {
   panel: VirtualGamepadPanelElement;
   toggleButton?: ToggleButtonElement | null;
   getEventTarget: () => { dispatchEvent(event: Event): boolean } | null;
-  onPressStart?: () => void;
+  onPressStart?: (source: VirtualGamepadPressSource) => void;
   announce?: (message: string) => void;
   win?: TouchDetectionEnv & EventTargetLike;
   doc?: DocumentLike;
   storage?: StorageLike | null;
   EventCtor?: typeof KeyboardEvent;
+  clickReleaseDelayMs?: number;
 }
 
 export interface VirtualGamepadController {
@@ -133,6 +147,12 @@ export interface VirtualGamepadController {
   releaseAllKeys(): void;
   getActiveKeyIds(): string[];
   destroy(): void;
+}
+
+function normalizeActivationKey(key: string): 'Enter' | 'Space' | null {
+  if (key === 'Enter') return 'Enter';
+  if (key === ' ' || key === 'Spacebar') return 'Space';
+  return null;
 }
 
 export function createVirtualGamepadController(
@@ -148,9 +168,19 @@ export function createVirtualGamepadController(
     doc = document,
     storage = typeof window !== 'undefined' ? window.sessionStorage : null,
     EventCtor = KeyboardEvent,
+    clickReleaseDelayMs = DEFAULT_CLICK_RELEASE_DELAY_MS,
   } = options;
 
   const activePointers = new Map<number, { button: VirtualButtonElement; keyDef: VirtualKeyDefinition }>();
+  const activeKeyboardHolds = new Map<
+    VirtualButtonElement,
+    Map<'Enter' | 'Space', VirtualKeyDefinition>
+  >();
+  const activeClickReleases = new Map<
+    VirtualButtonElement,
+    { timer: ReturnType<typeof setTimeout>; keyDef: VirtualKeyDefinition }
+  >();
+  const suppressNextClick = new Map<VirtualButtonElement, number>();
   const keyPressCounts = new Map<string, number>();
   const buttonPressCounts = new Map<VirtualButtonElement, number>();
   const cleanupFns: Array<() => void> = [];
@@ -163,13 +193,12 @@ export function createVirtualGamepadController(
     target.dispatchEvent(createSyntheticKeyboardEvent(type, keyDef, EventCtor));
   }
 
-  function pressPointer(pointerId: number, button: VirtualButtonElement, keyDef: VirtualKeyDefinition): void {
-    if (activePointers.has(pointerId)) {
-      releasePointer(pointerId);
-    }
-
-    onPressStart?.();
-    activePointers.set(pointerId, { button, keyDef });
+  function incrementPress(
+    button: VirtualButtonElement,
+    keyDef: VirtualKeyDefinition,
+    source: VirtualGamepadPressSource,
+  ): void {
+    onPressStart?.(source);
 
     const prevButtonCount = buttonPressCounts.get(button) ?? 0;
     buttonPressCounts.set(button, prevButtonCount + 1);
@@ -184,13 +213,7 @@ export function createVirtualGamepadController(
     }
   }
 
-  function releasePointer(pointerId: number): void {
-    const active = activePointers.get(pointerId);
-    if (!active) return;
-
-    activePointers.delete(pointerId);
-    const { button, keyDef } = active;
-
+  function decrementPress(button: VirtualButtonElement, keyDef: VirtualKeyDefinition): void {
     const nextButtonCount = (buttonPressCounts.get(button) ?? 1) - 1;
     if (nextButtonCount <= 0) {
       buttonPressCounts.delete(button);
@@ -208,13 +231,126 @@ export function createVirtualGamepadController(
     }
   }
 
+  function hasActivePointerForButton(button: VirtualButtonElement): boolean {
+    for (const active of activePointers.values()) {
+      if (active.button === button) return true;
+    }
+    return false;
+  }
+
+  function armClickSuppression(button: VirtualButtonElement): void {
+    suppressNextClick.set(button, Date.now());
+  }
+
+  function consumeClickSuppression(button: VirtualButtonElement): boolean {
+    const armedAt = suppressNextClick.get(button);
+    if (armedAt === undefined) return false;
+    suppressNextClick.delete(button);
+    return Date.now() - armedAt <= CLICK_SUPPRESSION_WINDOW_MS;
+  }
+
+  function pressPointer(pointerId: number, button: VirtualButtonElement, keyDef: VirtualKeyDefinition): void {
+    if (activePointers.has(pointerId)) {
+      releasePointer(pointerId);
+    }
+
+    armClickSuppression(button);
+    activePointers.set(pointerId, { button, keyDef });
+    incrementPress(button, keyDef, 'pointer');
+  }
+
+  function releasePointer(pointerId: number): void {
+    const active = activePointers.get(pointerId);
+    if (!active) return;
+
+    activePointers.delete(pointerId);
+    decrementPress(active.button, active.keyDef);
+  }
+
+  function pressKeyboard(
+    button: VirtualButtonElement,
+    activationKey: 'Enter' | 'Space',
+    keyDef: VirtualKeyDefinition,
+  ): void {
+    let heldKeys = activeKeyboardHolds.get(button);
+    if (heldKeys?.has(activationKey)) return;
+
+    if (!heldKeys) {
+      heldKeys = new Map();
+      activeKeyboardHolds.set(button, heldKeys);
+    }
+    heldKeys.set(activationKey, keyDef);
+    armClickSuppression(button);
+    incrementPress(button, keyDef, 'keyboard');
+  }
+
+  function releaseKeyboardKey(button: VirtualButtonElement, activationKey: 'Enter' | 'Space'): boolean {
+    const heldKeys = activeKeyboardHolds.get(button);
+    const keyDef = heldKeys?.get(activationKey);
+    if (!heldKeys || !keyDef) return false;
+
+    heldKeys.delete(activationKey);
+    if (heldKeys.size === 0) {
+      activeKeyboardHolds.delete(button);
+    }
+    armClickSuppression(button);
+    decrementPress(button, keyDef);
+    return true;
+  }
+
+  function releaseKeyboardButton(button: VirtualButtonElement): void {
+    const heldKeys = activeKeyboardHolds.get(button);
+    if (!heldKeys) return;
+
+    const entries = Array.from(heldKeys.values());
+    activeKeyboardHolds.delete(button);
+    for (const keyDef of entries) {
+      decrementPress(button, keyDef);
+    }
+  }
+
+  function releaseClick(button: VirtualButtonElement): void {
+    const active = activeClickReleases.get(button);
+    if (!active) return;
+
+    clearTimeout(active.timer);
+    activeClickReleases.delete(button);
+    decrementPress(button, active.keyDef);
+  }
+
+  function pressClick(button: VirtualButtonElement, keyDef: VirtualKeyDefinition): void {
+    if (activeClickReleases.has(button)) {
+      releaseClick(button);
+    }
+
+    incrementPress(button, keyDef, 'click');
+    const timer = setTimeout(() => {
+      activeClickReleases.delete(button);
+      decrementPress(button, keyDef);
+    }, clickReleaseDelayMs);
+    activeClickReleases.set(button, { timer, keyDef });
+  }
+
   function releaseAllKeys(): void {
-    if (activePointers.size === 0 && keyPressCounts.size === 0) return;
+    for (const { timer } of activeClickReleases.values()) {
+      clearTimeout(timer);
+    }
+    activeClickReleases.clear();
+    suppressNextClick.clear();
+
+    if (
+      activePointers.size === 0 &&
+      activeKeyboardHolds.size === 0 &&
+      keyPressCounts.size === 0
+    ) {
+      return;
+    }
 
     const heldKeys = Array.from(keyPressCounts.keys());
     const pressedButtons = Array.from(buttonPressCounts.keys());
 
     activePointers.clear();
+    activeKeyboardHolds.clear();
     keyPressCounts.clear();
     buttonPressCounts.clear();
 
@@ -285,20 +421,66 @@ export function createVirtualGamepadController(
     const onPointerEnd = (e: PointerLikeEvent) => {
       if (activePointers.has(e.pointerId)) {
         e.preventDefault();
+        if (e.type === 'pointerup') {
+          armClickSuppression(button);
+        } else if (e.type === 'pointercancel') {
+          suppressNextClick.delete(button);
+        }
         releasePointer(e.pointerId);
       }
+    };
+
+    const onKeyDown = (e: KeyboardLikeEvent) => {
+      const activationKey = normalizeActivationKey(e.key);
+      if (!activationKey) return;
+      e.preventDefault();
+      e.stopPropagation?.();
+      if (e.repeat) return;
+      pressKeyboard(button, activationKey, keyDef);
+    };
+
+    const onKeyUp = (e: KeyboardLikeEvent) => {
+      const activationKey = normalizeActivationKey(e.key);
+      if (!activationKey) return;
+      if (releaseKeyboardKey(button, activationKey)) {
+        e.preventDefault();
+        e.stopPropagation?.();
+      }
+    };
+
+    const onBlur = () => {
+      releaseKeyboardButton(button);
+    };
+
+    const onClick = () => {
+      if (hasActivePointerForButton(button) || activeKeyboardHolds.has(button)) {
+        suppressNextClick.delete(button);
+        return;
+      }
+      if (consumeClickSuppression(button)) {
+        return;
+      }
+      pressClick(button, keyDef);
     };
 
     button.addEventListener('pointerdown', onPointerDown);
     button.addEventListener('pointerup', onPointerEnd);
     button.addEventListener('pointercancel', onPointerEnd);
     button.addEventListener('lostpointercapture', onPointerEnd);
+    button.addEventListener('keydown', onKeyDown);
+    button.addEventListener('keyup', onKeyUp);
+    button.addEventListener('blur', onBlur);
+    button.addEventListener('click', onClick);
 
     cleanupFns.push(() => {
       button.removeEventListener('pointerdown', onPointerDown);
       button.removeEventListener('pointerup', onPointerEnd);
       button.removeEventListener('pointercancel', onPointerEnd);
       button.removeEventListener('lostpointercapture', onPointerEnd);
+      button.removeEventListener('keydown', onKeyDown);
+      button.removeEventListener('keyup', onKeyUp);
+      button.removeEventListener('blur', onBlur);
+      button.removeEventListener('click', onClick);
     });
   }
 

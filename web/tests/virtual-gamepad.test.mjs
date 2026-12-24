@@ -117,7 +117,34 @@ function createPointerEvent(type, pointerId, extra = {}) {
   };
 }
 
-function createTestHarness({ coarse = true, maxTouchPoints = 5, savedPref = null } = {}) {
+function createKeyEvent(type, key, extra = {}) {
+  let prevented = false;
+  let propagationStopped = false;
+  return {
+    type,
+    key,
+    repeat: Boolean(extra.repeat),
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      propagationStopped = true;
+    },
+    get defaultPrevented() {
+      return prevented;
+    },
+    get propagationStopped() {
+      return propagationStopped;
+    },
+  };
+}
+
+function createTestHarness({
+  coarse = true,
+  maxTouchPoints = 5,
+  savedPref = null,
+  clickReleaseDelayMs = 20,
+} = {}) {
   const buttons = new Map();
   for (const keyId of Object.keys(VIRTUAL_KEYS)) {
     buttons.set(keyId, createMockButton(keyId));
@@ -168,20 +195,23 @@ function createTestHarness({ coarse = true, maxTouchPoints = 5, savedPref = null
   };
 
   let pressStarts = 0;
+  const pressStartSources = [];
   const announcements = [];
 
   const controller = createVirtualGamepadController({
     panel,
     toggleButton,
     getEventTarget: () => canvasTarget,
-    onPressStart: () => {
+    onPressStart: (source) => {
       pressStarts += 1;
+      pressStartSources.push(source);
     },
     announce: (msg) => announcements.push(msg),
     win,
     doc,
     storage,
     EventCtor: MockKeyboardEvent,
+    clickReleaseDelayMs,
   });
 
   return {
@@ -194,6 +224,7 @@ function createTestHarness({ coarse = true, maxTouchPoints = 5, savedPref = null
     doc,
     announcements,
     getPressStarts: () => pressStarts,
+    pressStartSources,
     controller,
   };
 }
@@ -374,5 +405,236 @@ describe('createVirtualGamepadController', () => {
     btnSpace.dispatchEvent(createPointerEvent('pointerdown', 30, { pointerType: 'mouse', button: 2 }));
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
     assert.equal(harness.dispatchedEvents.length, 0);
+  });
+
+  it('activates virtual buttons via Enter and Space keydown/keyup holds and passes keyboard source', () => {
+    const harness = createTestHarness();
+    const btnSpace = harness.buttons.get('space');
+    const btnW = harness.buttons.get('w');
+    const btnE = harness.buttons.get('e');
+
+    // Enter key hold on SPACE button
+    const enterDown = createKeyEvent('keydown', 'Enter');
+    btnSpace.dispatchEvent(enterDown);
+    assert.equal(enterDown.defaultPrevented, true);
+    assert.equal(enterDown.propagationStopped, true);
+    assert.equal(btnSpace.classes.has('is-pressed'), true);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['space']);
+
+    const enterUp = createKeyEvent('keyup', 'Enter');
+    btnSpace.dispatchEvent(enterUp);
+    assert.equal(enterUp.defaultPrevented, true);
+    assert.equal(btnSpace.classes.has('is-pressed'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Space (' ') hold on W button
+    const spaceDown = createKeyEvent('keydown', ' ');
+    btnW.dispatchEvent(spaceDown);
+    assert.equal(spaceDown.defaultPrevented, true);
+    assert.equal(btnW.classes.has('is-pressed'), true);
+
+    const spaceUp = createKeyEvent('keyup', ' ');
+    btnW.dispatchEvent(spaceUp);
+    assert.equal(spaceUp.defaultPrevented, true);
+    assert.equal(btnW.classes.has('is-pressed'), false);
+
+    // Legacy 'Spacebar' hold on E button
+    const spacebarDown = createKeyEvent('keydown', 'Spacebar');
+    btnE.dispatchEvent(spacebarDown);
+    assert.equal(spacebarDown.defaultPrevented, true);
+    const spacebarUp = createKeyEvent('keyup', 'Spacebar');
+    btnE.dispatchEvent(spacebarUp);
+    assert.equal(spacebarUp.defaultPrevented, true);
+
+    // Non-activation key (Tab) is ignored and not prevented
+    const tabDown = createKeyEvent('keydown', 'Tab');
+    btnW.dispatchEvent(tabDown);
+    assert.equal(tabDown.defaultPrevented, false);
+    assert.equal(tabDown.propagationStopped, false);
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:Space',
+        'keyup:Space',
+        'keydown:KeyW',
+        'keyup:KeyW',
+        'keydown:KeyE',
+        'keyup:KeyE',
+      ],
+    );
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'keyboard']);
+  });
+
+  it('ignores repeated keydown events while still preventing default', () => {
+    const harness = createTestHarness();
+    const btnA = harness.buttons.get('a');
+
+    btnA.dispatchEvent(createKeyEvent('keydown', ' '));
+    const repeat1 = createKeyEvent('keydown', ' ', { repeat: true });
+    const repeat2 = createKeyEvent('keydown', ' ', { repeat: true });
+    btnA.dispatchEvent(repeat1);
+    btnA.dispatchEvent(repeat2);
+
+    assert.equal(repeat1.defaultPrevented, true);
+    assert.equal(repeat2.defaultPrevented, true);
+    assert.equal(harness.dispatchedEvents.length, 1);
+    assert.equal(harness.getPressStarts(), 1);
+
+    btnA.dispatchEvent(createKeyEvent('keyup', ' '));
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:KeyA', 'keyup:KeyA'],
+    );
+  });
+
+  it('releases active keyboard hold when button loses focus (blur)', () => {
+    const harness = createTestHarness();
+    const btnQ = harness.buttons.get('q');
+
+    btnQ.dispatchEvent(createKeyEvent('keydown', 'Enter'));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['q']);
+    assert.equal(btnQ.classes.has('is-pressed'), true);
+
+    btnQ.dispatchEvent({ type: 'blur' });
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(btnQ.classes.has('is-pressed'), false);
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:KeyQ', 'keyup:KeyQ'],
+    );
+  });
+
+  it('dispatches keydown and timed keyup on programmatic click with click source', async () => {
+    const harness = createTestHarness({ clickReleaseDelayMs: 15 });
+    const btnSpace = harness.buttons.get('space');
+
+    btnSpace.dispatchEvent({ type: 'click' });
+    assert.equal(btnSpace.classes.has('is-pressed'), true);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['space']);
+    assert.deepEqual(harness.pressStartSources, ['click']);
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:Space'],
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    assert.equal(btnSpace.classes.has('is-pressed'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:Space', 'keyup:Space'],
+    );
+  });
+
+  it('suppresses duplicate click after pointer or keyboard activation while allowing subsequent programmatic clicks', async () => {
+    const harness = createTestHarness({ clickReleaseDelayMs: 15 });
+    const btnC = harness.buttons.get('c');
+
+    // Pointer tap followed by browser-synthesized click -> single press/release
+    btnC.dispatchEvent(createPointerEvent('pointerdown', 41, { pointerType: 'mouse' }));
+    btnC.dispatchEvent(createPointerEvent('pointerup', 41, { pointerType: 'mouse' }));
+    btnC.dispatchEvent({ type: 'click' });
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:KeyC', 'keyup:KeyC'],
+    );
+    assert.deepEqual(harness.pressStartSources, ['pointer']);
+
+    // Keyboard activation followed by click -> single press/release
+    btnC.dispatchEvent(createKeyEvent('keydown', 'Enter'));
+    btnC.dispatchEvent(createKeyEvent('keyup', 'Enter'));
+    btnC.dispatchEvent({ type: 'click' });
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:KeyC', 'keyup:KeyC', 'keydown:KeyC', 'keyup:KeyC'],
+    );
+    assert.deepEqual(harness.pressStartSources, ['pointer', 'keyboard']);
+
+    // Subsequent standalone programmatic click still fires
+    btnC.dispatchEvent({ type: 'click' });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:KeyC',
+        'keyup:KeyC',
+        'keydown:KeyC',
+        'keyup:KeyC',
+        'keydown:KeyC',
+        'keyup:KeyC',
+      ],
+    );
+    assert.deepEqual(harness.pressStartSources, ['pointer', 'keyboard', 'click']);
+  });
+
+  it('reference-counts simultaneous pointer and keyboard holds on the same button', () => {
+    const harness = createTestHarness();
+    const btnD = harness.buttons.get('d');
+
+    // Start with pointer hold
+    btnD.dispatchEvent(createPointerEvent('pointerdown', 51));
+    assert.equal(harness.dispatchedEvents.length, 1);
+    assert.equal(btnD.classes.has('is-pressed'), true);
+
+    // Add keyboard hold on same button -> no duplicate keydown
+    btnD.dispatchEvent(createKeyEvent('keydown', 'Enter'));
+    assert.equal(harness.dispatchedEvents.length, 1);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['d']);
+
+    // Release pointer -> still held by keyboard, no keyup yet
+    btnD.dispatchEvent(createPointerEvent('pointerup', 51));
+    assert.equal(harness.dispatchedEvents.length, 1);
+    assert.equal(btnD.classes.has('is-pressed'), true);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['d']);
+
+    // Release keyboard -> final release emits single keyup
+    btnD.dispatchEvent(createKeyEvent('keyup', 'Enter'));
+    assert.equal(btnD.classes.has('is-pressed'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:KeyD', 'keyup:KeyD'],
+    );
+    assert.deepEqual(harness.pressStartSources, ['pointer', 'keyboard']);
+  });
+
+  it('cancels pending click release timers on releaseAllKeys and destroy', async () => {
+    const harness = createTestHarness({ clickReleaseDelayMs: 30 });
+    const btnEsc = harness.buttons.get('escape');
+
+    // Hide panel while click release timer is pending
+    btnEsc.dispatchEvent({ type: 'click' });
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['escape']);
+    harness.controller.setVisible(false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:Escape', 'keyup:Escape'],
+    );
+
+    // Wait past original timer; no stale second keyup should fire
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:Escape', 'keyup:Escape'],
+    );
+
+    // Trigger another click and destroy immediately
+    harness.controller.setVisible(true);
+    btnEsc.dispatchEvent({ type: 'click' });
+    harness.controller.destroy();
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:Escape', 'keyup:Escape', 'keydown:Escape', 'keyup:Escape'],
+    );
+
+    // After destroy, keyboard and click listeners are detached
+    btnEsc.dispatchEvent(createKeyEvent('keydown', 'Enter'));
+    btnEsc.dispatchEvent({ type: 'click' });
+    assert.equal(harness.dispatchedEvents.length, 4);
   });
 });

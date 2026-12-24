@@ -2187,8 +2187,10 @@ const latest = allReleases[0];
         panel: virtualGamepadEl,
         toggleButton: touchToggleBtn,
         getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
-        onPressStart: () => {
-          focusEmulatorCanvas({ click: false });
+        onPressStart: (source) => {
+          if (source === 'pointer') {
+            focusEmulatorCanvas({ click: false });
+          }
           markSessionActive();
         },
         announce,
