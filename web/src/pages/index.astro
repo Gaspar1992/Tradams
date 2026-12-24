@@ -300,6 +300,13 @@ const latest = allReleases[0];
       </svg>
       <span class="btn-label">Pantalla Completa</span>
     </button>
+    <button type="button" class="btn" id="btn-crt-mode" aria-pressed="true">
+      <svg class="btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="1.75" y="2.5" width="12.5" height="9" rx="1.5"></rect>
+        <path d="M5.5 13.75h5M8 11.5v2.25" stroke-linecap="round"></path>
+      </svg>
+      <span class="btn-label">Modo CRT</span>
+    </button>
     <a class="btn" href={`${base}/TradAms.dsk`} download>Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download>Descargar .CDT</a>
     <a class="btn" href={`${base}/guide`}>Guía de Objetos</a>
@@ -748,6 +755,9 @@ const latest = allReleases[0];
     #cpc-screen :global(.rvmBar:focus-within) {
       opacity: 1;
       pointer-events: auto;
+    }
+    #cpc-screen[data-crt="off"] :global(canvas) {
+      image-rendering: pixelated;
     }
     #cpc-screen :global(input[type="range"]) {
       height: 24px;
@@ -1598,6 +1608,13 @@ const latest = allReleases[0];
       getOfflineRecoveryConfig,
       resolveOfflineBadgeState,
     } from '../utils/serviceWorker';
+    import {
+      DISPLAY_STORAGE_KEY,
+      createDefaultDisplayConfig,
+      parseDisplayConfig,
+      serializeDisplayConfig,
+      type DisplayConfig,
+    } from '../utils/displayConfig';
 
     type RvmPlayerFn = (
       container: HTMLElement,
@@ -1683,6 +1700,7 @@ const latest = allReleases[0];
     let cancelBootReadiness: (() => void) | null = null;
     let activeBootGeneration = 0;
     const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
+    const btnCrtMode = document.getElementById('btn-crt-mode') as HTMLButtonElement | null;
     const btnPause = document.getElementById('btn-pause') as HTMLButtonElement | null;
     const audioGroupEl = document.querySelector<HTMLElement>('.audio-control-group');
     const btnMute = document.getElementById('btn-mute') as HTMLButtonElement | null;
@@ -1693,6 +1711,65 @@ const latest = allReleases[0];
     let isSliderPointerActive = false;
     let pauseReleaseTimer: number | undefined;
     let lastFullscreenState = Boolean(document.fullscreenElement);
+
+    function loadDisplayConfig(): DisplayConfig {
+      try {
+        return parseDisplayConfig(window.localStorage.getItem(DISPLAY_STORAGE_KEY));
+      } catch {
+        return createDefaultDisplayConfig();
+      }
+    }
+
+    function saveDisplayConfig(next: DisplayConfig) {
+      try {
+        window.localStorage.setItem(DISPLAY_STORAGE_KEY, serializeDisplayConfig(next));
+      } catch {
+        // Ignore storage quota or private-mode errors
+      }
+    }
+
+    let displayConfig: DisplayConfig = loadDisplayConfig();
+    let isSyncingCrt = false;
+    let displayPreferenceAppliedForSession = false;
+
+    function syncCrtUi(crtEnabled: boolean) {
+      if (screenEl) {
+        screenEl.dataset.crt = crtEnabled ? 'on' : 'off';
+      }
+      if (btnCrtMode) {
+        setAttrIfChanged(btnCrtMode, 'aria-pressed', crtEnabled ? 'true' : 'false');
+        const label = btnCrtMode.querySelector('.btn-label');
+        const nextText = crtEnabled ? 'Modo CRT' : 'Modo Píxel Nítido';
+        if (label) {
+          label.textContent = nextText;
+        } else {
+          btnCrtMode.textContent = nextText;
+        }
+      }
+    }
+
+    function getEmulatorCrtControl(): HTMLAnchorElement | null {
+      return screenEl?.querySelector<HTMLAnchorElement>('[data-a11y-kind="crt"]') ?? null;
+    }
+
+    function applyDisplayPreferenceToEmulator(crtEnabled: boolean): boolean {
+      const crtControl = getEmulatorCrtControl();
+      if (!crtControl) return false;
+      const currentCrt = crtControl.getAttribute('aria-pressed') === 'true';
+      if (currentCrt !== crtEnabled) {
+        isSyncingCrt = true;
+        try {
+          crtControl.click();
+          patchEmulatorA11y(screenEl);
+        } finally {
+          isSyncingCrt = false;
+        }
+        window.setTimeout(() => {
+          patchEmulatorA11y(screenEl);
+        }, 0);
+      }
+      return true;
+    }
     const restartDialog = document.getElementById('restart-confirm-dialog') as HTMLDialogElement | null;
     const restartCancelBtn = document.getElementById('btn-restart-cancel') as HTMLButtonElement | null;
     const restartConfirmBtn = document.getElementById('btn-restart-confirm') as HTMLButtonElement | null;
@@ -2145,10 +2222,14 @@ const latest = allReleases[0];
                 announce(muted ? 'Audio silenciado.' : 'Audio activado.');
               }, 0);
             } else if (kind === 'crt') {
+              if (isSyncingCrt) return;
               setTimeout(() => {
                 patchEmulatorControlLink(link);
                 const crt = link.getAttribute('aria-pressed') === 'true';
-                announce(crt ? 'Filtro CRT activado.' : 'Filtro CRT desactivado.');
+                displayConfig = { crtEnabled: crt };
+                saveDisplayConfig(displayConfig);
+                syncCrtUi(crt);
+                announce(crt ? 'Modo CRT activado.' : 'Modo Píxel Nítido activado.');
               }, 0);
             } else if (kind === 'about') {
               setTimeout(() => {
@@ -2247,6 +2328,9 @@ const latest = allReleases[0];
     function flushEmulatorA11yPatch() {
       a11yPatchFrameId = null;
       patchEmulatorA11y(screenEl);
+      if (!displayPreferenceAppliedForSession && applyDisplayPreferenceToEmulator(displayConfig.crtEnabled)) {
+        displayPreferenceAppliedForSession = true;
+      }
       if (pendingCanvasFocus && focusEmulatorCanvas()) {
         pendingCanvasFocus = false;
       }
@@ -2836,6 +2920,7 @@ const latest = allReleases[0];
         }
 
         try {
+          displayPreferenceAppliedForSession = false;
           try {
             launchRvmSession(rvmPlayer, diskCheck.diskUrl);
           } catch (blobErr) {
@@ -2863,6 +2948,9 @@ const latest = allReleases[0];
         scheduleEmulatorA11yPatch();
         syncAudioUI();
         applyAudioToSession(activeSession, false);
+        if (!displayPreferenceAppliedForSession && applyDisplayPreferenceToEmulator(displayConfig.crtEnabled)) {
+          displayPreferenceAppliedForSession = true;
+        }
         announce('Emulador Amstrad CPC 6128 iniciado.');
         return true;
       } finally {
@@ -3166,11 +3254,23 @@ const latest = allReleases[0];
       }
     });
 
+    btnCrtMode?.addEventListener('click', () => {
+      const nextCrt = !displayConfig.crtEnabled;
+      displayConfig = { crtEnabled: nextCrt };
+      saveDisplayConfig(displayConfig);
+      syncCrtUi(nextCrt);
+      if (applyDisplayPreferenceToEmulator(nextCrt)) {
+        displayPreferenceAppliedForSession = true;
+      }
+      announce(nextCrt ? 'Modo CRT activado.' : 'Modo Píxel Nítido activado.');
+    });
+
     window.addEventListener('pagehide', () => {
       teardownEmulator();
       diskBlobCache.invalidate();
     });
     syncFullscreenState();
+    syncCrtUi(displayConfig.crtEnabled);
 
     const syntheticEvents = new WeakSet<Event>();
 

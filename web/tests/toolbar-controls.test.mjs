@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
+import { DISPLAY_STORAGE_KEY } from '../src/utils/displayConfig.ts';
+
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 
 describe('emulator toolbar and fullscreen controls', () => {
@@ -43,6 +45,21 @@ describe('emulator toolbar and fullscreen controls', () => {
       source,
       /fullscreenchange[\s\S]*?syncFullscreenState\(\{\s*announceChange:\s*true,\s*syncA11y:\s*true\s*\}\)/,
       'Expected fullscreenchange listener to invoke unified syncFullscreenState once',
+    );
+  });
+
+  it('renders persistent CRT and pixel-crisp toolbar toggle with pixelated canvas scaling', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.equal(DISPLAY_STORAGE_KEY, 'tradams.display.v1');
+    assert.match(source, /id="btn-crt-mode"[^>]*aria-pressed="true"/, 'Expected #btn-crt-mode with initial aria-pressed="true"');
+    assert.match(source, /Modo CRT/, 'Expected Modo CRT label');
+    assert.match(source, /Modo Píxel Nítido/, 'Expected Modo Píxel Nítido label');
+    assert.match(source, /DISPLAY_STORAGE_KEY/, 'Expected index.astro to persist display preference via DISPLAY_STORAGE_KEY');
+    assert.match(
+      source,
+      /#cpc-screen\[data-crt="off"\]\s*:global\(canvas\)\s*\{[^}]*image-rendering:\s*pixelated;/,
+      'Expected pixelated canvas scaling CSS when data-crt="off"',
     );
   });
 });
