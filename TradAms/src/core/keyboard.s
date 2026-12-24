@@ -18,7 +18,8 @@
 ;; DEFINED STATE
 ;;===============================================================================
 
-key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
+key_m_prev::          .db #0  ;; Debounce state for Key_M edge detection
+key_m_mute_disabled:: .db #0  ;; Non-zero while codes_menu_bucle uses Key_M as letter M
 
 ;;===============================================================================
 ;; CODE SECTION
@@ -26,7 +27,7 @@ key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
 
 .area _CODE 
 
-.globl cpct_scanKeyboard_asm
+.globl cpct_scanKeyboard_i_asm
 .globl _cpct_keyboardStatusBuffer
 
 .globl actual_action
@@ -45,7 +46,7 @@ key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
 ;; ============================================================================
 keyboard_function::
-	call cpct_scanKeyboard_asm          ;; Read KeyBoard (rows 0..9 incl. Joy0)
+	call cpct_scanKeyboard_i_asm          ;; Read KeyBoard (rows 0..9 incl. Joy0)
 	ld hl , #_cpct_keyboardStatusBuffer + 3
 	ld c , #0                           ;; Bitmask accumulator
 
@@ -57,6 +58,9 @@ keyboard_function::
 _kb_row4:
 	;; Row 4 (active-low): bit 6 (0x40) = KEY_M -> edge-triggered audio_muted toggle
 	inc hl
+	ld a , (key_m_mute_disabled)
+	or a
+	jr nz , _key_m_released
 	bit 6 , (hl)
 	jr nz , _key_m_released
 	ld a , (key_m_prev)

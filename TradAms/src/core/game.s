@@ -25,7 +25,6 @@
 ;; CPCTELERA
 .globl cpct_isAnyKeyPressed_asm
 .globl cpct_isKeyPressed_asm
-.globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
 .globl music_set_theme_asm
 .globl music_room_theme_asm
@@ -38,6 +37,7 @@
 .globl interruption_function
 .globl keyboard_function
 .globl actual_action
+.globl key_m_mute_disabled
 .globl clear_screen_asm
 .globl change_level
 .globl stairs_collision_asm
@@ -303,7 +303,7 @@ ret
 ;; is_any_key_or_joy0_fire_asm
 ;;   Returns non-zero (NZ) if Joy0_Fire1 (0x1009), Joy0_Fire2 (0x2009), or any
 ;;   keyboard key is pressed in the scanned CPC matrix buffer.
-;; Inputs: None (requires prior cpct_scanKeyboard_asm).
+;; Inputs: None (reads cpct_keyboardStatusBuffer refreshed by ISR).
 ;; Outputs: A != 0 (NZ) if pressed, A == 0 (Z) if released.
 ;; Preserves: IX, IY (clobbers A, BC, D, HL).
 ;; ============================================================================
@@ -337,14 +337,12 @@ main_menu::
 .endif
 _mm_wait_release1:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _mm_wait_release1
 menu_bucle:
     call wait_vsync_reset_raster
     ld hl , #menu_entropy_tick
     inc (hl)
-    call cpct_scanKeyboard_asm
     ld hl , #0x4007                 ;; Key_C -> enter secret codes screen
     call cpct_isKeyPressed_asm
     jr nz , _mm_open_codes
@@ -356,6 +354,7 @@ menu_bucle:
     call is_any_key_or_joy0_fire_asm
     jp z , menu_bucle
     ld a  , r
+    rlca
     ld hl , #menu_entropy_tick
     add a , (hl)
     ld hl , #SEED
@@ -363,7 +362,6 @@ menu_bucle:
     ld (hl) , a
 _mm_wait_release2:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _mm_wait_release2
     call wait_vsync_reset_raster
@@ -417,7 +415,9 @@ _asc_next:
     xor a
 ret
 
-codes_menu_bucle:
+codes_menu_bucle::
+    ld a  , #1
+    ld (key_m_mute_disabled) , a
     xor a
     ld (code_input_len) , a
     ld hl , #code_input_buf
@@ -435,12 +435,10 @@ codes_menu_bucle:
     call draw_codes_input_asm
 _cmb_wait_rel0:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jr nz , _cmb_wait_rel0
 _cmb_loop:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     ld hl , #0x0408                 ;; Key_Esc
     call cpct_isKeyPressed_asm
     jp nz , _cmb_exit
@@ -498,7 +496,6 @@ _cmb_del:
     call draw_codes_input_asm
 _cmb_wait_rel:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     call cpct_isAnyKeyPressed_asm
     jr nz , _cmb_wait_rel
     jp _cmb_loop
@@ -514,6 +511,8 @@ _cmb_wait_status:
 _cmb_exit:
     call wait_vsync_reset_raster
     call clear_screen_asm
+    xor a
+    ld (key_m_mute_disabled) , a
 ret
 
     
@@ -827,17 +826,14 @@ _gob_victory:
     call draw_victory_screen
 _go_wait_release1:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release1
 _go_wait_press:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr z , _go_wait_press
 _go_wait_release2:
     call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release2
     call wait_vsync_reset_raster
