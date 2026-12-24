@@ -1,0 +1,614 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import {
+  GUIDE_BOSSES,
+  GUIDE_CATEGORIES,
+  GUIDE_ITEMS,
+  HUD_CUES,
+} from '../data/guideCatalog';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<BaseLayout
+  title="Guía de Objetos y Jefes — TradAms"
+  description="Catálogo completo y buscable de los 40 objetos, reliquias de jefe, 4 jefes 3×1 e indicadores de combate (Q, P, A, B) de TradAms para Amstrad CPC 6128."
+>
+  <section class="guide-hero">
+    <h1>GUÍA DE OBJETOS Y JEFES</h1>
+    <p class="guide-subtitle">
+      40 objetos, reliquias de jefe e indicadores de combate en Amstrad CPC 6128
+    </p>
+  </section>
+
+  <section class="reference-strip" aria-label="Referencia rápida de HUD e indicadores">
+    <div class="hud-preview" aria-label="Vista previa del banner de recogida en el HUD Mode 1">
+      <div class="hud-preview-top">
+        <div class="hud-hp-group">
+          <span class="hud-heart" aria-hidden="true">♥</span>
+          <span class="hud-hp-track" aria-hidden="true">
+            <span class="hud-hp-fill"></span>
+          </span>
+          <span class="hud-hp-text">HP 4/5</span>
+        </div>
+        <span class="hud-mode-tag">MODE 1 · HUD</span>
+      </div>
+      <div class="hud-banner-box">
+        <span class="hud-banner-text">RAILGUN PIERCE</span>
+      </div>
+      <p class="hud-preview-caption">
+        Banner centrado en fila 2 durante 1 s al recoger objetos, comprar en tienda o reclamar reliquias.
+      </p>
+    </div>
+
+    <div class="cues-panel">
+      <h2 class="cues-heading">Indicadores de combate en pantalla</h2>
+      <div class="cues-grid">
+        {HUD_CUES.map((cue) => (
+          <div class="cue-item" title={cue.detail}>
+            <kbd class="cue-key">{cue.key}</kbd>
+            <div class="cue-copy">
+              <span class="cue-title">{cue.title}</span>
+              <span class="cue-detail">{cue.detail}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="filter-bar" aria-label="Filtros de catálogo">
+    <div class="search-wrap">
+      <label class="sr-only" for="item-search">Buscar objeto, reliquia o efecto</label>
+      <input
+        id="item-search"
+        class="search-input"
+        type="search"
+        autocomplete="off"
+        placeholder="Buscar objeto, reliquia o efecto..."
+      />
+    </div>
+    <div class="chip-group" role="group" aria-label="Filtrar por categoría">
+      {GUIDE_CATEGORIES.map((cat) => (
+        <button
+          type="button"
+          class:list={['filter-chip', { active: cat.id === 'all' }]}
+          data-filter={cat.id}
+          aria-pressed={cat.id === 'all' ? 'true' : 'false'}
+        >
+          {cat.label}
+        </button>
+      ))}
+    </div>
+  </section>
+
+  <p id="guide-results-status" class="results-status" aria-live="polite">
+    Mostrando {GUIDE_ITEMS.length} de {GUIDE_ITEMS.length} objetos
+  </p>
+
+  <section aria-label="Catálogo de objetos y reliquias">
+    <div class="items-grid" id="items-grid">
+      {GUIDE_ITEMS.map((item) => {
+        const isBossRelic = item.category === 'Reliquia de Jefe';
+        const isTier = item.category.startsWith('Tier ');
+        const searchBlob = [
+          item.name,
+          item.asmName,
+          item.banner,
+          item.category,
+          item.statSummary,
+          item.shotFlags.join(' '),
+          item.description,
+          `#${item.id}`,
+        ]
+          .join(' ')
+          .toLowerCase();
+
+        return (
+          <article
+            class="item-card"
+            data-category={item.category}
+            data-search={searchBlob}
+          >
+            <div class="item-card-head">
+              <h3>{item.name}</h3>
+              <span
+                class:list={[
+                  'cat-pill',
+                  { relic: isBossRelic, tier: isTier },
+                ]}
+              >
+                {item.category}
+              </span>
+            </div>
+            <p class="item-desc">{item.description}</p>
+            <div class="item-meta">
+              <span class="meta-stat">{item.statSummary}</span>
+              <span class="meta-banner">HUD: <code>{item.banner}</code></span>
+              <span class="meta-id">ID #{item.id}</span>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+
+    <div id="guide-empty-state" class="empty-state" hidden>
+      <p>No hay objetos que coincidan con la búsqueda o el filtro activo.</p>
+      <button type="button" class="btn" id="btn-reset-filters">Mostrar todos los objetos</button>
+    </div>
+  </section>
+
+  <section class="bosses-section" aria-labelledby="bosses-heading">
+    <div class="section-head">
+      <h2 id="bosses-heading">JEFES DEL SISTEMA (4 ARQUETIPOS)</h2>
+      <p>
+        Derrotar a cualquier jefe desbloquea la sala y suelta una reliquia exclusiva sin repetición
+        del pool de partida (IDs #25–#36).
+      </p>
+    </div>
+
+    <div class="bosses-grid">
+      {GUIDE_BOSSES.map((boss) => (
+        <article class="boss-card">
+          <div class="boss-card-head">
+            <h3>{boss.name}</h3>
+            <span class="badge cyan">{boss.levels}</span>
+          </div>
+          <p class="boss-role">{boss.role} · <strong>{boss.hpFormula}</strong></p>
+          <dl class="boss-specs">
+            <div>
+              <dt>Patrón</dt>
+              <dd>{boss.phases}</dd>
+            </div>
+            <div>
+              <dt>Ventana de daño</dt>
+              <dd>{boss.vulnerability}</dd>
+            </div>
+            <div>
+              <dt>Consejo</dt>
+              <dd>{boss.tip}</dd>
+            </div>
+          </dl>
+        </article>
+      ))}
+    </div>
+
+    <div class="guide-cta-bar">
+      <a class="btn primary" href={`${base}/`}>Volver al emulador CPC 6128</a>
+    </div>
+  </section>
+
+  <script src={`${base}/guide-filter.js`} defer is:inline></script>
+
+  <style>
+    .guide-hero {
+      text-align: center;
+      padding: 8px 0 24px;
+    }
+    .guide-hero h1 {
+      margin: 0 0 10px;
+      font-size: clamp(1.5rem, 3.6vw, 2.2rem);
+      letter-spacing: 0.14em;
+      color: var(--accent);
+      text-shadow: 0 0 12px rgba(56, 229, 77, 0.35);
+    }
+    .guide-subtitle {
+      margin: 0 auto;
+      max-width: 760px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+
+    .reference-strip {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 24px;
+    }
+
+    .hud-preview {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 12px;
+      background: #040806;
+      border: 1px solid #1c3a2b;
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow: hidden;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) 2px,
+        rgba(0, 0, 0, 0.25) 3px,
+        rgba(0, 0, 0, 0.25) 4px
+      );
+    }
+    .hud-preview-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.74rem;
+    }
+    .hud-hp-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .hud-heart {
+      color: #f43f5e;
+      font-weight: 700;
+    }
+    .hud-hp-track {
+      display: inline-flex;
+      width: 88px;
+      height: 10px;
+      background: #0b2417;
+      border: 1px solid #245c40;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .hud-hp-fill {
+      width: 80%;
+      height: 100%;
+      background: var(--accent);
+    }
+    .hud-hp-text {
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .hud-mode-tag {
+      font-size: 0.68rem;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+    }
+    .hud-banner-box {
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(56, 229, 77, 0.6);
+      background: rgba(56, 229, 77, 0.1);
+      text-align: center;
+    }
+    .hud-banner-text {
+      display: block;
+      font-size: 0.92rem;
+      font-weight: 800;
+      letter-spacing: 0.2em;
+      color: var(--accent);
+      text-shadow: 0 0 10px rgba(56, 229, 77, 0.4);
+    }
+    .hud-preview-caption {
+      margin: 0;
+      font-size: 0.74rem;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .cues-panel {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .cues-heading {
+      margin: 0 0 10px;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+    }
+    .cues-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .cue-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      background: rgba(7, 11, 15, 0.75);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .cue-key {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 5px;
+      border: 1px solid rgba(56, 229, 77, 0.55);
+      background: rgba(56, 229, 77, 0.12);
+      color: var(--accent);
+      font-weight: 800;
+      font-size: 0.85rem;
+    }
+    .cue-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .cue-title {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .cue-detail {
+      font-size: 0.73rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .search-wrap {
+      flex: 1 1 320px;
+      max-width: 100%;
+    }
+    .search-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.86rem;
+    }
+    .search-input::placeholder {
+      color: var(--muted);
+    }
+    .search-input:focus {
+      border-color: var(--accent);
+      outline: 2px solid rgba(56, 229, 77, 0.25);
+      outline-offset: 0;
+    }
+    .chip-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .filter-chip {
+      min-height: 40px;
+      padding: 8px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.78rem;
+      cursor: pointer;
+      transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+    }
+    .filter-chip:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .filter-chip.active {
+      border-color: var(--accent);
+      background: rgba(56, 229, 77, 0.14);
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .results-status {
+      margin: 0 0 14px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .items-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .item-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      transition: border-color 0.15s;
+    }
+    .item-card:hover {
+      border-color: rgba(56, 229, 77, 0.55);
+    }
+    .item-card[hidden] {
+      display: none;
+    }
+    .item-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .item-card h3 {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--accent);
+    }
+    .cat-pill {
+      flex-shrink: 0;
+      padding: 3px 9px;
+      border-radius: 5px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      border: 1px solid #245c40;
+      background: #10251b;
+      color: #a7f3d0;
+    }
+    .cat-pill.tier {
+      border-color: #1e4b6e;
+      background: #0f2537;
+      color: var(--cyan);
+    }
+    .cat-pill.relic {
+      border-color: rgba(56, 229, 77, 0.55);
+      background: rgba(56, 229, 77, 0.12);
+      color: var(--accent);
+    }
+    .item-desc {
+      margin: 0;
+      font-size: 0.84rem;
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .item-meta {
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid rgba(30, 58, 47, 0.75);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .meta-stat {
+      color: var(--amber);
+      font-weight: 700;
+    }
+    .meta-banner code {
+      font-size: 0.74rem;
+      letter-spacing: 0.06em;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 28px 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--muted);
+    }
+    .empty-state[hidden] {
+      display: none;
+    }
+    .empty-state p {
+      margin: 0 0 14px;
+      font-size: 0.9rem;
+    }
+
+    .bosses-section {
+      margin-top: 40px;
+      padding-top: 28px;
+      border-top: 1px solid var(--border);
+    }
+    .section-head {
+      margin-bottom: 18px;
+    }
+    .section-head h2 {
+      margin: 0 0 8px;
+      font-size: 1.2rem;
+      letter-spacing: 0.1em;
+      color: var(--accent);
+    }
+    .section-head p {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .bosses-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .boss-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .boss-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .boss-card h3 {
+      margin: 0;
+      font-size: 1.05rem;
+      color: var(--accent);
+    }
+    .boss-role {
+      margin: 0 0 12px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .boss-role strong {
+      color: var(--text);
+    }
+    .boss-specs {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.82rem;
+    }
+    .boss-specs div {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .boss-specs dt {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--cyan);
+      font-weight: 700;
+    }
+    .boss-specs dd {
+      margin: 0;
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .guide-cta-bar {
+      display: flex;
+      justify-content: center;
+      margin-top: 24px;
+    }
+
+    @media (max-width: 820px) {
+      .reference-strip {
+        grid-template-columns: 1fr;
+      }
+      .items-grid,
+      .bosses-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (max-width: 560px) {
+      .cues-grid {
+        grid-template-columns: 1fr;
+      }
+      .search-wrap {
+        max-width: none;
+      }
+    }
+  </style>
+</BaseLayout>

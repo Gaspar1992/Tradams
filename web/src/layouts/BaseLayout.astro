@@ -16,6 +16,7 @@ const {
 } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const currentPath = Astro.url.pathname;
+const isGuide = currentPath.includes('/guide');
 const isReleases = currentPath.includes('/releases');
 const isTesting = currentPath.includes('/testing');
 const isEngineering = currentPath.includes('/engineering');
@@ -151,15 +152,15 @@ const jsonLd = {
       }
       .nav-links {
         display: flex;
-        gap: 14px;
+        gap: 6px 8px;
         flex-wrap: wrap;
-        font-size: 0.9rem;
+        font-size: 0.84rem;
       }
       .nav-links a {
         display: inline-flex;
         align-items: center;
         min-height: 44px;
-        padding: 6px 12px;
+        padding: 6px 10px;
         border-radius: 6px;
         border: 1px solid transparent;
         color: var(--text);
@@ -328,7 +329,8 @@ const jsonLd = {
           <span>TRADAMS</span>
         </a>
         <div class="nav-links">
-          <a href={`${base}/`} class={!isReleases && !isTesting && !isEngineering ? 'active' : ''} aria-current={!isReleases && !isTesting && !isEngineering ? 'page' : undefined}>Jugar CPC 6128</a>
+          <a href={`${base}/`} class={!isGuide && !isReleases && !isTesting && !isEngineering ? 'active' : ''} aria-current={!isGuide && !isReleases && !isTesting && !isEngineering ? 'page' : undefined}>Jugar CPC 6128</a>
+          <a href={`${base}/guide`} class={isGuide ? 'active' : ''} aria-current={isGuide ? 'page' : undefined}>Guía</a>
           <a href={`${base}/releases`} class={isReleases ? 'active' : ''} aria-current={isReleases ? 'page' : undefined}>Evolutivo &amp; Devlog</a>
           <a href={`${base}/testing`} class={isTesting ? 'active' : ''} aria-current={isTesting ? 'page' : undefined}>Testing &amp; Benchmarks</a>
           <a href={`${base}/engineering`} class={isEngineering ? 'active' : ''} aria-current={isEngineering ? 'page' : undefined}>Ingeniería Z80</a>
