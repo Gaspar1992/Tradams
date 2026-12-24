@@ -137,6 +137,7 @@ SHOT_BOUNCE    = #0x04
 
 ;; OTHERS
 .globl hud_changes
+.globl hud_dirty_mask
 .globl set_attack_into_screen
 .globl spawn_player_mine_asm
 .globl check_obstacle_collision_asm
@@ -263,6 +264,8 @@ _life_store:
 	ld (ix) , a
 	ld hl , #hud_changes
 	inc (hl)
+	ld a  , #1
+	ld (hud_dirty_mask) , a
 	ret
 _life_damage:
 	ld a , (ix)
@@ -289,6 +292,8 @@ _nls_store:
 	ld (ix) , a 						;; IX = New Skill Value
 	ld hl , #hud_changes + 4
 	inc (hl)
+	ld a  , #1
+	ld (hud_dirty_mask) , a
 	ld a , d 							;; A = Position
 	jr _extend_life_skill				;; Check Max Life
 _limit_skill_exceeded:
@@ -324,6 +329,8 @@ player_add_consumables_values_asm::
 	inc a 								;; Increment A
 	call simple_loop_inc_hl				;; Simple Loop
 	inc (hl)							;; Increment HL
+	ld a  , #1
+	ld (hud_dirty_mask) , a
 	bit 7 , e							;; Negative delta?
 	jr z  , _consumable_pos
 	ld a  , (ix)						;; A = IX
