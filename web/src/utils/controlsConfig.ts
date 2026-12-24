@@ -166,7 +166,22 @@ const GAMEPAD_BUTTON_LABELS: Readonly<Record<number, string>> = {
   15: 'D-Pad →',
 };
 
-const IGNORED_KEYS = new Set(['Unidentified', 'Dead', 'Process', 'Meta', 'OS', 'ContextMenu']);
+const IGNORED_KEYS = new Set([
+  'Unidentified',
+  'Dead',
+  'Process',
+  'Meta',
+  'OS',
+  'ContextMenu',
+  'Tab',
+  'Shift',
+  'Control',
+  'Alt',
+  'AltGraph',
+  'CapsLock',
+  'NumLock',
+  'ScrollLock',
+]);
 
 export function createDefaultControlsConfig(): ControlsConfig {
   return {

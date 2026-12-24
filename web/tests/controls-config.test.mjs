@@ -26,8 +26,12 @@ describe('controlsConfig presets and key normalization', () => {
     assert.equal(normalizeKeyboardKey(' '), 'Space');
     assert.equal(normalizeKeyboardKey('Spacebar'), 'Space');
     assert.equal(normalizeKeyboardKey('Esc'), 'Escape');
+    assert.equal(normalizeKeyboardKey('Escape'), 'Escape');
     assert.equal(normalizeKeyboardKey('ArrowUp'), 'ArrowUp');
     assert.equal(normalizeKeyboardKey('Unidentified'), null);
+    for (const ignored of ['Tab', 'Shift', 'Control', 'Alt', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock']) {
+      assert.equal(normalizeKeyboardKey(ignored), null);
+    }
 
     assert.equal(formatKeyLabel('Space'), 'SPACE');
     assert.equal(formatKeyLabel('Escape'), 'ESC');
@@ -148,5 +152,16 @@ describe('gamepad evaluation and localStorage persistence', () => {
       }),
     );
     assert.deepEqual(dupes, createDefaultControlsConfig());
+
+    // Stored Tab or modifier/lock keys self-heal by falling back to default QWERTY bindings
+    for (const ignored of ['Tab', 'Shift', 'Control', 'Alt', 'CapsLock']) {
+      const trapped = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, dash: ignored },
+        }),
+      );
+      assert.deepEqual(trapped, createDefaultControlsConfig());
+    }
   });
 });
