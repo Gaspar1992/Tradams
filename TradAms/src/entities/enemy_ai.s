@@ -17,14 +17,7 @@
 
 .area _DATA
 
-ROBOT_DOWN_STATE  = #0
-ROBOT_LEFT_STATE  = #1
-ROBOT_UP_STATE    = #2
-ROBOT_RIGHT_STATE = #3
-states_filter     = #0x03
-defined_enemy_params = #5
-
-ENEMY_OVERLORD = #7
+.include "src/entities/enemy_constants.inc"
 
 .globl active_enemy_count
 .globl active_enemy_list
@@ -228,12 +221,6 @@ _de_not_overlord:
 ;; Input:  IX = Defined Enemy Pointer (&all_defined_enemies[c]), C = slot index (0..7)
 ;; Output: None
 ;;===============================================================================
-ROBOT_DOWN_STATE  = #0
-ROBOT_LEFT_STATE  = #1
-ROBOT_UP_STATE    = #2
-ROBOT_RIGHT_STATE = #3
-ROBOT_STATES      = #4
-
 robot_state_machine::
 	call ai_check_stun_asm
 	ret nz

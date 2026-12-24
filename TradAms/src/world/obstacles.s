@@ -19,10 +19,9 @@
 
 .area _DATA
 
+.include "src/world/room_constants.inc"
+
 MAX_ROOM_OBSTACLES = 8
-CONNECTOR_ROOM = #1
-SURVIVE_ROOM   = #4
-BOSSES_ROOM    = #9
 
 .globl actual_room
 .globl actual_level
@@ -39,7 +38,6 @@ room_obstacles_count:: .db #0
 room_obstacles:: .ds 48
 obstacle_dirty_mask::   .db #0
 active_room_tier::      .db #0
-active_room_template::  .db #0
 active_room_enemy_cap:: .db #0
 _obs_y1:      .db #0
 _obs_y2:      .db #0
@@ -213,7 +211,6 @@ _obs_tier_ok:
 	add (hl)
 	and #3
 	or b                            ;; A = template_idx (0..15)
-	ld (active_room_template) , a
 	add a                           ;; A = template_idx * 2
 	ld b  , a
 	add a                           ;; * 4

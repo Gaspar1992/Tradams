@@ -4,34 +4,34 @@
 ;; Responsibilities:
 ;;   - Stores ZX7B-compressed pixel data for extended tier-unlocked items and
 ;;     boss relics (IDs 17..40, 24 sprites of 64 bytes each = 1536 bytes).
-;;   - Decompresses the sprite pack on first use into 0x9100..0x96FF via
+;;   - Decompresses the sprite pack on first use into 0xAD80..0xB37F via
 ;;     init_extra_objects_sprites_asm.
 ;; ============================================================================
-;; Extended object sprites 17..40 (ZX7B compressed, decompressed to 0x9100..0x96FF)
-SPR_CPU_OVERCLOCK == #0x9100
-SPR_TURBO_BUS == #0x9140
-SPR_CAP_BANK == #0x9180
-SPR_LONG_TRACE == #0x91C0
-SPR_Q_KEYRING == #0x9200
-SPR_MINE_CLUSTER == #0x9240
-SPR_HYPER_CLOCK == #0x9280
-SPR_BIT_VAULT == #0x92C0
-SPR_RAILGUN_CORE == #0x9300
-SPR_MORTAR_ARC == #0x9340
-SPR_RICOCHET_COIL == #0x9380
-SPR_TITAN_CORE == #0x93C0
-SPR_PLASMA_AMP == #0x9400
-SPR_ZEROWAIT_BUS == #0x9440
-SPR_PRISM_LENS == #0x9480
-SPR_ARTILLERY_CORE == #0x94C0
-SPR_OMEGA_CAP == #0x9500
-SPR_NOVA_DRIVER == #0x9540
-SPR_QUANTUM_BUS == #0x9580
-SPR_PHANTOM_CORE == #0x95C0
-SPR_SYNC_CRYSTAL == #0x9600
-SPR_SURGE_CELL == #0x9640
-SPR_HEX_CACHE == #0x9680
-SPR_APEX_SHIELD == #0x96C0
+;; Extended object sprites 17..40 (ZX7B compressed, decompressed to 0xAD80..0xB37F)
+SPR_CPU_OVERCLOCK == #0xAD80
+SPR_TURBO_BUS == #0xADC0
+SPR_CAP_BANK == #0xAE00
+SPR_LONG_TRACE == #0xAE40
+SPR_Q_KEYRING == #0xAE80
+SPR_MINE_CLUSTER == #0xAEC0
+SPR_HYPER_CLOCK == #0xAF00
+SPR_BIT_VAULT == #0xAF40
+SPR_RAILGUN_CORE == #0xAF80
+SPR_MORTAR_ARC == #0xAFC0
+SPR_RICOCHET_COIL == #0xB000
+SPR_TITAN_CORE == #0xB040
+SPR_PLASMA_AMP == #0xB080
+SPR_ZEROWAIT_BUS == #0xB0C0
+SPR_PRISM_LENS == #0xB100
+SPR_ARTILLERY_CORE == #0xB140
+SPR_OMEGA_CAP == #0xB180
+SPR_NOVA_DRIVER == #0xB1C0
+SPR_QUANTUM_BUS == #0xB200
+SPR_PHANTOM_CORE == #0xB240
+SPR_SYNC_CRYSTAL == #0xB280
+SPR_SURGE_CELL == #0xB2C0
+SPR_HEX_CACHE == #0xB300
+SPR_APEX_SHIELD == #0xB340
 
 .area _DATA
 
@@ -113,7 +113,7 @@ EXT_OBJ_PACK_ZX7B_END::
 
 ;;===============================================================================
 ;; INIT_EXTRA_OBJECTS_SPRITES_ASM
-;; Decompresses extended object sprites once into 0x9100..0x96FF. Preserves regs.
+;; Decompresses extended object sprites once into 0xAD80..0xB37F. Preserves regs.
 ;;===============================================================================
 init_extra_objects_sprites_asm::
 	push af
@@ -128,7 +128,7 @@ init_extra_objects_sprites_asm::
 	ld a  , #1
 	ld (ext_obj_sprites_ready) , a
 	ld hl , #EXT_OBJ_PACK_ZX7B_END
-	ld de , #0x96FF
+	ld de , #0xB37F
 	call cpct_zx7b_decrunch_s_asm
 	pop iy
 	pop ix

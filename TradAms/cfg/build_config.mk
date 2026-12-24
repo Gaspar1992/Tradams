@@ -48,9 +48,10 @@
 
 # Name of the project (without spaces, as it will be used as filename)
 #   and Z80 memory location where code will start in the generated binary
-PROJNAME   := TradAms
-Z80CODELOC := 0x0100
-DEBUG      ?= 0
+PROJNAME        := TradAms
+Z80CODELOC      := 0x0100
+LOW_RAM_CEILING ?= 0x9700
+DEBUG           ?= 0
 $(shell want="DEBUG_BUILD = $(DEBUG)"; [ -f src/build_mode.inc ] && [ "$$(cat src/build_mode.inc)" = "$$want" ] || printf '%s\n' "$$want" > src/build_mode.inc)
 
 ##
@@ -161,3 +162,18 @@ OBJFILES       := $(C_OBJFILES) $(ASM_OBJFILES)
 
 # Recompile assembly modules that include src/build_mode.inc when DEBUG changes
 $(OBJDIR)/core/debug.$(OBJ_EXT) $(OBJDIR)/core/game.$(OBJ_EXT): src/build_mode.inc
+
+# Recompile assembly modules that include shared constant headers when they change
+$(OBJDIR)/core/Tools.$(OBJ_EXT) $(OBJDIR)/core/main.$(OBJ_EXT) \
+$(OBJDIR)/entities/attack.$(OBJ_EXT) $(OBJDIR)/entities/hazards.$(OBJ_EXT) \
+$(OBJDIR)/ui/MainMenu.$(OBJ_EXT) $(OBJDIR)/ui/sms.$(OBJ_EXT) \
+$(OBJDIR)/world/door.$(OBJ_EXT) $(OBJDIR)/world/floor_art.$(OBJ_EXT) \
+$(OBJDIR)/world/room.$(OBJ_EXT) $(OBJDIR)/world/room_flow.$(OBJ_EXT): src/constants.inc
+
+$(OBJDIR)/world/floor_art.$(OBJ_EXT) $(OBJDIR)/world/obstacles.$(OBJ_EXT) \
+$(OBJDIR)/world/room.$(OBJ_EXT) $(OBJDIR)/world/room_flow.$(OBJ_EXT): src/world/room_constants.inc
+
+$(OBJDIR)/bosses/bosses.$(OBJ_EXT) $(OBJDIR)/bosses/jumper.$(OBJ_EXT) \
+$(OBJDIR)/bosses/overlord.$(OBJ_EXT) $(OBJDIR)/entities/ai_modules.$(OBJ_EXT) \
+$(OBJDIR)/entities/enemies.$(OBJ_EXT) $(OBJDIR)/entities/enemy_ai.$(OBJ_EXT) \
+$(OBJDIR)/entities/enemy_combat.$(OBJ_EXT) $(OBJDIR)/entities/enemy_render.$(OBJ_EXT): src/entities/enemy_constants.inc

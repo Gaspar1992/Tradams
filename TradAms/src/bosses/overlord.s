@@ -43,8 +43,7 @@
 ;; Cycle: BARRAGE (armored patrol + bullet spread) -> SUMMON (spawns support drone)
 ;;        -> VULNERABLE (core exposed). Enrages at <= 50% HP (faster + 3-way).
 ;;===============================================================================
-ENEMY_ROBOT    = #1
-ENEMY_OVERLORD = #7
+.include "src/entities/enemy_constants.inc"
 
 OVERLORD_PHASE_SUMMON     = #1
 OVERLORD_PHASE_VULNERABLE = #2
