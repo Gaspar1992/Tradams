@@ -1196,9 +1196,15 @@ const latest = allReleases[0];
       }
     }
 
+    let cachedWebGLSupport: boolean | null = null;
+
     function hasWebGL() {
+      if (cachedWebGLSupport !== null) return cachedWebGLSupport;
       try {
-        if (!window.WebGLRenderingContext) return false;
+        if (!window.WebGLRenderingContext) {
+          cachedWebGLSupport = false;
+          return false;
+        }
         const c = document.createElement('canvas');
         const gl =
           (c.getContext('webgl2') as WebGL2RenderingContext | null) ||
@@ -1206,10 +1212,13 @@ const latest = allReleases[0];
           (c.getContext('experimental-webgl') as WebGLRenderingContext | null);
         if (gl) {
           gl.getExtension('WEBGL_lose_context')?.loseContext();
+          cachedWebGLSupport = true;
           return true;
         }
+        cachedWebGLSupport = false;
         return false;
       } catch {
+        cachedWebGLSupport = false;
         return false;
       }
     }
@@ -2044,7 +2053,7 @@ const latest = allReleases[0];
     }
 
     function initStage() {
-      if (!hasWebGL()) {
+      if (typeof window.WebGLRenderingContext !== 'function') {
         showWebGLFallback();
         return;
       }
