@@ -1227,11 +1227,6 @@ const latest = allReleases[0];
 
     function identifyEmulatorControl(link: HTMLAnchorElement) {
       const pathD = link.querySelector('svg path')?.getAttribute('d') || '';
-      const parent = link.parentElement;
-      const isLeft = parent?.classList.contains('rvmLeft');
-      const isRight = parent?.classList.contains('rvmRight');
-      const siblings = parent ? Array.from(parent.querySelectorAll(':scope > a')) : [];
-      const index = siblings.indexOf(link);
 
       // Pause/Play control (.rvmLeft index 0)
       if (pathD.startsWith('M14,19H18V5H14') || pathD.startsWith('M8,5.14V19.14')) {
@@ -1265,27 +1260,34 @@ const latest = allReleases[0];
       }
 
       // Position-based fallbacks if a future CDN update changes SVG paths
-      if (isLeft) {
-        if (index === 0) {
-          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+      const parent = link.parentElement;
+      const isLeft = parent?.classList.contains('rvmLeft');
+      const isRight = parent?.classList.contains('rvmRight');
+      if (isLeft || isRight) {
+        const siblings = parent ? Array.from(parent.querySelectorAll(':scope > a')) : [];
+        const index = siblings.indexOf(link);
+        if (isLeft) {
+          if (index === 0) {
+            const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+            return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+          }
+          if (index === 1) {
+            const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+            return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed };
+          }
         }
-        if (index === 1) {
-          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed };
-        }
-      }
-      if (isRight) {
-        if (index === 0) {
-          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
-        }
-        if (index === 1) {
-          return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
-        }
-        if (index === 2) {
-          const isFullscreen = Boolean(document.fullscreenElement);
-          return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+        if (isRight) {
+          if (index === 0) {
+            const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+            return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
+          }
+          if (index === 1) {
+            return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
+          }
+          if (index === 2) {
+            const isFullscreen = Boolean(document.fullscreenElement);
+            return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+          }
         }
       }
 
@@ -1342,6 +1344,7 @@ const latest = allReleases[0];
             closeAboutDialog(true);
           });
           about.appendChild(closeBtn);
+          observer.takeRecords();
         }
       }
 
@@ -1368,6 +1371,25 @@ const latest = allReleases[0];
           }
         }
       }
+    }
+
+    function patchEmulatorControlLink(link: HTMLAnchorElement) {
+      const control = identifyEmulatorControl(link);
+      setAttrIfChanged(link, 'href', '#cpc-screen');
+      setAttrIfChanged(link, 'role', 'button');
+      if (!link.textContent?.trim()) {
+        setAttrIfChanged(link, 'aria-label', control.label);
+      }
+      if (control.toggle) {
+        setAttrIfChanged(link, 'aria-pressed', control.pressed);
+      } else {
+        setAttrIfChanged(link, 'aria-pressed', null);
+      }
+      setAttrIfChanged(link, 'aria-haspopup', 'haspopup' in control ? control.haspopup : null);
+      if (link.dataset.a11yKind !== control.kind) {
+        link.dataset.a11yKind = control.kind;
+      }
+      return control;
     }
 
     function patchEmulatorA11y(root: ParentNode | null) {
@@ -1409,21 +1431,7 @@ const latest = allReleases[0];
         setAttrIfChanged(input, 'aria-label', 'Volumen del emulador Amstrad CPC');
       });
       root.querySelectorAll<HTMLAnchorElement>('.rvmLeft a, .rvmRight a, a:not([href])').forEach((link) => {
-        const control = identifyEmulatorControl(link);
-        setAttrIfChanged(link, 'href', '#cpc-screen');
-        setAttrIfChanged(link, 'role', 'button');
-        if (!link.textContent?.trim()) {
-          setAttrIfChanged(link, 'aria-label', control.label);
-        }
-        if (control.toggle) {
-          setAttrIfChanged(link, 'aria-pressed', control.pressed);
-        } else {
-          setAttrIfChanged(link, 'aria-pressed', null);
-        }
-        setAttrIfChanged(link, 'aria-haspopup', 'haspopup' in control ? control.haspopup : null);
-        if (link.dataset.a11yKind !== control.kind) {
-          link.dataset.a11yKind = control.kind;
-        }
+        patchEmulatorControlLink(link);
         if (!link.dataset.a11yBound) {
           link.dataset.a11yBound = '1';
           link.addEventListener('click', (e) => {
@@ -1435,13 +1443,13 @@ const latest = allReleases[0];
               announce(nextPressed === 'true' ? 'Emulador en pausa.' : 'Emulador reanudado.');
             } else if (kind === 'mute') {
               setTimeout(() => {
-                patchEmulatorA11y(screenEl);
+                patchEmulatorControlLink(link);
                 const muted = link.getAttribute('aria-pressed') === 'true';
                 announce(muted ? 'Audio silenciado.' : 'Audio activado.');
               }, 0);
             } else if (kind === 'crt') {
               setTimeout(() => {
-                patchEmulatorA11y(screenEl);
+                patchEmulatorControlLink(link);
                 const crt = link.getAttribute('aria-pressed') === 'true';
                 announce(crt ? 'Filtro CRT activado.' : 'Filtro CRT desactivado.');
               }, 0);
@@ -1471,7 +1479,10 @@ const latest = allReleases[0];
       if (fullscreenBtn) {
         setAttrIfChanged(fullscreenBtn, 'aria-pressed', isFullscreen ? 'true' : 'false');
       }
-      patchEmulatorA11y(screenEl);
+      const emulatorFullscreenLink = screenEl?.querySelector<HTMLAnchorElement>('[data-a11y-kind="fullscreen"]');
+      if (emulatorFullscreenLink) {
+        patchEmulatorControlLink(emulatorFullscreenLink);
+      }
       if (announceChange && isFullscreen !== lastFullscreenState) {
         lastFullscreenState = isFullscreen;
         announce(isFullscreen ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
@@ -1480,19 +1491,82 @@ const latest = allReleases[0];
       }
     }
 
-    const observer = new MutationObserver(() => {
+    let a11yPatchFrameId: number | null = null;
+    let isObservingScreen = false;
+
+    function isSelfInjectedAboutCloseNode(node: Node): boolean {
+      const el = node as HTMLElement | null;
+      return Boolean(
+        el &&
+          el.nodeType === 1 &&
+          (el.dataset?.a11yAboutClose !== undefined ||
+            (typeof el.hasAttribute === 'function' && el.hasAttribute('data-a11y-about-close'))),
+      );
+    }
+
+    function shouldPatchFromMutations(mutations: MutationRecord[]): boolean {
+      for (const mutation of mutations) {
+        if (mutation.type === 'attributes') {
+          const target = mutation.target as Element | null;
+          if (target?.classList?.contains('rvmAboutBackground')) {
+            return true;
+          }
+          continue;
+        }
+        if (mutation.type === 'childList') {
+          for (const node of mutation.addedNodes) {
+            if (!isSelfInjectedAboutCloseNode(node)) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    function cancelScheduledEmulatorA11yPatch() {
+      if (a11yPatchFrameId !== null) {
+        window.cancelAnimationFrame(a11yPatchFrameId);
+        a11yPatchFrameId = null;
+      }
+    }
+
+    function flushEmulatorA11yPatch() {
+      a11yPatchFrameId = null;
       patchEmulatorA11y(screenEl);
       if (pendingCanvasFocus && focusEmulatorCanvas()) {
         pendingCanvasFocus = false;
       }
+    }
+
+    function scheduleEmulatorA11yPatch() {
+      if (!screenEl || a11yPatchFrameId !== null) return;
+      a11yPatchFrameId = window.requestAnimationFrame(flushEmulatorA11yPatch);
+    }
+
+    const observer = new MutationObserver((mutations) => {
+      if (!shouldPatchFromMutations(mutations)) return;
+      scheduleEmulatorA11yPatch();
     });
-    if (screenEl) {
+
+    function startObservingScreen() {
+      if (!screenEl || isObservingScreen) return;
       observer.observe(screenEl, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ['class'],
       });
+      isObservingScreen = true;
+    }
+
+    function stopObservingScreen() {
+      cancelScheduledEmulatorA11yPatch();
+      observer.disconnect();
+      isObservingScreen = false;
+    }
+
+    if (screenEl) {
       screenEl.addEventListener('pointerdown', markSessionActive);
       screenEl.addEventListener('keydown', markSessionActive);
     }
@@ -1642,6 +1716,7 @@ const latest = allReleases[0];
     }
 
     function teardownEmulator() {
+      stopObservingScreen();
       const session = activeSession;
       const controller = activeController ?? session?.controller ?? null;
 
@@ -1942,6 +2017,7 @@ const latest = allReleases[0];
         try {
           teardownEmulator();
           screenEl.innerHTML = '';
+          startObservingScreen();
           const session: EmulatorSession = {
             controller: null,
             listeners: [],
@@ -1978,7 +2054,7 @@ const latest = allReleases[0];
           return false;
         }
 
-        patchEmulatorA11y(screenEl);
+        scheduleEmulatorA11yPatch();
         announce('Emulador Amstrad CPC 6128 iniciado.');
         return true;
       } finally {
