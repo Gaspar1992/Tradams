@@ -168,7 +168,6 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn primary"
           data-virtual-key="space"
-          aria-label="Disparar (SPACE)"
         >
           <span class="gamepad-key">SPACE</span>
           <span class="gamepad-sub">Disparar</span>
@@ -177,7 +176,7 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn"
           data-virtual-key="e"
-          aria-label="Colocar mina (E)"
+          aria-describedby="vgp-desc-e"
         >
           <span class="gamepad-key">E</span>
           <span class="gamepad-sub">Mina</span>
@@ -186,7 +185,7 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn"
           data-virtual-key="q"
-          aria-label="Dash defensivo (Q)"
+          aria-describedby="vgp-desc-q"
         >
           <span class="gamepad-key">Q</span>
           <span class="gamepad-sub">Dash</span>
@@ -195,7 +194,7 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn utility"
           data-virtual-key="escape"
-          aria-label="Pausa y minimapa (ESC)"
+          aria-describedby="vgp-desc-escape"
         >
           <span class="gamepad-key">ESC</span>
           <span class="gamepad-sub">Pausa</span>
@@ -204,13 +203,17 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn utility action-wide"
           data-virtual-key="c"
-          aria-label="Introducir código en menú (C)"
+          aria-describedby="vgp-desc-c"
         >
           <span class="gamepad-key">C</span>
           <span class="gamepad-sub">Código</span>
         </button>
       </div>
     </div>
+    <span id="vgp-desc-e" class="sr-only">Colocar mina</span>
+    <span id="vgp-desc-q" class="sr-only">Dash defensivo</span>
+    <span id="vgp-desc-escape" class="sr-only">Pausa y minimapa</span>
+    <span id="vgp-desc-c" class="sr-only">Introducir código en menú</span>
   </section>
 
   <div class="toolbar" role="toolbar" aria-label="Controles del emulador y descargas">
@@ -1027,6 +1030,7 @@ const latest = allReleases[0];
       type ControlsConfig,
       type EmulatorKeySpec,
     } from '../utils/controlsConfig';
+    import { buildEmulatorLaunchLabel, buildKeycapAccessibleName } from '../utils/controlsA11y';
 
     type RvmPlayerFn = (
       container: HTMLElement,
@@ -1384,7 +1388,7 @@ const latest = allReleases[0];
       root.querySelectorAll<HTMLElement>('.rvmLogo').forEach((logo) => {
         setAttrIfChanged(logo, 'role', 'button');
         setAttrIfChanged(logo, 'tabindex', '0');
-        setAttrIfChanged(logo, 'aria-label', 'Iniciar emulador Amstrad CPC 6128');
+        setAttrIfChanged(logo, 'aria-label', buildEmulatorLaunchLabel(logo.textContent));
         logo.querySelectorAll('p').forEach((p) => {
           setAttrIfChanged(p, 'lang', 'en');
         });
@@ -2291,13 +2295,7 @@ const latest = allReleases[0];
 
     function setFeedback(message: string | null) {
       if (!feedbackEl) return;
-      if (!message) {
-        feedbackEl.textContent = '';
-        feedbackEl.hidden = true;
-      } else {
-        feedbackEl.textContent = message;
-        feedbackEl.hidden = false;
-      }
+      feedbackEl.textContent = message ?? '';
     }
 
     function renderModalState() {
@@ -2311,8 +2309,19 @@ const latest = allReleases[0];
         const actionId = btn.dataset.kbAction as ActionId | undefined;
         if (!actionId) return;
         const isCapturing = capturingKbAction === actionId;
+        const visibleText = isCapturing ? 'Pulsa tecla...' : formatKeyLabel(config.keyboard[actionId]);
         btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = isCapturing ? 'Pulsa tecla...' : formatKeyLabel(config.keyboard[actionId]);
+        btn.textContent = visibleText;
+        btn.setAttribute('aria-pressed', isCapturing ? 'true' : 'false');
+        btn.setAttribute(
+          'aria-label',
+          buildKeycapAccessibleName({
+            visibleText,
+            actionLabel: ACTION_BY_ID[actionId].label,
+            inputType: 'keyboard',
+            isCapturing,
+          }),
+        );
         const row = btn.closest('tr');
         row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
       });
@@ -2321,8 +2330,19 @@ const latest = allReleases[0];
         const actionId = btn.dataset.gpAction as ActionId | undefined;
         if (!actionId) return;
         const isCapturing = capturingGpAction === actionId;
+        const visibleText = isCapturing ? 'Pulsa botón...' : formatGamepadButton(config.gamepad[actionId]);
         btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = isCapturing ? 'Pulsa botón...' : formatGamepadButton(config.gamepad[actionId]);
+        btn.textContent = visibleText;
+        btn.setAttribute('aria-pressed', isCapturing ? 'true' : 'false');
+        btn.setAttribute(
+          'aria-label',
+          buildKeycapAccessibleName({
+            visibleText,
+            actionLabel: ACTION_BY_ID[actionId].label,
+            inputType: 'gamepad',
+            isCapturing,
+          }),
+        );
         const row = btn.closest('tr');
         row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
       });
@@ -2475,13 +2495,17 @@ const latest = allReleases[0];
       btn.addEventListener('click', () => {
         const actionId = btn.dataset.kbAction as ActionId | undefined;
         if (!actionId) return;
+        const actionLabel = ACTION_BY_ID[actionId].label;
         if (capturingKbAction === actionId) {
           capturingKbAction = null;
           setFeedback(null);
+          announce(`Captura de tecla cancelada para ${actionLabel}.`);
         } else {
           capturingKbAction = actionId;
           capturingGpAction = null;
-          setFeedback(`Pulsa una tecla para "${ACTION_BY_ID[actionId].label}"...`);
+          const prompt = `Pulsa una tecla para "${actionLabel}"...`;
+          setFeedback(prompt);
+          announce(prompt);
         }
         renderModalState();
       });
@@ -2497,14 +2521,18 @@ const latest = allReleases[0];
           announce('No hay ningún mando conectado.');
           return;
         }
+        const actionLabel = ACTION_BY_ID[actionId].label;
         if (capturingGpAction === actionId) {
           capturingGpAction = null;
           setFeedback(null);
+          announce(`Captura de botón de mando cancelada para ${actionLabel}.`);
         } else {
           capturingGpAction = actionId;
           capturingKbAction = null;
           gpCapturePrevButtons = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.5));
-          setFeedback(`Pulsa un botón del mando para "${ACTION_BY_ID[actionId].label}"...`);
+          const prompt = `Pulsa un botón del mando para "${actionLabel}"...`;
+          setFeedback(prompt);
+          announce(prompt);
           ensureGamepadLoop();
         }
         renderModalState();
