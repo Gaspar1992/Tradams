@@ -18,6 +18,7 @@ import {
   parseControlsConfig,
   resolveKeyboardTranslation,
   serializeControlsConfig,
+  shouldPollGamepad,
 } from '../src/utils/controlsConfig.ts';
 
 describe('controlsConfig presets and key normalization', () => {
@@ -128,6 +129,73 @@ describe('gamepad evaluation and localStorage persistence', () => {
     assert.equal(clampDeadzone(5), 0.7);
     assert.equal(clampDeadzone(-1), 0.05);
     assert.equal(clampDeadzone(Number.NaN), DEFAULT_DEADZONE);
+  });
+
+  it('clears and returns a reused out Set in evaluateGamepadActions without reallocating', () => {
+    const defaults = createDefaultControlsConfig();
+    const makeButtons = (pressedIndices) =>
+      Array.from({ length: 16 }, (_, idx) => ({
+        pressed: pressedIndices.includes(idx),
+        value: pressedIndices.includes(idx) ? 1 : 0,
+      }));
+
+    const reused = new Set(['up', 'mine']);
+    const first = evaluateGamepadActions(
+      { axes: [0.8, 0], buttons: makeButtons([0]) },
+      defaults.gamepad,
+      0.25,
+      reused,
+    );
+    assert.strictEqual(first, reused);
+    assert.deepEqual(Array.from(reused).sort(), ['right', 'shoot']);
+
+    // Passing null gamepadState clears stale entries and still returns the same Set
+    const cleared = evaluateGamepadActions(null, defaults.gamepad, 0.25, reused);
+    assert.strictEqual(cleared, reused);
+    assert.equal(reused.size, 0);
+  });
+
+  it('gates gamepad polling via shouldPollGamepad across lifecycle, visibility, and modal states', () => {
+    const base = {
+      isDocumentVisible: true,
+      hasConnectedGamepad: true,
+      emulatorState: 'running',
+      isModalOpen: false,
+      capturingGpAction: null,
+    };
+
+    // Active gameplay on visible tab with connected gamepad
+    assert.equal(shouldPollGamepad(base), true);
+
+    // Capturing a gamepad button inside modal on visible tab
+    assert.equal(
+      shouldPollGamepad({ ...base, emulatorState: 'idle', isModalOpen: true, capturingGpAction: 'shoot' }),
+      true,
+    );
+    assert.equal(
+      shouldPollGamepad({ ...base, emulatorState: 'running', isModalOpen: true, capturingGpAction: 'dash' }),
+      true,
+    );
+
+    // Non-running emulator states without button capture must not poll
+    assert.equal(shouldPollGamepad({ ...base, emulatorState: 'idle' }), false);
+    assert.equal(shouldPollGamepad({ ...base, emulatorState: 'booting' }), false);
+    assert.equal(shouldPollGamepad({ ...base, emulatorState: 'error' }), false);
+
+    // Modal open without capturing must not poll even while emulator is running
+    assert.equal(shouldPollGamepad({ ...base, isModalOpen: true, capturingGpAction: null }), false);
+
+    // Hidden tab or disconnected gamepad must never poll, even while running or capturing
+    assert.equal(shouldPollGamepad({ ...base, isDocumentVisible: false }), false);
+    assert.equal(
+      shouldPollGamepad({ ...base, isDocumentVisible: false, isModalOpen: true, capturingGpAction: 'shoot' }),
+      false,
+    );
+    assert.equal(shouldPollGamepad({ ...base, hasConnectedGamepad: false }), false);
+    assert.equal(
+      shouldPollGamepad({ ...base, hasConnectedGamepad: false, isModalOpen: true, capturingGpAction: 'shoot' }),
+      false,
+    );
   });
 
   it('round-trips valid configs through JSON and falls back cleanly on invalid payloads', () => {

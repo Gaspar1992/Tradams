@@ -44,6 +44,16 @@ export interface GamepadStateLike {
   readonly buttons: readonly GamepadButtonLike[];
 }
 
+export type EmulatorLifecycleState = 'idle' | 'booting' | 'running' | 'error';
+
+export interface GamepadPollingState {
+  readonly isDocumentVisible: boolean;
+  readonly hasConnectedGamepad: boolean;
+  readonly emulatorState: EmulatorLifecycleState;
+  readonly isModalOpen: boolean;
+  readonly capturingGpAction: ActionId | null;
+}
+
 export type TranslationResult =
   | { readonly mode: 'passthrough' }
   | { readonly mode: 'block' }
@@ -300,13 +310,24 @@ export function resolveKeyboardTranslation(
   return { mode: 'passthrough' };
 }
 
+export function shouldPollGamepad(state: GamepadPollingState): boolean {
+  if (!state.isDocumentVisible || !state.hasConnectedGamepad) {
+    return false;
+  }
+  return (
+    state.capturingGpAction !== null ||
+    (state.emulatorState === 'running' && !state.isModalOpen)
+  );
+}
+
 export function evaluateGamepadActions(
   gamepadState: GamepadStateLike | null | undefined,
   bindings: Readonly<GamepadBindings>,
   deadzone: number = DEFAULT_DEADZONE,
+  out: Set<ActionId> = new Set<ActionId>(),
 ): Set<ActionId> {
-  const active = new Set<ActionId>();
-  if (!gamepadState) return active;
+  out.clear();
+  if (!gamepadState) return out;
 
   const dz = clampDeadzone(deadzone);
   const buttons = gamepadState.buttons ?? [];
@@ -316,18 +337,18 @@ export function evaluateGamepadActions(
     const idx = bindings[action.id];
     const btn = buttons[idx];
     if (btn && (btn.pressed || (typeof btn.value === 'number' && btn.value > 0.5))) {
-      active.add(action.id);
+      out.add(action.id);
     }
   }
 
   const axisX = axes[0] ?? 0;
   const axisY = axes[1] ?? 0;
-  if (axisX < -dz) active.add('left');
-  if (axisX > dz) active.add('right');
-  if (axisY < -dz) active.add('up');
-  if (axisY > dz) active.add('down');
+  if (axisX < -dz) out.add('left');
+  if (axisX > dz) out.add('right');
+  if (axisY < -dz) out.add('up');
+  if (axisY > dz) out.add('down');
 
-  return active;
+  return out;
 }
 
 export function serializeControlsConfig(config: ControlsConfig): string {
