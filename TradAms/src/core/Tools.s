@@ -25,7 +25,6 @@
 
 .include "src/constants.inc"
 
-pvideomem          = #0xC000  ;; First byte of video memory
 frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
@@ -34,6 +33,19 @@ MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 mask_lut_ready:: .db #0
 _dmb_fill:       .db #0
+_dsm_rows:       .db #0
+;; Shared precomputed AABB scratch for mark_overlap_dirty_entity_asm fast-paths.
+;; Kept separate from enemy_render.s (_ovl_ly/_ovl_ly2) so non-erase enemy
+;; overlap checks cannot collide with erase bookkeeping.
+;; Layout (little-endian 16-bit pair order for ld (nn),de and ld (nn),bc):
+;;   +0 _ovl_ent_lx2 : lx + w  (E)
+;;   +1 _ovl_ent_lx  : lx      (D)
+;;   +2 _ovl_ent_ly  : ly      (C / L)
+;;   +3 _ovl_ent_ly2 : ly + h  (B / H)
+_ovl_ent_lx2::   .db #0
+_ovl_ent_lx::    .db #0
+_ovl_ent_ly::    .db #0
+_ovl_ent_ly2::   .db #0
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -41,10 +53,10 @@ _dmb_fill:       .db #0
 .globl StringBuffer
 .globl check_obstacle_collision_asm
 
-.globl mark_special_dirty_if_overlap_asm
-.globl mark_objects_dirty_if_overlap_asm
-.globl mark_enemies_dirty_if_overlap_asm
-.globl mark_mines_dirty_if_overlap_asm
+.globl mark_special_dirty_if_overlap_aabb_asm
+.globl mark_objects_dirty_if_overlap_aabb_asm
+.globl mark_enemies_dirty_if_overlap_aabb_asm
+.globl mark_mines_dirty_if_overlap_aabb_asm
 .globl player_position
 .globl set_stairs
 .globl exit_position
@@ -155,17 +167,53 @@ ret
 ;; Preserves: AF, BC, DE, HL, IX, IY.
 ;; ============================================================================
 mark_overlap_dirty_entity_asm::
-    call mark_floor_heal
-    call mark_special_dirty_if_overlap_asm
-    call mark_objects_dirty_if_overlap_asm
-    call mark_enemies_dirty_if_overlap_asm
-    call mark_player_dirty_if_overlap_asm
     push af
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    ;; Extract last-position AABB once: D = lx, E = lx + w, C = ly, B = ly + h.
+    ;; HL advances by +5 to (orig_TEntity + 5) for the player self-clean check.
+    inc hl                          ;; +1 = w
+    ld a  , (hl)                    ;; A = w
+    inc hl                          ;; +2 = lx
+    ld d  , (hl)                    ;; D = lx
+    add d
+    ld e  , a                       ;; E = lx + w
+    inc hl                          ;; +3 = y
+    inc hl                          ;; +4 = h
+    ld a  , (hl)                    ;; A = h
+    inc hl                          ;; +5 = ly
+    ld c  , (hl)                    ;; C = ly
+    add c
+    ld b  , a                       ;; B = ly + h
+    ;; Publish shared AABB scratch for object / enemy / mine fast-paths
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , bc
+    ;; 1. Floor decor (reads D, E, B, C; preserves BC, DE, HL)
+    call _mark_floor_heal_aabb
+    ;; 2. Player overlap (reads HL=orig+5, D, E, B, C; preserves BC, DE)
+    call _mark_player_dirty_aabb
+    ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE)
     ld a  , (set_stairs)
     or a
-    call nz , _mark_stairs_dirty_if_overlap
+    call nz , _mark_stairs_dirty_aabb
+    ;; 4. Special room / spikes overlap (reads C=ly, B=ly+h; preserves BC, DE)
+    call mark_special_dirty_if_overlap_aabb_asm
+    ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_objects_dirty_if_overlap_aabb_asm
+    ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_enemies_dirty_if_overlap_aabb_asm
+    ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_mines_dirty_if_overlap_aabb_asm
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
     pop af
-    jp   mark_mines_dirty_if_overlap_asm
+ret
 
 ;; ============================================================================
 ;; clean_last_position_entity
@@ -205,6 +253,8 @@ clean_last_position_vram_only_asm::
     jr z , _feb_2
     cp #12
     jr z , _feb_12
+    cp #6
+    jp z , _feb_6
     xor a               ;; A = Black Pixel
     jp cpct_drawSolidBox_asm
 _feb_4:
@@ -301,26 +351,47 @@ _feb12_loop:
     add hl , de
     pop de
     jr _feb12_loop
+_feb_6:
+    ex de , hl
+    ld de , #0x07FB
+    xor a
+_feb6_loop:
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    dec b
+    ret z
+    add hl , de
+    jr nc , _feb6_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _feb6_loop
 
 ;;===============================================================================
 ;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
 ;; Input: HL => cleaned TEntity (x,w,lx,y,h,ly). Sets player_dirty_after=1 if
 ;; the cleaned rect overlaps player_position (ignoring self-clean of player).
+;; Exits immediately when player_dirty_after is already non-zero.
 ;; Preserves: AF, BC, DE, HL, IX, IY.
 ;;===============================================================================
 mark_player_dirty_if_overlap_asm:
     push af
+    ld a  , (player_dirty_after)
+    or a
+    jr nz , _mpd_ret_af
     push bc
     push de
     push hl
-    ld de , #player_position
-    ld a  , h
-    cp d
-    jr nz , _mpd_chk
-    ld a  , l
-    cp e
-    jr z  , _mpd_done
-_mpd_chk:
     inc hl
     ld a  , (hl)                    ;; w
     inc hl
@@ -331,94 +402,89 @@ _mpd_chk:
     inc hl
     ld a  , (hl)                    ;; h
     inc hl
-    ld b  , (hl)                    ;; B = ly
-    add b
-    ld c  , a                       ;; C = ly + h
+    ld c  , (hl)                    ;; C = ly
+    add c
+    ld b  , a                       ;; B = ly + h
+    call _mark_player_dirty_aabb_chk
+    pop hl
+    pop de
+    pop bc
+_mpd_ret_af:
+    pop af
+ret
 
+;; Fast-path: HL = cleaned TEntity + 5, D = lx, E = lx + w, C = ly, B = ly + h.
+;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
+_mark_player_dirty_aabb:
+    ld a  , (player_dirty_after)
+    or a
+    ret nz
+_mark_player_dirty_aabb_chk:
+    ld a  , h
+    cp #>(player_position + 5)
+    jr nz , _mpd_aabb_test
+    ld a  , l
+    cp #<(player_position + 5)
+    ret z
+_mpd_aabb_test:
     ld hl , #player_position
     ld a  , (hl)                    ;; px
     cp e
-    jr nc , _mpd_done
+    ret nc
     inc hl
     add (hl)                        ;; px + pw
     dec hl
     cp d
-    jr c  , _mpd_done
-    jr z  , _mpd_done
+    ret c
+    ret z
     inc hl
     inc hl
     inc hl
     ld a  , (hl)                    ;; py
-    cp c
-    jr nc , _mpd_done
+    cp b
+    ret nc
     inc hl
     add (hl)                        ;; py + ph
-    cp b
-    jr c  , _mpd_done
-    jr z  , _mpd_done
+    cp c
+    ret c
+    ret z
     ld a  , #1
     ld (player_dirty_after) , a
-_mpd_done:
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 
 ;;===============================================================================
-;; _MARK_STAIRS_DIRTY_IF_OVERLAP
-;; Input: HL => cleaned TEntity (x,w,lx,y,h,ly); caller guarantees set_stairs != 0
-;; and preserves AF. Sets dirty_groups bit 3 if the cleaned rect overlaps
-;; exit_position. Preserves: BC, DE, HL, IX, IY.
+;; _MARK_STAIRS_DIRTY_AABB
+;; Fast-path: D = lx, E = lx + w, C = ly, B = ly + h; caller guarantees
+;; set_stairs != 0. Sets dirty_groups bit 3 if the cleaned rect overlaps
+;; exit_position. Preserves: BC, DE, IX, IY (clobbers AF, HL).
 ;;===============================================================================
-_mark_stairs_dirty_if_overlap:
+_mark_stairs_dirty_aabb:
     ld a  , (dirty_groups)
     bit 3 , a
     ret nz
-    push bc
-    push de
-    push hl
-    inc hl
-    ld a  , (hl)                    ;; w
-    inc hl
-    ld d  , (hl)                    ;; D = lx
-    add d
-    ld e  , a                       ;; E = lx + w
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; h
-    inc hl
-    ld b  , (hl)                    ;; B = ly
-    add b
-    ld c  , a                       ;; C = ly + h
-
     ld hl , #exit_position
     ld a  , (hl)                    ;; ex
     cp e
-    jr nc , _msd_done
+    ret nc
     inc hl
     add (hl)                        ;; ex + ew
     dec hl
     cp d
-    jr c  , _msd_done
-    jr z  , _msd_done
+    ret c
+    ret z
     inc hl
     inc hl
     inc hl
     ld a  , (hl)                    ;; ey
-    cp c
-    jr nc , _msd_done
+    cp b
+    ret nc
     inc hl
     add (hl)                        ;; ey + eh
-    cp b
-    jr c  , _msd_done
-    jr z  , _msd_done
+    cp c
+    ret c
+    ret z
     ld hl , #dirty_groups
     set 3 , (hl)
-_msd_done:
-    pop hl
-    pop de
-    pop bc
 ret
 
 ;; ============================================================================
@@ -447,9 +513,13 @@ ret
 ;;===============================================================================
 ;; FUNCTION MARK_FLOOR_HEAL (per-piece rect overlap, preserves all registers)
 ;; Input: HL => TEntity (x,w,lx,y,h,ly). Sets one bit per decoration piece touched.
+;; Exits immediately when floor_heal_needed == 0x7F (all 7 pieces already dirty).
 ;;===============================================================================
 mark_floor_heal:
     push af
+    ld  a , (floor_heal_needed)
+    cp  #0x7F
+    jr  z , _mfh_ret_af
     push bc
     push de
     push hl
@@ -461,13 +531,26 @@ mark_floor_heal:
     ld  e , a            ;; E = lx + width
     inc hl
     inc hl
-    inc hl
-    ld  b , (hl)         ;; B = ly
-    dec hl
     ld  a , (hl)         ;; height
     inc hl
-    add b
-    ld  c , a            ;; C = ly + height
+    ld  c , (hl)         ;; C = ly
+    add c
+    ld  b , a            ;; B = ly + height
+    call _mark_floor_heal_body
+    pop hl
+    pop de
+    pop bc
+_mfh_ret_af:
+    pop af
+ret
+
+;; Fast-path: D = lx, E = lx + w, C = ly, B = ly + h.
+;; Preserves: BC, DE, HL, IX, IY (clobbers only AF).
+_mark_floor_heal_aabb:
+    ld  a , (floor_heal_needed)
+    cp  #0x7F
+    ret z
+_mark_floor_heal_body:
     ld  a , #6
     cp  e
     jr  nc , _mfh_n0
@@ -475,9 +558,9 @@ mark_floor_heal:
     cp  #10
     jr  nc , _mfh_n0
     ld  a , #44
-    cp  c
+    cp  b
     jr  nc , _mfh_n0
-    ld  a , b
+    ld  a , c
     cp  #52
     jr  nc , _mfh_n0
     ld  a , (floor_heal_needed)
@@ -491,9 +574,9 @@ _mfh_n0:
     cp  #74
     jr  nc , _mfh_n1
     ld  a , #44
-    cp  c
+    cp  b
     jr  nc , _mfh_n1
-    ld  a , b
+    ld  a , c
     cp  #52
     jr  nc , _mfh_n1
     ld  a , (floor_heal_needed)
@@ -507,9 +590,9 @@ _mfh_n1:
     cp  #10
     jr  nc , _mfh_n2
     ld  a , #170
-    cp  c
+    cp  b
     jr  nc , _mfh_n2
-    ld  a , b
+    ld  a , c
     cp  #178
     jr  nc , _mfh_n2
     ld  a , (floor_heal_needed)
@@ -523,9 +606,9 @@ _mfh_n2:
     cp  #74
     jr  nc , _mfh_n3
     ld  a , #170
-    cp  c
+    cp  b
     jr  nc , _mfh_n3
-    ld  a , b
+    ld  a , c
     cp  #178
     jr  nc , _mfh_n3
     ld  a , (floor_heal_needed)
@@ -539,9 +622,9 @@ _mfh_n3:
     cp  #20
     jr  nc , _mfh_n4
     ld  a , #108
-    cp  c
+    cp  b
     jr  nc , _mfh_n4
-    ld  a , b
+    ld  a , c
     cp  #109
     jr  nc , _mfh_n4
     ld  a , (floor_heal_needed)
@@ -555,9 +638,9 @@ _mfh_n4:
     cp  #70
     jr  nc , _mfh_n5
     ld  a , #108
-    cp  c
+    cp  b
     jr  nc , _mfh_n5
-    ld  a , b
+    ld  a , c
     cp  #109
     jr  nc , _mfh_n5
     ld  a , (floor_heal_needed)
@@ -571,9 +654,9 @@ _mfh_n5:
     cp  #40
     jr  nc , _mfh_n6
     ld  a , #46
-    cp  c
+    cp  b
     jr  nc , _mfh_n6
-    ld  a , b
+    ld  a , c
     cp  #60
     jr  nc , _mfh_n6
     ld  a , (floor_heal_needed)
@@ -587,9 +670,9 @@ _mfh_n6:
     cp  #40
     jr  nc , _mfh_n7
     ld  a , #154
-    cp  c
+    cp  b
     jr  nc , _mfh_n7
-    ld  a , b
+    ld  a , c
     cp  #168
     jr  nc , _mfh_n7
     ld  a , (floor_heal_needed)
@@ -603,19 +686,15 @@ _mfh_n7:
     cp  #45
     jr  nc , _mfh_n8
     ld  a , #86
-    cp  c
+    cp  b
     jr  nc , _mfh_n8
-    ld  a , b
+    ld  a , c
     cp  #114
     jr  nc , _mfh_n8
     ld  a , (floor_heal_needed)
     or  #64
     ld  (floor_heal_needed) , a
 _mfh_n8:
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 ;;===============================================================================
 ;; FUNCTION POSITION_ENTITY
@@ -687,40 +766,41 @@ ret
 ;;   Performs 2D AABB overlap test between two TEntity structs.
 ;; Inputs: IX = first TEntity ptr, IY = second TEntity ptr.
 ;; Outputs: A = 1 if overlapping, 0 if disjoint.
-;; Preserves: BC, DE, HL (advances IX and IY by 3 bytes).
+;; Preserves: BC, DE, HL, IX, IY.
 ;; ============================================================================
 collision_entities_asm::
-    call axis_collision
-    inc ix                      ;; Next Position IX (Width)
-    inc iy                      ;; Next Position IY (Width)
-    inc ix                      ;; Next Position IX (X LPos)
-    inc iy                      ;; Next Position IY (X LPos)
-    inc ix                      ;; Next Position IX (Y Pos)
-    inc iy                      ;; Next Position IY (Y Pos)
-    or a                        ;; Active Flags
-    jr nz , axis_collision      ;; IF A != 0 CHECK COLLISION
-ret
+    ;; X-axis overlap check: x1 + w1 > x2 && x2 + w2 > x1
+    ld a , 0(ix)                ;; First Entity X Pos
+    add 1(ix)                   ;; A = X1 + W1
+    cp 0(iy)                    ;; Unsigned compare with Second Entity X Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
 
-axis_collision:
-    ld a , (ix)         ;; First Entity X/Y Pos
-    add 1(ix)           ;; A = X/Y Pos(A) + Width/Height(IX) 
-    cp (iy)             ;; Unsigned compare with Second Entity X/Y Pos
-    jr c , no_collision ;; No collision
-    jr z , no_collision ;; No collision
+    ld a , 0(iy)                ;; Second Entity X Pos
+    add 1(iy)                   ;; A = X2 + W2
+    cp 0(ix)                    ;; Unsigned compare with First Entity X Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
 
-    ;; Second Check
+    ;; Y-axis overlap check: y1 + h1 > y2 && y2 + h2 > y1
+    ld a , 3(ix)                ;; First Entity Y Pos
+    add 4(ix)                   ;; A = Y1 + H1
+    cp 3(iy)                    ;; Unsigned compare with Second Entity Y Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
 
-    ld a , (iy)         ;; Second Entity X/Y Pos 
-    add 1(iy)           ;; A = X/Y Pos(A) + Width/Height(IY)
-    cp (ix)             ;; Unsigned compare with First Entity X/Y Pos
-    jr c , no_collision ;; No collision
-    jr z , no_collision ;; No collision
+    ld a , 3(iy)                ;; Second Entity Y Pos
+    add 4(iy)                   ;; A = Y2 + H2
+    cp 3(ix)                    ;; Unsigned compare with First Entity Y Pos
+    jr c , no_collision         ;; No collision
+    jr z , no_collision         ;; No collision
+
     ld a , #1
-ret
+    ret
 
 no_collision:
-    ld a , #0
-ret
+    xor a
+    ret
 ;; ============================================================================
 ;; simple_loop_inc_hl / get_indexed_ptr_asm
 ;;   Adds an unsigned 8-bit offset A to 16-bit base pointer HL.
@@ -1078,70 +1158,262 @@ draw_sprite_masked_at_asm::
     ld a  , c
     cp #4
     jr z  , _dsm_row_exact4
+    cp #6
+    jp z  , _dsm_row_exact6
+    cp #3
+    jp z  , _dsm_row_exact3
+    cp #2
+    jp z  , _dsm_row_exact2
     and #3
     jp nz , _dsm_row_generic
-    jr _dsm_row_4
+    jp _dsm_row_4
 _dsm_row_exact4:
     ld a  , b
-    push bc
-    push hl
+    ld (_dsm_rows) , a
     ld b  , #MODE1_MASK_LUT_HI
+_dsme4_loop:
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_0
+    jr z  , _dsme4_0
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_0:
+_dsme4_0:
     inc hl
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_1
+    jr z  , _dsme4_1
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_1:
+_dsme4_1:
     inc hl
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_2
+    jr z  , _dsme4_2
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_2:
+_dsme4_2:
     inc hl
     ld a  , (de)
     inc de
     or a
-    jr z  , _dsme_3
+    jr z  , _dsme4_3
     ld c  , a
     ld a  , (bc)
     and (hl)
     or c
     ld (hl) , a
-_dsme_3:
-    pop hl
+_dsme4_3:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    dec hl
+    dec hl
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dsme_next
+    jr nc , _dsme4_loop
     push de
     ld de , #0xC050
     add hl , de
     pop de
-_dsme_next:
-    pop bc
-    djnz _dsm_row_exact4
-ret
+    jr _dsme4_loop
+
+_dsm_row_exact6:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme6_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_2:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_3
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_3:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_4
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_4:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_5
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_5:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    dec hl
+    dec hl
+    dec hl
+    dec hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme6_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _dsme6_loop
+
+_dsm_row_exact3:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme3_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme3_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme3_2:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    dec hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme3_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _dsme3_loop
+
+_dsm_row_exact2:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme2_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme2_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme2_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme2_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme2_1:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme2_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _dsme2_loop
 
 _dsm_row_4:
     push bc
