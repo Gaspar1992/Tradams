@@ -338,12 +338,14 @@ main_menu::
 .endif
 _mm_wait_release1:
     call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _mm_wait_release1
 menu_bucle:
     call wait_vsync_reset_raster
     ld hl , #menu_entropy_tick
     inc (hl)
+    call cpct_scanKeyboard_asm
     ld hl , #0x4007                 ;; Key_C -> enter secret codes screen
     call cpct_isKeyPressed_asm
     jr nz , _mm_open_codes
@@ -363,6 +365,7 @@ menu_bucle:
     ld (hl) , a
 _mm_wait_release2:
     call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _mm_wait_release2
     call wait_vsync_reset_raster
@@ -441,6 +444,7 @@ _cmb_wait_rel0:
     jr nz , _cmb_wait_rel0
 _cmb_loop:
     call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
     ld hl , #0x0408                 ;; Key_Esc
     call cpct_isKeyPressed_asm
     jp nz , _cmb_exit
@@ -865,14 +869,17 @@ _gob_victory:
     call draw_victory_screen
 _go_wait_release1:
     call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release1
 _go_wait_press:
     call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr z , _go_wait_press
 _go_wait_release2:
     call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
     jr nz , _go_wait_release2
     call wait_vsync_reset_raster

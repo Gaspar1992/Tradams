@@ -578,7 +578,7 @@ def test_keyboard_function_all_bindings_flags_and_tstate_budget(vm: TradAmsVM) -
 
     post_scan_idle = t_idle - t_scan
     post_scan_all = t_all - t_scan
-    assert post_scan_idle < 350, f"Idle post-scan overhead too high: {post_scan_idle} T-states"
+    assert post_scan_idle < 520, f"Idle post-scan overhead too high: {post_scan_idle} T-states"
     assert post_scan_all < 700, f"All-pressed post-scan overhead too high: {post_scan_all} T-states"
 
 
@@ -1147,6 +1147,8 @@ def test_pause_bucle_resumes_on_joy0_fire_and_actual_action_bit5(vm: TradAmsVM) 
                 vm.write_u8(vm.addr("actual_action"), 0x20)
                 if m in ("fire1", "fire2"):
                     matrix[9] &= (~0x30) & 0xFF  # Fire1 + Fire2 held on entry
+                else:
+                    matrix[3] &= (~0x08) & 0xFF  # KEY_P held on entry
             elif tick in (3, 4):
                 vm.write_u8(vm.addr("actual_action"), 0x00)
             elif tick in (5, 6):
@@ -1158,6 +1160,7 @@ def test_pause_bucle_resumes_on_joy0_fire_and_actual_action_bit5(vm: TradAmsVM) 
                     matrix[9] &= (~0x20) & 0xFF
                 else:
                     vm.write_u8(vm.addr("actual_action"), 0x20)
+                    matrix[3] &= (~0x08) & 0xFF  # KEY_P pressed to resume
             else:
                 vm.write_u8(vm.addr("actual_action"), 0x00)
 

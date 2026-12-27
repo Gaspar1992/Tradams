@@ -846,7 +846,7 @@ def test_main_menu_draws_and_clears_m_mute_keycap(vm: TradAmsVM) -> None:
     """Verify M keycap (x=16, y=156) and MUTE label (x=20, y=156) render and clear cleanly."""
     vm.call("draw_main_senteces_menu")
     mute_vram = []
-    for x_pos in (16, 20):
+    for x_pos in (13, 17):
         vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(156 << 8) | x_pos)
         assert vm.read_u8(vm.cpu.hl) != 0, f"Expected non-zero glyph at x={x_pos}, y=156"
         mute_vram.append(vm.cpu.hl)
