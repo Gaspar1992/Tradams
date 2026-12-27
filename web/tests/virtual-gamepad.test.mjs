@@ -250,8 +250,9 @@ describe('createVirtualGamepadController', () => {
     assert.equal(desktop.toggleButton.attrs.get('aria-pressed'), 'false');
   });
 
-  it('dispatches synthetic keydown/keyup events for all 9 controls and triggers focus callback', () => {
+  it('dispatches synthetic keydown/keyup events for all 10 controls (including mute M) and triggers focus callback', () => {
     const harness = createTestHarness();
+    assert.deepEqual(VIRTUAL_KEYS.m, { id: 'm', key: 'm', code: 'KeyM', keyCode: 77 });
 
     for (const [keyId, keyDef] of Object.entries(VIRTUAL_KEYS)) {
       const btn = harness.buttons.get(keyId);
@@ -275,7 +276,7 @@ describe('createVirtualGamepadController', () => {
       assert.equal(recent[1].code, keyDef.code);
     }
 
-    assert.equal(harness.getPressStarts(), 9);
+    assert.equal(harness.getPressStarts(), Object.keys(VIRTUAL_KEYS).length);
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
   });
 

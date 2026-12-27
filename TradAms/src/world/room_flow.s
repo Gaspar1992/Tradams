@@ -18,22 +18,13 @@
 
 .area _DATA
 
-CONNECTOR_ROOM      = #1
-PUZZLE_ROOM         = #2
-TEMPLE_ROOM         = #3
-SURVIVE_ROOM        = #4
-HIDDEN_ROOM         = #5
-STORE_ROOM          = #6
-BET_ROOM            = #7
-OBJECT_ROOM         = #8
-BOSSES_ROOM         = #9
-INITIAL_ROOM        = #10
+.include "src/constants.inc"
+.include "src/world/room_constants.inc"
 
 CONNECT_DOWN        = #8
 CONNECT_UP          = #-8
 CONNECT_RIGHT       = #1
 CONNECT_LEFT        = #-1
-palette_size        = #4
 
 left_initial_pos:   .db #0x08 , #0x58
 right_initial_pos:  .db #0x44 , #0x58
@@ -58,6 +49,7 @@ down_initial_pos:   .db #0x24 , #0xA0
 .globl CONNECTS_COMPARATOR
 .globl CHANGE_ROOM_GLITCH
 .globl glitch_room_active
+.globl erase_glitch_bars_asm
 .globl glitch_room_cleared
 .globl glitch_return_room
 .globl glitch_return_dir
@@ -94,8 +86,6 @@ down_initial_pos:   .db #0x24 , #0xA0
 .globl pick_boss_item_id_asm
 
 .area _CODE
-
-INITIAL_ROOM        = #10      ;; ID 10
 
 ;;===============================================================================
 ;; FUNCTION CHANGE_ROOM_ASM
@@ -210,6 +200,7 @@ ret
 _exit_glitch_room:
 	xor a
 	ld (glitch_room_active) , a
+	call erase_glitch_bars_asm
 	ld hl , #glitch_return_room
 	ld de , #actual_room
 	ld bc , #4
@@ -265,6 +256,8 @@ set_new_initial_pos:
 	xor a
 	ld hl , #actual_action
 	ld (hl) , a
+	ld (door_deny_cd) , a
+	ld (shop_deny_cd) , a
 	ld hl , #door_entry_cd
 	ld (hl) , #15
 ret
@@ -375,6 +368,8 @@ ret
 .globl enter_store_banner_asm
 .globl setup_room_spikes_asm
 .globl door_entry_cd
+.globl door_deny_cd
+.globl shop_deny_cd
 .globl actual_action
 .globl spawn_puzzle_wave_asm
 .globl music_room_theme_asm
