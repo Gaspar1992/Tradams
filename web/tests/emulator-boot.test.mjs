@@ -292,4 +292,57 @@ describe('waitForEmulatorReady', () => {
     assert.deepEqual(result, { ready: false, reason: 'cancelled' });
     assert.equal(controller.render, noopRender);
   });
+
+  it('keeps in-flight bound render callbacks forwarding after settlement (RVMPlayer rAF loop)', async () => {
+    const queue = [];
+    let renderCalls = 0;
+    const proto = {
+      render() {
+        renderCalls += 1;
+        queue.push(this.render.bind(this));
+      },
+    };
+    const controller = Object.create(proto);
+    const canvas = {};
+
+    const handle = waitForEmulatorReady({
+      screenEl: { querySelector: (sel) => (sel === 'canvas' ? canvas : null) },
+      controller,
+      fallbackTimeoutMs: 8000,
+      requiredRenderFrames: 2,
+      requestAnimationFrameImpl: (cb) => {
+        queue.push(cb);
+        return queue.length;
+      },
+      cancelAnimationFrameImpl: () => {},
+      setTimeoutImpl: () => 1,
+      clearTimeoutImpl: () => {},
+    });
+
+    // Trigger initial render calls while wrapper is installed; this queues wrappedRender.bind(controller)
+    controller.render();
+    controller.render();
+
+    // Flush the readiness final-frame callback so cleanup() runs while bound wrappedRender is still queued
+    let safety = 0;
+    while (queue.length > 0 && safety < 20) {
+      safety += 1;
+      const cb = queue.shift();
+      cb(performance.now());
+      if (safety === 6) break;
+    }
+
+    const result = await handle.promise;
+    assert.deepEqual(result, { ready: true, reason: 'rendered' });
+    assert.equal(Object.prototype.hasOwnProperty.call(controller, 'render'), false, 'Expected own wrapper property to be deleted');
+    assert.equal(controller.render, proto.render);
+
+    // Drain 5 more frames using the queued callbacks; render loop must stay alive
+    const callsBefore = renderCalls;
+    for (let i = 0; i < 5; i += 1) {
+      assert.ok(queue.length > 0, `Expected queued rAF callback on frame ${i + 1}`);
+      queue.shift()(performance.now());
+    }
+    assert.ok(renderCalls >= callsBefore + 5, `Expected render loop to stay alive (${renderCalls} vs ${callsBefore})`);
+  });
 });
