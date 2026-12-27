@@ -28,6 +28,7 @@ CONNECT_LEFT        = #-1
 
 left_initial_pos:   .db #0x08 , #0x58
 right_initial_pos:  .db #0x44 , #0x58
+room_env_variant::  .db #0
 up_initial_pos:     .db #0x24 , #0x2F
 down_initial_pos:   .db #0x24 , #0xA0
 
@@ -391,7 +392,6 @@ ret
 .globl hud_clear_msg_asm
 .globl trigger_border_flash_asm
 .globl run_rooms_cleared
-.globl room_env_variant
 .globl object_room_variant
 
 VAR_MSG_FAST::  .db #6, #1, #19, #20, #0, #6, #15, #5, #19, #99 ;; "FAST FOES"
