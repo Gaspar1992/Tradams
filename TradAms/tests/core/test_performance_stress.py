@@ -394,7 +394,7 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
 
 def test_perf_active_enemy_dirty_gate_and_death_rebuild(vm: TradAmsVM) -> None:
     """Verify steady-state ensure_active_enemies_asm skips 8-slot scans and rebuilds on death."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     spawn_n_active_enemies(vm, 4)
     assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
     assert vm.read_u8(vm.addr("active_enemy_count")) == 4
@@ -433,7 +433,7 @@ def test_perf_active_enemy_dirty_gate_and_death_rebuild(vm: TradAmsVM) -> None:
 
 def test_perf_hazard_and_mine_zero_count_early_outs(vm: TradAmsVM) -> None:
     """Verify zero-count early-outs in hazards.s and enemy_hazards_active lifecycle."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     assert vm.read_u8(vm.addr("enemy_hazards_active")) == 0
     assert vm.read_u8(vm.addr("player_mines_active")) == 0
 
@@ -464,7 +464,7 @@ def test_perf_hazard_and_mine_zero_count_early_outs(vm: TradAmsVM) -> None:
 
 def test_perf_bomber_slot_staggering_spreads_updates(vm: TradAmsVM) -> None:
     """Verify multiple ENEMY_BOMBER units update on staggered frames instead of synchronizing."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     base = vm.addr("all_defined_enemies")
     spr = vm.addr("ENEMY_BOMBER_SPRITE")
     bomber_slots = (0, 3, 6)
@@ -496,7 +496,7 @@ def test_perf_bomber_slot_staggering_spreads_updates(vm: TradAmsVM) -> None:
 
 def test_perf_overlord_patrol_suppresses_center_emblem_redraws(vm: TradAmsVM) -> None:
     """Verify Overlord patrol over X=34..44 uses fast draw and skips EMBLEM_BOSS_SKULL redraws."""
-    _init_playfield(vm, level=16, room_type=9)
+    init_playfield(vm, level=16, room_type=9)
     vm.clear_playfield_vram()
     vm.call("set_overlord_boss_asm")
     vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
@@ -521,7 +521,7 @@ def test_perf_overlord_patrol_suppresses_center_emblem_redraws(vm: TradAmsVM) ->
 
 def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None:
     """Verify draw_all_enemies_asm sorts by cached Y (Snake Head=255 last) and clears _dae_draw_count when clean."""
-    _init_playfield(vm, level=15, room_type=9)
+    init_playfield(vm, level=15, room_type=9)
     vm.clear_playfield_vram()
     base = vm.addr("all_defined_enemies")
     spr = vm.addr("ENEMY_ROBOT_SPRITE")
@@ -553,7 +553,7 @@ def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None
 
 def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: TradAmsVM) -> None:
     """Verify mark_overlap_dirty_entity_asm register preservation, early-outs, and exact 7-callee parity."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
 
     # Place player at (36, 92, 4x16)
@@ -698,7 +698,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
 
 def test_perf_mark_overlap_dirty_entity_tstate_ceilings(vm: TradAmsVM) -> None:
     """Enforce T-state ceilings for mark_overlap_dirty_entity_asm across cold and already-dirty scenarios."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     probe = 0x7000
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
