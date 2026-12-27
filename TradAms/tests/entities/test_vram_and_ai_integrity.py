@@ -471,7 +471,7 @@ def test_overlap_helpers_preserve_registers_stack_and_memory_canaries(vm: TradAm
     def_snap = vm.read_bytes(def_base, 40)
     pos_snap = vm.read_bytes(pos_base, 48)
 
-    cleaned = 0x7000
+    cleaned = 0x9000
     vm.write_entity(cleaned, x=24, w=4, y=80, h=16, lx=24, ly=80)
 
     # 1. mark_enemies_dirty_if_overlap_asm must preserve AF, BC, DE, HL, IX, IY, SP
@@ -526,7 +526,7 @@ def test_overlap_helpers_all_8_slots_and_exact_boundaries(vm: TradAmsVM) -> None
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
 
     # Exact adjacency on X (slot 0 at x=8..12, probe at lx=12..16) -> NO overlap
-    probe = 0x7000
+    probe = 0x9000
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
     vm.write_entity(probe, x=12, w=4, y=80, h=16, lx=12, ly=80)
     vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
@@ -644,7 +644,7 @@ def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
 
-    probe = 0x7000
+    probe = 0x9000
     vm.write_entity(probe, x=64, w=4, y=80, h=16, lx=64, ly=80)
     t_med = vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
     t_chk = vm.call("check_other_enemy_collision_asm", c=0, iy=pos_base)
@@ -731,6 +731,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
     # 1. Enemy bullet hits obstacle slot 1 at (32, 80): erases bullet cleanly & restores obstacle in PASS 2
     vm.write_bytes(vm.addr("enemy_hazards"), [1, 1, 0, 45, 31, 1, 31, 84, 4, 84])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
     vm.call("draw_enemy_hazards_asm")
     vm.call("update_enemy_hazards_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 1)
@@ -781,5 +782,66 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     assert vm.read_box_nonzero_count(16, 60, 4, 16) == 0
     assert _snapshot_box_vram(vm, 32, 80, 4, 16) == ref_snaps[1]
     assert _snapshot_box_vram(vm, 52, 80, 4, 16) == ref_snaps[2]
+
+
+def test_parabolic_shot_dirties_overlapped_obstacles_on_draw_and_disable(vm: TradAmsVM) -> None:
+    """Verify SHOT_PARABOLIC bullets mark overlapped obstacles dirty on draw and disable, while regular shots skip."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.clear_playfield_vram()
+
+    obs_addr = vm.addr("room_obstacles")
+    obstacles = [
+        (32, 80),
+        (52, 80),
+    ]
+    vm.write_u8(vm.addr("room_obstacles_count"), len(obstacles))
+    for idx, (ox, oy) in enumerate(obstacles):
+        vm.write_entity(obs_addr + idx * 6, x=ox, w=4, y=oy, h=16)
+
+    vm.call("draw_room_obstacles_asm")
+    ref_snaps = [_snapshot_box_vram(vm, ox, oy, 4, 16) for ox, oy in obstacles]
+    assert all(any(any(row) for row in snap) for snap in ref_snaps)
+
+    # 1. Parabolic shot arcing over obstacle 0: draw_attack_asm erases (lx,ly) and dirties ONLY slot 0
+    vm.write_u8(vm.addr("player_shot_flags"), 0x02)  # SHOT_PARABOLIC
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2, 1])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("attack_arc_step"), 4)
+    vm.write_entity(vm.addr("all_attack_position"), x=38, w=2, y=84, h=6, lx=33, ly=84)
+    vm.write_u8(vm.addr("obstacle_dirty_mask"), 0)
+
+    vm.call("draw_attack_asm")
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 0)
+    vm.call("draw_dirty_obstacles_asm")
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
+    assert _snapshot_box_vram(vm, 32, 80, 4, 16) == ref_snaps[0]
+
+    # 2. Parabolic shot disabled while overlapping obstacle 1: disabled_actual_attack dirties slot 1
+    vm.write_entity(vm.addr("all_attack_position"), x=53, w=2, y=84, h=6, lx=53, ly=84)
+    vm.write_u8(vm.addr("obstacle_dirty_mask"), 0)
+
+    vm.call(
+        "disabled_actual_attack",
+        ix=vm.addr("all_attacks"),
+        iy=vm.addr("all_attack_position"),
+    )
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 1)
+    vm.call("draw_dirty_obstacles_asm")
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
+    assert _snapshot_box_vram(vm, 52, 80, 4, 16) == ref_snaps[1]
+
+    # 3. Non-parabolic shot (player_shot_flags=0) skips obstacle overlap scan in draw_attack_asm
+    vm.write_u8(vm.addr("player_shot_flags"), 0x00)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2, 1])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_entity(vm.addr("all_attack_position"), x=38, w=2, y=84, h=6, lx=33, ly=84)
+    vm.write_u8(vm.addr("obstacle_dirty_mask"), 0)
+
+    vm.call("draw_attack_asm")
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
+
 
 
