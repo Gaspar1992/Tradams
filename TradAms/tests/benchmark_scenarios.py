@@ -283,6 +283,7 @@ def run_bullet_hell_scenario(vm: TradAmsVM) -> list[dict[str, int]]:
     mines_addr = vm.addr("player_mines")
     for m in range(3):
         vm.write_bytes(mines_addr + m * 8, [1, 30, 20 + m * 14, 2, 20 + m * 14, 110, 8, 110])
+    vm.write_u8(vm.addr("player_mines_active"), 3)
 
     frames = []
     for f in range(8):
@@ -306,6 +307,7 @@ def run_mine_blast_scenario(vm: TradAmsVM) -> list[dict[str, int]]:
     # Place 1 active mine with timer=1 about to detonate at (35, 92)
     mines_addr = vm.addr("player_mines")
     vm.write_bytes(mines_addr, [1, 1, 35, 2, 35, 92, 8, 92])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
 
     return [run_full_game_frame(vm)]
 
