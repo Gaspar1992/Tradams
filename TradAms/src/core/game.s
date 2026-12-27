@@ -706,12 +706,16 @@ ret
 ;; ============================================================================
 _pause_poll_frame:
     call wait_vsync_reset_raster
-    jp keyboard_function
+    di
+    call keyboard_function
+    ei
+ret
 
 _pause_wait_all_rel:
     call _pause_poll_frame
     call cpct_isAnyKeyPressed_asm
     jr nz , _pause_wait_all_rel
+ret
 
 ;; ============================================================================
 ;; is_pause_resume_input_asm
@@ -725,7 +729,6 @@ is_pause_resume_input_asm:
     ld a  , (actual_action)
     bit 5 , a
     ret nz
-    call cpct_scanKeyboard_asm
     ld hl , #0x1009                 ;; Joy0_Fire1
     call cpct_isKeyPressed_asm
     or a
