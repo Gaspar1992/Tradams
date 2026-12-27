@@ -821,3 +821,315 @@ def test_shop_purchase_clears_price_tag_vram_at_item_position(vm: TradAmsVM) -> 
         assert vm.read_bytes(vm.cpc_vram_addr(unrelated_x, unrelated_y + dy), 4) == b"\x55\x55\x55\x55"
 
 
+def test_miner_stun_decrement_and_4way_movement_without_wall_steering(vm: TradAmsVM) -> None:
+    """Verify miner_state_machine uses ai_check_stun_asm and ai_move_4way_dir_asm without Snake steering."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("setup_room_spikes_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
+
+    spr0 = vm.addr("Tradams_miner_0")
+    def0 = vm.addr("all_defined_enemies")
+    vm.write_bytes(def0, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 0, 3])  # ENEMY_BOMBER, RIGHT
+    vm.call("get_enemy_position", bc=0)
+    pos0 = vm.cpu.hl
+    vm.write_entity(pos0, x=36, w=2, y=96, h=8, lx=36, ly=96)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_ai_timer"), 20)
+    vm.write_u8(vm.addr("enemy_attack_timer"), 50)
+
+    # 1. Stun decrement: miner does not move while stunned
+    vm.write_u8(vm.addr("enemy_stun_timer"), 2)
+    vm.call("miner_state_machine", ix=def0, bc=0x5A00)
+    assert vm.read_u8(vm.addr("enemy_stun_timer")) == 1
+    assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (36, 96)
+    vm.call("miner_state_machine", ix=def0, bc=0x5A00)
+    assert vm.read_u8(vm.addr("enemy_stun_timer")) == 0
+    assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (36, 96)
+
+    # 2. Direct ai_move_4way_dir_asm covers all 4 directions and preserves BC, IX
+    steps = [
+        (3, (37, 96)),  # RIGHT (+1, 0)
+        (1, (36, 96)),  # LEFT  (-1, 0)
+        (0, (36, 98)),  # DOWN  (0, +2)
+        (2, (36, 96)),  # UP    (0, -2)
+    ]
+    for state, expected_xy in steps:
+        vm.write_u8(def0 + 4, state)
+        vm.call("ai_move_4way_dir_asm", ix=def0, bc=0x5A00)
+        assert vm.cpu.a == 0
+        assert vm.cpu.bc == 0x5A00
+        assert vm.cpu.ix == def0
+        assert vm.cpu.iy == pos0
+        assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == expected_xy
+
+    # 3. ai_move_4way_dir_asm does NOT perform Snake wall-safe steering on obstacle hit
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=38, w=4, y=94, h=12)
+    vm.write_u8(def0 + 4, 3)  # RIGHT into obstacle
+    vm.write_entity(pos0, x=36, w=2, y=96, h=8, lx=36, ly=96)
+    vm.call("ai_move_4way_dir_asm", ix=def0, bc=0x5A00)
+    assert vm.cpu.a == 1
+    assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (36, 96)
+    assert vm.read_u8(def0 + 4) == 3  # Direction unchanged (no Snake pre-steer)
+
+    # 4. Miner preserves its 65-tick mine grace period (>= 65 steps through; < 65 reverts)
+    vm.call("clear_room_obstacles_asm")
+    miner_drop = 0x9000
+    vm.write_entity(miner_drop, x=36, w=2, y=98, h=8)
+    vm.call("spawn_enemy_mine_asm", iy=miner_drop)
+
+    vm.write_u8(def0 + 4, 0)  # DOWN into mine at y=98
+    vm.write_entity(pos0, x=36, w=2, y=96, h=8, lx=36, ly=96)
+    vm.write_u8(vm.addr("enemy_attack_timer"), 70)  # >= 65 grace active
+    vm.call("miner_state_machine", ix=def0, bc=0)
+    assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (36, 98)
+
+    vm.write_u8(def0 + 4, 0)  # DOWN into mine again
+    vm.write_entity(pos0, x=36, w=2, y=96, h=8, lx=36, ly=96)
+    vm.write_u8(vm.addr("enemy_attack_timer"), 30)  # < 65 grace expired
+    vm.call("miner_state_machine", ix=def0, bc=0)
+    assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (36, 96)
+    assert vm.read_u8(def0 + 4) != 0
+
+
+def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM) -> None:
+    """Verify robot_state_machine and sentinel_state_machine revert and unstuck on mines, spikes, and obstacles."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM, room_id=1
+    vm.write_entity(vm.addr("player_position"), x=24, w=4, y=140, h=16, lx=24, ly=140)
+
+    def0 = vm.addr("all_defined_enemies")
+    vm.call("get_enemy_position", bc=0)
+    pos0 = vm.cpu.hl
+    vm.call("get_enemy_skills", bc=0)
+    sk0 = vm.cpu.hl
+    vm.write_bytes(sk0, [1, 2, 10, 10, 1, 0, 0, 0])
+
+    # --- Robot: mine, spike, and obstacle stuck reverts ---
+    rspr = vm.addr("Tradams_Robot_0")
+    for hazard in ("mine", "spike", "obstacle"):
+        vm.call("clear_room_obstacles_asm")
+        vm.call("reset_enemy_hazards_asm")
+        vm.write_u8(vm.addr("actual_level"), 1)
+        vm.call("setup_room_spikes_asm")
+        vm.write_bytes(def0, [1, (rspr >> 8) & 0xFF, rspr & 0xFF, 1, 3])  # ROBOT, RIGHT
+        vm.write_entity(pos0, x=24, w=4, y=84, h=16, lx=24, ly=84)
+        vm.write_u8(vm.addr("enemy_stun_timer"), 0)
+        vm.write_u8(vm.addr("enemy_ai_timer"), 30)
+
+        if hazard == "mine":
+            src = 0x9000
+            vm.write_entity(src, x=28, w=4, y=84, h=16)
+            vm.call("spawn_enemy_mine_asm", iy=src)
+        elif hazard == "spike":
+            # Level 3, room_id 1 -> SAFE_SPIKE_SLOTS[4] = (28, 84)
+            vm.write_u8(vm.addr("actual_level"), 3)
+            vm.call("setup_room_spikes_asm")
+        else:
+            vm.write_u8(vm.addr("room_obstacles_count"), 1)
+            vm.write_entity(vm.addr("room_obstacles"), x=28, w=4, y=84, h=16)
+
+        vm.call("robot_state_machine", ix=def0, bc=0)
+        assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (24, 84), f"robot did not revert on {hazard}"
+        assert vm.read_u8(vm.addr("enemy_stun_timer")) == 6, f"robot did not unstuck on {hazard}"
+        assert vm.read_u8(def0 + 4) != 3, f"robot did not change dir on {hazard}"
+
+    # --- Sentinel: mine, spike, and obstacle stuck reverts ---
+    sspr = vm.addr("Tradams_Sentinel_0")
+    for hazard in ("mine", "spike", "obstacle"):
+        vm.call("clear_room_obstacles_asm")
+        vm.call("reset_enemy_hazards_asm")
+        vm.write_u8(vm.addr("actual_level"), 1)
+        vm.call("setup_room_spikes_asm")
+        vm.write_bytes(def0, [1, (sspr >> 8) & 0xFF, sspr & 0xFF, 9, 3])  # SENTINEL, RIGHT
+        vm.write_entity(pos0, x=24, w=4, y=84, h=12, lx=24, ly=84)
+        vm.write_u8(vm.addr("enemy_stun_timer"), 0)
+        vm.write_u8(vm.addr("enemy_attack_timer"), 50)
+
+        if hazard == "mine":
+            src = 0x9000
+            vm.write_entity(src, x=28, w=4, y=84, h=12)
+            vm.call("spawn_enemy_mine_asm", iy=src)
+        elif hazard == "spike":
+            vm.write_u8(vm.addr("actual_level"), 3)
+            vm.call("setup_room_spikes_asm")
+        else:
+            vm.write_u8(vm.addr("room_obstacles_count"), 1)
+            vm.write_entity(vm.addr("room_obstacles"), x=28, w=4, y=84, h=12)
+
+        vm.call("sentinel_state_machine", ix=def0, bc=0)
+        assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (24, 84), f"sentinel did not revert on {hazard}"
+        # Player is at (24, 140) directly below, so _robot_pick_snake_dir steers DOWN (0)
+        assert vm.read_u8(def0 + 4) == 0, f"sentinel did not unstuck toward player on {hazard}"
+
+
+    # Configure slot 0 as armored ENEMY_OVERLORD (type 7) with overlord_vulnerable = 0 and 20 HP
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 7, 0])
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=36, w=8, y=90, h=16)
+    vm.call("get_enemy_skills", bc=0)
+    eskills = vm.cpu.hl
+    vm.write_u8(eskills + 2, 20)
+    vm.write_u8(vm.addr("overlord_vulnerable"), 0)
+    vm.write_u8(vm.addr("enemy_hit_flash"), 0)
+
+    # Paint a sentinel boss HP bar pattern in HUD row 2 (y=12..17)
+    for y in range(12, 18):
+        vm.write_bytes(vm.cpc_vram_addr(2, y), bytes([0xA5] * 76))
+    row2_before = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    # Place an active player bullet overlapping the armored boss
+    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 3])  # active=1, life=10, dmg=3
+    vm.call("get_attack_position", bc=0)
+    apos = vm.cpu.hl
+    vm.write_entity(apos, x=36, w=2, y=92, h=4)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("border_flash_timer"), 0)
+    vm.write_u8(vm.addr("border_flash_colour"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    assert vm.read_u8(eskills + 2) == 20, "Armored boss must take 0 HP damage"
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 0, "Armored hit must not trigger enemy_hit_flash"
+    assert vm.read_u8(vm.addr("all_attacks")) == 0, "Colliding bullet must still be erased"
+    assert vm.read_u8(vm.addr("sfx_active")) == 9, "Armored hit must trigger SFX_CLINK (ID 9)"
+    assert vm.read_u8(vm.addr("sfx_prio")) == 2, "SFX_CLINK must keep priority 2"
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0B, "Border flash must be bright white (0x0B)"
+    assert vm.read_u8(vm.addr("border_flash_timer")) > 0, "Border flash timer must be armed"
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0, "Armored hit must not call hud_show_msg_asm"
+    row2_after = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2_after == row2_before, "Armored hit must leave row-2 boss HP bar VRAM intact"
+
+    # When vulnerable (overlord_vulnerable = 1), bullet deals normal damage and plays SFX_ENEMY_HIT (5)
+    vm.write_u8(vm.addr("overlord_vulnerable"), 1)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 3])
+    vm.write_entity(apos, x=36, w=2, y=92, h=4)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    assert vm.read_u8(eskills + 2) == 17, "Vulnerable boss must take normal bullet damage"
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 10
+    assert vm.read_u8(vm.addr("sfx_active")) == 5
+
+
+
+
+
+def test_tier_weighted_enemy_pools_shift_across_tiers_room_and_wave(vm: TradAmsVM) -> None:
+    """Verify set_enemies_room_asm and spawn_puzzle_wave_asm shift enemy composition across Tiers 0..4."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("active_room_enemy_cap"), 0)
+
+    tier_expected = {
+        1: {0, 1, 2},                     # Tier 0: basic Bomber, Robot, Turret
+        3: {0, 1, 2, 8, 10},              # Tier 1: introduces Charger, Hopper
+        6: {0, 1, 2, 8, 9, 10, 11},       # Tier 2: full 7-archetype mix
+        10: {2, 8, 9, 10, 11},            # Tier 3: late-tier heavy mix
+        14: {8, 9, 10, 11},               # Tier 4: elite Charger, Sentinel, Hopper, Mole
+    }
+
+    for lvl, allowed in tier_expected.items():
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        seen_room = set()
+        for i in range(60):
+            vm.call("reset_enemies_room_asm")
+            vm.call("cpct_getRandom_lcg_u8_asm", hl=i)
+            vm.call("set_enemies_room_asm")
+            for slot in range(8):
+                row = vm.read_bytes(vm.addr("all_defined_enemies") + slot * 5, 5)
+                if row[0] == 1:
+                    assert row[3] in allowed, f"lv={lvl} room spawned unexpected type {row[3]}"
+                    seen_room.add(row[3])
+        assert seen_room == allowed, f"lv={lvl} room seen {seen_room} != {allowed}"
+
+    # Verify spawn_puzzle_wave_asm also respects tier pools (Tier 0 vs Tier 4)
+    for lvl, allowed in ((1, {0, 1, 2}), (14, {8, 9, 10, 11})):
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        seen_wave = set()
+        for i in range(60):
+            vm.call("cpct_getRandom_lcg_u8_asm", hl=i)
+            vm.call("spawn_puzzle_wave_asm", bc=0x6426)
+            for slot in range(3):
+                row = vm.read_bytes(vm.addr("all_defined_enemies") + slot * 5, 5)
+                if row[0] == 1:
+                    assert row[3] in allowed, f"lv={lvl} wave spawned unexpected type {row[3]}"
+                    seen_wave.add(row[3])
+        assert seen_wave == allowed, f"lv={lvl} wave seen {seen_wave} != {allowed}"
+
+
+def test_set_enemy_skills_scales_common_by_tier_and_preserves_bosses_and_clamps(vm: TradAmsVM) -> None:
+    """Verify deterministic HP/speed scaling in set_enemy_skills, boss invariance, and variant clamping."""
+    vm.call("reset_enemies_room_asm")
+    def_addr = vm.addr("all_defined_enemies")
+    skills_addr = vm.addr("all_enemy_skills")
+
+    # Robot (type 1): base [spX=1, spY=1, hp=8, max=8, dmg=1]
+    expected_robot = [
+        (1, 1, 1, 8),   # Tier 0: exact base stats
+        (3, 1, 1, 10),  # Tier 1: +2 HP
+        (6, 1, 1, 12),  # Tier 2: +4 HP
+        (10, 2, 2, 14), # Tier 3: +6 HP, +1 speed
+        (14, 2, 2, 18), # Tier 4: +10 HP, +1 speed
+    ]
+    for lvl, exp_spx, exp_spy, exp_hp in expected_robot:
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        vm.write_bytes(def_addr, [1, 0, 0, 1, 0])
+        vm.call("set_enemy_skills", c=0, ix=def_addr)
+        sk = vm.read_bytes(skills_addr, 8)
+        assert (sk[0], sk[1], sk[2], sk[3]) == (exp_spx, exp_spy, exp_hp, exp_hp), (
+            f"lv={lvl} robot skills {list(sk[:4])}"
+        )
+
+    # Turret (type 2): stationary (spX=0, spY=0) must remain stationary at Tier 4 while HP scales
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.write_bytes(def_addr, [1, 0, 0, 2, 0])
+    vm.call("set_enemy_skills", c=0, ix=def_addr)
+    sk_turret = vm.read_bytes(skills_addr, 8)
+    assert (sk_turret[0], sk_turret[1], sk_turret[2], sk_turret[3]) == (0, 0, 18, 18)
+
+    # Charger (type 8, enemy_skills_ext): base [1, 2, 10, 10] -> Tier 4 [2, 3, 20, 20]
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.write_bytes(def_addr, [1, 0, 0, 8, 0])
+    vm.call("set_enemy_skills", c=0, ix=def_addr)
+    sk_charger = vm.read_bytes(skills_addr, 8)
+    assert (sk_charger[0], sk_charger[1], sk_charger[2], sk_charger[3]) == (2, 3, 20, 20)
+
+    # Boss IDs (3..7): set_enemy_skills must NOT apply common-enemy tier bonuses
+    for boss_id in range(3, 8):
+        vm.write_u8(vm.addr("actual_level"), 1)
+        vm.write_bytes(def_addr, [1, 0, 0, boss_id, 0])
+        vm.call("set_enemy_skills", c=0, ix=def_addr)
+        sk_t0 = vm.read_bytes(skills_addr, 8)
+        vm.write_u8(vm.addr("actual_level"), 16)
+        vm.call("set_enemy_skills", c=0, ix=def_addr)
+        sk_t4 = vm.read_bytes(skills_addr, 8)
+        assert sk_t4 == sk_t0, f"boss type {boss_id} changed across tiers: {sk_t0} -> {sk_t4}"
+
+    # apply_enemy_variant_asm clamps spX<=3, spY<=4, HP<=125, dmg<=10 and keeps stationary at 0
+    vm.write_bytes(skills_addr, [3, 4, 124, 124, 10, 0, 0, 0])
+    vm.call("apply_enemy_variant_asm", c=0, a=0x07)
+    sk_clamped = vm.read_bytes(skills_addr, 8)
+    assert (sk_clamped[0], sk_clamped[1], sk_clamped[2], sk_clamped[3], sk_clamped[4]) == (3, 4, 125, 125, 10)
+
+    vm.write_bytes(skills_addr, [0, 0, 18, 18, 1, 0, 0, 0])
+    vm.call("apply_enemy_variant_asm", c=0, a=0x01)
+    sk_stat = vm.read_bytes(skills_addr, 8)
+    assert (sk_stat[0], sk_stat[1]) == (0, 0)
+
+

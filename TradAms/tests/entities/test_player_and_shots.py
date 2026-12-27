@@ -652,3 +652,170 @@ def test_player_attack_and_mine_work_during_dash(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("player_mine_cooldown")) == 20
     assert vm.read_u8(vm.addr("player_bag") + 2) == 1
 
+
+
+
+def test_player_cursor_aim_standing_and_independent_kiting(vm: TradAmsVM) -> None:
+    """Verify aim_action aims/fires while standing still and kiting independently of WASD movement."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # initialize_player_asm must clear aim_action
+    vm.write_u8(vm.addr("aim_action"), 0x0F)
+    vm.call("initialize_player_asm")
+    assert vm.read_u8(vm.addr("aim_action")) == 0
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    aim = vm.addr("aim_action")
+    dirty = vm.addr("frame_redraw_dirty")
+    atk = vm.addr("all_attacks")
+
+    # 1. Standing still (actual_action == 0) + Key_CursorRight (0x04):
+    #    updates player_vision -> 2, updates last_vision (select_player_sprite), marks dirty, fires RIGHT
+    vm.write_entity(ppos, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vision, 0)
+    vm.write_u8(vision + 1, 0)
+    vm.write_u8(dirty, 0)
+    vm.write_u8(action, 0x00)
+    vm.write_u8(aim, 0x04)  # CursorRight
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(vision + 1) == 2
+    assert vm.read_u8(dirty) == 1
+    assert vm.read_u8(ppos) == 36
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2  # bullet direction == RIGHT
+
+    # 2. Moving Left (A = 0x08) while aiming Right (0x04):
+    #    moves left (x decreases) while keeping vision == 2 and firing RIGHT
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(action, 0x08)  # Left
+    vm.write_u8(aim, 0x04)     # CursorRight
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(ppos) < 36
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2
+
+    # 3. Switch cursor aim to Up (0x02) while still moving Left (0x08):
+    #    moves left while updating facing and shot direction to UP (1)
+    x_prev = vm.read_u8(ppos)
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(dirty, 0)
+    vm.write_u8(action, 0x08)  # Left
+    vm.write_u8(aim, 0x02)     # CursorUp
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(ppos) < x_prev
+    assert vm.read_u8(vision) == 1
+    assert vm.read_u8(vision + 1) == 1
+    assert vm.read_u8(dirty) == 1
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 1  # UP
+
+
+def test_player_hold_fire_strafe_lock_and_release(vm: TradAmsVM) -> None:
+    """Verify holding SPACE/Joy0_Fire1 locks player_vision while backpedaling and releasing restores facing."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    atk = vm.addr("all_attacks")
+
+    vm.write_entity(ppos, x=40, w=4, y=92, h=16, lx=40, ly=92)
+    vm.write_u8(vm.addr("aim_action"), 0)
+
+    # 1. Face RIGHT by moving Right without fire
+    vm.write_u8(action, 0x04)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2
+    x1 = vm.read_u8(ppos)
+    assert x1 > 40
+
+    # 2. Hold SPACE (0x10) + move Left (0x08) -> backpedals left while facing/firing RIGHT
+    vm.write_u8(action, 0x10 | 0x08)
+    vm.call("player_update_asm")
+    x2 = vm.read_u8(ppos)
+    assert x2 < x1
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2  # shot fired RIGHT
+
+    # 3. Hold SPACE (0x10) + move Down (0x01) -> strafes down while facing stays locked RIGHT
+    y2 = vm.read_u8(ppos + 3)
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(action, 0x10 | 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 3) > y2
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2
+
+    # 4. Release SPACE while moving Left (0x08) -> normal movement-driven facing resumes (LEFT = 3)
+    vm.write_u8(action, 0x08)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 3
+    assert vm.read_u8(vision + 1) == 3
+
+
+
+
+def test_capped_max_life_and_skill_upgrades_set_hud_dirty_flags(vm: TradAmsVM) -> None:
+    """Verify clamping max_life to player_limit_skills increments both hud_changes and hud_changes+4."""
+    vm.call("initialize_player_asm")
+    skills = vm.addr("player_skills")
+    limits = vm.addr("player_limit_skills")
+    hud = vm.addr("hud_changes")
+
+    # Set max_life one step below cap, clear all HUD dirty flags, apply +2 max_life (clamps to cap)
+    max_life_limit = vm.read_u8(limits + 3)
+    vm.write_u8(skills + 3, max_life_limit - 1)
+    vm.write_bytes(hud, [0, 0, 0, 0, 0])
+    vm.call("player_add_skills_values_asm", a=3, e=2)
+
+    assert vm.read_u8(skills + 3) == max_life_limit
+    assert vm.read_u8(hud) == 1
+    assert vm.read_u8(hud + 4) == 1
+
+    # Also verify non-life skill cap (Attack Damage, index 4) increments hud_changes+4 without hud_changes
+    dmg_limit = vm.read_u8(limits + 4)
+    vm.write_u8(skills + 4, dmg_limit - 1)
+    vm.write_bytes(hud, [0, 0, 0, 0, 0])
+    vm.call("player_add_skills_values_asm", a=4, e=5)
+
+    assert vm.read_u8(skills + 4) == dmg_limit
+    assert vm.read_u8(hud) == 0
+    assert vm.read_u8(hud + 4) == 1
+
+
+def test_capped_consumable_updates_only_bag_hud_flag(vm: TradAmsVM) -> None:
+    """Verify clamping a consumable at player_limit_bag sets only its bag HUD flag and not skill/life HUD flags."""
+    vm.call("initialize_player_asm")
+    bag = vm.addr("player_bag")
+    limits = vm.addr("player_limit_bag")
+    hud = vm.addr("hud_changes")
+
+    for idx in (0, 1, 2):
+        limit = vm.read_u8(limits + idx)
+        vm.write_u8(bag + idx, limit - 1)
+        vm.write_bytes(hud, [0, 0, 0, 0, 0])
+        vm.call("player_add_consumables_values_asm", a=idx, e=5)
+
+        assert vm.read_u8(bag + idx) == limit
+        assert vm.read_u8(hud + 1 + idx) == 1
+        assert vm.read_u8(hud) == 0
+        assert vm.read_u8(hud + 4) == 0
+

@@ -232,3 +232,349 @@ def test_active_objects_count_invariant_and_empty_redraw_fast_path(vm: TradAmsVM
     assert vm.read_u8(vm.addr("active_objects_count")) == 0
 
 
+def test_priced_object_price_tag_vram_erase_exact_4x8_box(vm: TradAmsVM) -> None:
+    """Verify both hide_room_objects_asm and store purchase zero the exact 4x8 VRAM box at (x, y + h + 2)."""
+    def fill_enclosing_box(x: int, tag_y: int, sentinel: int) -> None:
+        row = bytes([sentinel] * 6)
+        for yy in range(tag_y - 1, tag_y + 9):
+            vm.write_bytes(vm.cpc_vram_addr(x - 1, yy), row)
+
+    def assert_exact_4x8_erased(x: int, tag_y: int, sentinel: int) -> None:
+        assert vm.read_box_nonzero_count(x, tag_y, 4, 8) == 0
+        # 1-byte / 1-scanline perimeter around (x..x+3, tag_y..tag_y+7) must remain untouched
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, tag_y - 1), 6) == bytes([sentinel] * 6)
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, tag_y + 8), 6) == bytes([sentinel] * 6)
+        for yy in range(tag_y, tag_y + 8):
+            assert vm.read_u8(vm.cpc_vram_addr(x - 1, yy)) == sentinel
+            assert vm.read_u8(vm.cpc_vram_addr(x + 4, yy)) == sentinel
+
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("reset_objects_asm")
+
+    # 1. hide_room_objects_asm erases the exact 4x8 price-tag box at (x, y + h + 2)
+    vm.call("set_priced_object_screen_asm", d=6, bc=(80 << 8) | 30, a=3)
+    obj_ent = vm.read_bytes(vm.addr("all_position_objects"), 6)
+    ox, ow, oy, oh = obj_ent[0], obj_ent[1], obj_ent[3], obj_ent[4]
+    tag_y = oy + oh + 2
+
+    fill_enclosing_box(ox, tag_y, 0xAA)
+    vm.call("hide_room_objects_asm")
+    assert_exact_4x8_erased(ox, tag_y, 0xAA)
+    assert vm.read_u8(vm.addr("all_objects")) == 6
+
+    # 2. Store purchase in objects_collision_asm erases the exact 4x8 price-tag box at (x, y + h + 2)
+    vm.write_u8(vm.addr("player_bag"), 5)
+    vm.write_entity(vm.addr("player_position"), x=ox, w=ow, y=oy, h=oh)
+    fill_enclosing_box(ox, tag_y, 0x55)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects")) == 0
+    assert vm.read_u8(vm.addr("player_bag")) == 2
+    assert_exact_4x8_erased(ox, tag_y, 0x55)
+
+
+
+
+
+def test_all_five_special_room_reward_paths_use_unlocked_item_pool(vm: TradAmsVM) -> None:
+    """Verify Survive, Hidden (normal+glitch), Store slot 3, Puzzle reward 1, and Temple use pick_unlocked_item_id_asm."""
+    tier4_pool = set(range(6, 25)) | {37, 38, 39, 40}
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("max_unlocked_tier"), 4)
+    vm.write_u8(vm.addr("actual_level"), 10)
+    vm.call("clear_room_obstacles_asm")
+
+    # 1. Survive room reward
+    seen_survive = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.call("reset_enemies_room_asm")
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 4, 0])  # SURVIVE_ROOM
+        vm.call("survive_room_settings")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_survive.add(obj_id)
+    assert any(i >= 17 for i in seen_survive)
+
+    # 2a. Hidden room (normal)
+    seen_hidden = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_u8(vm.addr("glitch_room_active"), 0)
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 5, 0])  # HIDDEN_ROOM
+        vm.call("hidden_room_settings")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_hidden.add(obj_id)
+    assert any(i >= 17 for i in seen_hidden)
+
+    # 2b. Hidden room (glitch)
+    seen_glitch = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_u8(vm.addr("glitch_room_active"), 1)
+        vm.write_u8(vm.addr("glitch_room_cleared"), 0)
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 5, 0])
+        vm.call("hidden_room_settings")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_glitch.add(obj_id)
+    assert any(i >= 17 for i in seen_glitch)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+
+    # 3. Store slot 3
+    seen_store = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 6, 0])  # STORE_ROOM
+        vm.call("setup_store_room_asm")
+        obj_id = vm.read_u8(vm.addr("all_objects") + 2)
+        assert obj_id in tier4_pool
+        seen_store.add(obj_id)
+    assert any(i >= 17 for i in seen_store)
+
+    # 4. Puzzle reward 1
+    seen_puzzle = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.call("reset_enemies_room_asm")
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 2, 0])  # PUZZLE_ROOM
+        vm.write_u8(vm.addr("sr_mode"), 1)
+        vm.write_u8(vm.addr("sr_mode") + 1, 0x0F)  # sr_plates = 0x0F (all 4 pressed)
+        vm.call("update_special_room_asm")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_puzzle.add(obj_id)
+    assert any(i >= 17 for i in seen_puzzle)
+
+    # 5. Temple sacrifice reward
+    seen_temple = set()
+    for _ in range(80):
+        vm.call("reset_objects_asm")
+        vm.write_u8(vm.addr("player_life"), 10)
+        vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 3, 0])  # TEMPLE_ROOM
+        vm.write_u8(vm.addr("sr_mode"), 2)
+        vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+        vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+        vm.call("update_special_room_asm")
+        obj_id = vm.read_u8(vm.addr("all_objects"))
+        assert obj_id in tier4_pool
+        seen_temple.add(obj_id)
+    assert any(i >= 17 for i in seen_temple)
+
+
+
+
+
+def test_boss_relic_evicts_offroom_consumable_when_pool_full(vm: TradAmsVM) -> None:
+    """Verify clearing a boss room evicts an off-room drop when all 10 slots are full and spawns a pickupable boss relic."""
+    vm.call("initialize_player_asm")
+    vm.call("init_run_boss_pool_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("clear_room_obstacles_asm")
+
+    # Fill all 10 slots with uncollected room-clear common drops (IDs 1..5) in earlier rooms 1..10
+    for i in range(10):
+        vm.write_bytes(vm.addr("actual_room"), [i + 1, 0x0F, 1, 0])
+        vm.call("set_object_screen_asm", d=(i % 5) + 1, bc=(80 << 8) | 24)
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # Enter boss room (room 20, BOSSES_ROOM = 9) and clear it
+    vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 9, 0])
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.call("check_room_clear_asm")
+
+    objs = vm.read_bytes(vm.addr("all_objects"), 10)
+    rooms = vm.read_bytes(vm.addr("all_objects") + 10, 10)
+    prices = vm.read_bytes(vm.addr("all_objects_price"), 10)
+    boss_slots = [i for i in range(10) if rooms[i] == 20 and 25 <= objs[i] <= 36]
+    assert len(boss_slots) == 1
+    slot = boss_slots[0]
+    assert prices[slot] == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # Verify the spawned boss relic can be picked up via objects_collision_asm
+    pos_addr = vm.addr("all_position_objects") + slot * 6
+    ox = vm.read_u8(pos_addr)
+    oy = vm.read_u8(pos_addr + 3)
+    vm.write_entity(vm.addr("player_position"), x=ox, w=4, y=oy, h=16)
+    items_before = vm.read_u8(vm.addr("run_items_collected"))
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects") + slot) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 9
+    assert vm.read_u8(vm.addr("run_items_collected")) == items_before + 1
+
+
+def test_pool_eviction_priority_and_low_priority_skip(vm: TradAmsVM) -> None:
+    """Verify eviction prefers off-room free consumables > off-room free upgrades > off-room priced > in-room, and skips low-priority drops into high-value pools."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+
+    # 1. Mix of in-room, off-room priced, off-room upgrades, and 1 off-room free consumable (slot 7)
+    vm.call("reset_objects_asm")
+    for i in range(10):
+        if i in (0, 1):
+            # In-room free items (room 20)
+            vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 1, 0])
+            vm.call("set_object_screen_asm", d=2, bc=(80 << 8) | (20 + i * 8))
+        elif i in (2, 3):
+            # Off-room priced store items (room 5)
+            vm.write_bytes(vm.addr("actual_room"), [5, 0x0F, 6, 0])
+            vm.call("set_priced_object_screen_asm", d=6, bc=(80 << 8) | (20 + i * 4), a=5)
+        elif i == 7:
+            # Off-room free common consumable (room 3, ID=3 bits)
+            vm.write_bytes(vm.addr("actual_room"), [3, 0x0F, 1, 0])
+            vm.call("set_object_screen_asm", d=3, bc=(80 << 8) | 30)
+        else:
+            # Off-room free upgrades (room 4, ID=7)
+            vm.write_bytes(vm.addr("actual_room"), [4, 0x0F, 8, 0])
+            vm.call("set_object_screen_asm", d=7, bc=(80 << 8) | 30)
+
+    vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 9, 0])
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # Spawning boss relic (ID 25) must evict slot 7 (off-room free common consumable)
+    vm.call("set_object_screen_asm", d=25, bc=(96 << 8) | 40)
+    assert vm.read_u8(vm.addr("all_objects") + 7) == 25
+    assert vm.read_u8(vm.addr("all_objects") + 10 + 7) == 20
+    assert vm.read_u8(vm.addr("all_objects_price") + 7) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # 2. Now no off-room free consumables remain; low-priority drop (ID 3) must be skipped
+    objs_before = vm.read_bytes(vm.addr("all_objects"), 10)
+    vm.call("set_object_screen_asm", d=3, bc=(96 << 8) | 48)
+    assert vm.read_bytes(vm.addr("all_objects"), 10) == objs_before
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # 3. High-priority spawn (ID 26) must evict an off-room free upgrade (slot 4) before priced (2,3) or in-room (0,1,7)
+    vm.call("set_object_screen_asm", d=26, bc=(96 << 8) | 48)
+    assert vm.read_u8(vm.addr("all_objects") + 4) == 26
+    assert vm.read_u8(vm.addr("all_objects") + 10 + 4) == 20
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+    # 4. When only off-room priced items and in-room items remain, high-priority spawn evicts off-room priced and clears price
+    vm.call("reset_objects_asm")
+    for i in range(10):
+        if i == 6:
+            vm.write_bytes(vm.addr("actual_room"), [5, 0x0F, 6, 0])
+            vm.call("set_priced_object_screen_asm", d=8, bc=(80 << 8) | 30, a=5)
+        else:
+            vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 1, 0])
+            vm.call("set_object_screen_asm", d=6, bc=(80 << 8) | (16 + (i % 5) * 8))
+
+    vm.write_bytes(vm.addr("actual_room"), [20, 0x0F, 9, 0])
+    assert vm.read_u8(vm.addr("all_objects_price") + 6) == 5
+    vm.call("set_object_screen_asm", d=27, bc=(96 << 8) | 36)
+    assert vm.read_u8(vm.addr("all_objects") + 6) == 27
+    assert vm.read_u8(vm.addr("all_objects") + 10 + 6) == 20
+    assert vm.read_u8(vm.addr("all_objects_price") + 6) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 10
+
+
+
+
+
+def test_item_pickup_msg_table_covers_all_40_items_with_valid_charset(vm: TradAmsVM) -> None:
+    """Verify get_item_pickup_msg_asm maps all 40 IDs to valid #99-terminated CharSet strings."""
+    decoded = []
+    for obj_id in range(1, 41):
+        vm.call("get_item_pickup_msg_asm", a=obj_id)
+        ptr = vm.cpu.hl
+        glyphs = []
+        for offset in range(32):
+            val = vm.read_u8(ptr + offset)
+            if val == 99:
+                break
+            assert 0 <= val <= 39, f"Item {obj_id} has invalid CharSet glyph {val}"
+            glyphs.append(val)
+        assert 1 <= len(glyphs) <= 20, f"Item {obj_id} banner length out of range: {len(glyphs)}"
+        assert vm.read_u8(ptr + len(glyphs)) == 99
+        decoded.append(tuple(glyphs))
+
+    # Every item ID has a distinct, meaningful message
+    assert len(set(decoded)) == 40
+
+    # Verify out-of-range IDs (0 and 41) safely clamp to ID 1
+    first_ptr = vm.addr("ITEM_PICKUP_MSGS")
+    for invalid_id in (0, 41):
+        vm.call("get_item_pickup_msg_asm", a=invalid_id)
+        assert vm.cpu.hl == first_ptr
+
+
+def test_use_object_displays_and_clears_row2_banner_for_all_40_items(vm: TradAmsVM) -> None:
+    """Verify collecting any of the 40 items displays a centered 1s row-2 banner and clears it cleanly."""
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    pos_hl = vm.addr("all_position_objects")
+
+    for obj_id in range(1, 41):
+        vm.call("reset_objects_asm")
+        vm.call("hud_clear_msg_asm")
+        vm.call("set_object_screen_asm", de=(obj_id << 8), bc=0x5028)
+        vm.call("use_object_asm", de=(obj_id << 8), bc=0, hl=pos_hl)
+
+        assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+        assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0, f"Item {obj_id} drew no row-2 pixels"
+
+    # Tick 50 frames -> timer reaches 0 and row-2 VRAM clears completely
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+
+def test_shop_purchase_triggers_pickup_banner(vm: TradAmsVM) -> None:
+    """Verify buying a priced shop item via objects_collision_asm displays its row-2 banner."""
+    vm.call("initialize_player_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 6, 0])  # STORE_ROOM
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("player_bag"), 10)  # 10 coins
+    vm.call("reset_objects_asm")
+    vm.call("hud_clear_msg_asm")
+
+    # Place Turbo Bus (ID 18) at player's position with price 5
+    px = vm.read_u8(vm.addr("player_position"))
+    py = vm.read_u8(vm.addr("player_position") + 3)
+    vm.call("set_priced_object_screen_asm", d=18, bc=(py << 8) | px, a=5)
+
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 5
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0
+
+
+def test_locked_boss_room_skips_pickup_banner_and_cleared_boss_room_shows_relic(vm: TradAmsVM) -> None:
+    """Verify pickup banners do not overwrite the active boss HP bar, but boss relics show once cleared."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 9, 0])  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+    vm.call("hud_clear_msg_asm")
+    vm.call("hud_draw_boss_bar_asm")
+
+    # Snapshot row-2 boss HP bar VRAM while room_combat_locked == 1
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 1
+    boss_bar_before = b"".join(vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18))
+    assert any(boss_bar_before)
+
+    # Picking up an item while boss fight is locked must skip the banner and preserve the boss HP bar
+    pos_hl = vm.addr("all_position_objects")
+    vm.call("reset_objects_asm")
+    vm.call("set_object_screen_asm", de=(2 << 8), bc=0x5028)
+    vm.call("use_object_asm", de=(2 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    boss_bar_after = b"".join(vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18))
+    assert boss_bar_after == boss_bar_before
+
+    # Once the boss is defeated (room_combat_locked == 0), picking up a boss relic shows its banner
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("hud_draw_boss_bar_asm")  # clears boss bar
+    vm.call("set_object_screen_asm", de=(25 << 8), bc=0x5028)  # Railgun Core
+    vm.call("use_object_asm", de=(25 << 8), bc=0, hl=pos_hl)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0
+
+
+

@@ -516,6 +516,7 @@ def test_moving_enemy_bullet_erasure_marks_overlapping_layers_dirty(vm: TradAmsV
     # 1. Idle (unmoved) bullet at (38, 96): x==lx, y==ly -> skips _eh_b_erase and sets no dirty flags
     hz = vm.addr("enemy_hazards")
     vm.write_bytes(hz, [1, 2, 0, 45, 38, 1, 38, 96, 4, 96])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
     vm.write_u8(vm.addr("floor_heal_needed"), 0)
     vm.write_u8(vm.addr("player_dirty_after"), 0)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)

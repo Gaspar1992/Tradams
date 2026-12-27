@@ -237,14 +237,23 @@ object_room_variant:: .db #0
 .globl clean_last_position_entity
 .globl get_indexed_ptr_asm
 .globl get_object_by_id
+.globl get_item_pickup_msg_asm
+.globl hud_show_msg_asm
+.globl room_combat_locked
 .globl draw_sprite_at_asm
 .globl actual_room
 .globl Sentences_values
 .globl int_to_string_asm
 .globl draw_sentence
+.globl _ovl_ent_lx2
+.globl _ovl_ent_ly
+.globl extract_entity_last_aabb_asm
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
 .globl check_obstacle_collision_asm
+
+shop_deny_cd::     .db #0
+OBJ_MSG_NEED_BITS:: .db #14, #5, #5, #4, #0, #2, #9, #20, #19, #99 ;; "NEED BITS"
 
 .area _CODE 
 .globl dirty_groups
@@ -267,11 +276,101 @@ _loop_object_void:
     djnz _loop_object_void
 ret
 ;;=============================================================
+;; FUNCTION FIND_EVICTION_SLOT
+;; Scans all_objects (0..9) for the best eviction candidate when pool is full.
+;; Priority (higher score evicted first):
+;;   5: off-room, free (price == 0), common consumable (ID 1..5)
+;;   4: off-room, free (price == 0), upgrade/relic (ID >= 6)
+;;   3: off-room, priced (price != 0)
+;;   2: in-room,  free (price == 0), common consumable (ID 1..5)
+;;   1: in-room,  other (upgrade/relic/priced)
+;; Low-priority spawns (D <= 5) require score 5; high-priority (D >= 6) accept >= 1.
+;; Input:  D = incoming object ID
+;; Output: Z set, E = slot (0..9), HL = &all_objects[E] if found;
+;;         NZ if no eligible slot. Preserves D.
+;;=============================================================
+find_eviction_slot:
+    push de                     ;; Save incoming D
+    ld a  , d
+    cp #6
+    ld d  , #0                  ;; D = best_score (0 for high-priority D >= 6)
+    jr nc , _fes_init
+    ld d  , #4                  ;; D = best_score (4 -> require score 5 for D <= 5)
+_fes_init:
+    ld e  , #0xFF               ;; E = best_slot (0xFF = none)
+    ld ix , #all_objects
+    ld iy , #all_objects_room
+    ld hl , #all_objects_price
+    ld b  , #number_of_objects  ;; B = loop counter (10..1)
+    ld c  , #0                  ;; C = current slot index (0..9)
+_fes_loop:
+    ld a  , 0(iy)               ;; A = all_objects_room[C]
+    cp #0xFF
+    jr z  , _fes_off_room       ;; 0xFF sentinel is never in-room
+    ld a  , (actual_room)
+    cp 0(iy)                    ;; actual_room == all_objects_room[C]?
+    jr z  , _fes_in_room
+_fes_off_room:
+    ld a  , (hl)                ;; Off-room: check price
+    or a
+    jr nz , _fes_score3         ;; Off-room priced -> score 3
+    ld a  , 0(ix)               ;; Off-room free: check item ID
+    cp #6
+    jr c  , _fes_score5         ;; Off-room free common consumable (1..5) -> score 5
+    ld a  , #4                  ;; Off-room free upgrade/relic (>= 6) -> score 4
+    jr _fes_compare
+_fes_score5:
+    ld a  , #5
+    jr _fes_compare
+_fes_score3:
+    ld a  , #3
+    jr _fes_compare
+_fes_in_room:
+    ld a  , (hl)                ;; In-room: check price
+    or a
+    jr nz , _fes_score1         ;; In-room priced -> score 1
+    ld a  , 0(ix)               ;; In-room free: check item ID
+    cp #6
+    jr c  , _fes_score2         ;; In-room free common consumable (1..5) -> score 2
+_fes_score1:
+    ld a  , #1
+    jr _fes_compare
+_fes_score2:
+    ld a  , #2
+_fes_compare:
+    cp d                        ;; Update if score (A) > best_score (D)
+    jr z  , _fes_next
+    jr c  , _fes_next
+    ld d  , a
+    ld e  , c
+    cp #5
+    jr z  , _fes_done           ;; Early exit on highest possible priority
+_fes_next:
+    inc ix
+    inc iy
+    inc hl
+    inc c
+    djnz _fes_loop
+_fes_done:
+    ld a  , e
+    pop de                      ;; Restore incoming D
+    ld e  , a                   ;; E = best_slot
+    cp #0xFF
+    jr z  , _fes_none
+    ld hl , #all_objects
+    call get_indexed_ptr_asm    ;; HL = &all_objects[E]
+    xor a                       ;; Z set (found)
+    ret
+_fes_none:
+    or #1                       ;; NZ set (no eligible slot)
+    ret
+;;=============================================================
 ;; FUNCTION SET_OBJECT_SCREEN_ASM
-;; Allocates a free slot in all_objects for item ID D, binds it to actual_room,
-;; nudges it clear of walls/obstacles if needed, and sets dirty_groups bit 1.
+;; Allocates a free slot (or evicts a lower-priority slot when full) in
+;; all_objects for item ID D, binds it to actual_room, nudges it clear of
+;; walls/obstacles if needed, and sets dirty_groups bit 1.
 ;; Input:  D = object ID, BC = screen position (B = Y, C = X)
-;; Output: None (updates last_obj_slot; 0xFF if pool full)
+;; Output: None (updates last_obj_slot; 0xFF if skipped)
 ;;=============================================================
 set_object_screen_asm::
     ld hl , #dirty_groups
@@ -281,11 +380,60 @@ set_object_screen_asm::
     push bc                 ;; Save BC Values (Screen Position)
     call get_object_void    ;; Get Space to Fill
     ld  e , c               ;; E = Array Position(C)
+    jr z  , _sos_alloc_new
+    call find_eviction_slot ;; Pool full: select eviction candidate
+    jr z  , _sos_evict_slot
     pop bc                  ;; Recover BC
-    ret nz                  ;; IF NoT exist Space
+    ret                     ;; No eligible slot (skip low-priority drop)
+_sos_alloc_new:
+    pop bc                  ;; Recover BC
     push hl
     ld hl , #active_objects_count
     inc (hl)
+    jr _sos_fill_slot
+_sos_evict_slot:
+    ;; If evicted slot is in actual_room (and not 0xFF sentinel), erase old sprite (and price tag)
+    push hl
+    push de
+    ld a  , e
+    ld hl , #all_objects_room
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    cp #0xFF
+    jr z  , _sos_evict_offroom
+    ld hl , #actual_room
+    cp (hl)
+    jr nz , _sos_evict_offroom
+    call get_object_position_by_array_pos
+    push hl
+    pop iy
+    call clean_last_position_entity
+    pop de
+    push de
+    ld a  , e
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    or a
+    jr z  , _sos_evict_offroom
+    ld c  , 0(iy)
+    ld a  , 3(iy)
+    add 4(iy)
+    add #2
+    ld b  , a
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    xor a
+    ld c  , #4
+    ld b  , #8
+    call cpct_drawSolidBox_asm
+_sos_evict_offroom:
+    pop de
+    pop hl
+    pop bc                  ;; Recover BC
+    push hl
+_sos_fill_slot:
     ld hl , #last_obj_slot
     ld (hl) , e
     ld a  , e
@@ -464,49 +612,18 @@ _loop_reset_objects_price:
     djnz _loop_reset_objects_price
     xor a
     ld (active_objects_count) , a
+    ld (shop_deny_cd) , a
     ld hl , #dirty_groups
     res 1 , (hl)
 ret
 
 ;;=============================================================
-;; FUNCTION HIDE_ROOM_OBJECTS_ASM
-;; Erases sprites (and price tags) of all active objects belonging to
-;; actual_room without deactivating them, for room transitions.
-;; Input:  None
-;; Output: None
+;; FUNCTION ERASE_OBJECT_PRICE_TAG
+;; Erases the 4x8 VRAM price-tag box at (x, y + h + 2) for an object.
+;; Input:  IY = object TEntity pointer (x, w, lx, y, h, ly)
+;; Output: None (clobbers AF, BC, DE, HL; preserves IX, IY)
 ;;=============================================================
-hide_room_objects_asm::
-    ld hl , #dirty_groups
-    set 1 , (hl)
-    ld hl , #all_objects
-    ld b  , #number_of_objects
-    ld c  , #0
-_loop_hide_objects:
-    ld a , (hl)
-    or a
-    jr z , _next_hide_object
-    push hl
-    ld a , c
-    ld hl , #all_objects_room
-    call get_indexed_ptr_asm
-    ld de , #actual_room
-    ld a  , (de)
-    cp (hl)
-    jr nz , _skip_hide_object
-    ld e , c
-    push bc
-    call get_object_position_by_array_pos
-    push hl
-    pop iy
-    call clean_last_position_entity
-    pop bc
-    push bc
-    ld a  , c
-    ld hl , #all_objects_price
-    call get_indexed_ptr_asm
-    ld a  , (hl)
-    or a
-    jr z  , _skip_hide_price
+erase_object_price_tag:
     ld c  , 0(iy)
     ld a  , 3(iy)
     add 4(iy)
@@ -518,15 +635,91 @@ _loop_hide_objects:
     xor a
     ld c  , #4
     ld b  , #8
-    call cpct_drawSolidBox_asm
-_skip_hide_price:
-    pop bc
-_skip_hide_object:
+    jp cpct_drawSolidBox_asm
+
+;;=============================================================
+;; FUNCTION IS_SLOT_IN_ACTUAL_ROOM
+;; Checks whether all_objects_room[C] == actual_room.
+;; Input:  C = array slot (0..9)
+;; Output: Z set if slot belongs to actual_room, NZ otherwise
+;; Preserves: BC, DE, HL, IX, IY (clobbers A)
+;;=============================================================
+is_slot_in_actual_room:
+    push hl
+    ld a  , c
+    ld hl , #all_objects_room
+    call get_indexed_ptr_asm
+    ld a  , (actual_room)
+    cp (hl)
     pop hl
-_next_hide_object:
+ret
+
+;;=============================================================
+;; FUNCTION FOR_EACH_ROOM_OBJECT
+;; Scans all_objects across number_of_objects and invokes callback IX
+;; for each active slot belonging to actual_room.
+;; Input:  IX = callback (receives A = ID, C = slot; preserves HL, BC)
+;; Output: None (clobbers AF, BC, DE, HL, IX, IY)
+;;=============================================================
+for_each_room_object:
+    ld hl , #all_objects        ;; HL = Pointer to Array Objects
+    ld  b , #number_of_objects  ;; B = Number of Objects
+    ld  c , #0                  ;; Array Pos
+_fero_loop:
+    ld a  , (hl)                ;; A = Object ID
+    or a
+    jr z  , _fero_next
+    call is_slot_in_actual_room
+    jr nz , _fero_next
+    ld a  , (hl)                ;; Reload A = Object ID
+    push ix
+    call _fero_dispatch
+    pop ix
+_fero_next:
     inc hl
     inc c
-    djnz _loop_hide_objects
+    djnz _fero_loop
+ret
+_fero_dispatch:
+    jp (ix)
+
+;;=============================================================
+;; FUNCTION HIDE_ROOM_OBJECTS_ASM
+;; Erases sprites (and price tags) of all active objects belonging to
+;; actual_room without deactivating them, for room transitions.
+;; Input:  None
+;; Output: None
+;;=============================================================
+hide_room_objects_asm::
+    xor a
+    ld (shop_deny_cd) , a
+    ld hl , #dirty_groups
+    set 1 , (hl)
+    ld ix , #hide_single_object
+    jp for_each_room_object
+
+;;=============================================================
+;; FUNCTION HIDE_SINGLE_OBJECT
+;; Input Parameters : C = Array Pos (preserves HL, BC)
+;;=============================================================
+hide_single_object:
+    push hl
+    push bc
+    ld e  , c
+    call get_object_position_by_array_pos
+    push hl
+    pop iy
+    call clean_last_position_entity
+    pop bc
+    push bc
+    ld a  , c
+    ld hl , #all_objects_price
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    or a
+    call nz , erase_object_price_tag
+    pop bc
+    pop hl
 ret
 ;;=============================================================
 ;; FUNCTION USE OBJECT ASM
@@ -567,6 +760,8 @@ _uo_ic_ok:
     pop ix                          ;; Recover HL into IX
     ld a  , #6
     call sfx_play_id_asm
+    ld a  , 0(ix)                   ;; Save clamped object ID (1..40) before IX is clobbered
+    push af
     ld a , 5(ix)                    ;; Player Part Objective (0=skill, 1=bag, 2=shot_flag)
     cp #2
     jr z  , _player_shot_flag
@@ -583,13 +778,26 @@ _uo_no_dbl:
     ld a , 6(ix)                    ;; A = Object Increment (preserves Z flag)
     jr nz  , _player_bag
     call z , player_add_skills_values_asm
-    ret
+    jr _uo_banner
 _player_bag:
     call player_add_consumables_values_asm
-ret
+    jr _uo_banner
 _player_shot_flag:
     ld a , 7(ix)
-    jp player_add_shot_flag_asm
+    call player_add_shot_flag_asm
+_uo_banner:
+    pop af                          ;; A = object ID (1..40)
+    ld d  , a
+    ld a  , (actual_room + 2)
+    cp #9                           ;; BOSSES_ROOM
+    jr nz , _uo_show_banner
+    ld a  , (room_combat_locked)
+    or a
+    ret nz                          ;; Preserve row-2 boss HP bar while boss fight is locked
+_uo_show_banner:
+    ld a  , d
+    call get_item_pickup_msg_asm
+    jp hud_show_msg_asm
 
 ;;=============================================================
 ;; FUNCTION DRAW_OBJECTS_ASM
@@ -606,34 +814,8 @@ draw_objects_asm::
     ld a  , (active_objects_count)
     or a
     ret z
-    ld hl , #all_objects        ;; HL = Pointer to Array Objects
-    ld  b , #number_of_objects  ;; B = Number of Objects
-    ld  c , #0                  ;; Array Pos
-_loop_draw_objects:
-    ld a , (hl)                 ;; A = Id Object
-    or a                        ;; Active Flags
-    jr z , _next_draw_object
-    push hl
-    push af
-    ld a , c
-    ld hl , #all_objects_room
-    call get_indexed_ptr_asm
-    ld de , #actual_room
-    ld a  , (de)
-    cp (hl)
-    jr nz , _skip_draw_object
-    pop af
-    pop hl
-    call draw_single_object     ;; Draw Single Object
-    jr _next_draw_object
-_skip_draw_object:
-    pop af
-    pop hl
-_next_draw_object:
-    inc hl                      ;; Next HL Position
-    inc c                       ;; Increment Array Pos
-    djnz _loop_draw_objects
-ret
+    ld ix , #draw_single_object
+    jp for_each_room_object
 ;;=============================================================
 ;; FUNCTION DRAW_SINGLE_OBJECT
 ;; Input Parameters : A = ID
@@ -693,34 +875,14 @@ ret
 ;; Output: None
 ;;=============================================================
 objects_collision_asm::
-    ld hl , #all_objects        ;; HL = Pointer to Array Objects
-    ld  b , #number_of_objects  ;; B = Number of Objects
-    ld  c , #0                  ;; Array Pos
-_loop_object_collision:
-    ld a , (hl)                 ;; A = HL
-    or a                        ;; Active Flags
-    jr z , _next_col_object
-    push hl
-    push af
-    ld a , c
-    ld hl , #all_objects_room
-    call get_indexed_ptr_asm
-    ld de , #actual_room
-    ld a  , (de)
-    cp (hl)
-    jr nz , _skip_col_object
-    pop af
-    pop hl
-    call collision_single_object
-    jr _next_col_object
-_skip_col_object:
-    pop af
-    pop hl
-_next_col_object:
-    inc c                       ;; Array Pos
-    inc hl                      ;; HL Pos
-    djnz _loop_object_collision
-ret
+    ld hl , #shop_deny_cd
+    ld a  , (hl)
+    or a
+    jr z  , _oc_cd_ok
+    dec (hl)
+_oc_cd_ok:
+    ld ix , #collision_single_object
+    jp for_each_room_object
 ;;=============================================================
 ;; FUNCTION COLLISION_SINGLE_OBJECT
 ;; Input Parameters : A = ID
@@ -754,6 +916,16 @@ collision_single_object:
     ld a  , (de)
     cp b
     jr nc , _col_obj_buy
+    ld hl , #shop_deny_cd
+    ld a  , (hl)
+    or a
+    jr nz , _col_obj_deny_done
+    ld (hl) , #25
+    ld a  , #10                 ;; SFX_DENY
+    call sfx_play_id_asm
+    ld hl , #OBJ_MSG_NEED_BITS
+    call hud_show_msg_asm
+_col_obj_deny_done:
     pop de
     pop bc
     pop hl
@@ -762,25 +934,20 @@ _col_obj_done:
 ret
 _col_obj_buy:
     ld (hl) , #0
-    push ix
     ld a  , b
     neg
     ld e  , a
     xor a
     call player_add_consumables_values_asm
-    pop ix
-    ld c  , 0(ix)
-    ld a  , 3(ix)
-    add 4(ix)
-    add #2
-    ld b  , a
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    xor a
-    ld c  , #4
-    ld b  , #8
-    call cpct_drawSolidBox_asm
+    pop de
+    pop bc
+    pop hl
+    push hl
+    pop iy
+    push hl
+    push bc
+    push de
+    call erase_object_price_tag
 _col_obj_free:
     pop de
     pop bc
@@ -803,17 +970,43 @@ mark_objects_dirty_if_overlap_asm::
     push af
     ld a  , (dirty_groups)
     bit 1 , a
-    jp nz , _mod_ret
+    jr nz , _mod_ret
     ld a  , (active_objects_count)
     or a
-    jp z  , _mod_ret
+    jr z  , _mod_ret
     push bc
     push de
     push hl
     push ix
     push iy
-    push hl
-    pop ix                      ;; IX = cleaned TEntity
+    call extract_entity_last_aabb_asm
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , hl
+    call _mod_scan_aabb
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+_mod_ret:
+    pop af
+ret
+
+;;===============================================================================
+;; MARK_OBJECTS_DIRTY_IF_OVERLAP_AABB_ASM
+;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2:
+;;   0(ix) = lx + w, 1(ix) = lx, 2(ix) = ly, 3(ix) = ly + h.
+;; Clobbers: AF, BC, DE, HL, IX, IY.
+;;===============================================================================
+mark_objects_dirty_if_overlap_aabb_asm::
+    ld a  , (dirty_groups)
+    bit 1 , a
+    ret nz
+    ld a  , (active_objects_count)
+    or a
+    ret z
+_mod_scan_aabb:
+    ld ix , #_ovl_ent_lx2       ;; IX -> [lx+w, lx, ly, ly+h]
     ld hl , #all_objects
     ld b  , #number_of_objects
     ld c  , #0
@@ -821,14 +1014,7 @@ _mod_loop:
     ld a  , (hl)
     or a
     jr z  , _mod_next
-    push hl
-    ld a  , c
-    ld hl , #all_objects_room
-    call get_indexed_ptr_asm
-    ld de , #actual_room
-    ld a  , (de)
-    cp (hl)
-    pop hl
+    call is_slot_in_actual_room
     jr nz , _mod_next
     push hl
     push bc
@@ -852,10 +1038,9 @@ _mod_x_chk:
     ld a  , 0(iy)
     add e
     dec a
-    cp 2(ix)
+    cp 1(ix)
     jr c  , _mod_no_hit
-    ld a  , 2(ix)
-    add 1(ix)
+    ld a  , 0(ix)
     dec a
     cp 0(iy)
     jr c  , _mod_no_hit
@@ -874,10 +1059,9 @@ _mod_y_chk:
     ld a  , 3(iy)
     add d
     dec a
-    cp 5(ix)
+    cp 2(ix)
     jr c  , _mod_no_hit
-    ld a  , 5(ix)
-    add 4(ix)
+    ld a  , 3(ix)
     dec a
     cp 3(iy)
     jr c  , _mod_no_hit
@@ -885,7 +1069,7 @@ _mod_y_chk:
     pop hl
     ld hl , #dirty_groups
     set 1 , (hl)
-    jr _mod_done
+    ret
 _mod_no_hit:
     pop bc
     pop hl
@@ -893,12 +1077,4 @@ _mod_next:
     inc hl
     inc c
     djnz _mod_loop
-_mod_done:
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-_mod_ret:
-    pop af
 ret
