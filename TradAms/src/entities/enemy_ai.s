@@ -17,17 +17,12 @@
 
 .area _DATA
 
-ROBOT_DOWN_STATE  = #0
-ROBOT_LEFT_STATE  = #1
-ROBOT_UP_STATE    = #2
-ROBOT_RIGHT_STATE = #3
-states_filter     = #0x03
-defined_enemy_params = #5
-
-ENEMY_OVERLORD = #7
+.include "src/entities/enemy_constants.inc"
 
 .globl active_enemy_count
 .globl active_enemy_list
+.globl active_enemies_dirty
+.globl ensure_active_enemies_asm
 .globl enemy_ai_tick
 .globl miner_ai_tick
 .globl _ai_stagger_mask
@@ -63,7 +58,6 @@ ENEMY_OVERLORD = #7
 .globl get_enemy_skills
 .globl get_enemy_def_ptr_asm
 .globl get_enemy_archetype_asm
-.globl rebuild_active_enemies_asm
 .globl clean_last_position_entity
 .globl revert_entity_pos_asm
 .globl move_entity_safe_asm
@@ -83,10 +77,16 @@ ENEMY_OVERLORD = #7
 .globl ai_set_hidden_slot_asm
 .globl ai_clear_hidden_slot_asm
 .globl ai_step_snake_patrol_asm
+.globl ai_move_4way_dir_asm
 .globl set_enemy_sprite_cleanly_asm
 .globl mark_enemy_c_dirty_asm
 .globl cpct_getRandom_lcg_u8_asm
 .globl cpct_getRandom_xsp40_u8_asm
+
+;; Stagger phases (0..2) per enemy slot (0..7) so adjacent and stride-3 bomber slots
+;; run on distinct frames while slot 0 keeps phase 0.
+MINER_SLOT_PHASE:
+	.db #0 , #1 , #2 , #1 , #0 , #1 , #2 , #0
 
 .area _CODE
 ;;===============================================================================
@@ -98,7 +98,7 @@ ENEMY_OVERLORD = #7
 ;; Output: None (rebuilds active_enemy_list on exit)
 ;;===============================================================================
 enemies_update_asm::
-	call rebuild_active_enemies_asm
+	call ensure_active_enemies_asm
 	ret z
 	ld hl , #enemy_ai_tick
 	inc (hl)
@@ -165,9 +165,12 @@ _check_next_enemy_state:
 	jr nz , _check_next_enemy
 	jr _call_archetype_ai
 _call_miner_sm:
-	ld hl , #miner_ai_tick
-	ld a  , (hl)
-	or a
+	ld a  , (miner_ai_tick)
+	ld hl , #MINER_SLOT_PHASE
+	ld d  , #0
+	ld e  , c
+	add hl , de
+	cp (hl)
 	jr nz , _check_next_enemy
 _call_archetype_ai:
 	ld e , 2(iy)
@@ -179,7 +182,7 @@ _check_next_enemy:
 	pop bc								;; Recover (B=rem, C=slot) ---------(0)
 	dec b
 	jp nz , _loop_enemies_update
-	jp rebuild_active_enemies_asm
+	jp ensure_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION DISABLE_ENEMY
 ;; Input Parameters: C = slot index (stack has list_ptr, BC)
@@ -188,6 +191,8 @@ disable_enemy:
 	call ai_clear_hidden_slot_asm
 	call get_enemy_def_ptr_asm
 	ld (hl) , #0						;; active = 0
+	ld a  , #1
+	ld (active_enemies_dirty) , a
 	inc hl
 	inc hl
 	inc hl
@@ -228,34 +233,13 @@ _de_not_overlord:
 ;; Input:  IX = Defined Enemy Pointer (&all_defined_enemies[c]), C = slot index (0..7)
 ;; Output: None
 ;;===============================================================================
-ROBOT_DOWN_STATE  = #0
-ROBOT_LEFT_STATE  = #1
-ROBOT_UP_STATE    = #2
-ROBOT_RIGHT_STATE = #3
-ROBOT_STATES      = #4
-
 robot_state_machine::
 	call ai_check_stun_asm
 	ret nz
 	push bc 					;; Save C ----------------------(S1)
 	call ai_step_snake_patrol_asm
 	pop bc
-	or a
-	jr nz , _robot_check_stuck
-	call check_mine_collision_asm
-	or a
-	jr nz , _robot_revert_pos
-	call check_spike_collision_asm
-	or a
-	jr z , _robot_check_stuck
-_robot_revert_pos:
-	call revert_entity_pos_asm
-_robot_check_stuck:
-	ld a , 0(iy) 				;; Check if stuck on wall/obstacle/mine
-	cp 2(iy)
-	jr nz , _ai_check_timer
-	ld a , 3(iy)
-	cp 5(iy)
+	call _ai_post_move_hazard_and_stuck_check
 	jr z , _ai_unstuck_dir
 _ai_check_timer:
 	ld a , c
@@ -422,51 +406,9 @@ _assign_new_sprite:
 ;; Output: None
 ;;===============================================================================
 miner_state_machine::
-	push bc
-	ld a  , c
-	ld hl , #enemy_stun_timer
-	call simple_loop_inc_hl
-	ld a  , (hl)
-	or a
-	jr z , _miner_not_stunned
-	dec (hl)
-	pop bc
-	ret
-_miner_not_stunned:
-	pop bc
-	push bc
-	call get_enemy_skills
-	pop bc
-	push bc
-	push hl
-	call get_enemy_position
-	pop iy
-	ld a , 4(ix)
-	ld bc , #0
-	cp #ROBOT_RIGHT_STATE
-	jr z , _m_right
-	cp #ROBOT_UP_STATE
-	jr z , _m_up
-	cp #ROBOT_LEFT_STATE
-	jr z , _m_left
-_m_down:
-	ld c , 1(iy)
-	jr _m_move
-_m_right:
-	ld b , 0(iy)
-	jr _m_move
-_m_up:
-	ld a , 1(iy)
-	neg
-	ld c , a
-	jr _m_move
-_m_left:
-	ld a , 0(iy)
-	neg
-	ld b , a
-_m_move:
-	call move_entity_safe_asm
-	pop bc
+	call ai_check_stun_asm
+	ret nz
+	call ai_move_4way_dir_asm
 	or a
 	jr nz , _m_check_stuck
 	push bc
@@ -751,22 +693,7 @@ _ssm_tick_move:
 _ssm_after_fire:
 	pop bc
 	call ai_step_snake_patrol_asm
-	or a
-	jr nz , _ssm_chk_stuck
-	call check_mine_collision_asm
-	or a
-	jr nz , _ssm_revert
-	call check_spike_collision_asm
-	or a
-	jr z  , _ssm_chk_stuck
-_ssm_revert:
-	call revert_entity_pos_asm
-_ssm_chk_stuck:
-	ld a  , 0(iy)
-	cp 2(iy)
-	jr nz , _ssm_anim
-	ld a  , 3(iy)
-	cp 5(iy)
+	call _ai_post_move_hazard_and_stuck_check
 	jr nz , _ssm_anim
 	;; Unstuck on obstacle
 	push bc
@@ -1112,6 +1039,34 @@ ret
 ;; FUNCTION CHECK_OTHER_ENEMY_COLLISION_ASM
 ;; Input: C = self index, IY = self TEntity
 ;; Output: A = 1 (NZ) if colliding with another active enemy, 0 (Z) otherwise
+
+;;===============================================================================
+;; FUNCTION _AI_POST_MOVE_HAZARD_AND_STUCK_CHECK
+;; Checks mine and spike collisions (reverting position on hit) when movement
+;; succeeded, then compares current position against previous position.
+;; Input:  A = move_entity_safe_asm status (0 = clear, NZ = obstacle hit),
+;;         IY = enemy TEntity pointer
+;; Output: Z if stuck (x == last_x && y == last_y), NZ if moved
+;; Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+_ai_post_move_hazard_and_stuck_check:
+	or a
+	jr nz , _apmh_check_stuck
+	call check_mine_collision_asm
+	or a
+	jr nz , _apmh_revert
+	call check_spike_collision_asm
+	or a
+	jr z  , _apmh_check_stuck
+_apmh_revert:
+	call revert_entity_pos_asm
+_apmh_check_stuck:
+	ld a  , 0(iy)
+	cp 2(iy)
+	ret nz
+	ld a  , 3(iy)
+	cp 5(iy)
+	ret
 
 _call_de:
 	push de
