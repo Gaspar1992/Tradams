@@ -86,25 +86,13 @@ MOLE_HEIGHT = #12
 ;;===============================================================================
 ;; ENEMIES VALUES
 ;;===============================================================================
+.include "src/entities/enemy_constants.inc"
+
 ENEMY_BOMBER     = #0
-ENEMY_ROBOT      = #1
 ENEMY_TURRET     = #2
-ENEMY_JUMPER     = #3
-ENEMY_BURROWER   = #4
-ENEMY_SNAKE_HEAD = #5
-ENEMY_SNAKE_BODY = #6
-ENEMY_OVERLORD   = #7
 ENEMY_CHARGER    = #8
 ENEMY_SENTINEL   = #9
 ENEMY_HOPPER     = #10
-ENEMY_MOLE       = #11
-
-ROBOT_DOWN_STATE = #0
-ROBOT_LEFT_STATE = #1
-ROBOT_UP_STATE = #2
-ROBOT_RIGHT_STATE = #3
-
-ROBOT_STATES = #4
 
 X_ENEMIES_POS = #0x3C
 X_MIN_ENEMY_POS = #4
@@ -121,10 +109,6 @@ Y_MAX_ENEMY_POS = #88
 	name'_state:  .db #0		;;(5)
 .endm
 
-states_filter = #0x03
-
-defined_enemy_params = #5
-
 all_defined_enemies::
 defineEnemy a
 defineEnemy b
@@ -134,8 +118,6 @@ defineEnemy e
 defineEnemy f
 defineEnemy g
 defineEnemy h
-
-max_enemies_by_room = #8
 
 active_enemy_count:: .db #0
 active_enemy_list::  .ds 8
@@ -238,7 +220,6 @@ enemy_skills_ext:
 	.db #1 , #2 , #8  , #8  , #1 , #0 , #0  , #0   ;; 10: ENEMY_HOPPER
 	.db #1 , #2 , #6  , #6  , #1 , #0 , #0  , #0   ;; 11: ENEMY_MOLE
 
-room_env_variant::   .db #0
 enemy_variant_mask:: .db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 
 ENEMY_SPAWN_SLOTS:
@@ -421,7 +402,7 @@ _ser_placed_ok:
 	ld (hl) , #0
 	ld a  , (breached_room_hard)
 	or a
-	ld a  , (room_env_variant)
+	ld a  , #0
 	jr z  , _ser_var_chk
 	or #EVAR_BREACHED
 _ser_var_chk:
