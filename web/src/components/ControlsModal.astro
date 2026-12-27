@@ -252,7 +252,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
     padding: 6px 12px;
     min-height: 34px;
     border-radius: 5px;
-    border: 1px solid #334155;
+    border: 1px solid var(--btn-border);
     background: #1e293b;
     color: #cbd5e1;
     font: inherit;
@@ -261,7 +261,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
     transition: border-color 0.15s, background-color 0.15s, color 0.15s;
   }
   .preset-btn:hover {
-    border-color: var(--btn-border);
+    border-color: var(--btn-border-hover);
   }
   .preset-btn.active {
     border-color: var(--accent);
@@ -311,7 +311,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
   .input-tabs {
     display: inline-flex;
     align-items: center;
-    border: 1px solid #334155;
+    border: 1px solid var(--btn-border);
     border-radius: 5px;
     background: #0f172a;
     padding: 2px;
@@ -320,20 +320,21 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
   .input-tab-btn {
     padding: 5px 10px;
     min-height: 28px;
-    border: none;
+    border: 1px solid transparent;
     border-radius: 4px;
     background: transparent;
     color: var(--muted);
     font: inherit;
     font-size: 0.74rem;
     cursor: pointer;
-    transition: background-color 0.15s, color 0.15s;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
   }
   .input-tab-btn:hover {
     color: var(--text);
   }
   .input-tab-btn.active {
-    background: rgba(16, 185, 129, 0.25);
+    background: var(--btn-active-bg);
+    border-color: var(--btn-active-border);
     color: #6ee7b7;
     font-weight: 700;
   }
@@ -428,7 +429,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
     padding: 5px 10px;
     min-height: 30px;
     border-radius: 5px;
-    border: 1px solid #475569;
+    border: 1px solid var(--btn-border);
     background: #1e293b;
     color: #f1f5f9;
     font: inherit;
@@ -437,7 +438,7 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
     transition: border-color 0.15s, background-color 0.15s, color 0.15s;
   }
   .keycap-btn:hover {
-    border-color: var(--cyan);
+    border-color: var(--btn-border-hover);
   }
   .keycap-btn.is-capturing {
     border-color: var(--cyan);
@@ -474,12 +475,12 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
     transition: background-color 0.15s, border-color 0.15s;
   }
   .modal-btn.secondary {
-    border: 1px solid #334155;
+    border: 1px solid var(--btn-border);
     background: #1e293b;
     color: #cbd5e1;
   }
   .modal-btn.secondary:hover {
-    border-color: #64748b;
+    border-color: var(--btn-border-hover);
     color: #fff;
   }
   .modal-btn.save {

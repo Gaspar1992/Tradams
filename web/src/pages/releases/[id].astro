@@ -1,6 +1,7 @@
 ---
 import { getCollection, render } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import { getTitleLangAttr } from '../../utils/releaseLang';
 import { assertValidReleaseUrl } from '../../utils/releaseUrl';
 
 export async function getStaticPaths() {
@@ -36,7 +37,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
         <span>{entry.data.date}</span>
         <code>{entry.data.commit}</code>
       </div>
-      <h1 lang="en">{entry.data.title}</h1>
+      <h1 lang={getTitleLangAttr(entry.data.titleLang)}>{entry.data.title}</h1>
     </header>
 
     <div class="telemetry-grid">

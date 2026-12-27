@@ -25,18 +25,20 @@
 ;; CPCTELERA
 .globl cpct_isAnyKeyPressed_asm
 .globl cpct_isKeyPressed_asm
-.globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
 .globl music_set_theme_asm
 .globl music_room_theme_asm
 .globl music_pause_duck
 .globl cpct_waitVSYNC_asm
+.globl cpct_scanKeyboard_asm
 .globl cpct_setPALColour_asm
 .globl cpct_setPalette_asm
 .globl palette_GREEN
 ;; GENERAL
 .globl interruption_function
+.globl keyboard_function
 .globl actual_action
+.globl key_m_mute_disabled
 .globl clear_screen_asm
 .globl change_level
 .globl stairs_collision_asm
@@ -51,6 +53,8 @@
 .globl draw_main_menu
 .globl clear_main_menu
 .globl draw_pause_screen
+.globl draw_pause_confirm_asm
+.globl clear_pause_confirm_asm
 .globl clear_pause_screen
 .globl draw_game_over_screen
 .globl draw_victory_screen
@@ -300,7 +304,7 @@ ret
 ;; is_any_key_or_joy0_fire_asm
 ;;   Returns non-zero (NZ) if Joy0_Fire1 (0x1009), Joy0_Fire2 (0x2009), or any
 ;;   keyboard key is pressed in the scanned CPC matrix buffer.
-;; Inputs: None (requires prior cpct_scanKeyboard_asm).
+;; Inputs: None (reads cpct_keyboardStatusBuffer refreshed by ISR).
 ;; Outputs: A != 0 (NZ) if pressed, A == 0 (Z) if released.
 ;; Preserves: IX, IY (clobbers A, BC, D, HL).
 ;; ============================================================================
@@ -353,6 +357,7 @@ menu_bucle:
     call is_any_key_or_joy0_fire_asm
     jp z , menu_bucle
     ld a  , r
+    rlca
     ld hl , #menu_entropy_tick
     add a , (hl)
     ld hl , #SEED
@@ -414,7 +419,9 @@ _asc_next:
     xor a
 ret
 
-codes_menu_bucle:
+codes_menu_bucle::
+    ld a  , #1
+    ld (key_m_mute_disabled) , a
     xor a
     ld (code_input_len) , a
     ld hl , #code_input_buf
@@ -433,7 +440,7 @@ codes_menu_bucle:
 _cmb_wait_rel0:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _cmb_wait_rel0
 _cmb_loop:
     call wait_vsync_reset_raster
@@ -441,7 +448,16 @@ _cmb_loop:
     ld hl , #0x0408                 ;; Key_Esc
     call cpct_isKeyPressed_asm
     jp nz , _cmb_exit
+    ld hl , #0x1009                 ;; Joy0_Fire1 -> exit to main_menu
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_exit
+    ld hl , #0x2009                 ;; Joy0_Fire2 -> exit to main_menu
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_exit
     ld hl , #0x0402                 ;; Key_Return
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_submit
+    ld hl , #0x4000                 ;; Key_Enter (numeric keypad)
     call cpct_isKeyPressed_asm
     jp nz , _cmb_submit
     ld hl , #0x8009                 ;; Key_Del
@@ -496,7 +512,7 @@ _cmb_del:
 _cmb_wait_rel:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _cmb_wait_rel
     jp _cmb_loop
 _cmb_submit:
@@ -509,8 +525,15 @@ _cmb_wait_status:
     pop bc
     djnz _cmb_wait_status
 _cmb_exit:
+_cmb_exit_wait_rel:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _cmb_exit_wait_rel
     call wait_vsync_reset_raster
     call clear_screen_asm
+    xor a
+    ld (key_m_mute_disabled) , a
 ret
 
     
@@ -564,7 +587,15 @@ continue_game_bucle:
     ld hl , #actual_action
     ld a  , (hl)
     bit 5 , a
-    call nz , pause_bucle
+    jr z  , _cgb_no_pause
+    call pause_bucle
+    or a
+    jr z  , _cgb_no_pause
+    dec a
+    jp nz , pause_exit_to_title_asm
+    call pause_restart_prepare_asm
+    jp game_bucle
+_cgb_no_pause:
     ;; Updates
     call update_attacks_asm
     call update_enemy_hazards_asm
@@ -586,7 +617,7 @@ continue_game_bucle:
     
     ;; Room Changer
     call change_room_asm
-    jr nz , _change_actual_room
+    jp nz , _change_actual_room
     ;; Wait VSYNC
     call wait_vsync_reset_raster
     ;; PASS 1: Clean & draw player immediately after VSYNC (zero player flicker)
@@ -663,29 +694,102 @@ _level_wait_loop:
     call clear_screen_asm
 ret
 
-pause_bucle:
+;; ============================================================================
+;; pause_bucle
+;;   Ducks audio, renders the pause screen, and waits for resume (P/ESC/Joy0 -> A=0),
+;;   confirmed restart (R then Y -> A=1), or confirmed title exit (X then Y -> A=2).
+;;   Pressing M while paused toggles audio mute via keyboard_function without exiting.
+;; Inputs: None.
+;; Outputs: A = 0 (resume), 1 (restart run), or 2 (return to main_menu);
+;;          music_pause_duck = 0.
+;; Preserves: None (clobbers AF, BC, DE, HL, IX, IY).
+;; ============================================================================
+_pause_poll_frame:
+    call wait_vsync_reset_raster
+    jp keyboard_function
+
+_pause_wait_all_rel:
+    call _pause_poll_frame
+    call cpct_isAnyKeyPressed_asm
+    jr nz , _pause_wait_all_rel
+
+;; ============================================================================
+;; is_pause_resume_input_asm
+;;   Returns non-zero (NZ) if actual_action bit 5 (KEY_P/KEY_ESC/chord hold)
+;;   or either Joystick 0 fire button (0x1009 / 0x2009) is currently pressed.
+;; Inputs: None.
+;; Outputs: A != 0 (NZ) if active, A == 0 (Z) if released.
+;; Preserves: IX, IY (clobbers A, BC, D, HL).
+;; ============================================================================
+is_pause_resume_input_asm:
+    ld a  , (actual_action)
+    bit 5 , a
+    ret nz
+    call cpct_scanKeyboard_asm
+    ld hl , #0x1009                 ;; Joy0_Fire1
+    call cpct_isKeyPressed_asm
+    or a
+    ret nz
+    ld hl , #0x2009                 ;; Joy0_Fire2
+    call cpct_isKeyPressed_asm
+    or a
+ret
+
+pause_bucle::
     ld a  , #6
     ld (music_pause_duck) , a
     call wait_vsync_reset_raster
     call reset_border_flash_asm
     call draw_pause_screen
 _pause_wait_rel1:
-    call wait_vsync_reset_raster
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
+    call _pause_poll_frame
+    call is_pause_resume_input_asm
     jr nz , _pause_wait_rel1
 _pause_wait_press:
+    call _pause_poll_frame
+    call is_pause_resume_input_asm
+    jr nz , _pause_wait_rel2
+    ld hl , #0x0406                 ;; Key_R -> confirm restart
+    call cpct_isKeyPressed_asm
+    ld c  , #1
+    jr nz , _pause_confirm_start
+    ld hl , #0x8007                 ;; Key_X -> confirm title exit
+    call cpct_isKeyPressed_asm
+    ld c  , #2
+    jr z  , _pause_wait_press
+_pause_confirm_start:
+    push bc
     call wait_vsync_reset_raster
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
-    jr z , _pause_wait_press
+    pop bc
+    push bc
+    ld a  , c
+    call draw_pause_confirm_asm
+    call _pause_wait_all_rel
+_pause_confirm_wait:
+    call _pause_poll_frame
+    bit 5 , a                       ;; P / ESC -> cancel
+    jr nz , _pause_confirm_cancel
+    ld hl , #0x4005                 ;; Key_N -> cancel
+    call cpct_isKeyPressed_asm
+    jr nz , _pause_confirm_cancel
+    ld hl , #0x0805                 ;; Key_Y -> confirm
+    call cpct_isKeyPressed_asm
+    jr z  , _pause_confirm_wait
+    call _pause_wait_all_rel
+    pop bc
+    xor a
+    ld (music_pause_duck) , a
+    ld a  , c                       ;; Return 1 (restart) or 2 (title)
+ret
+_pause_confirm_cancel:
+    pop bc                          ;; Balance stack from _pause_confirm_start
+    call wait_vsync_reset_raster
+    call clear_pause_confirm_asm
+    call _pause_wait_all_rel
+    jr _pause_wait_press
 _pause_wait_rel2:
-    call wait_vsync_reset_raster
-    ld hl , #actual_action
-    ld a  , (hl)
-    bit 5 , a
+    call _pause_poll_frame
+    call is_pause_resume_input_asm
     jr nz , _pause_wait_rel2
     call wait_vsync_reset_raster
     call pause_restore_room_asm
@@ -710,6 +814,48 @@ pause_restore_room_asm::
     call draw_all_enemies_asm
     call draw_player_asm
 ret
+
+;; ============================================================================
+;; _pause_teardown_common
+;;   Shared cleanup for pause restart and title exit: restores music_pause_duck,
+;;   resets room/stairs state, zeroes actual_level and change_level, and
+;;   restores palette_GREEN without modifying max_unlocked_tier.
+;; ============================================================================
+_pause_teardown_common:
+    xor a
+    ld (actual_action) , a
+    ld (music_pause_duck) , a
+    ld (actual_level) , a
+    ld (change_level) , a
+    call wait_vsync_reset_raster
+    call reset_room_state
+    call unset_stairs_asm
+    ld hl , #palette_GREEN
+    ld de , #4
+    jp cpct_setPalette_asm
+
+;; ============================================================================
+;; pause_restart_prepare_asm
+;;   Prepares a fresh Level 1 run after confirmed pause restart without
+;;   modifying max_unlocked_tier.
+;; ============================================================================
+pause_restart_prepare_asm::
+    call _pause_teardown_common
+    ld a  , r
+    add a , #0x37
+    ld hl , #SEED
+    xor (hl)
+    ld (hl) , a
+    jp initialize_player_asm
+
+;; ============================================================================
+;; pause_exit_to_title_asm
+;;   Cleans up room state, clears VRAM, restores palette_GREEN, and returns
+;;   from game_bucle to main_game_bucle without modifying max_unlocked_tier.
+;; ============================================================================
+pause_exit_to_title_asm::
+    call _pause_teardown_common
+    jp clear_screen_asm
 
 game_over_bucle::
     call wait_vsync_reset_raster

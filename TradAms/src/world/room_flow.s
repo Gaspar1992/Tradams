@@ -28,6 +28,7 @@ CONNECT_LEFT        = #-1
 
 left_initial_pos:   .db #0x08 , #0x58
 right_initial_pos:  .db #0x44 , #0x58
+room_env_variant::  .db #0
 up_initial_pos:     .db #0x24 , #0x2F
 down_initial_pos:   .db #0x24 , #0xA0
 
@@ -118,7 +119,18 @@ change_room_asm::
 	pop iy 							;; Recover HL into IY
 	ld a , 1(ix)					;; Connection Value
 	ld 1(iy) , a 					;; HL = New Connection Value
+	ld a , 2(ix)					;; Room Type
+	cp #PUZZLE_ROOM
+	jr z , _cr_copy_fin
+	cp #TEMPLE_ROOM
+	jr z , _cr_copy_fin
+	cp #BET_ROOM
+	jr z , _cr_copy_fin
 	ld 3(iy) , #1					;; Finished Room
+	jr _cr_skip_save
+_cr_copy_fin:
+	ld a , 3(ix)					;; Preserve finished flag for special rooms
+	ld 3(iy) , a
 _cr_skip_save:
 	ld a , 0(ix)					;; A = ID Room
 	ld hl , #change_room			;; HL = Change Room 
@@ -256,6 +268,8 @@ set_new_initial_pos:
 	xor a
 	ld hl , #actual_action
 	ld (hl) , a
+	ld (door_deny_cd) , a
+	ld (shop_deny_cd) , a
 	ld hl , #door_entry_cd
 	ld (hl) , #15
 ret
@@ -366,15 +380,24 @@ ret
 .globl enter_store_banner_asm
 .globl setup_room_spikes_asm
 .globl door_entry_cd
+.globl door_deny_cd
+.globl shop_deny_cd
 .globl actual_action
 .globl spawn_puzzle_wave_asm
 .globl music_room_theme_asm
 .globl music_fade_to_theme_asm
+.globl hud_show_msg_asm
 .globl hud_show_sticky_msg_asm
 .globl hud_reset_boss_bar_asm
 .globl hud_clear_msg_asm
 .globl trigger_border_flash_asm
 .globl run_rooms_cleared
+.globl object_room_variant
+
+VAR_MSG_FAST::  .db #6, #1, #19, #20, #0, #6, #15, #5, #19, #99 ;; "FAST FOES"
+VAR_MSG_ARMOR:: .db #1, #18, #13, #15, #18, #5, #4, #0, #6, #15, #5, #19, #99 ;; "ARMORED FOES"
+VAR_MSG_OVER::  .db #15, #22, #5, #18, #4, #18, #9, #22, #5, #99 ;; "OVERDRIVE"
+VAR_MSG_DBL::   .db #29, #24, #0, #9, #20, #5, #13, #99 ;; "2X ITEM"
 
 ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_room_settings
 					.dw survive_room_settings   , hidden_room_settings , store_room_settings
@@ -389,6 +412,9 @@ ALL_ROOM_SETTINGS:	.dw	connector_room_settings , puzzle_room_settings , temple_r
 ;; breach wave if breached_room_hard != 0; otherwise dispatches by room type.
 ;;===============================================================================
 set_specific_setting_room::
+	xor a
+	ld (room_env_variant) , a
+	ld (object_room_variant) , a
 	call music_room_theme_asm
 	call unset_stairs_asm
 	call reset_enemies_room_asm
@@ -441,7 +467,61 @@ set_function_setting::
 	ld d , 1(ix)		;; Secong Part of Function Array Pointer
 	push de 			;; PUSH DE
 	ret					;; RET DE
+;;===============================================================================
+;; _APPLY_COMBAT_ROOM_VARIANT
+;; Deterministically activates room_env_variant on combat rooms (actual_level >= 2)
+;; and shows a short row-2 HUD badge via hud_show_msg_asm.
+;;===============================================================================
+_apply_combat_room_variant:
+	ld a  , (actual_level)
+	cp #2
+	ret c
+	ld b  , a
+	ld a  , (actual_room)
+	add b
+	and #7
+	cp #1
+	jr z  , _acrv_fast
+	cp #2
+	jr z  , _acrv_armor
+	cp #3
+	ret nz
+	ld a  , b
+	cp #5
+	ret c
+	ld a  , #0x04
+	ld (room_env_variant) , a
+	ld hl , #VAR_MSG_OVER
+	jp hud_show_msg_asm
+_acrv_fast:
+	ld a  , #0x01
+	ld (room_env_variant) , a
+	ld hl , #VAR_MSG_FAST
+	jp hud_show_msg_asm
+_acrv_armor:
+	ld a  , #0x02
+	ld (room_env_variant) , a
+	ld hl , #VAR_MSG_ARMOR
+	jp hud_show_msg_asm
+
+;;===============================================================================
+;; _APPLY_DOUBLE_ITEM_VARIANT
+;; Deterministically activates OVAR_DOUBLE_EFFECT on reward rooms and shows
+;; the "2X ITEM" row-2 HUD badge via hud_show_msg_asm.
+;;===============================================================================
+_apply_double_item_variant:
+	ld a  , (actual_room)
+	ld hl , #actual_level
+	add (hl)
+	and #1
+	ret z
+	ld a  , #0x01
+	ld (object_room_variant) , a
+	ld hl , #VAR_MSG_DBL
+	jp hud_show_msg_asm
+
 connector_room_settings::
+	call _apply_combat_room_variant
 	call set_enemies_room_asm
 ret
 puzzle_room_settings::
@@ -451,11 +531,9 @@ temple_room_settings::
 	call setup_temple_room_asm
 	jp _chk_fin_breach
 survive_room_settings::
+	call _apply_combat_room_variant
 	call set_enemies_room_asm
-	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
-	and #15								;; AND #7 Number of Random Objects
-	add #1								;; Exclude the first three objects
-	ld d , a							;; D = Random ID Object
+	call pick_unlocked_item_id_asm
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object
 ret
@@ -485,10 +563,7 @@ _hrs_flag_sel:
 _hrs_grant_flag:
 	ld a  , b
 	call player_add_shot_flag_asm
-	call cpct_getRandom_xsp40_u8_asm
-	and #7
-	add #3
-	ld d  , a
+	call pick_unlocked_item_id_asm
 	ld bc , #0x4828
 	call set_object_screen_asm
 _hrs_banner:
@@ -496,20 +571,27 @@ _hrs_banner:
 	call hud_show_sticky_msg_asm
 	jp _chk_fin_breach
 _hrs_normal:
-	call cpct_getRandom_xsp40_u8_asm	;; A = Random Number
-	and #7								;; AND #7 Number of Random Objects
-	add #3								;; Exclude the first three objects
-	ld d , a							;; D = Random ID Object
+	call _apply_double_item_variant
+	call pick_unlocked_item_id_asm
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object
 	jp _chk_fin_breach
 store_room_settings::
+	ld a  , (actual_room)
+	ld hl , #actual_level
+	add (hl)
+	and #1
+	jr z  , _srs_setup
+	ld a  , #0x02
+	ld (object_room_variant) , a
+_srs_setup:
 	call setup_store_room_asm
 	jp _chk_fin_breach
 bet_room_settings::
 	call setup_bet_room_asm
 	jp _chk_fin_breach
 object_room_settings::
+	call _apply_double_item_variant
 	call pick_unlocked_item_id_asm
     ld bc , #0x4828						;; Object Position
     call set_object_screen_asm			;; Set Object

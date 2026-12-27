@@ -130,20 +130,25 @@ HUD_LBL_Q:     .db #17, #99                 ;; "Q" (dash ready)
 HUD_LBL_P:     .db #16, #99                 ;; "P" (SHOT_PIERCE)
 HUD_LBL_A:     .db #1, #99                  ;; "A" (SHOT_PARABOLIC)
 HUD_LBL_B:     .db #2, #99                  ;; "B" (SHOT_BOUNCE)
+HUD_LBL_M:          .db #13, #99                 ;; "M" (audio_muted)
+HUD_MSG_AUDIO_OFF:: .db #1, #21, #4, #9, #15, #0, #15, #6, #6, #99 ;; "AUDIO OFF"
+HUD_MSG_AUDIO_ON::  .db #1, #21, #4, #9, #15, #0, #15, #14, #99    ;; "AUDIO ON"
 boss_bar_max_hp::     .db #0
-boss_bar_last_hp::    .db #0xFF
 boss_bar_last_fill::   .db #0xFF
+boss_bar_last_hp::    .db #0xFF
 boss_bar_last_enrage:: .db #0xFF
 hud_last_dash_ready::  .db #0xFF
 hud_last_shot_flags::  .db #0xFF
+hud_last_audio_muted:: .db #0xFF
 hud_msg_timer:: .db #0
 hud_tmp_val:   .db #0
 
 string_separator = #3
-player_bag_it: .db #0
-player_bag_value: .db #0
+player_bag_it:: .db #0
+player_bag_value:: .db #0
 X_hud_position: .db 0
 
+hud_dirty_mask:: .db #1
 hud_changes::.db #1	;; Life Change
 			 .db #1 ;; Bits
 			 .db #1 ;; Keys
@@ -166,6 +171,7 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 .globl actual_room
 .globl room_combat_locked
 .globl all_defined_enemies
+.globl all_enemy_skills
 .globl get_enemy_skills
 .globl overlord_enraged
 
@@ -173,12 +179,12 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 .globl player_bag
 .globl player_dash_cd
 .globl player_shot_flags
+.globl audio_muted
 
 .globl int_to_string_asm
 .globl draw_sentence
 .globl Sentences_values
-
-.globl simple_loop_inc_hl
+.globl audio_mute_hud_pending
 
 .area _CODE 
 
@@ -196,8 +202,12 @@ _init_hud_loop:
 	inc hl
 	djnz _init_hud_loop
 	ld a  , #0xFF
+	ld (hud_dirty_mask) , a
 	ld (hud_last_dash_ready) , a
 	ld (hud_last_shot_flags) , a
+	ld (hud_last_audio_muted) , a
+	xor a
+	ld (audio_mute_hud_pending) , a
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_HUD_ASM
@@ -207,6 +217,9 @@ ret
 ;; Output: None
 ;;===============================================================================
 draw_player_hud_asm::
+	ld a  , (hud_dirty_mask)
+	or a
+	jp z  , draw_player_combat_cues_hud
 	ld hl , #hud_changes			;; HL = Pointer to HUD Changes
 	push hl 						;; Save Pointer to HUD Changes
 	call draw_player_life_hud
@@ -228,14 +241,15 @@ draw_player_hud_asm::
 	call consumable_objects_hud
 	call draw_player_combat_cues_hud
 	call draw_player_stats_hud
-	ld hl , #X_hud_position			;; HL = Pointer to X Hud Position
-	ld (hl) , #0					;; (HL) = 0
+	xor a
+	ld (X_hud_position) , a
+	ld (hud_dirty_mask) , a
 ret
 
 ;;===============================================================================
 ;; DRAW_PLAYER_STATS_HUD (Row 1 right: DMG, FireRate, SPD, LV at Y=0)
 ;;===============================================================================
-draw_player_stats_hud:
+draw_player_stats_hud::
 	ld hl , #hud_changes + 4
 	ld a  , (hl)
 	or a
@@ -301,21 +315,28 @@ _hud_draw_2dig:
 ret
 
 ;;===============================================================================
-;; DRAW_PLAYER_COMBAT_CUES_HUD (Row 1 unused gap X=40..47, Y=0..7)
-;; Dirty-tracked dash readiness (X=40..41) and active shot modifiers (X=43..47).
+;; DRAW_PLAYER_COMBAT_CUES_HUD (Row 1 unused gap X=40..48, Y=0..7)
+;; Dirty-tracked dash readiness (X=40..41), shot modifiers (X=43..47), and
+;; audio mute indicator (X=48).
 ;;===============================================================================
 draw_player_combat_cues_hud:
 	;; 1. Dash readiness: 1 if player_dash_cd == 0, else 0
+	;; Load both cached bytes at once: L = hud_last_dash_ready, H = hud_last_shot_flags
+	ld hl , (hud_last_dash_ready)
 	ld a  , (player_dash_cd)
 	or a
+	jr nz , _hd_dash_cooling
+	dec l                           ;; Z iff hud_last_dash_ready == 1
+	jr z  , _hd_chk_shots_h
 	ld a  , #1
-	jr z  , _hd_dash_cmp
+	jr _hd_dash_redraw
+_hd_dash_cooling:
+	ld a  , l
+	or a                            ;; Z iff hud_last_dash_ready == 0
+	jr z  , _hd_chk_shots_h
 	xor a
-_hd_dash_cmp:
-	ld hl , #hud_last_dash_ready
-	cp (hl)
-	jr z  , _hd_chk_shots
-	ld (hl) , a
+_hd_dash_redraw:
+	ld (hud_last_dash_ready) , a
 	push af
 	;; Clear dash slot (40, 0, w=2, h=8)
 	ld c  , #40
@@ -354,13 +375,16 @@ _hd_dash_cool:
 	call cpct_drawSolidBox_asm
 
 _hd_chk_shots:
+	;; Reload H = hud_last_shot_flags after dash redraw clobbered HL
+	ld a  , (hud_last_shot_flags)
+	ld h  , a
+_hd_chk_shots_h:
 	;; 2. Active shot modifiers: bits 0..2 of player_shot_flags
 	ld a  , (player_shot_flags)
 	and #0x07
-	ld hl , #hud_last_shot_flags
-	cp (hl)
-	ret z
-	ld (hl) , a
+	cp h
+	jr z  , _hd_chk_mute
+	ld (hud_last_shot_flags) , a
 	push af
 	;; Clear shot-modifier slots (43, 0, w=5, h=8)
 	ld c  , #43
@@ -389,9 +413,35 @@ _hd_chk_arc:
 	pop af
 _hd_chk_bnc:
 	bit 2 , a
-	ret z
+	jr z  , _hd_chk_mute
 	ld c  , #47
 	ld hl , #HUD_LBL_B
+	call _hd_draw_cue_char
+_hd_chk_mute:
+	;; 3. Audio mute indicator (X=48, Y=0..7)
+	ld a  , (audio_muted)
+	or a
+	jr z  , _hd_mute_val
+	ld a  , #1
+_hd_mute_val:
+	ld hl , #hud_last_audio_muted
+	cp (hl)
+	ret z
+	ld (hl) , a
+	push af
+	ld c  , #48
+	ld b  , #0
+	ld de , #0xC000
+	call cpct_getScreenPtr_asm
+	ex de , hl
+	xor a
+	ld bc , #0x0801
+	call cpct_drawSolidBox_asm
+	pop af
+	or a
+	ret z
+	ld c  , #48
+	ld hl , #HUD_LBL_M
 _hd_draw_cue_char:
 	ld ix , #Sentences_values
 	ld 0(ix) , c
@@ -459,13 +509,26 @@ ret
 ;; Output: None
 ;;===============================================================================
 hud_update_msg_asm::
-	ld hl , #hud_msg_timer
-	ld a  , (hl)
+	ld a  , (audio_mute_hud_pending)
+	or a
+	jr z  , _hum_tick_timer
+	xor a
+	ld (audio_mute_hud_pending) , a
+	ld a  , (audio_muted)
+	or a
+	ld hl , #HUD_MSG_AUDIO_ON
+	jr z  , _hum_show_audio_msg
+	ld hl , #HUD_MSG_AUDIO_OFF
+_hum_show_audio_msg:
+	jp hud_show_msg_asm
+_hum_tick_timer:
+	ld a  , (hud_msg_timer)
 	or a
 	ret z
 	cp #0xFF
 	ret z
-	dec (hl)
+	dec a
+	ld (hud_msg_timer) , a
 	ret nz
 ;;===============================================================================
 ;; HUD_CLEAR_MSG_ASM
@@ -476,6 +539,10 @@ hud_update_msg_asm::
 hud_clear_msg_asm::
 	ld hl , #hud_msg_timer
 	ld (hl) , #0
+	ld a  , #0xFF
+	ld (boss_bar_last_hp) , a
+	ld (boss_bar_last_fill) , a
+	ld (boss_bar_last_enrage) , a
 	ld c  , #2
 	ld b  , #12
 	ld de , #0xC000
@@ -522,26 +589,33 @@ ret
 ;; Output: None
 ;;===============================================================================
 hud_draw_boss_bar_asm::
-	ld a  , (actual_room + 2)
-	cp #9                           ;; BOSSES_ROOM
-	jr nz , _hdb_inactive
-	ld a  , (room_combat_locked)
+	;; Load both bytes at once: L = boss_bar_max_hp, H = boss_bar_last_fill
+	ld hl , (boss_bar_max_hp)
+	ld a  , l
 	or a
-	jr z  , _hdb_inactive
-	ld a  , (boss_bar_max_hp)
-	or a
-	jr nz , _hdb_active
-_hdb_inactive:
-	ld a  , (boss_bar_last_fill)
-	cp #0xFF
+	jr nz , _hdb_chk_room
+_hdb_inactive_h:
+	inc h                           ;; Z iff boss_bar_last_fill == 0xFF
 	ret z
-	call hud_clear_msg_asm
+	ld a  , (hud_msg_timer)
+	or a
+	jp z  , hud_clear_msg_asm
 	ld a  , #0xFF
 	ld (boss_bar_last_hp) , a
 	ld (boss_bar_last_fill) , a
 	ld (boss_bar_last_enrage) , a
 	ret
+_hdb_chk_room:
+	ld a  , (actual_room + 2)
+	cp #9                           ;; BOSSES_ROOM
+	jr nz , _hdb_inactive_h
+	ld a  , (room_combat_locked)
+	or a
+	jr z  , _hdb_inactive_h
 _hdb_active:
+	ld a  , (hud_msg_timer)
+	or a
+	ret nz
 	;; Check slot 0 enemy type (offset +3 in all_defined_enemies)
 	ld a  , (all_defined_enemies + 3)
 	cp #5                           ;; ENEMY_SNAKE_HEAD
@@ -587,16 +661,7 @@ _hdb_snake_next:
 	jr _hdb_have_hp
 
 _hdb_single_boss:
-	push af
-	ld c  , #0
-	call get_enemy_skills
-	inc hl
-	inc hl
-	ld a  , (hl)                    ;; cur_hp
-	pop bc                          ;; B = boss type
 	ld e  , #0
-	ld c  , a                       ;; save cur_hp
-	ld a  , b
 	cp #7                           ;; ENEMY_OVERLORD
 	jr nz , _hdb_no_enr
 	ld a  , (overlord_enraged)
@@ -604,7 +669,7 @@ _hdb_single_boss:
 	jr z  , _hdb_no_enr
 	ld e  , #1
 _hdb_no_enr:
-	ld a  , c
+	ld a  , (all_enemy_skills + 2)  ;; slot 0 cur_hp
 
 _hdb_have_hp:
 	;; A = cur_hp, E = enrage (0/1). Clamp cur_hp <= max_hp
@@ -739,7 +804,7 @@ ret
 ;; FUNCTION DRAW_PLAYER_LIFES_HUD
 ;; 	Input Parameters HL = HUD Changes
 ;;===============================================================================
-draw_player_life_hud:
+draw_player_life_hud::
 	ld  a , (hl)						;; A = Hud Changes(1 - Life)
 	or a 								;; Active Flags
 	ret z 								;; Return IF A == 0
@@ -798,7 +863,7 @@ ret
 ;;					   DE = Pointer to Skills Position Array
 ;;						B = Number of Skills
 ;;===============================================================================
-consumable_objects_hud:
+consumable_objects_hud::
 	push bc								;; Save Iterator B
 	push hl 							;; Save Pointer to HUD Changes
 	push ix 							;; Save Pointer to Objects Array
@@ -829,14 +894,6 @@ consumable_objects_hud:
 	call int_to_string_asm				;; Int to String
 	call draw_sentence
 _next_iteration_1:
-	ld hl , #player_bag_it				;; Player Bag Iterator
-	inc (hl)							;; Player Bag Iterator++
-	ld a , (hl)							;; A = PB Iterator
-	ld hl , #player_bag					;; Player Bag Value
-	call simple_loop_inc_hl
-	ld  a , (hl)				
-	ld bc , #player_bag_value	
-	ld (bc) , a 		
 	pop de 								;; Recover DE
 	pop iy 								;; Recover IY
 	pop ix 								;; Recover IX
@@ -850,9 +907,23 @@ _next_iteration_1:
 	xor a 								;; A = 0
 	ld (hl) , a							;; HUD CHANGES = 0
 	inc hl								;; Next Pointer Position (Next Change)
-	djnz consumable_objects_hud
-	ld ix , #player_bag_it
-	ld (ix) , #0
-	ld ix , #player_bag_value
-	ld (ix) , #0
+	dec b
+	jr z , _coh_done
+	push hl
+	push de
+	ld hl , #player_bag_it				;; Player Bag Iterator
+	inc (hl)							;; Player Bag Iterator++
+	ld e  , (hl)						;; E = PB Iterator (1..2)
+	ld d  , #0
+	ld hl , #player_bag					;; Player Bag Base
+	add hl , de							;; HL = &player_bag[it]
+	ld a  , (hl)
+	ld (player_bag_value) , a
+	pop de
+	pop hl
+	jp consumable_objects_hud
+_coh_done:
+	xor a
+	ld (player_bag_it) , a
+	ld (player_bag_value) , a
 ret
