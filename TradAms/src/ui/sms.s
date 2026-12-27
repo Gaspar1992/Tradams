@@ -89,14 +89,34 @@ CharSet::
     Pause_Map_Label: .db 13 , 1 , 16 , 99
     Pause_Resume_Hint: .db 16 , 0 , 5 , 19 , 3 , 99 ;; "P ESC"
     _DPM_LEGEND:
-        ;; (x, color, char_idx): Y=current, B=boss, S=special, G=glitch, V=visited
+        ;; Row 1 (inside frame, Y=133..138): (x, color, char_idx)
+        ;; Y=current, B=boss, S=store, G=glitch, V=visited
         .db #26 , #0xFF , #25
         .db #32 , #0xF0 , #2
         .db #38 , #0xAA , #19
         .db #44 , #0xA5 , #7
         .db #50 , #0x0F , #22
     _DPM_LEGEND_COUNT = #5
+    _DPM_LEGEND_ROW2:
+        ;; Row 2 (below frame, Y=142..147): (x, color, char_idx)
+        ;; T=treasure(object), ?=special, I=initial, U=unvisited
+        .db #27 , #0xAF , #20
+        .db #34 , #0xFA , #39
+        .db #41 , #0x9F , #9
+        .db #48 , #0x55 , #21
+    _DPM_LEGEND_ROW2_COUNT = #4
     _dpm_leg_buf: .db #0 , #99
+    ;; (outer_fill, inner_center) pairs for room types 2..10 (18 bytes)
+    _DPM_TYPE_STYLE:
+        .db #0xFA , #0x0F           ;; 2: PUZZLE_ROOM (Special)
+        .db #0xFA , #0x0F           ;; 3: TEMPLE_ROOM (Special)
+        .db #0xFA , #0x0F           ;; 4: SURVIVE_ROOM (Special)
+        .db #0xFA , #0x0F           ;; 5: HIDDEN_ROOM (Special)
+        .db #0xAA , #0xAA           ;; 6: STORE_ROOM
+        .db #0xFA , #0x0F           ;; 7: BET_ROOM (Special)
+        .db #0xAF , #0xFF           ;; 8: OBJECT_ROOM (Treasure)
+        .db #0xF0 , #0x90           ;; 9: BOSSES_ROOM
+        .db #0x9F , #0x00           ;; 10: INITIAL_ROOM
                 ;;   P   _  R    E  S    U    M    E  _  _  R    _  R    E  S    T    A  R    T    _  _  X    _  T    I  T    L    E  FN
     Pause_Actions:
         .db 16 , 0 , 18 , 5 , 19 , 21 , 13 , 5 , 0 , 0 , 18 , 0 , 18 , 5 , 19 , 20 , 1 , 18 , 20 , 0 , 0 , 24 , 0 , 20 , 9 , 20 , 12 , 5 , 99
@@ -692,13 +712,14 @@ draw_pause_screen::
     ld b  , #pause_text_pos_y
     ld hl , #Game_Paused
     call _pause_draw_line
-    call draw_pause_minimap_asm
+    ;; Clear Legend Row 2 (Y=142..147) + Action Strip (Y=148..157) backdrop
     ld c  , #24
-    ld b  , #148
+    ld b  , #142
     ld e  , #32
-    ld d  , #10
+    ld d  , #16
     xor a
     call _dpm_draw_box
+    call draw_pause_minimap_asm
     ld c  , #26
     ld b  , #150
     ld hl , #Pause_Actions
@@ -773,9 +794,9 @@ clear_pause_screen::
     call clear_sentence
     call _clear_pause_minimap_box
     ld c  , #24
-    ld b  , #148
+    ld b  , #142
     ld e  , #32
-    ld d  , #24
+    ld d  , #30
     xor a
     call _dpm_draw_box
     jp reset_values
@@ -938,6 +959,7 @@ _dpm_ox_ok:
     ld (_dpm_orig_x) , a
 
     ;; Compute centered origin Y = 73 + ((64 - ((max_row - min_row)*8 + 5)) >> 1)
+    ;; Clamp 8-row maps (span_y=61) to Y=72 so row 7 ends at Y=132 above Legend Row 1 (Y=133).
     ld a  , (_dpm_max_row)
     ld hl , #_dpm_min_row
     sub (hl)
@@ -945,6 +967,11 @@ _dpm_ox_ok:
     add a
     add a
     add #5                          ;; span_y
+    cp #60
+    jr c  , _dpm_oy_calc
+    ld a  , #72
+    jr _dpm_oy_store
+_dpm_oy_calc:
     ld c  , a
     ld a  , #64
     sub c
@@ -953,9 +980,10 @@ _dpm_ox_ok:
 _dpm_oy_ok:
     srl a
     add #73
+_dpm_oy_store:
     ld (_dpm_orig_y) , a
 
-    ;; Pass 2: draw rooms + corridor ticks relative to bounding box origin
+    ;; Pass 2: draw room glyphs + 4-way corridor ticks relative to bounding box origin
     ld a  , (NUMBER_OF_GENERATED_ROOMS)
     ld b  , a
     ld ix , #generated_rooms
@@ -987,19 +1015,27 @@ _dpm_loop:
     ld hl , #_dpm_orig_y
     add (hl)
     ld e  , a                       ;; E = Y
-    call _dpm_pick_color
-    push de                         ;; preserve D = X, E = Y for corridor ticks
-    push af
+    call _dpm_pick_style            ;; H = outer fill, L = inner center (preserves DE, IX)
+    push de                         ;; preserve D = X, E = Y for inner + corridor ticks
+    push hl                         ;; preserve H = outer, L = inner
     ld c  , d
     ld b  , e
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop af
-    ld c  , #2
-    ld b  , #5
-    call cpct_drawSolidBox_asm
+    ld de , #0x0502                 ;; D = H=5, E = W=2
+    ld a  , h
+    call _dpm_draw_box
+    pop hl                          ;; H = outer, L = inner
     pop de                          ;; restore D = X, E = Y
+    ld a  , l
+    cp h
+    jr z  , _dpm_skip_inner
+    push de
+    ld c  , d
+    ld b  , e
+    inc b                           ;; Y + 1
+    ld de , #0x0302                 ;; D = H=3, E = W=2
+    call _dpm_draw_box
+    pop de
+_dpm_skip_inner:
     call _dpm_draw_corridors
 _dpm_next:
     ld de , #4
@@ -1008,12 +1044,13 @@ _dpm_next:
     djnz _dpm_loop
 ret
 
-_dpm_pick_color:
-    ;; Entry: C = room_id (0..63), IX = room descriptor | Output: A = fill byte
+_dpm_pick_style:
+    ;; Entry: C = room_id (0..63), IX = room descriptor
+    ;; Output: H = outer fill byte, L = inner center byte (preserves DE, IX)
     ld a  , (actual_room)
     cp c
     jr nz , _dpm_not_cur
-    ld a  , #0xFF                   ;; current room (bright pen 3)
+    ld hl , #0xFF99                 ;; current room (bright pen 3 frame + inner target)
     ret
 _dpm_not_cur:
     cp #0xFE                        ;; inside Glitch Room?
@@ -1025,65 +1062,101 @@ _dpm_chk_glitch:
     ld a  , (secret_wall_room)
     cp c
     jr nz , _dpm_not_glitch
-    ld a  , #0xA5                   ;; Glitch Room host / active 0xFE pattern
+    ld hl , #0xA55A                 ;; Glitch Room host / active 0xFE pattern
     ret
 _dpm_not_glitch:
-    ld a  , 2(ix)                   ;; room_type
-    cp #9                           ;; BOSSES_ROOM
-    jr nz , _dpm_not_boss
-    ld a  , #0xF0                   ;; boss room (pen 2)
+    ld a  , 2(ix)                   ;; room_type (1..10)
+    sub #2
+    jr c  , _dpm_connector          ;; 0 or 1 -> CONNECTOR_ROOM
+    cp #9
+    jr nc , _dpm_connector          ;; out of range -> fallback
+    add a                           ;; * 2 bytes per entry
+    ld c  , a
+    ld b  , #0
+    ld hl , #_DPM_TYPE_STYLE
+    add hl , bc
+    ld a  , (hl)                    ;; outer
+    inc hl
+    ld l  , (hl)                    ;; inner
+    ld h  , a
     ret
-_dpm_not_boss:
-    cp #6                           ;; STORE_ROOM
-    jr z  , _dpm_special
-    cp #8                           ;; OBJECT_ROOM
-    jr nz , _dpm_not_spec
-_dpm_special:
-    ld a  , #0xAA                   ;; special room
-    ret
-_dpm_not_spec:
+_dpm_connector:
     ld a  , 3(ix)                   ;; finished?
     or a
-    jr z  , _dpm_unvisited
-    ld a  , #0x0F                   ;; visited (pen 1)
-    ret
-_dpm_unvisited:
-    ld a  , #0x55                   ;; unvisited (dim pattern)
+    ld hl , #0x5555                 ;; unvisited (dim pattern)
+    ret z
+    ld hl , #0x0F0F                 ;; visited (pen 1)
 ret
 
 _dpm_draw_corridors:
     ;; Entry: D = cell X, E = cell Y, IX = room descriptor
+    ;; Checks all 4 door existence bits (7=DOWN, 6=UP, 5=RIGHT, 4=LEFT) in 1(ix).
     bit 5 , 1(ix)                   ;; RIGHT door exists?
-    jr z  , _dpm_chk_down
-    push de
+    jr z  , _dpm_chk_left
     ld a  , d
+    cp #53
+    jr nc , _dpm_chk_left           ;; stay inside right frame border (X<55)
     add #2
-    ld c  , a                       ;; X = D + 2
+    call _dpm_htick
+_dpm_chk_left:
+    bit 4 , 1(ix)                   ;; LEFT door exists?
+    jr z  , _dpm_chk_down
+    ld a  , d
+    cp #26
+    jr c  , _dpm_chk_down           ;; stay inside left frame border (X>24)
+    dec a
+    call _dpm_htick
+_dpm_chk_down:
+    bit 7 , 1(ix)                   ;; DOWN door exists?
+    jr z  , _dpm_chk_up
+    ld a  , e
+    cp #126
+    jr nc , _dpm_chk_up             ;; stay above Legend Row 1 (Y<133)
+    add #5
+    call _dpm_vtick
+_dpm_chk_up:
+    bit 6 , 1(ix)                   ;; UP door exists?
+    ret z
+    ld a  , e
+    cp #74
+    ret c                           ;; stay below divider line (Y>70)
+    sub #3
+_dpm_vtick:
+    ;; Entry: A = Y, D = cell X (preserves DE)
+    push de
+    ld c  , d
+    ld b  , a
+    ld de , #0x0301                 ;; D = H=3, E = W=1
+    jr _dpm_tick_go
+_dpm_htick:
+    ;; Entry: A = X, E = cell Y (preserves DE)
+    push de
+    ld c  , a
     ld a  , e
     add #2
-    ld b  , a                       ;; Y = E + 2
-    ld e  , #1                      ;; W = 1 byte
-    ld d  , #1                      ;; H = 1 line
+    ld b  , a
+    ld de , #0x0101                 ;; D = H=1, E = W=1
+_dpm_tick_go:
     ld a  , #0x0F                   ;; pen 1
     call _dpm_draw_box
     pop de
-_dpm_chk_down:
-    bit 7 , 1(ix)                   ;; DOWN door exists?
-    ret z
-    ld c  , d                       ;; X = D
-    ld a  , e
-    add #5
-    ld b  , a                       ;; Y = E + 5
-    ld e  , #1                      ;; W = 1 byte
-    ld d  , #3                      ;; H = 3 lines
-    ld a  , #0x0F                   ;; pen 1
-    jp _dpm_draw_box
+ret
 
 _dpm_draw_legend:
+    ;; Row 1 inside frame (Y=133..138, swatch Y=134..137)
     ld hl , #_DPM_LEGEND
     ld b  , #_DPM_LEGEND_COUNT
+    ld d  , #133
+    call _dpm_draw_legend_row
+    ;; Row 2 below frame (Y=142..147, swatch Y=143..146)
+    ld hl , #_DPM_LEGEND_ROW2
+    ld b  , #_DPM_LEGEND_ROW2_COUNT
+    ld d  , #142
+_dpm_draw_legend_row:
+    ;; Entry: HL = table ptr, B = count, D = label Y (swatch drawn at D+1)
 _dpm_leg_loop:
     push bc
+    push de                         ;; save D = label Y
     ld c  , (hl)                    ;; C = swatch X
     inc hl
     ld a  , (hl)                    ;; A = swatch color
@@ -1092,24 +1165,26 @@ _dpm_leg_loop:
     inc hl
     push hl
     push bc                         ;; save C = swatch X
-    push de                         ;; save E = char_idx
-    ld b  , #134                    ;; Y = 134 (aligns with 6px glyph at Y=133..138)
+    push de                         ;; save D = label Y, E = char_idx
+    ld b  , d
+    inc b                           ;; swatch Y = label Y + 1
     ld e  , #1
     ld d  , #4
     call _dpm_draw_box
-    pop de
-    pop bc
+    pop de                          ;; restore D = label Y, E = char_idx
+    pop bc                          ;; restore C = swatch X
     ld a  , e
     ld (_dpm_leg_buf) , a
     ld ix , #Sentences_values
     ld a  , c
     add #2
     ld 0(ix) , a
-    ld 1(ix) , #133
+    ld 1(ix) , d
     ld 2(ix) , #0
     ld hl , #_dpm_leg_buf
     call draw_sentence
     pop hl
+    pop de                          ;; restore D = label Y
     pop bc
     djnz _dpm_leg_loop
 ret

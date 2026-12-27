@@ -900,3 +900,195 @@ def test_audio_mute_toggle_dispatches_row2_hud_banner_outside_isr(vm: TradAmsVM)
     assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 0
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     assert vm.read_box_nonzero_count(30, 12, 20, 6) > 0
+
+
+def test_pause_minimap_four_way_door_connectors_and_wall_separated_gaps(vm: TradAmsVM) -> None:
+    """Verify 4-way door bits (DOWN/UP/RIGHT/LEFT) draw connectors iff set, leaving wall-separated gaps empty."""
+    rooms_addr = vm.addr("generated_rooms")
+    # 3x2 grid (cols 0..2, rows 0..1 -> orig_x=36, orig_y=98):
+    #   (0,0): RIGHT(0x20) -> connects horizontally to (1,0)
+    #   (1,0): 0x00 -> wall-separated from (2,0) and (1,1)
+    #   (2,0): DOWN(0x80) -> connects vertically to (2,1)
+    #   (0,1): UP(0x40) -> asymmetric UP door connects vertically to (0,0)
+    #   (1,1): 0x00 -> wall-separated from (1,0) and (0,1)
+    #   (2,1): LEFT(0x10) -> asymmetric LEFT door connects horizontally to (1,1)
+    entries = [
+        (0x00, 0x20, 1, 1),  # (0,0) RIGHT(0x20) -> gap at (38, 100)
+        (0x01, 0x00, 1, 1),  # (1,0) no doors
+        (0x02, 0x80, 1, 1),  # (2,0) DOWN(0x80) -> gap at (42, 103..105)
+        (0x08, 0x40, 1, 0),  # (0,1) UP(0x40) -> gap at (36, 103..105)
+        (0x09, 0x00, 1, 0),  # (1,1) no doors (wall-separated from (1,0) and (0,1))
+        (0x0A, 0x10, 1, 0),  # (2,1) LEFT(0x10) -> gap at (41, 108)
+    ]
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), len(entries))
+    for i, (rid, conn, rtype, fin) in enumerate(entries):
+        base = rooms_addr + i * 4
+        vm.write_u8(base + 0, rid)
+        vm.write_u8(base + 1, conn)
+        vm.write_u8(base + 2, rtype)
+        vm.write_u8(base + 3, fin)
+    vm.write_u8(vm.addr("actual_room"), 0x00)
+    vm.call("clear_screen_asm")
+
+    assert vm.call("draw_pause_screen") < 350_000
+
+    # Connected gaps:
+    # 1. RIGHT from (0,0) at (36,98) -> horizontal gap (38, 100)
+    assert vm.read_u8(vm.cpc_vram_addr(38, 100)) == 0x0F
+    # 2. LEFT from (2,1) at (42,106) -> horizontal gap (41, 108)
+    assert vm.read_u8(vm.cpc_vram_addr(41, 108)) == 0x0F
+    # 3. DOWN from (2,0) at (42,98) -> vertical gap (42, 103..105)
+    for y in (103, 104, 105):
+        assert vm.read_u8(vm.cpc_vram_addr(42, y)) == 0x0F
+    # 4. UP from (0,1) at (36,106) -> vertical gap (36, 103..105)
+    for y in (103, 104, 105):
+        assert vm.read_u8(vm.cpc_vram_addr(36, y)) == 0x0F
+
+    # Wall-separated adjacent gaps MUST remain completely empty (0x00):
+    # 1. Between (1,0) at (39,98) and (2,0) at (42,98): horizontal gap X=41, Y=98..102
+    assert vm.read_box_nonzero_count(41, 98, 1, 5) == 0
+    # 2. Between (0,1) at (36,106) and (1,1) at (39,106): horizontal gap X=38, Y=106..110
+    assert vm.read_box_nonzero_count(38, 106, 1, 5) == 0
+    # 3. Between (1,0) at (39,98) and (1,1) at (39,106): vertical gap X=39..40, Y=103..105
+    assert vm.read_box_nonzero_count(39, 103, 2, 3) == 0
+
+
+def test_pause_minimap_distinct_room_glyphs_and_two_row_legend(vm: TradAmsVM) -> None:
+    """Verify Store vs Treasure separation, all 10 room types, current highlight, 2-row legend, and clean erase."""
+    rooms_addr = vm.addr("generated_rooms")
+    # 4x3 grid (cols 0..3, rows 0..2 -> span_x=11, orig_x=34; span_y=21, orig_y=94)
+    entries = [
+        (0x00, 0x00, 10, 1),  # (0,0) INITIAL_ROOM
+        (0x01, 0x00, 1,  1),  # (1,0) CONNECTOR visited
+        (0x02, 0x00, 1,  0),  # (2,0) CONNECTOR unvisited
+        (0x03, 0x00, 6,  0),  # (3,0) STORE_ROOM
+        (0x08, 0x00, 8,  0),  # (0,1) OBJECT_ROOM (Treasure)
+        (0x09, 0x00, 9,  0),  # (1,1) BOSSES_ROOM
+        (0x0A, 0x00, 2,  0),  # (2,1) PUZZLE_ROOM (Special)
+        (0x0B, 0x00, 3,  0),  # (3,1) TEMPLE_ROOM (Special)
+        (0x10, 0x00, 4,  0),  # (0,2) SURVIVE_ROOM (Special)
+        (0x11, 0x00, 5,  0),  # (1,2) HIDDEN_ROOM (Special)
+        (0x12, 0x00, 7,  0),  # (2,2) BET_ROOM (Special)
+        (0x13, 0x00, 1,  0),  # (3,2) CURRENT room
+    ]
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), len(entries))
+    for i, (rid, conn, rtype, fin) in enumerate(entries):
+        base = rooms_addr + i * 4
+        vm.write_u8(base + 0, rid)
+        vm.write_u8(base + 1, conn)
+        vm.write_u8(base + 2, rtype)
+        vm.write_u8(base + 3, fin)
+    vm.write_u8(vm.addr("actual_room"), 0x13)
+    vm.write_u8(vm.addr("secret_wall_opened"), 0)
+    vm.call("clear_screen_asm")
+
+    assert vm.call("draw_pause_screen") < 350_000
+
+    def read_cell(col: int, row: int) -> bytes:
+        cx = 34 + col * 3
+        cy = 94 + row * 8
+        return b"".join(vm.read_bytes(vm.cpc_vram_addr(cx, cy + dy), 2) for dy in range(5))
+
+    g_initial = read_cell(0, 0)
+    g_visited = read_cell(1, 0)
+    g_unvisited = read_cell(2, 0)
+    g_store = read_cell(3, 0)
+    g_treasure = read_cell(0, 1)
+    g_boss = read_cell(1, 1)
+    g_puzzle = read_cell(2, 1)
+    g_temple = read_cell(3, 1)
+    g_survive = read_cell(0, 2)
+    g_hidden = read_cell(1, 2)
+    g_bet = read_cell(2, 2)
+    g_current = read_cell(3, 2)
+
+    # Store (6) and Treasure/Object (8) must be distinct
+    assert g_store != g_treasure
+
+    # All 5 Special room types share the distinct Special glyph
+    assert g_puzzle == g_temple == g_survive == g_hidden == g_bet
+
+    # All 8 distinct room categories must have pairwise-unique 2x5 VRAM patterns
+    distinct_glyphs = [
+        g_current,
+        g_boss,
+        g_store,
+        g_treasure,
+        g_puzzle,
+        g_initial,
+        g_visited,
+        g_unvisited,
+    ]
+    assert len(set(distinct_glyphs)) == len(distinct_glyphs)
+
+    # Current-room highlight overrides underlying room type (e.g., standing in OBJECT_ROOM)
+    vm.write_u8(vm.addr("actual_room"), 0x08)
+    assert vm.call("draw_pause_screen") < 350_000
+    assert read_cell(0, 1) == g_current
+
+    # Legend Row 1 (Y=133..138) and Legend Row 2 (Y=142..147) both render inside safe floor interior
+    for x, expected in ((26, 0xFF), (32, 0xF0), (38, 0xAA), (44, 0xA5), (50, 0x0F)):
+        assert vm.read_u8(vm.cpc_vram_addr(x, 134)) == expected
+        assert vm.read_box_nonzero_count(x + 2, 133, 1, 6) > 0
+    for x, expected in ((27, 0xAF), (34, 0xFA), (41, 0x9F), (48, 0x55)):
+        assert vm.read_u8(vm.cpc_vram_addr(x, 143)) == expected
+        assert vm.read_box_nonzero_count(x + 2, 142, 1, 6) > 0
+
+    # Clean erasure resets every byte of title, minimap, both legend rows, action strip, and confirm row
+    assert vm.call("clear_pause_screen") < 200_000
+    assert vm.read_box_nonzero_count(34, 46, 11, 6) == 0
+    assert vm.read_box_nonzero_count(24, 58, 32, 84) == 0
+    assert vm.read_box_nonzero_count(24, 142, 32, 30) == 0
+
+
+def test_pause_minimap_full_8x8_grid_fits_without_clipping_within_budget(vm: TradAmsVM) -> None:
+    """Verify 26-room 8x8 floor fits inside minimap without overlapping divider or legend, within T-state budgets."""
+    coords = [
+        (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0),
+        (7, 1), (7, 2), (7, 3), (7, 4), (7, 5), (7, 6), (7, 7),
+        (6, 7), (5, 7), (4, 7), (3, 7), (2, 7), (1, 7), (0, 7),
+        (0, 6), (0, 5), (0, 4), (0, 3),
+    ]
+    coord_set = set(coords)
+    rooms_addr = vm.addr("generated_rooms")
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), len(coords))
+    for i, (c, r) in enumerate(coords):
+        conn = 0
+        if (c + 1, r) in coord_set:
+            conn |= 0x20
+        if (c - 1, r) in coord_set:
+            conn |= 0x10
+        if (c, r + 1) in coord_set:
+            conn |= 0x80
+        if (c, r - 1) in coord_set:
+            conn |= 0x40
+        base = rooms_addr + i * 4
+        vm.write_u8(base + 0, (r << 3) | c)
+        vm.write_u8(base + 1, conn)
+        vm.write_u8(base + 2, 10 if i == 0 else (9 if i == 14 else 1))
+        vm.write_u8(base + 3, 1 if i < 10 else 0)
+    vm.write_u8(vm.addr("actual_room"), (3 << 3) | 7)
+    vm.call("clear_screen_asm")
+
+    t_draw = vm.call("draw_pause_screen")
+    assert t_draw < 350_000, f"8x8 draw_pause_screen exceeded 350kT budget: {t_draw}"
+
+    # Divider at Y=70 and borders at X=24, X=55, Y=58..59, Y=140..141 remain intact
+    for x in range(25, 55):
+        assert vm.read_u8(vm.cpc_vram_addr(x, 70)) == 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(24, 72)) == 0xC0
+    assert vm.read_u8(vm.cpc_vram_addr(55, 132)) == 0x30
+    assert vm.read_u8(vm.cpc_vram_addr(25, 140)) == 0xF0
+
+    # Legend Row 1 at Y=133..138 is not overwritten by row 7 (which ends at Y=132)
+    for x, expected in ((26, 0xFF), (32, 0xF0), (38, 0xAA), (44, 0xA5), (50, 0x0F)):
+        assert vm.read_u8(vm.cpc_vram_addr(x, 134)) == expected
+
+    # Everything stays strictly inside safe interior floor (X=12..67, Y=46..165)
+    assert vm.read_box_nonzero_count(0, 46, 12, 120) == 0
+    assert vm.read_box_nonzero_count(68, 46, 12, 120) == 0
+    assert vm.read_box_nonzero_count(0, 0, 80, 46) == 0
+
+    t_clear = vm.call("clear_pause_screen")
+    assert t_clear < 200_000, f"8x8 clear_pause_screen exceeded 200kT budget: {t_clear}"
+    assert vm.read_box_nonzero_count(12, 46, 56, 126) == 0
