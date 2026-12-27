@@ -235,6 +235,13 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(logoPBlock, /font-size:\s*clamp\(0\.75rem,\s*2\.5vw,\s*1rem\);/);
   });
 
+  it('disables the infinite pulsating animation on .rvmLogo for all users (WCAG 2.2 SC 2.2.2)', () => {
+    const logoBlock = source.match(/#cpc-screen :global\(\.rvmLogo\)\s*\{[^}]*\}/)?.[0] ?? '';
+
+    assert.match(logoBlock, /animation:\s*none;/);
+    assert.doesNotMatch(logoBlock, /animation:\s*none\s*!important/);
+  });
+
   it('uses single-fetch disk Blob handoff and revokes cached object URLs on pagehide', () => {
     const bootUtilPath = new URL('../src/utils/emulatorBoot.ts', import.meta.url).pathname;
     const bootUtilSource = readFileSync(bootUtilPath, 'utf8');
