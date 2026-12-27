@@ -31,6 +31,7 @@ key_m_prev::    .db #0        ;; Debounce state for Key_M edge detection
 
 .globl actual_action
 .globl audio_muted
+.globl audio_mute_silenced
 
 
 
@@ -66,6 +67,8 @@ _kb_row4:
 	ld a , (audio_muted)
 	xor #1
 	ld (audio_muted) , a
+	xor a
+	ld (audio_mute_silenced) , a
 	jr _kb_row5
 _key_m_released:
 	xor a

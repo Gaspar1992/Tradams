@@ -53,6 +53,7 @@ runs:
         export PATH="$CPCT_PATH/tools/scripts:$CPCT_PATH/tools/sdcc-3.6.8-r9946/bin:$PATH"
         make -C TradAms clean
         make -C TradAms
+        make -C TradAms check-ceiling
 
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
