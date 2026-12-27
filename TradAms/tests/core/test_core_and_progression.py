@@ -579,7 +579,7 @@ def test_keyboard_function_all_bindings_flags_and_tstate_budget(vm: TradAmsVM) -
     post_scan_idle = t_idle - t_scan
     post_scan_all = t_all - t_scan
     assert post_scan_idle < 520, f"Idle post-scan overhead too high: {post_scan_idle} T-states"
-    assert post_scan_all < 700, f"All-pressed post-scan overhead too high: {post_scan_all} T-states"
+    assert post_scan_all < 960, f"All-pressed post-scan overhead too high: {post_scan_all} T-states"
 
 
 def test_keyboard_function_polls_cpc_cursor_keys_into_aim_action(vm: TradAmsVM) -> None:

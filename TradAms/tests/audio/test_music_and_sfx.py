@@ -463,25 +463,34 @@ def test_keyboard_key_m_mute_suppressed_when_disabled_and_in_codes_menu(vm: Trad
     assert vm.read_u8(vm.addr("key_m_prev")) == 1
 
     # 3. codes_menu_bucle sets key_m_mute_disabled = 1 while active, reads Key_M as letter M (13), and clears it on exit
-    kbd_buf_addr = vm.addr("_cpct_keyboardStatusBuffer")
-    vm.write_bytes(kbd_buf_addr, [0xFF] * 10)
+    matrix = [0xFF] * 10
+    selected_row = 0
     vsync_ticks = 0
     observed_disabled_flags: list[int] = []
 
+    def on_codes_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
     def on_codes_in(port: int) -> int:
         nonlocal vsync_ticks
-        if (port >> 8) == 0xF5:
+        hi = port >> 8
+        if hi == 0xF5:
             vsync_ticks += 1
             observed_disabled_flags.append(vm.read_u8(vm.addr("key_m_mute_disabled")))
-            matrix = [0xFF] * 10
+            for i in range(10):
+                matrix[i] = 0xFF
             if vsync_ticks == 3:
                 matrix[4] &= (~0x40) & 0xFF  # Key_M -> CharSet index 13
             elif vsync_ticks == 5:
                 matrix[8] &= (~0x04) & 0xFF  # Key_Esc -> exit codes_menu_bucle
-            vm.write_bytes(kbd_buf_addr, matrix)
+            return 0xFF
+        if hi == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
         return 0xFF
 
-    vm.cpu.set_output_callback(lambda port, val: None)
+    vm.cpu.set_output_callback(on_codes_out)
     vm.cpu.set_input_callback(on_codes_in)
     vm.call("codes_menu_bucle", max_ticks=5_000_000)
 
