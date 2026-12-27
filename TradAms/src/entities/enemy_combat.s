@@ -14,18 +14,11 @@
 
 .area _DATA
 
-ENEMY_JUMPER     = #3
-ENEMY_BURROWER   = #4
-ENEMY_SNAKE_HEAD = #5
-ENEMY_SNAKE_BODY = #6
-ENEMY_OVERLORD   = #7
-max_enemies_by_room = #8
-defined_enemy_params = #5
-states_filter = #0x03
+.include "src/entities/enemy_constants.inc"
 
 .globl all_defined_enemies
 .globl all_enemy_position
-.globl rebuild_active_enemies_asm
+.globl ensure_active_enemies_asm
 .globl active_enemy_count
 .globl active_enemy_list
 .globl get_enemy_position
@@ -55,7 +48,6 @@ _pec_y2: .db #0
 .globl ai_is_slot_hidden_asm
 .globl enemy_phase
 
-ENEMY_MOLE = #11
 .globl enemy_hit_flash
 .globl enemy_stun_timer
 .globl enemy_ai_timer
@@ -86,7 +78,7 @@ enemies_bullet_collision_asm::
 	ld a  , (active_attack_count)
 	or a
 	ret z
-	call rebuild_active_enemies_asm
+	call ensure_active_enemies_asm
 	ret z
 	;; Build compact active_attack_list; early-out if 0 bullets active
 	ld a  , (max_attack_into_screen_asm)
@@ -140,12 +132,7 @@ _loop_enemies_bullet_collision:
 	push hl 							;; Save defined enemy ptr ------------(2)
 	call _is_boss_armored
 	jr nz , _next_enemy_to_evaluate		;; Armored boss absorbs bullet
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	pop hl
+	call _get_enemy_type_from_def
 	cp #ENEMY_SNAKE_BODY
 	jr nz , _bec_damage
 	ld a  , 4(iy)
@@ -360,18 +347,8 @@ _pec_on_hit:
 	push hl
 	call _is_burrower_intangible
 	jp nz , _next_PE_collision
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a , (hl)
-	pop hl
-	call get_enemy_archetype_asm
-	inc hl
-	inc hl
-	inc hl
-	inc hl
-	bit 0 , (hl)						;; EFLAG_CONTACT_DMG
+	call _get_enemy_archetype_flags
+	bit 0 , a							;; EFLAG_CONTACT_DMG
 	jp z , _next_PE_collision
 	pop hl 								;; Recover HL Values
 	pop bc 								;; Recover BC Values
@@ -390,18 +367,8 @@ _pec_on_hit:
 	pop bc
 	push bc
 	push hl
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a , (hl)
-	pop hl
-	call get_enemy_archetype_asm
-	inc hl
-	inc hl
-	inc hl
-	inc hl
-	bit 2 , (hl)						;; EFLAG_NO_KNOCKBACK
+	call _get_enemy_archetype_flags
+	bit 2 , a							;; EFLAG_NO_KNOCKBACK
 	jp nz , _next_PE_collision
 	call get_enemy_position
 	push hl
@@ -478,34 +445,18 @@ _pec_hit_cleanup:
 ;; Output: A = 1 if contact, 0 otherwise
 ;;===============================================================================
 mine_check_enemy_contact_asm::
-	ld hl , #all_defined_enemies
-	ld b  , #max_enemies_by_room
-	ld c  , #0
-_loop_mine_contact:
-	push bc
-	push hl
-	ld a  , (hl)
-	or a
-	jr z , _next_mine_contact
+	ld de , #_mine_contact_cb
+	jp _for_each_active_enemy
+
+_mine_contact_cb:
 	call get_enemy_position
 	push hl
 	pop ix
 	call collision_entities_asm
 	or a
-	jr z , _next_mine_contact
-	pop hl
-	pop bc
+	ret z
 	ld a  , #1
 	ret
-_next_mine_contact:
-	ld a  , #defined_enemy_params
-	pop hl
-	call simple_loop_inc_hl
-	pop bc
-	inc c
-	djnz _loop_mine_contact
-	xor a
-ret
 
 ;;===============================================================================
 ;; FUNCTION CHECK_SOLID_ENEMY_COLLISION_ASM
@@ -515,28 +466,13 @@ ret
 ;; Preserves: IY
 ;;===============================================================================
 check_solid_enemy_collision_asm::
-	ld hl , #all_defined_enemies
-	ld b  , #max_enemies_by_room
-	ld c  , #0
-_loop_solid_chk:
-	push bc
-	push hl
-	ld a  , (hl)
-	or a
-	jr z , _next_solid_chk
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	pop hl
-	call get_enemy_archetype_asm
-	inc hl
-	inc hl
-	inc hl
-	inc hl
-	bit 1 , (hl)						;; EFLAG_SOLID
-	jr z , _next_solid_chk
+	ld de , #_solid_enemy_cb
+	jp _for_each_active_enemy
+
+_solid_enemy_cb:
+	call _get_enemy_archetype_flags
+	bit 1 , a							;; EFLAG_SOLID
+	jr z  , _solid_cb_miss
 	call get_enemy_position
 	push hl
 	pop ix
@@ -544,21 +480,12 @@ _loop_solid_chk:
 	call collision_entities_asm
 	pop iy
 	or a
-	jr z , _next_solid_chk
-	pop hl
-	pop bc
+	ret z
 	ld a  , #1
-	or a
 	ret
-_next_solid_chk:
-	ld a  , #defined_enemy_params
-	pop hl
-	call simple_loop_inc_hl
-	pop bc
-	inc c
-	djnz _loop_solid_chk
+_solid_cb_miss:
 	xor a
-ret
+	ret
 
 ;;===============================================================================
 ;; FUNCTION MINE_EXPLODE_DAMAGE_ASM
@@ -568,19 +495,16 @@ ret
 ;; Output: None
 ;;===============================================================================
 mine_explode_damage_asm::
-	ld hl , #all_defined_enemies
-	ld b  , #max_enemies_by_room
-	ld c  , #0
-_loop_mine_dmg:
+	ld de , #_mine_dmg_cb
+	jp _for_each_active_enemy
+
+_mine_dmg_cb:
+	call _is_burrower_intangible
+	jr nz , _mine_dmg_ret
+	call _is_boss_armored
+	jr nz , _mine_dmg_ret
 	push bc
 	push hl
-	ld a  , (hl)
-	or a
-	jr z , _next_mine_dmg
-	call _is_burrower_intangible
-	jr nz , _next_mine_dmg
-	call _is_boss_armored
-	jr nz , _next_mine_dmg
 _mine_chk_dist:
 	call get_enemy_position
 	ld a  , (hl)            ;; X
@@ -595,7 +519,7 @@ _mx_pos:
 	sub e
 	jr c  , _mx_hit
 	cp #9
-	jr nc , _next_mine_dmg
+	jr nc , _mine_dmg_pop_ret
 _mx_hit:
 	inc hl                  ;; lastX
 	inc hl                  ;; Y
@@ -611,59 +535,113 @@ _my_pos:
 	sub e
 	jr c  , _my_hit
 	cp #21
-	jr nc , _next_mine_dmg
+	jr nc , _mine_dmg_pop_ret
 _my_hit:
 	pop hl
 	pop bc
-	push bc
-	push hl
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	pop hl
+	call _get_enemy_type_from_def
 	cp #ENEMY_SNAKE_BODY
 	jr nz , _mine_normal_dmg
 	ld a  , #8
 	call snake_damage_tail_asm
-	jr _next_mine_dmg
+	jr _mine_dmg_ret
 _mine_normal_dmg:
+	push bc
 	call get_enemy_skills
 	push hl
 	pop ix
 	ld a  , 2(ix)
 	sub #8
 	ld 2(ix) , a
-	pop hl
 	pop bc
-	push bc
-	push hl
 	ld a  , c
 	ld hl , #enemy_hit_flash
 	call simple_loop_inc_hl
 	ld (hl) , #10
-_next_mine_dmg:
-	ld a  , #defined_enemy_params
+	jr _mine_dmg_ret
+_mine_dmg_pop_ret:
 	pop hl
-	call simple_loop_inc_hl
 	pop bc
-	inc c
-	dec b
-	jp nz , _loop_mine_dmg
-ret
+_mine_dmg_ret:
+	xor a
+	ret
 
-
-;; Returns A != 0 (NZ) when slot is hidden (Mole/Burrower) or Burrower is diving/telegraphing.
-_is_burrower_intangible:
-	call ai_is_slot_hidden_asm
+;;===============================================================================
+;; _FOR_EACH_ACTIVE_ENEMY
+;; Walks all 8 all_defined_enemies slots (stride = defined_enemy_params).
+;; For each active slot, saves BC, DE, HL and invokes callback DE via trampoline.
+;; Stops early returning A (NZ) when callback returns A != 0; otherwise returns
+;; A = 0 (Z) after all 8 slots finish.
+;; Input:  DE = callback address
+;; Output: A  = callback result (NZ) or 0 (Z)
+;;===============================================================================
+_for_each_active_enemy:
+	ld hl , #all_defined_enemies
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_feae_loop:
+	ld a  , (hl)
+	or a
+	jr z  , _feae_next
+	push bc
+	push de
+	push hl
+	call _feae_invoke
+	pop hl
+	pop de
+	pop bc
+	or a
 	ret nz
+_feae_next:
+	ld a  , #defined_enemy_params
+	call simple_loop_inc_hl
+	inc c
+	djnz _feae_loop
+	xor a
+	ret
+_feae_invoke:
+	push de
+	ret
+
+;;===============================================================================
+;; _GET_ENEMY_TYPE_FROM_DEF
+;; Reads enemy type ID at offset +3 of a defined_enemy struct.
+;; Input:  HL = pointer to all_defined_enemies[slot]
+;; Output: A  = enemy type ID
+;; Preserves: BC, DE, HL, IX, IY
+;;===============================================================================
+_get_enemy_type_from_def:
 	push hl
 	inc hl
 	inc hl
 	inc hl
 	ld a  , (hl)
 	pop hl
+	ret
+
+;;===============================================================================
+;; _GET_ENEMY_ARCHETYPE_FLAGS
+;; Reads the archetype flags byte (+4) for the defined enemy pointed to by HL.
+;; Input:  HL = pointer to all_defined_enemies[slot]
+;; Output: A  = archetype flags byte, HL = pointer to archetype flags byte
+;; Preserves: BC, DE, IX, IY
+;;===============================================================================
+_get_enemy_archetype_flags:
+	call _get_enemy_type_from_def
+	call get_enemy_archetype_asm
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)
+	ret
+
+
+;; Returns A != 0 (NZ) when slot is hidden (Mole/Burrower) or Burrower is diving/telegraphing.
+_is_burrower_intangible:
+	call ai_is_slot_hidden_asm
+	ret nz
+	call _get_enemy_type_from_def
 	cp #ENEMY_BURROWER
 	jr z  , _ibi_chk
 	cp #ENEMY_MOLE
@@ -698,12 +676,7 @@ _ibi_yes:
 ret
 
 _is_boss_armored:
-	push hl
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	pop hl
+	call _get_enemy_type_from_def
 	cp #ENEMY_JUMPER
 	jr z  , _iba_jumper
 	cp #ENEMY_BURROWER
