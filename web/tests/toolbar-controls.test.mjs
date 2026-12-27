@@ -32,4 +32,17 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*—\s*Silenciar audio/, 'Expected M mute legend in CONTROLES card');
     assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*para silenciar audio/, 'Expected M mute hint in .toolbar-hint');
   });
+
+  it('uses a single fullscreen sync helper without redundant btnFullscreen alias', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.doesNotMatch(source, /\bbtnFullscreen\b/, 'Expected redundant btnFullscreen alias to be removed');
+    assert.doesNotMatch(source, /\bsyncFullscreenButton\b/, 'Expected syncFullscreenButton to be merged into syncFullscreenState');
+    assert.match(source, /function syncFullscreenState\(/, 'Expected unified syncFullscreenState helper');
+    assert.match(
+      source,
+      /fullscreenchange[\s\S]*?syncFullscreenState\(\{\s*announceChange:\s*true,\s*syncA11y:\s*true\s*\}\)/,
+      'Expected fullscreenchange listener to invoke unified syncFullscreenState once',
+    );
+  });
 });

@@ -2,6 +2,7 @@
 import { getCollection } from 'astro:content';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ControlsModal from '../components/ControlsModal.astro';
+import { getTitleLangAttr } from '../utils/releaseLang';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const allReleases = (await getCollection('releases')).sort((a, b) => b.data.order - a.data.order);
@@ -319,7 +320,7 @@ const latest = allReleases[0];
   {latest && (
     <section class="card telemetry-strip">
       <div class="telemetry-head">
-        <span>Última versión: <strong>{latest.data.version}</strong> — <span lang="en">{latest.data.title}</span></span>
+        <span>Última versión: <strong>{latest.data.version}</strong> — <span lang={getTitleLangAttr(latest.data.titleLang)}>{latest.data.title}</span></span>
         <a href={`${base}/releases/${latest.id}`}>Leer devlog técnico →</a>
       </div>
       <div class="stats">
@@ -376,6 +377,7 @@ const latest = allReleases[0];
     .subtitle { margin: 0; color: var(--muted); font-size: 0.9rem; }
     .stage {
       position: relative;
+      display: grid;
       width: 100%;
       max-width: 820px;
       margin: 0 auto;
@@ -394,8 +396,10 @@ const latest = allReleases[0];
         0 16px 48px rgba(0, 0, 0, 0.7);
     }
     #cpc-screen {
+      grid-area: 1 / 1;
       position: relative;
       width: 100%;
+      min-width: 0;
       aspect-ratio: 4 / 3;
       background: #000;
     }
@@ -409,9 +413,10 @@ const latest = allReleases[0];
       display: none !important;
     }
     .launch-overlay {
-      position: absolute;
-      inset: 0;
+      grid-area: 1 / 1;
+      position: relative;
       z-index: 20;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -684,6 +689,29 @@ const latest = allReleases[0];
       opacity: 0.6;
       cursor: wait;
       transform: none;
+    }
+    #cpc-screen :global(.rvmLogo) {
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      max-width: calc(100% - 16px);
+      max-height: calc(100% - 16px);
+      overflow-y: auto;
+      padding: clamp(10px, 3vw, 30px);
+    }
+    #cpc-screen :global(.rvmLogo img) {
+      width: clamp(64px, 24vw, 200px);
+      height: auto;
+      max-height: 100%;
+      aspect-ratio: 1 / 1;
+      object-fit: contain;
+      min-height: 0;
+    }
+    #cpc-screen :global(.rvmLogo p) {
+      margin-top: clamp(4px, 1.5vw, 10px);
+      font-size: clamp(0.75rem, 2.5vw, 1rem);
     }
     #cpc-screen :global(.rvmLogo:focus-visible),
     #cpc-screen :global(canvas.rvmCanvas:focus-visible) {
@@ -1013,7 +1041,6 @@ const latest = allReleases[0];
     }
     .action-btn.utility {
       background: var(--bg);
-      border-color: var(--border);
     }
     .action-btn.action-wide {
       grid-column: 1 / -1;
@@ -1143,12 +1170,12 @@ const latest = allReleases[0];
     }
     .restart-dialog .btn.danger {
       background: var(--panel-alt);
-      border-color: rgba(239, 68, 68, 0.5);
+      border-color: var(--btn-danger-border);
       color: #fde68a;
     }
     .restart-dialog .btn.danger:hover {
       background: rgba(127, 29, 29, 0.35);
-      border-color: rgba(248, 113, 113, 0.8);
+      border-color: var(--btn-danger-border-hover);
     }
     .restart-dialog .btn:focus,
     .restart-dialog .btn:focus-visible {
@@ -1256,6 +1283,15 @@ const latest = allReleases[0];
       canRetry: boolean;
     }
 
+    const WEBGL_RECOVERY_CONFIG: RecoveryConfig = {
+      stage: 'webgl',
+      title: 'WebGL no disponible en este navegador',
+      message:
+        'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
+      statusMessage: 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
+      canRetry: false,
+    };
+
     let isBooting = false;
     let scriptLoadPromise: Promise<boolean> | null = null;
 
@@ -1271,7 +1307,6 @@ const latest = allReleases[0];
     let bootIntervalId: number | null = null;
     let bootFinishTimeoutId: number | null = null;
     const fullscreenBtn = document.getElementById('btn-fullscreen') as HTMLButtonElement | null;
-    const btnFullscreen = fullscreenBtn;
     const btnPause = document.getElementById('btn-pause') as HTMLButtonElement | null;
     const audioGroupEl = document.querySelector<HTMLElement>('.audio-control-group');
     const btnMute = document.getElementById('btn-mute') as HTMLButtonElement | null;
@@ -1286,7 +1321,6 @@ const latest = allReleases[0];
     const restartCancelBtn = document.getElementById('btn-restart-cancel') as HTMLButtonElement | null;
     const restartConfirmBtn = document.getElementById('btn-restart-confirm') as HTMLButtonElement | null;
     let sessionActive = false;
-    let emulatorReady = false;
     let pendingCanvasFocus = false;
 
     function announce(msg: string) {
@@ -1335,25 +1369,6 @@ const latest = allReleases[0];
         canvas.click();
       }
       return true;
-    }
-
-    function showWebGLFallback() {
-      if (!screenEl) return;
-      clearBootTimers();
-      emulatorState = 'error';
-      if (launchOverlayEl) launchOverlayEl.hidden = true;
-      screenEl.innerHTML = `
-        <div style="padding:28px;color:#e2e8f0;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;gap:12px;">
-          <strong style="color:#38e54d;font-size:1rem;">WebGL no disponible en este navegador</strong>
-          <p style="margin:0;color:#94a3b8;font-size:0.88rem;max-width:460px;">
-            RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Puedes habilitar WebGL o descargar la imagen de disco o cinta directamente.
-          </p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-            <a class="btn primary" href="${dskUrl}" download>Descargar .DSK</a>
-            <a class="btn" href="${cdtUrl}" download>Descargar .CDT</a>
-          </div>
-        </div>`;
-      announce('WebGL no está disponible; usa los enlaces de descarga DSK o CDT.');
     }
 
     function isAudioFallbackActive(): boolean {
@@ -1469,32 +1484,21 @@ const latest = allReleases[0];
       }
     }
 
-    function syncFullscreenButton() {
-      if (!btnFullscreen) return;
-      const isFullscreen = Boolean(document.fullscreenElement);
-      btnFullscreen.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
-      const label = btnFullscreen.querySelector('.btn-label');
-      const nextText = isFullscreen ? 'Salir de Pantalla Completa' : 'Pantalla Completa';
-      if (label) {
-        label.textContent = nextText;
-      } else {
-        btnFullscreen.textContent = nextText;
-      }
-      const enterIcon = btnFullscreen.querySelector<SVGElement>('[data-icon="enter"]');
-      const exitIcon = btnFullscreen.querySelector<SVGElement>('[data-icon="exit"]');
-      if (enterIcon) enterIcon.toggleAttribute('hidden', isFullscreen);
-      if (exitIcon) exitIcon.toggleAttribute('hidden', !isFullscreen);
-    }
-
     function markSessionActive() {
-      if ((emulatorReady || emulatorState === 'running') && screenEl?.querySelector('canvas')) {
+      if (emulatorState === 'running' && screenEl?.querySelector('canvas')) {
         sessionActive = true;
       }
     }
 
+    let cachedWebGLSupport: boolean | null = null;
+
     function hasWebGL() {
+      if (cachedWebGLSupport !== null) return cachedWebGLSupport;
       try {
-        if (!window.WebGLRenderingContext) return false;
+        if (!window.WebGLRenderingContext) {
+          cachedWebGLSupport = false;
+          return false;
+        }
         const c = document.createElement('canvas');
         const gl =
           (c.getContext('webgl2') as WebGL2RenderingContext | null) ||
@@ -1502,10 +1506,13 @@ const latest = allReleases[0];
           (c.getContext('experimental-webgl') as WebGLRenderingContext | null);
         if (gl) {
           gl.getExtension('WEBGL_lose_context')?.loseContext();
+          cachedWebGLSupport = true;
           return true;
         }
+        cachedWebGLSupport = false;
         return false;
       } catch {
+        cachedWebGLSupport = false;
         return false;
       }
     }
@@ -1752,7 +1759,7 @@ const latest = allReleases[0];
               }, 0);
             } else if (kind === 'fullscreen') {
               setTimeout(() => {
-                syncFullscreenState(false);
+                syncFullscreenState({ announceChange: false, syncA11y: true });
               }, 0);
             }
           });
@@ -1767,16 +1774,32 @@ const latest = allReleases[0];
       syncAboutDialog(root);
     }
 
-    function syncFullscreenState(announceChange = false) {
+    function syncFullscreenState(options: { announceChange?: boolean; syncA11y?: boolean } = {}) {
+      const { announceChange = false, syncA11y = false } = options;
       const isFullscreen = Boolean(document.fullscreenElement);
       if (fullscreenBtn) {
         setAttrIfChanged(fullscreenBtn, 'aria-pressed', isFullscreen ? 'true' : 'false');
+        const label = fullscreenBtn.querySelector('.btn-label');
+        const nextText = isFullscreen ? 'Salir de Pantalla Completa' : 'Pantalla Completa';
+        if (label) {
+          label.textContent = nextText;
+        } else {
+          fullscreenBtn.textContent = nextText;
+        }
+        const enterIcon = fullscreenBtn.querySelector<SVGElement>('[data-icon="enter"]');
+        const exitIcon = fullscreenBtn.querySelector<SVGElement>('[data-icon="exit"]');
+        if (enterIcon) enterIcon.toggleAttribute('hidden', isFullscreen);
+        if (exitIcon) exitIcon.toggleAttribute('hidden', !isFullscreen);
       }
-      patchEmulatorA11y(screenEl);
-      if (announceChange && isFullscreen !== lastFullscreenState) {
-        lastFullscreenState = isFullscreen;
-        announce(isFullscreen ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
-      } else {
+      if (syncA11y) {
+        patchEmulatorA11y(screenEl);
+      }
+      if (announceChange) {
+        if (isFullscreen !== lastFullscreenState) {
+          lastFullscreenState = isFullscreen;
+          announce(isFullscreen ? 'Pantalla completa activada.' : 'Pantalla completa desactivada.');
+        }
+      } else if (syncA11y) {
         lastFullscreenState = isFullscreen;
       }
     }
@@ -1798,8 +1821,7 @@ const latest = allReleases[0];
       screenEl.addEventListener('keydown', markSessionActive);
     }
     document.addEventListener('fullscreenchange', () => {
-      syncFullscreenState(true);
-      syncFullscreenButton();
+      syncFullscreenState({ announceChange: true, syncA11y: true });
       if (emulatorState === 'running') {
         requestAnimationFrame(() => {
           focusEmulatorCanvas();
@@ -1874,10 +1896,8 @@ const latest = allReleases[0];
 
     function executeRestart() {
       sessionActive = false;
-      emulatorReady = false;
       pendingCanvasFocus = true;
       void startBootSequence({ isRestart: true }).then(() => {
-        emulatorReady = emulatorState === 'running';
         if (focusEmulatorCanvas()) {
           pendingCanvasFocus = false;
         }
@@ -2132,6 +2152,9 @@ const latest = allReleases[0];
 
     function renderRecoveryPanel({ stage, title, message, statusMessage, canRetry }: RecoveryConfig) {
       if (!screenEl) return;
+      clearBootTimers();
+      emulatorState = 'error';
+      if (launchOverlayEl) launchOverlayEl.hidden = true;
 
       const panel = document.createElement('div');
       panel.className = 'emu-recovery';
@@ -2286,14 +2309,7 @@ const latest = allReleases[0];
 
       try {
         if (!hasWebGL()) {
-          renderRecoveryPanel({
-            stage: 'webgl',
-            title: 'WebGL no disponible en este navegador',
-            message:
-              'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
-            statusMessage: 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
-            canRetry: false,
-          });
+          renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
           return false;
         }
 
@@ -2384,7 +2400,7 @@ const latest = allReleases[0];
     async function startBootSequence(options: { isRestart?: boolean } = {}) {
       if (emulatorState === 'booting' && !options.isRestart) return;
       if (!hasWebGL()) {
-        showWebGLFallback();
+        renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
         return;
       }
 
@@ -2438,8 +2454,8 @@ const latest = allReleases[0];
     }
 
     function initStage() {
-      if (!hasWebGL()) {
-        showWebGLFallback();
+      if (typeof window.WebGLRenderingContext !== 'function') {
+        renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
         return;
       }
       emulatorState = 'idle';
@@ -2581,7 +2597,7 @@ const latest = allReleases[0];
     volumeSlider?.addEventListener('pointerup', releaseSliderFocus);
     volumeSlider?.addEventListener('pointercancel', releaseSliderFocus);
 
-    btnFullscreen?.addEventListener('click', async () => {
+    fullscreenBtn?.addEventListener('click', async () => {
       if (!screenEl) return;
       try {
         if (document.fullscreenElement) {
@@ -2599,17 +2615,17 @@ const latest = allReleases[0];
           }
           await screenEl.requestFullscreen();
         }
-        syncFullscreenButton();
+        syncFullscreenState();
         focusEmulatorCanvas();
       } catch {
-        syncFullscreenButton();
+        syncFullscreenState();
         announce('No se pudo cambiar el modo de pantalla completa en este navegador.');
         focusEmulatorCanvas();
       }
     });
 
     window.addEventListener('pagehide', teardownEmulator);
-    syncFullscreenButton();
+    syncFullscreenState();
 
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
     const touchToggleBtn = document.getElementById('btn-touch-controls');
