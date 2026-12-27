@@ -1,165 +1,36 @@
 """Z80 cycle-budget stress tests, enemy-scaling benchmarks, and VRAM LUT verification."""
 
 import pytest
-from z80_harness import TradAmsVM
-
-# Amstrad CPC PAL frame timing (4 MHz Z80A, 312 lines x 64 us = 19,968 us -> 79,872 T-states)
-CPC_50HZ_FRAME_T = 79_872
-CPC_25HZ_FRAME_T = 159_744
-
-SPAWN_SLOTS = (
-    (12, 54),
-    (60, 54),
-    (12, 150),
-    (60, 150),
-    (24, 72),
-    (50, 72),
-    (24, 134),
-    (50, 134),
+from benchmark_scenarios import (
+    CPC_25HZ_FRAME_T,
+    CPC_50HZ_FRAME_T,
+    init_playfield,
+    run_bullet_hell_scenario,
+    run_burrower_boss_scenario,
+    run_enemy_scaling_scenario,
+    run_full_game_frame,
+    run_lv16_tactical_chaos_scenario,
+    run_micro_optimizations_scenario,
+    run_mine_blast_scenario,
+    run_overlord_enraged_scenario,
+    run_snake_boss_scenario,
+    spawn_n_active_enemies,
+    summarize_frames,
 )
-
-
-def spawn_n_active_enemies(vm: TradAmsVM, count: int) -> None:
-    """Populate 1..8 active common enemies (Bomber/Robot/Turret) across safe slots."""
-    base_def = vm.addr("all_defined_enemies")
-    sprites = (
-        vm.addr("ENEMY_BOMBER_SPRITE"),
-        vm.addr("ENEMY_ROBOT_SPRITE"),
-        vm.addr("ENEMY_TURRET_SPRITE"),
-    )
-    for slot in range(8):
-        addr = base_def + slot * 5
-        if slot >= count:
-            vm.write_u8(addr, 0)
-            continue
-        etype = slot % 3
-        spr = sprites[etype]
-        vm.write_u8(addr + 0, 1)
-        vm.write_u8(addr + 1, (spr >> 8) & 0xFF)
-        vm.write_u8(addr + 2, spr & 0xFF)
-        vm.write_u8(addr + 3, etype)
-        vm.write_u8(addr + 4, 0)
-
-        x, y = SPAWN_SLOTS[slot]
-        vm.call("get_enemy_position", c=slot)
-        p = vm.cpu.hl
-        vm.write_bytes(p, [x, 4, x, y, 16, y])
-
-        vm.call("get_enemy_skills", c=slot)
-        s = vm.cpu.hl
-        vm.write_bytes(s, [1, 2, 12, 12, 1, 20, 2, 12])
-
-    vm.write_u8(vm.addr("room_combat_locked"), 1)
-    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
-    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
-    vm.write_u8(vm.addr("dirty_groups"), vm.read_u8(vm.addr("dirty_groups")) | 0x04)
-    vm.call("rebuild_active_enemies_asm")
-
-
-def _init_playfield(vm: TradAmsVM, level: int, room_type: int) -> None:
-    """Reset player, room, objects, hazards, and LUT state for a clean benchmark frame."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("initialize_player_hud_asm")
-    vm.call("reset_objects_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("reset_blast_fx_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_special_room_asm")
-    vm.write_u8(vm.addr("actual_level"), level)
-    room_addr = vm.addr("actual_room")
-    vm.write_u8(room_addr + 0, 0x12)
-    vm.write_u8(room_addr + 1, 0x0F)
-    vm.write_u8(room_addr + 2, room_type)
-    vm.write_u8(room_addr + 3, 0)
-
-
-def run_full_game_frame(vm: TradAmsVM) -> dict[str, int]:
-    """Execute the exact game.s frame loop (update + collisions + 3 render passes + HUD + 50Hz audio)."""
-    update_fns = (
-        "update_attacks_asm",
-        "update_enemy_hazards_asm",
-        "update_player_mines_asm",
-        "update_blast_fx_asm",
-        "enemies_update_asm",
-        "player_update_asm",
-    )
-    collision_fns = (
-        "stairs_collision_asm",
-        "enemies_bullet_collision_asm",
-        "doors_collision_asm",
-        "objects_collision_asm",
-        "update_special_room_asm",
-        "player_enemies_collision_asm",
-        "check_room_clear_asm",
-    )
-    render_fns = (
-        "clean_moved_player_asm",
-        "redraw_room_floor_art_asm",
-        "draw_player_early_asm",
-        "draw_dirty_obstacles_asm",
-        "draw_stairs_asm",
-        "draw_special_room_asm",
-        "draw_objects_asm",
-        "draw_enemy_hazards_asm",
-        "draw_player_mines_asm",
-        "clean_moved_enemies_asm",
-        "redraw_room_floor_art_asm",
-        "draw_objects_asm",
-        "draw_all_enemies_asm",
-        "draw_front_mines_asm",
-        "draw_attack_asm",
-        "redraw_player_if_enemy_overlap_asm",
-    )
-    hud_fns = (
-        "hud_update_msg_asm",
-        "draw_player_hud_asm",
-        "hud_draw_boss_bar_asm",
-        "update_wall_hardware_asm",
-    )
-    audio_fns = (
-        "music_update_asm",
-        "sfx_update_asm",
-    )
-
-    t_upd = sum(vm.call(fn) for fn in update_fns)
-    t_col = sum(vm.call(fn) for fn in collision_fns)
-    t_ren = sum(vm.call(fn) for fn in render_fns)
-    t_hud = sum(vm.call(fn) for fn in hud_fns)
-    t_aud = sum(vm.call(fn) for fn in audio_fns)
-    total = t_upd + t_col + t_ren + t_hud + t_aud
-    return {
-        "update": t_upd,
-        "collisions": t_col,
-        "render": t_ren,
-        "hud": t_hud,
-        "audio": t_aud,
-        "total": total,
-    }
+from z80_harness import TradAmsVM
 
 
 def _report(label: str, frames: list[dict[str, int]]) -> tuple[int, int, int, int]:
     """Print steady-state and peak T-state telemetry and return summary metrics."""
-    totals = [f["total"] for f in frames]
-    mean_t = sum(totals) // len(totals)
-    peak_i = max(range(len(frames)), key=lambda i: frames[i]["total"])
-    peak = frames[peak_i]
-    steady = frames[1:] if len(frames) > 1 else frames
-    steady_totals = [f["total"] for f in steady]
-    steady_mean = sum(steady_totals) // len(steady_totals)
-    steady_peak = max(steady_totals)
-    pct_50 = steady_mean * 100.0 / CPC_50HZ_FRAME_T
-    fps_est = 50.0 * CPC_50HZ_FRAME_T / max(1, steady_mean)
+    summary = summarize_frames(frames)
+    peak = summary["peakFrame"]
     print(
-        f"\n[PERF] {label}: steady_mean={steady_mean:,}T (~{min(50.0, fps_est):.1f} FPS, {pct_50:.1f}% of 50Hz) "
-        f"steady_peak={steady_peak:,}T frame0_peak={peak['total']:,}T "
+        f"\n[PERF] {label}: steady_mean={summary['steadyMeanT']:,}T (~{summary['estFps']:.1f} FPS, {summary['pct50Hz']:.1f}% of 50Hz) "
+        f"steady_peak={summary['steadyPeakT']:,}T frame0_peak={peak['total']:,}T "
         f"[upd={peak['update']:,} col={peak['collisions']:,} ren={peak['render']:,} "
         f"hud={peak['hud']:,} aud={peak['audio']:,}]"
     )
-    return mean_t, peak["total"], steady_mean, steady_peak
+    return summary["meanT"], summary["peakT"], summary["steadyMeanT"], summary["steadyPeakT"]
 
 
 def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
@@ -179,25 +50,35 @@ def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
     assert peak_audio < 4_000
 
 
+def test_perf_audio_isr_muted_50hz_overhead(vm: TradAmsVM) -> None:
+    """Verify steady-state muted 300Hz music (6x) + 50Hz SFX (1x) ISR cost stays under 750 T-states/frame."""
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("music_update_asm")
+    vm.call("sfx_play_explosion_asm")
+    vm.write_u8(vm.addr("audio_muted"), 1)
+
+    # First muted frame latches PSG silence once
+    for _ in range(6):
+        vm.call("music_update_asm")
+    vm.call("sfx_update_asm")
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
+
+    # Measure steady-state muted cost across full 50Hz frames (6x 300Hz + 1x 50Hz)
+    peak_muted = 0
+    for _ in range(6):
+        t_frame = sum(vm.call("music_update_asm") for _ in range(6)) + vm.call("sfx_update_asm")
+        peak_muted = max(peak_muted, t_frame)
+
+    print(
+        f"\n[PERF] Muted Audio 50Hz ISR (6x 300Hz music + 1x 50Hz SFX): "
+        f"steady_peak={peak_muted:,}T ({peak_muted*100/CPC_50HZ_FRAME_T:.2f}% of 50Hz)"
+    )
+    assert peak_muted < 750, f"Muted 50Hz audio ISR took {peak_muted}T (expected <750T)"
+
+
 def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
     """Verify Lv 16 tactical room with 4 obstacles, 4 enemies, 3x shots, dash, and mine stays within 25Hz budget."""
-    _init_playfield(vm, level=16, room_type=1)  # CONNECTOR_ROOM
-    vm.call("music_set_theme_asm", a=0)
-    vm.call("setup_room_obstacles")
-    vm.call("set_enemies_room_asm")
-    vm.write_u8(vm.addr("player_shot_flags"), 0x07)  # PIERCE | PARABOLIC | BOUNCE
-    vm.write_u8(vm.addr("player_bag") + 2, 5)  # 5 mines
-
-    frames = []
-    for f in range(8):
-        # Move right + shoot + dash on frame 0 + mine on frame 2
-        action = 0x04 | 0x10  # RIGHT + SPACE
-        if f == 0:
-            action |= 0x80  # DASH
-        if f == 2:
-            action |= 0x40  # MINE
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_lv16_tactical_chaos_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv16 Tactical Chaos (4 obs + 4 enemies + 3x shots + dash + mine)", frames
@@ -210,15 +91,7 @@ def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
 
 def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
     """Verify Lv 15 Snake boss (6 segments + shots + Boss HP bar) stays within 25Hz steady-state budget."""
-    _init_playfield(vm, level=15, room_type=9)  # BOSSES_ROOM
-    vm.call("music_set_theme_asm", a=2)
-    vm.call("set_snake_boss_asm")
-    vm.write_u8(vm.addr("player_shot_flags"), 0x05)  # PIERCE | BOUNCE
-
-    frames = []
-    for _ in range(10):
-        vm.write_u8(vm.addr("actual_action"), 0x08 | 0x10)  # LEFT + SPACE
-        frames.append(run_full_game_frame(vm))
+    frames = run_snake_boss_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv15 Snake Boss (6 entities + shots + Boss HP bar)", frames
@@ -231,17 +104,7 @@ def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
 
 def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
     """Verify Lv 16 Mainframe Overlord Enraged stays within 25Hz steady-state budget."""
-    _init_playfield(vm, level=16, room_type=9)  # BOSSES_ROOM
-    vm.call("music_set_theme_asm", a=2)
-    vm.call("set_overlord_boss_asm")
-    vm.write_u8(vm.addr("overlord_enraged"), 1)
-    vm.call("get_enemy_skills", c=0)
-    vm.write_u8(vm.cpu.hl + 2, 40)  # Trigger Boss HP bar + RAGE label
-
-    frames = []
-    for _ in range(10):
-        vm.write_u8(vm.addr("actual_action"), 0x04 | 0x10)  # RIGHT + SPACE
-        frames.append(run_full_game_frame(vm))
+    frames = run_overlord_enraged_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv16 Mainframe Overlord Enraged (3x1 + RAGE HP bar)", frames
@@ -254,18 +117,7 @@ def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
 
 def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
     """Verify Lv 14 Burrower boss (3x1 + shots + mine + HP bar) stays within 25Hz steady-state budget."""
-    _init_playfield(vm, level=14, room_type=9)  # BOSSES_ROOM
-    vm.call("music_set_theme_asm", a=2)
-    vm.call("set_burrower_boss_asm")
-    vm.write_u8(vm.addr("player_bag") + 2, 3)
-
-    frames = []
-    for f in range(10):
-        action = 0x02 | 0x10  # UP + SPACE
-        if f == 1:
-            action |= 0x40  # MINE
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_burrower_boss_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv14 Burrower Boss (3x1 + shots + mine + HP bar)", frames
@@ -278,21 +130,9 @@ def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
 
 def test_perf_stress_mine_blast_worst_case_spike(vm: TradAmsVM) -> None:
     """Verify a single mine destroying 4 clustered obstacles completes within frame spike bounds."""
-    _init_playfield(vm, level=12, room_type=1)
-    obs_addr = vm.addr("room_obstacles")
-    vm.write_u8(vm.addr("room_obstacles_count"), 4)
-    # Cluster all 4 obstacles around (36, 90) so a single mine blasts all 4 at once
-    vm.write_bytes(obs_addr + 0, [30, 4, 30, 84, 16, 84])
-    vm.write_bytes(obs_addr + 6, [40, 4, 40, 84, 16, 84])
-    vm.write_bytes(obs_addr + 12, [30, 4, 30, 100, 16, 100])
-    vm.write_bytes(obs_addr + 18, [40, 4, 40, 100, 16, 100])
-
-    # Place 1 active mine with timer=1 about to detonate at (35, 92)
-    mines_addr = vm.addr("player_mines")
-    vm.write_bytes(mines_addr, [1, 1, 35, 2, 35, 92, 8, 92])
-
-    frame = run_full_game_frame(vm)
-    _report("Mine Blast Worst-Case Spike (4 obstacles destroyed simultaneously)", [frame])
+    frames = run_mine_blast_scenario(vm)
+    frame = frames[0]
+    _report("Mine Blast Worst-Case Spike (4 obstacles destroyed simultaneously)", frames)
     assert vm.read_u8(vm.addr("room_obstacles_count")) == 0
     assert frame["update"] < 50_000
     assert frame["total"] < 280_000
@@ -303,17 +143,7 @@ def test_perf_scaling_1_to_8_enemies_with_player_and_bullets(
     vm: TradAmsVM, enemy_count: int
 ) -> None:
     """Verify frame time scaling from 1 to 8 simultaneous active enemies with obstacles and shots."""
-    _init_playfield(vm, level=16, room_type=1)
-    vm.call("music_set_theme_asm", a=0)
-    vm.call("setup_room_obstacles")
-    spawn_n_active_enemies(vm, enemy_count)
-    vm.write_u8(vm.addr("player_shot_flags"), 0x05)  # PIERCE | BOUNCE
-
-    frames = []
-    for f in range(8):
-        action = (0x04 if f % 2 == 0 else 0x08) | 0x10  # strafe + shoot
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_enemy_scaling_scenario(vm, enemy_count)
 
     _, _, steady_mean, steady_peak = _report(f"Scaling {enemy_count} enemies + 4 obs + shots", frames)
     # Even at hard engine cap of 8 simultaneous enemies, steady-state stays playable (< 2x 25Hz ceiling)
@@ -323,33 +153,7 @@ def test_perf_scaling_1_to_8_enemies_with_player_and_bullets(
 
 def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
     """Verify saturated projectile load (6 enemy bullets + 3 mines + 4 enemies + dash) stays within 25Hz."""
-    _init_playfield(vm, level=16, room_type=1)
-    vm.call("music_set_theme_asm", a=0)
-    vm.call("setup_room_obstacles")
-    spawn_n_active_enemies(vm, 4)
-    vm.write_u8(vm.addr("player_shot_flags"), 0x07)
-    vm.write_u8(vm.addr("player_bag") + 2, 3)
-
-    # Saturate all 6 enemy hazard slots with active bullets
-    for slot in range(6):
-        vm.call(
-            "spawn_enemy_bullet_asm",
-            d=16 + slot * 8,
-            e=56 + (slot % 3) * 28,
-            b=1 if slot % 2 == 0 else 255,
-            c=0 if slot < 3 else 2,
-        )
-
-    # Place 3 player mines (MAX_PLAYER_MINES = 3)
-    mines_addr = vm.addr("player_mines")
-    for m in range(3):
-        vm.write_bytes(mines_addr + m * 8, [1, 30, 20 + m * 14, 2, 20 + m * 14, 110, 8, 110])
-
-    frames = []
-    for f in range(8):
-        action = 0x04 | 0x10 | (0x80 if f == 0 else 0x00)
-        vm.write_u8(vm.addr("actual_action"), action)
-        frames.append(run_full_game_frame(vm))
+    frames = run_bullet_hell_scenario(vm)
 
     _, _, steady_mean, steady_peak = _report(
         "Bullet Hell (6 enemy bullets + 3 mines + 4 enemies + player dash/shots)", frames
@@ -360,32 +164,14 @@ def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
 
 def test_perf_micro_optimizations_impact(vm: TradAmsVM) -> None:
     """Verify fast-path cycle savings for floor_heal, dirty_groups, boss HP bar, and ZX7B decrunch."""
-    _init_playfield(vm, level=8, room_type=1)
-
-    # 1. Floor heal idle vs dirty
-    vm.write_u8(vm.addr("floor_heal_needed"), 0)
-    t_floor_idle = vm.call("redraw_room_floor_art_asm")
-    vm.write_u8(vm.addr("floor_heal_needed"), 1)
-    t_floor_dirty = vm.call("redraw_room_floor_art_asm")
-
-    # 2. Observer dirty_groups skip vs active object draw
-    vm.write_u8(vm.addr("dirty_groups"), 0x00)
-    t_obj_skip = vm.call("draw_objects_asm")
-    vm.write_u8(vm.addr("dirty_groups"), 0x02)
-    t_obj_draw = vm.call("draw_objects_asm")
-
-    # 3. Boss HP bar dirty skip vs redraw
-    vm.write_u8(vm.addr("actual_room") + 2, 9)
-    vm.call("set_overlord_boss_asm")
-    t_bar_draw = vm.call("hud_draw_boss_bar_asm")
-    t_bar_skip = vm.call("hud_draw_boss_bar_asm")
-
-    # 4. ZX7B boss decrunch
-    t_zx7b = vm.call(
-        "cpct_zx7b_decrunch_s_asm",
-        hl=vm.addr("JUMPER_PACK_ZX7B_END"),
-        de=0xA17F,
-    )
+    timings = run_micro_optimizations_scenario(vm)
+    t_floor_idle = timings["floor_idle"]
+    t_floor_dirty = timings["floor_dirty"]
+    t_obj_skip = timings["obj_skip"]
+    t_obj_draw = timings["obj_draw"]
+    t_bar_draw = timings["bar_draw"]
+    t_bar_skip = timings["bar_skip"]
+    t_zx7b = timings["zx7b"]
 
     print(
         f"\n[PERF] Micro-optimizations: floor_heal({t_floor_idle}T vs {t_floor_dirty}T) | "
@@ -434,7 +220,7 @@ def _spawn_typed_enemies(vm: TradAmsVM, types_and_dims: list[tuple[int, str, int
 
 def test_perf_mixed_bloque_c_6_enemies(vm: TradAmsVM) -> None:
     """Verify mixed Bloque C+ enemy roster (Hopper, Mole, Charger, Sentinel) stays within cycle bounds."""
-    _init_playfield(vm, level=12, room_type=1)
+    init_playfield(vm, level=12, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
     _spawn_typed_enemies(
@@ -465,7 +251,7 @@ def test_perf_mixed_bloque_c_6_enemies(vm: TradAmsVM) -> None:
 
 def test_perf_hopper_mole_chaos_4v4(vm: TradAmsVM) -> None:
     """Verify 8 modular Bloque C+ enemies (4 Hoppers + 4 Moles) stay within cycle bounds."""
-    _init_playfield(vm, level=16, room_type=1)
+    init_playfield(vm, level=16, room_type=1)
     vm.call("music_set_theme_asm", a=0)
     vm.call("setup_room_obstacles")
     _spawn_typed_enemies(
@@ -498,7 +284,7 @@ def test_perf_hopper_mole_chaos_4v4(vm: TradAmsVM) -> None:
 
 def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -> None:
     """Verify draw_dirty_obstacles_asm exits in <30T when clean and redraws only 1 hit obstacle out of 8."""
-    _init_playfield(vm, level=16, room_type=1)
+    init_playfield(vm, level=16, room_type=1)
     obs_addr = vm.addr("room_obstacles")
     vm.write_u8(vm.addr("room_obstacles_count"), 8)
     coords = (
@@ -521,6 +307,7 @@ def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -
 
     # Place 1 enemy bullet at (39, 62) moving right (+1, 0) into obstacle slot 2 at (40, 58)
     vm.write_bytes(vm.addr("enemy_hazards"), [1, 1, 0, 45, 39, 1, 39, 62, 4, 62])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
     t_upd = vm.call("update_enemy_hazards_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == (1 << 2)
 
@@ -537,7 +324,7 @@ def test_perf_dirty_obstacles_clean_fast_exit_and_single_redraw(vm: TradAmsVM) -
 
 def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     """Verify constant-time get_attack_position across slots 0..9, idle early-outs, and active_attack_count guards."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     base_pos = vm.addr("all_attack_position")
 
     # 1. Constant-time get_attack_position across slots 0..9 + register preservation
@@ -603,4 +390,373 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("active_attack_count")) == 1
     vm.call("reset_attacks_asm")
     assert vm.read_u8(vm.addr("active_attack_count")) == 0
+
+
+def test_perf_active_enemy_dirty_gate_and_death_rebuild(vm: TradAmsVM) -> None:
+    """Verify steady-state ensure_active_enemies_asm skips 8-slot scans and rebuilds on death."""
+    init_playfield(vm, level=8, room_type=1)
+    spawn_n_active_enemies(vm, 4)
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 4
+
+    # Clean path must early-out in < 75T while preserving BC/DE/HL/IX/IY and returning count in A
+    t_clean = vm.call(
+        "ensure_active_enemies_asm",
+        bc=0x1122,
+        de=0x3344,
+        hl=0x5566,
+        ix=0x7788,
+        iy=0x99AA,
+    )
+    assert vm.cpu.a == 4
+    assert vm.cpu.bc == 0x1122
+    assert vm.cpu.de == 0x3344
+    assert vm.cpu.hl == 0x5566
+    assert vm.cpu.ix == 0x7788
+    assert vm.cpu.iy == 0x99AA
+    assert t_clean < 75, f"ensure_active_enemies_asm clean path took {t_clean}T (expected <75T)"
+
+    # Dirty path executes full rebuild and clears active_enemies_dirty
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+    t_dirty = vm.call("ensure_active_enemies_asm")
+    assert vm.cpu.a == 4
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert t_dirty > t_clean * 4
+
+    # Killing an enemy in enemies_update_asm marks dirty and rebuilds active_enemy_count on exit
+    vm.call("get_enemy_skills", c=2)
+    vm.write_u8(vm.cpu.hl + 2, 0)
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+
+
+def test_perf_hazard_and_mine_zero_count_early_outs(vm: TradAmsVM) -> None:
+    """Verify zero-count early-outs in hazards.s and enemy_hazards_active lifecycle."""
+    init_playfield(vm, level=8, room_type=1)
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 0
+    assert vm.read_u8(vm.addr("player_mines_active")) == 0
+
+    t_eh_upd = vm.call("update_enemy_hazards_asm")
+    t_eh_drw = vm.call("draw_enemy_hazards_asm")
+    t_pm_upd = vm.call("update_player_mines_asm")
+    assert t_eh_upd < 50, f"update_enemy_hazards_asm idle too slow: {t_eh_upd}T"
+    assert t_eh_drw < 50, f"draw_enemy_hazards_asm idle too slow: {t_eh_drw}T"
+    assert t_pm_upd < 50, f"update_player_mines_asm idle too slow: {t_pm_upd}T"
+
+    # Spawn 1 enemy bullet and 1 enemy mine -> enemy_hazards_active == 2
+    shooter = 0x9000
+    vm.write_entity(shooter, x=36, w=4, y=80, h=16)
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=0)
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 1
+    vm.call("spawn_enemy_mine_asm", iy=shooter)
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 2
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 1
+
+    # Expire both hazards -> counter returns to 0 cleanly
+    hz = vm.addr("enemy_hazards")
+    vm.write_u8(hz + 3, 1)
+    vm.write_u8(hz + 10 + 3, 1)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 0
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 0
+
+
+def test_perf_bomber_slot_staggering_spreads_updates(vm: TradAmsVM) -> None:
+    """Verify multiple ENEMY_BOMBER units update on staggered frames instead of synchronizing."""
+    init_playfield(vm, level=8, room_type=1)
+    base = vm.addr("all_defined_enemies")
+    spr = vm.addr("ENEMY_BOMBER_SPRITE")
+    bomber_slots = (0, 3, 6)
+    coords = ((16, 60), (40, 60), (60, 120))
+    for slot, (x, y) in zip(bomber_slots, coords):
+        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=x, w=4, y=y, h=16, lx=x, ly=y)
+        vm.call("get_enemy_skills", c=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 12, 12, 1, 20, 2, 12])
+        vm.write_u8(vm.addr("enemy_attack_timer") + slot, 10)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("miner_ai_tick"), 2)
+
+    # Track which bomber slots decrement their attack timer on each of 3 consecutive frames
+    active_per_frame: list[list[int]] = []
+    for _ in range(3):
+        before = [vm.read_u8(vm.addr("enemy_attack_timer") + s) for s in bomber_slots]
+        vm.call("enemies_update_asm")
+        after = [vm.read_u8(vm.addr("enemy_attack_timer") + s) for s in bomber_slots]
+        ran = [s for s, b, a in zip(bomber_slots, before, after) if a != b]
+        active_per_frame.append(ran)
+
+    assert all(len(ran) == 1 for ran in active_per_frame), (
+        f"Expected 1 bomber per frame across 3 ticks, got {active_per_frame}"
+    )
+    assert sorted(ran[0] for ran in active_per_frame) == list(bomber_slots)
+
+
+def test_perf_overlord_patrol_suppresses_center_emblem_redraws(vm: TradAmsVM) -> None:
+    """Verify Overlord patrol over X=34..44 uses fast draw and skips EMBLEM_BOSS_SKULL redraws."""
+    init_playfield(vm, level=16, room_type=9)
+    vm.clear_playfield_vram()
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
+
+    # Patrol 1 step from X=34 -> X=35 (directly overlapping center emblem X=35..45, Y=86..114)
+    vm.write_u8(vm.addr("overlord_dir_x"), 1)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("overlord_state_machine")
+    vm.call("clean_moved_enemies_asm")
+
+    # Overlord should have taken _cme_fast_draw (not deferred to draw_all_enemies_asm)
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    # redraw_room_floor_art_asm must suppress bit 6 while Overlord is active and exit fast
+    t_floor = vm.call("redraw_room_floor_art_asm")
+    assert t_floor < 150, f"Overlord center-emblem heal was not suppressed: {t_floor}T"
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+
+def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None:
+    """Verify draw_all_enemies_asm sorts by cached Y (Snake Head=255 last) and clears _dae_draw_count when clean."""
+    init_playfield(vm, level=15, room_type=9)
+    vm.clear_playfield_vram()
+    base = vm.addr("all_defined_enemies")
+    spr = vm.addr("ENEMY_ROBOT_SPRITE")
+    # Slot 0: Snake Head at Y=50 (must sort LAST with priority 255)
+    # Slot 1: Robot at Y=140, Slot 2: Robot at Y=60, Slot 3: Robot at Y=100
+    specs = [
+        (0, 5, 50),
+        (1, 1, 140),
+        (2, 1, 60),
+        (3, 1, 100),
+    ]
+    for slot, etype, y in specs:
+        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, etype, 0])
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=16 + slot * 12, w=4, y=y, h=16, lx=16 + slot * 12, ly=y)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x0F)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+
+    assert vm.read_u8(vm.addr("_dae_draw_count")) == 4
+    order = list(vm.read_bytes(vm.addr("enemy_draw_order"), 4))
+    assert order == [2, 3, 1, 0], f"Expected Y-sorted order [2, 3, 1, 0], got {order}"
+
+    # Clean call clears _dae_draw_count to 0 so draw_front_mines_asm skips stale checks
+    vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(vm.addr("_dae_draw_count")) == 0
+
+
+def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: TradAmsVM) -> None:
+    """Verify mark_overlap_dirty_entity_asm register preservation, early-outs, and exact 7-callee parity."""
+    init_playfield(vm, level=8, room_type=1)
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+
+    # Place player at (36, 92, 4x16)
+    p_addr = vm.addr("player_position")
+    vm.write_entity(p_addr, x=36, w=4, y=92, h=16, lx=36, ly=92)
+
+    # Place 1 free object at (20, 80) and 1 priced object at (52, 80)
+    vm.call("set_object_screen_asm", de=(6 << 8), bc=(80 << 8) | 20)
+    vm.call("set_priced_object_screen_asm", de=(7 << 8) | 5, bc=(80 << 8) | 52)
+
+    # Place 2 active enemies: slot 0 at (14, 64), slot 1 at (60, 128)
+    base_def = vm.addr("all_defined_enemies")
+    spr = vm.addr("ENEMY_BOMBER_SPRITE")
+    for slot, (ex, ey) in ((0, (14, 64)), (1, (60, 128))):
+        vm.write_bytes(base_def + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=ex, w=4, y=ey, h=16)
+
+    # Place 1 enemy mine at (26, 130) and 1 player mine at (46, 130)
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+    vm.write_bytes(vm.addr("enemy_hazards"), [2, 0, 0, 0, 26, 2, 26, 130, 8, 130])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.write_bytes(vm.addr("player_mines"), [1, 30, 46, 2, 46, 130, 8, 130])
+
+    # Enable stairs at (38, 150) and special room mode
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.write_entity(vm.addr("exit_position"), x=38, w=4, y=150, h=16)
+    vm.write_u8(vm.addr("sr_mode"), 1)
+
+    probe = 0x7000
+    vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
+
+    # 1. Full register preservation on mark_overlap_dirty_entity_asm
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+    vm.call(
+        "mark_overlap_dirty_entity_asm",
+        af=0x5A3D,
+        bc=0x1234,
+        de=0x5678,
+        hl=probe,
+        ix=0x9ABC,
+        iy=0xDEF0,
+    )
+    assert vm.cpu.af == 0x5A3D
+    assert vm.cpu.bc == 0x1234
+    assert vm.cpu.de == 0x5678
+    assert vm.cpu.hl == probe
+    assert vm.cpu.ix == 0x9ABC
+    assert vm.cpu.iy == 0xDEF0
+    assert (vm.read_u8(vm.addr("floor_heal_needed")) & 0x40) != 0  # center emblem
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0       # special room zone
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1          # overlaps player
+
+    # 2. Player self-clean check: passing player_position must NOT set player_dirty_after
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.call("mark_overlap_dirty_entity_asm", hl=p_addr)
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+
+    # 3. Early-out on player_dirty_after != 0 preserves existing non-zero value
+    vm.write_u8(vm.addr("player_dirty_after"), 2)
+    vm.call("mark_overlap_dirty_entity_asm", hl=probe)
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 2
+
+    # 4. Early-out on floor_heal_needed == 0x7F and check_floor_decor_overlap_asm non-mutating query
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    vm.call("check_floor_decor_overlap_asm", hl=probe)
+    assert (vm.cpu.af >> 8) == 0x40
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x7F
+    miss_ent = 0x7010
+    vm.write_entity(miss_ent, x=20, w=4, y=60, h=8, lx=20, ly=60)
+    vm.call("check_floor_decor_overlap_asm", hl=miss_ent)
+    assert (vm.cpu.af >> 8) == 0
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x7F
+
+    # 5. Exact parity for special rooms including 8-bit wrap boundary cases
+    special_cases = (
+        (0, 0),
+        (50, 2),
+        (50, 3),
+        (123, 1),
+        (124, 16),
+        (120, 140),  # 8-bit wrap: 120 + 140 = 260 -> 4 (must hit!)
+        (1, 255),    # 8-bit wrap: 1 + 255 = 256 -> 0 (must hit!)
+        (0, 255),
+    )
+    for ly, h in special_cases:
+        vm.write_entity(probe, x=20, w=4, y=ly, h=h, lx=20, ly=ly)
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=probe)
+        expected_bit0 = vm.read_u8(vm.addr("dirty_groups")) & 0x01
+
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.call("mark_overlap_dirty_entity_asm", hl=probe)
+        actual_bit0 = vm.read_u8(vm.addr("dirty_groups")) & 0x01
+        assert actual_bit0 == expected_bit0, f"special parity mismatch for ly={ly}, h={h}"
+
+    # 6. Parity across objects (including priced +12px tag), enemies, stairs, and mines
+    rects = (
+        (20, 4, 80, 16),    # free object
+        (52, 4, 100, 8),    # priced object +12px tag zone
+        (14, 4, 64, 16),    # enemy slot 0
+        (60, 4, 128, 16),   # enemy slot 1
+        (38, 4, 150, 16),   # stairs
+        (26, 2, 130, 8),    # enemy mine
+        (46, 2, 130, 8),    # player mine
+        (22, 4, 150, 8),    # empty miss
+    )
+    for lx, w, ly, h in rects:
+        vm.write_entity(probe, x=lx, w=w, y=ly, h=h, lx=lx, ly=ly)
+
+        # Reference via public individual callees (plus stairs check)
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+        vm.write_u8(vm.addr("enemy_hazards") + 1, 0)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=probe)
+        vm.call("mark_objects_dirty_if_overlap_asm", hl=probe)
+        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        vm.call("mark_mines_dirty_if_overlap_asm", hl=probe)
+        exp_dg = vm.read_u8(vm.addr("dirty_groups")) & 0x07
+        exp_edm = vm.read_u8(vm.addr("enemy_dirty_mask"))
+        exp_pm = vm.read_u8(vm.addr("player_mine_dirty_mask"))
+        exp_eh = vm.read_u8(vm.addr("enemy_hazards") + 1)
+
+        # Actual via mark_overlap_dirty_entity_asm
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+        vm.write_u8(vm.addr("enemy_hazards") + 1, 0)
+        vm.call("mark_overlap_dirty_entity_asm", hl=probe)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x07) == exp_dg, f"dirty_groups mismatch at {(lx, w, ly, h)}"
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == exp_edm, f"enemy_dirty_mask mismatch at {(lx, w, ly, h)}"
+        assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == exp_pm, f"player_mine mismatch at {(lx, w, ly, h)}"
+        assert vm.read_u8(vm.addr("enemy_hazards") + 1) == exp_eh, f"enemy_hazard mismatch at {(lx, w, ly, h)}"
+        stairs_hit = (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0
+        assert stairs_hit == (lx == 38 and ly == 150)
+
+
+def test_perf_mark_overlap_dirty_entity_tstate_ceilings(vm: TradAmsVM) -> None:
+    """Enforce T-state ceilings for mark_overlap_dirty_entity_asm across cold and already-dirty scenarios."""
+    init_playfield(vm, level=8, room_type=1)
+    probe = 0x7000
+    vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
+
+    # 1. Empty room: cold vs already-dirty
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    t_empty_cold = vm.call("mark_overlap_dirty_entity_asm", hl=probe)
+
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    vm.write_u8(vm.addr("dirty_groups"), 0x0F)
+    vm.write_u8(vm.addr("player_dirty_after"), 1)
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    t_empty_dirty = vm.call("mark_overlap_dirty_entity_asm", hl=probe)
+
+    # 2. Active combat room (4 enemies, 2 objects, 1 enemy mine, 1 player mine, stairs, special room)
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("set_object_screen_asm", de=(6 << 8), bc=(80 << 8) | 20)
+    vm.call("set_object_screen_asm", de=(7 << 8), bc=(120 << 8) | 50)
+    base_def = vm.addr("all_defined_enemies")
+    spr = vm.addr("ENEMY_BOMBER_SPRITE")
+    for slot in range(4):
+        vm.write_bytes(base_def + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=14 + slot * 14, w=4, y=64 + slot * 16, h=16)
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+    vm.write_bytes(vm.addr("enemy_hazards"), [2, 0, 0, 0, 22, 2, 22, 90, 8, 90])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.write_bytes(vm.addr("player_mines"), [1, 30, 52, 2, 52, 100, 8, 100])
+    vm.write_u8(vm.addr("sr_mode"), 1)
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.write_entity(vm.addr("exit_position"), x=38, w=4, y=94, h=16)
+
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    t_combat_cold = vm.call("mark_overlap_dirty_entity_asm", hl=probe)
+
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    vm.write_u8(vm.addr("dirty_groups"), 0x0F)
+    vm.write_u8(vm.addr("player_dirty_after"), 1)
+    t_combat_dirty = vm.call("mark_overlap_dirty_entity_asm", hl=probe)
+
+    print(
+        f"\n[PERF] mark_overlap_dirty_entity_asm: "
+        f"empty({t_empty_cold}T cold / {t_empty_dirty}T dirty) | "
+        f"combat({t_combat_cold}T cold / {t_combat_dirty}T dirty)"
+    )
+    assert t_empty_cold < 2_500, f"empty_cold too slow: {t_empty_cold}T"
+    assert t_empty_dirty < 2_000, f"empty_dirty too slow: {t_empty_dirty}T"
+    assert t_combat_cold < 5_400, f"combat_cold too slow: {t_combat_cold}T"
+    assert t_combat_dirty < 3_300, f"combat_dirty too slow: {t_combat_dirty}T"
+    assert t_empty_cold - t_empty_dirty >= 450, (
+        f"Expected >=450T early-out savings in empty room ({t_empty_cold}T vs {t_empty_dirty}T)"
+    )
+    assert t_combat_cold - t_combat_dirty >= 1_800, (
+        f"Expected >=1800T early-out savings in combat room ({t_combat_cold}T vs {t_combat_dirty}T)"
+    )
+
 
