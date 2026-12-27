@@ -3,13 +3,10 @@ import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButto
 import { buildKeycapAccessibleName } from '../utils/controlsA11y';
 ---
 
-<div
+<dialog
   id="controls-modal-overlay"
-  class="controls-modal-overlay"
-  role="dialog"
-  aria-modal="true"
+  class="controls-modal-dialog"
   aria-labelledby="controls-modal-title"
-  hidden
 >
   <div class="controls-modal" data-purpose="controls-modal">
     <div class="controls-modal-header">
@@ -36,9 +33,9 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
         <button type="button" class="preset-btn" data-preset="flechas" aria-pressed="false" data-i18n="modal.presetArrows">
           Flechas
         </button>
-        <button type="button" class="preset-btn" data-preset="personalizado" aria-pressed="false" data-i18n="modal.presetCustom">
+        <span class="preset-badge" data-preset="personalizado" data-i18n="modal.presetCustom">
           Personalizado
-        </button>
+        </span>
       </div>
 
       <div class="controller-status-bar">
@@ -55,6 +52,7 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
             role="tab"
             aria-selected="true"
             aria-controls="panel-teclado"
+            tabindex="0"
             data-tab="teclado"
             data-i18n="modal.tabKeyboard"
           >
@@ -67,6 +65,7 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
             role="tab"
             aria-selected="false"
             aria-controls="panel-mando"
+            tabindex="-1"
             data-tab="mando"
             data-i18n="modal.tabGamepad"
           >
@@ -198,22 +197,26 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
       </button>
     </div>
   </div>
-</div>
+</dialog>
 
 <style>
-  .controls-modal-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 900;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
+  dialog.controls-modal-dialog {
+    width: calc(100% - 32px);
+    max-width: 520px;
+    max-height: calc(100vh - 32px);
+    margin: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+  }
+  dialog.controls-modal-dialog:not([open]) {
+    display: none;
+  }
+  dialog.controls-modal-dialog::backdrop {
     background: rgba(3, 7, 11, 0.72);
     backdrop-filter: blur(2px);
-  }
-  .controls-modal-overlay[hidden] {
-    display: none;
   }
   .controls-modal {
     width: 100%;
@@ -291,6 +294,27 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
     border-color: var(--btn-border-hover);
   }
   .preset-btn.active {
+    border-color: var(--accent);
+    background: rgba(18, 53, 36, 0.7);
+    color: #6ee7b7;
+    font-weight: 700;
+  }
+  .preset-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+    min-height: 34px;
+    border-radius: 5px;
+    border: 1px dashed var(--btn-border);
+    background: rgba(15, 23, 42, 0.6);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: default;
+    user-select: none;
+  }
+  .preset-badge.active {
+    border-style: solid;
     border-color: var(--accent);
     background: rgba(18, 53, 36, 0.7);
     color: #6ee7b7;

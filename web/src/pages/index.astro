@@ -3492,7 +3492,7 @@ const latest = allReleases[0];
     // Controls Configuration, Keyboard Remapping & Gamepad API Bridge
     // =========================================================================
     const controlsBtn = document.getElementById('btn-controls') as HTMLButtonElement | null;
-    const modalOverlay = document.getElementById('controls-modal-overlay') as HTMLElement | null;
+    const modalOverlay = document.getElementById('controls-modal-overlay') as HTMLDialogElement | null;
     const closeModalBtn = document.getElementById('controls-close-btn') as HTMLButtonElement | null;
     const resetModalBtn = document.getElementById('controls-reset-btn') as HTMLButtonElement | null;
     const saveModalBtn = document.getElementById('controls-save-btn') as HTMLButtonElement | null;
@@ -3504,6 +3504,8 @@ const latest = allReleases[0];
     const panelTeclado = document.getElementById('panel-teclado') as HTMLElement | null;
     const panelMando = document.getElementById('panel-mando') as HTMLElement | null;
     const presetButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.preset-btn'));
+    const customPresetBadge = document.querySelector<HTMLElement>('.preset-badge[data-preset="personalizado"]');
+    const inputTablist = modalOverlay?.querySelector<HTMLElement>('[role="tablist"]') ?? null;
     const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.input-tab-btn'));
     const kbButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-kb-action]'));
     const gpButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-gp-action]'));
@@ -3526,6 +3528,8 @@ const latest = allReleases[0];
 
     let config: ControlsConfig = loadControlsConfig();
     let isModalOpen = false;
+    let pendingAnnounceClose = false;
+    let suppressNextDialogCancel = false;
     let activeTab: 'teclado' | 'mando' = 'teclado';
     let capturingKbAction: ActionId | null = null;
     let capturingGpAction: ActionId | null = null;
@@ -3577,6 +3581,15 @@ const latest = allReleases[0];
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       });
+      if (customPresetBadge) {
+        const isCustom = config.preset === 'personalizado';
+        customPresetBadge.classList.toggle('active', isCustom);
+        if (isCustom) {
+          customPresetBadge.setAttribute('aria-current', 'true');
+        } else {
+          customPresetBadge.removeAttribute('aria-current');
+        }
+      }
 
       kbButtons.forEach((btn) => {
         const actionId = btn.dataset.kbAction as ActionId | undefined;
@@ -3628,22 +3641,28 @@ const latest = allReleases[0];
       }
     }
 
-    function switchTab(nextTab: 'teclado' | 'mando') {
+    function switchTab(nextTab: 'teclado' | 'mando', options: { focusTab?: boolean } = {}) {
       activeTab = nextTab;
       capturingKbAction = null;
       capturingGpAction = null;
       stopGamepadLoop();
       setFeedback(null);
 
+      let selectedBtn: HTMLButtonElement | null = null;
       tabButtons.forEach((btn) => {
         const isSelected = btn.dataset.tab === nextTab;
         btn.classList.toggle('active', isSelected);
         btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        btn.setAttribute('tabindex', isSelected ? '0' : '-1');
+        if (isSelected) selectedBtn = btn;
       });
 
       if (panelTeclado) panelTeclado.hidden = nextTab !== 'teclado';
       if (panelMando) panelMando.hidden = nextTab !== 'mando';
       renderModalState();
+      if (options.focusTab) {
+        (selectedBtn as HTMLButtonElement | null)?.focus();
+      }
     }
 
     function getConnectedGamepad(): Gamepad | null {
@@ -3675,41 +3694,15 @@ const latest = allReleases[0];
       }
     }
 
-    function getModalFocusableElements(): HTMLElement[] {
-      if (!modalOverlay) return [];
-      const candidates = Array.from(
-        modalOverlay.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      return candidates.filter((el) => !el.hidden && el.offsetParent !== null);
-    }
-
-    function openControlsModal() {
-      if (!modalOverlay || isModalOpen) return;
-      lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
-      isModalOpen = true;
-      capturingKbAction = null;
-      capturingGpAction = null;
-      highlightedAction = null;
-      stopGamepadLoop();
-      setFeedback(null);
-      updateGamepadStatusUI();
-      renderModalState();
-      modalOverlay.hidden = false;
-      const firstFocusable = getModalFocusableElements()[0] ?? closeModalBtn;
-      firstFocusable?.focus();
-      announce(tr('modal.openedAnnounce'));
-    }
-
-    function closeControlsModal(announceClose = false) {
-      if (!modalOverlay || !isModalOpen) return;
+    function handleControlsModalClosed() {
+      if (!isModalOpen) return;
       isModalOpen = false;
+      suppressNextDialogCancel = false;
       capturingKbAction = null;
       capturingGpAction = null;
       setFeedback(null);
-      modalOverlay.hidden = true;
-      if (announceClose) {
+      if (pendingAnnounceClose) {
+        pendingAnnounceClose = false;
         announce(tr('modal.savedAnnounce'));
       }
       (lastFocusedBeforeModal ?? controlsBtn)?.focus();
@@ -3720,6 +3713,41 @@ const latest = allReleases[0];
       }
     }
 
+    function openControlsModal() {
+      if (!modalOverlay || isModalOpen) return;
+      lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
+      isModalOpen = true;
+      pendingAnnounceClose = false;
+      suppressNextDialogCancel = false;
+      capturingKbAction = null;
+      capturingGpAction = null;
+      highlightedAction = null;
+      stopGamepadLoop();
+      setFeedback(null);
+      updateGamepadStatusUI();
+      renderModalState();
+      if (typeof modalOverlay.showModal === 'function') {
+        if (!modalOverlay.open) {
+          modalOverlay.showModal();
+        }
+      } else {
+        modalOverlay.setAttribute('open', '');
+      }
+      closeModalBtn?.focus();
+      announce(tr('modal.openedAnnounce'));
+    }
+
+    function closeControlsModal(announceClose = false) {
+      if (!modalOverlay || !isModalOpen) return;
+      pendingAnnounceClose = announceClose;
+      if (typeof modalOverlay.close === 'function' && modalOverlay.open) {
+        modalOverlay.close();
+      } else {
+        modalOverlay.removeAttribute('open');
+        handleControlsModalClosed();
+      }
+    }
+
     controlsBtn?.addEventListener('click', openControlsModal);
     closeModalBtn?.addEventListener('click', () => closeControlsModal(false));
     saveModalBtn?.addEventListener('click', () => {
@@ -3727,6 +3755,15 @@ const latest = allReleases[0];
       updateControlsCard();
       closeControlsModal(true);
     });
+
+    modalOverlay?.addEventListener('cancel', (e) => {
+      if (capturingKbAction || suppressNextDialogCancel) {
+        e.preventDefault();
+        suppressNextDialogCancel = false;
+      }
+    });
+
+    modalOverlay?.addEventListener('close', handleControlsModalClosed);
 
     modalOverlay?.addEventListener('click', (e) => {
       if (e.target === modalOverlay) {
@@ -3769,6 +3806,32 @@ const latest = allReleases[0];
         const tab = btn.dataset.tab === 'mando' ? 'mando' : 'teclado';
         switchTab(tab);
       });
+    });
+
+    inputTablist?.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (tabButtons.length === 0) return;
+      const focusedIndex = tabButtons.findIndex((btn) => btn === document.activeElement);
+      const currentIndex =
+        focusedIndex >= 0
+          ? focusedIndex
+          : Math.max(
+              0,
+              tabButtons.findIndex((btn) => btn.getAttribute('aria-selected') === 'true'),
+            );
+      let nextIndex: number | null = null;
+      if (e.key === 'ArrowRight') {
+        nextIndex = (currentIndex + 1) % tabButtons.length;
+      } else if (e.key === 'ArrowLeft') {
+        nextIndex = (currentIndex - 1 + tabButtons.length) % tabButtons.length;
+      } else if (e.key === 'Home') {
+        nextIndex = 0;
+      } else if (e.key === 'End') {
+        nextIndex = tabButtons.length - 1;
+      }
+      if (nextIndex === null) return;
+      e.preventDefault();
+      const targetTab = tabButtons[nextIndex]?.dataset.tab === 'mando' ? 'mando' : 'teclado';
+      switchTab(targetTab, { focusTab: true });
     });
 
     kbButtons.forEach((btn) => {
@@ -3864,6 +3927,7 @@ const latest = allReleases[0];
             if (e.key === 'Escape' || e.key === 'Esc') {
               e.preventDefault();
               e.stopImmediatePropagation();
+              suppressNextDialogCancel = true;
               const cancelledLabel = getActionLabel(capturingKbAction, currentLocale);
               capturingKbAction = null;
               renderModalState();
@@ -3917,24 +3981,12 @@ const latest = allReleases[0];
             }
           }
 
-          if (e.key === 'Escape') {
+          if (
+            (e.key === 'Escape' || e.key === 'Esc') &&
+            (!modalOverlay || typeof modalOverlay.showModal !== 'function')
+          ) {
             e.preventDefault();
             closeControlsModal(false);
-            return;
-          }
-
-          if (e.key === 'Tab') {
-            const focusables = getModalFocusableElements();
-            if (focusables.length === 0) return;
-            const first = focusables[0];
-            const last = focusables[focusables.length - 1];
-            if (e.shiftKey && document.activeElement === first) {
-              e.preventDefault();
-              last.focus();
-            } else if (!e.shiftKey && document.activeElement === last) {
-              e.preventDefault();
-              first.focus();
-            }
           }
           return;
         }
@@ -3992,7 +4044,14 @@ const latest = allReleases[0];
           return;
         }
 
-        if (isModalOpen) return;
+        if (isModalOpen) {
+          if (suppressNextDialogCancel && (e.key === 'Escape' || e.key === 'Esc')) {
+            window.setTimeout(() => {
+              suppressNextDialogCancel = false;
+            }, 0);
+          }
+          return;
+        }
         if (!isEmulatorStageFocused(e.target)) return;
 
         const resolution = resolveKeyboardTranslation(config.keyboard, normalized);
