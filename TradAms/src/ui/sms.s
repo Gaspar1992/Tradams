@@ -146,6 +146,7 @@ CharSet::
     StringBuffer::      .db 27 , 27  , 99
 
 .globl cpct_getScreenPtr_asm
+.globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
 .globl fast_get_screen_ptr_asm
 .globl int_to_string_asm
