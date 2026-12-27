@@ -217,7 +217,8 @@ export function waitForEmulatorReady(
   let rafId: number | null = null;
   let fallbackTimerId: number | null = null;
   let observer: MutationObserverLike | null = null;
-  let originalRender: ((...args: unknown[]) => unknown) | null = null;
+  let savedRender: ((...args: unknown[]) => unknown) | null = null;
+  let hadOwnRender = false;
   let wrappedRender: ((...args: unknown[]) => unknown) | null = null;
   let resolvePromise!: (result: BootReadinessResult) => void;
 
@@ -236,11 +237,14 @@ export function waitForEmulatorReady(
       observer.disconnect();
       observer = null;
     }
-    if (controller && wrappedRender && originalRender && controller.render === wrappedRender) {
-      controller.render = originalRender;
+    if (controller && wrappedRender && controller.render === wrappedRender) {
+      if (hadOwnRender && savedRender) {
+        controller.render = savedRender;
+      } else {
+        delete controller.render;
+      }
     }
     wrappedRender = null;
-    originalRender = null;
   }
 
   function settle(result: BootReadinessResult) {
@@ -315,9 +319,11 @@ export function waitForEmulatorReady(
   });
 
   if (hasControllerRender && controller && typeof controller.render === 'function') {
-    originalRender = controller.render;
+    hadOwnRender = Object.prototype.hasOwnProperty.call(controller, 'render');
+    const originalRender = controller.render;
+    savedRender = originalRender;
     wrappedRender = function (this: unknown, ...args: unknown[]) {
-      const result = originalRender ? originalRender.apply(this, args) : undefined;
+      const result = originalRender.apply(this, args);
       if (!settled) {
         renderFramesSeen += 1;
         emitRenderMilestone();
