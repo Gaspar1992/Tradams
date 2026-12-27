@@ -195,16 +195,30 @@ describe('click-to-play launch overlay and focus cue', () => {
     );
   });
 
-  it('uses CSS grid flow on .stage and relative positioning on .launch-overlay to prevent reflow clipping', () => {
+  it('uses CSS grid flow on .stage and .stage-screen and relative positioning on .launch-overlay to prevent reflow clipping', () => {
     const stageBlock = source.match(/\.stage\s*\{[^}]*\}/)?.[0] ?? '';
+    const stageScreenBlock = source.match(/\.stage-screen\s*\{[^}]*\}/)?.[0] ?? '';
     const screenBlock = source.match(/#cpc-screen\s*\{[^}]*\}/)?.[0] ?? '';
     const overlayBlock = source.match(/\.launch-overlay\s*\{[^}]*\}/)?.[0] ?? '';
 
     assert.match(stageBlock, /display:\s*grid;/);
+    assert.match(stageScreenBlock, /display:\s*grid;/);
     assert.match(screenBlock, /grid-area:\s*1\s*\/\s*1;/);
     assert.match(overlayBlock, /grid-area:\s*1\s*\/\s*1;/);
     assert.match(overlayBlock, /position:\s*relative;/);
     assert.doesNotMatch(overlayBlock, /position:\s*absolute;/);
+  });
+
+  it('closes .stage before the toolbar so page controls never nest inside the emulator stage', () => {
+    const stageStart = source.indexOf('<div class="stage" id="emulator-stage">');
+    const toolbarStart = source.indexOf('<div class="toolbar"');
+    assert.ok(stageStart !== -1, 'Expected #emulator-stage opening div');
+    assert.ok(toolbarStart > stageStart, 'Expected .toolbar to appear after #emulator-stage');
+
+    const slice = source.slice(stageStart, toolbarStart);
+    const opens = (slice.match(/<div\b/g) ?? []).length;
+    const closes = (slice.match(/<\/div>/g) ?? []).length;
+    assert.equal(opens, closes, `Expected balanced <div> tags inside #emulator-stage (opens=${opens}, closes=${closes})`);
   });
 
   it('constrains mounted .rvmLogo and its image responsively inside #cpc-screen', () => {
