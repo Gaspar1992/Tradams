@@ -62,75 +62,6 @@ const latest = allReleases[0];
       >
         <div class="crt-scanlines" aria-hidden="true"></div>
 
-        <div id="launch-panel" class="launch-panel">
-          <div id="launch-idle" class="launch-view">
-            <p class="launch-title">TRADAMS</p>
-            <p class="launch-subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
-
-            <button id="btn-launch-cpc" class="launch-cta" type="button">
-              <svg class="launch-play-icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 2.5v11l9-5.5-9-5.5z" fill="currentColor"></path>
-              </svg>
-              <span>Jugar en CPC 6128</span>
-            </button>
-
-            <p class="launch-hint">
-              Haz clic o pulsa <kbd>Enter</kbd> para iniciar con audio y teclado activos
-            </p>
-
-            <div class="launch-keys" aria-label="Resumen de controles">
-              <span class="launch-key-item"><kbd>WASD</kbd> Moverse</span>
-              <span class="launch-key-item"><kbd>SPACE</kbd> Disparar</span>
-              <span class="launch-key-item"><kbd>E</kbd> Mina</span>
-              <span class="launch-key-item"><kbd>Q</kbd> Dash</span>
-            </div>
-          </div>
-
-          <div id="launch-boot" class="launch-view" hidden>
-            <p class="launch-subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
-            <p id="boot-phase-label" class="boot-phase">Iniciando Amstrad CPC 6128...</p>
-            <div
-              id="boot-progressbar"
-              class="boot-progress-track"
-              role="progressbar"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow="0"
-              aria-labelledby="boot-phase-label"
-            >
-              <div id="boot-progress-fill" class="boot-progress-fill"></div>
-            </div>
-            <p id="boot-progress-pct" class="boot-progress-pct">0%</p>
-          </div>
-        </div>
-
-        <div class="launch-footer" aria-hidden="true">
-          <div class="launch-footer-status">
-            <span class="launch-status-pill">
-              <span class="launch-status-dot"></span>
-              <span id="launch-footer-text">CPC 6128 listo</span>
-            </span>
-            <span
-              id="launch-offline-pill"
-              class="launch-offline-pill"
-              data-offline-mode="hidden"
-              hidden
-            >
-              <svg
-                class="launch-offline-icon"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline>
-              </svg>
-              <span id="launch-offline-text">Listo sin conexión</span>
-            </span>
-=======
       <div id="launch-panel" class="launch-panel">
         <div id="launch-idle" class="launch-view">
           <p class="launch-title">TRADAMS</p>
@@ -4180,7 +4111,7 @@ const latest = allReleases[0];
       const nextLocale = (event as CustomEvent<{ locale?: Locale }>).detail?.locale;
       if (nextLocale !== 'es' && nextLocale !== 'en') return;
       currentLocale = nextLocale;
-      syncFullscreenButton();
+      syncFullscreenState();
       patchEmulatorA11y(screenEl);
       updateGamepadStatusUI();
       renderModalState();
