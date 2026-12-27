@@ -18,4 +18,31 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /Atajo en pantalla completa:/, 'Expected fullscreen shortcut hint line');
     assert.match(source, /<kbd>P<\/kbd>\s*\/\s*<kbd(?:\s+data-control-display="pause")?>ESC<\/kbd>\s*—\s*Pausa &amp; minimapa/, 'Expected P / ESC in CONTROLES card');
   });
+
+  it('renders toolbar mute button, volume slider, Web Audio GainNode routing, fallback, touch M button, and M controls legend', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(source, /id="btn-mute"[^>]*aria-pressed="false"/, 'Expected #btn-mute with initial aria-pressed="false"');
+    assert.match(source, /id="volume-slider"/, 'Expected #volume-slider input in toolbar');
+    assert.match(source, /aria-valuetext=/, 'Expected aria-valuetext on volume slider');
+    assert.match(source, /id="volume-readout"/, 'Expected #volume-readout percentage display');
+    assert.match(source, /createGain/, 'Expected Web Audio GainNode interception');
+    assert.match(source, /data-a11y-kind="mute"/, 'Expected RVMPlayer internal mute fallback selector');
+    assert.match(source, /data-virtual-key="m"/, 'Expected touch virtual gamepad M mute button');
+    assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*—\s*Silenciar audio/, 'Expected M mute legend in CONTROLES card');
+    assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*para silenciar audio/, 'Expected M mute hint in .toolbar-hint');
+  });
+
+  it('uses a single fullscreen sync helper without redundant btnFullscreen alias', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.doesNotMatch(source, /\bbtnFullscreen\b/, 'Expected redundant btnFullscreen alias to be removed');
+    assert.doesNotMatch(source, /\bsyncFullscreenButton\b/, 'Expected syncFullscreenButton to be merged into syncFullscreenState');
+    assert.match(source, /function syncFullscreenState\(/, 'Expected unified syncFullscreenState helper');
+    assert.match(
+      source,
+      /fullscreenchange[\s\S]*?syncFullscreenState\(\{\s*announceChange:\s*true,\s*syncA11y:\s*true\s*\}\)/,
+      'Expected fullscreenchange listener to invoke unified syncFullscreenState once',
+    );
+  });
 });

@@ -503,3 +503,319 @@ def test_player_mine_cooldown_independent_from_attack_cooldown(vm: TradAmsVM) ->
     # Mine was blocked by player_mine_cooldown (decremented 20 -> 19), bag count unchanged
     assert vm.read_u8(vm.addr("player_mine_cooldown")) == 19
     assert vm.read_u8(vm.addr("player_bag") + 2) == 2
+
+
+def test_player_directional_dash_updates_facing_on_frame_1(vm: TradAmsVM) -> None:
+    """Verify directional dash updates player_vision before lunging on frame 1 and preserves sticky diagonal facing."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+
+    # Facing RIGHT (2), press LEFT + Q (0x88): must immediately face LEFT (3) and dash left by 2*spX (2)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 2)
+    vm.write_u8(action, 0x80 | 0x08)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 3, "Frame 1 of LEFT+Q dash must update player_vision to LEFT (3)"
+    assert vm.read_u8(ppos + 0) == 38, "Frame 1 of LEFT+Q dash must lunge left by 2*spX (no stale-facing right step)"
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 3
+
+    # Sticky diagonal facing: facing RIGHT (2), press RIGHT+DOWN+Q (0x85) -> keeps vision == 2 and dashes right
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 2)
+    vm.write_u8(action, 0x80 | 0x04 | 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2, "Sticky diagonal dash must preserve player_vision when held axis matches"
+    assert vm.read_u8(ppos + 0) == 42
+    assert vm.read_u8(ppos + 3) == 90, "Active dash frame must skip walk pass (no extra vertical walk)"
+
+
+def test_player_dash_near_obstacle_does_not_snap_back(vm: TradAmsVM) -> None:
+    """Verify skipping walk on dash frames prevents walk-pass obstacle collisions from cancelling the dash step."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+
+    ppos = vm.addr("player_position")
+    # Player at x=30 (w=4 -> 30..33), obstacle at x=36 (w=4 -> 36..39).
+    # A 2-byte dash lands at x=32 (32..35, clear of obstacle), whereas an extra 1-byte walk would
+    # hit x=33 (33..36, colliding) and previously snapped back to last_x=30.
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=36, w=4, y=90, h=16)
+    vm.write_entity(ppos, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.write_u8(vm.addr("player_vision"), 2)  # RIGHT
+
+    vm.write_u8(vm.addr("actual_action"), 0x80 | 0x04)  # Q + RIGHT
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 0) == 32, "Dash step clear of obstacle must not snap back to frame start"
+
+    # When on dash cooldown, pressing Q + RIGHT does not start a dash and runs normal walk (+spX = +1)
+    vm.write_entity(ppos, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_dash_cd"), 10)
+    vm.write_u8(vm.addr("actual_action"), 0x80 | 0x04)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 0
+    assert vm.read_u8(ppos + 0) == 31, "Pressing Q+RIGHT during dash cooldown must fall back to normal walk"
+
+
+def test_player_dash_single_pass_speed_and_vertical_cap(vm: TradAmsVM) -> None:
+    """Verify dash runs a single movement pass at player_limit (6 bytes X, 12 px Y) and caps vertical dash at 12 px."""
+    ppos = vm.addr("player_position")
+    skills = vm.addr("player_skills")
+    action = vm.addr("actual_action")
+
+    # 1. At player_limit (spX=4, spY=6): RIGHT+Q moves +6 (not +10), LEFT+Q moves -6
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(skills + 0, 4)  # max spX
+    vm.write_u8(skills + 1, 6)  # max spY
+
+    vm.write_entity(ppos, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.write_u8(action, 0x80 | 0x04)  # Q + RIGHT
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 0) == 36, "Horizontal dash at player_limit must be capped at 6 bytes (no walk added)"
+
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_dash_cd"), 0)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(action, 0x80 | 0x08)  # Q + LEFT
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 0) == 34, "Left dash at player_limit must be capped at -6 bytes"
+
+    # 2. At player_limit (spY=6): DOWN+Q moves +12 (not +18), UP+Q moves -12
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_dash_cd"), 0)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(action, 0x80 | 0x01)  # Q + DOWN
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 3) == 102, "Down dash at player_limit must move +12 px (no walk added)"
+
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_dash_cd"), 0)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(action, 0x80 | 0x02)  # Q + UP
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 3) == 78, "Up dash at player_limit must move -12 px (no walk added)"
+
+    # 3. Above player_limit (spY=8 -> 2*spY=16): vertical dash must still be capped at 12 px
+    vm.write_u8(skills + 1, 8)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_dash_cd"), 0)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(action, 0x80 | 0x01)  # Q + DOWN
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 3) == 102, "Down dash must be capped at 12 px even if spY > 6"
+
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_dash_cd"), 0)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(action, 0x80 | 0x02)  # Q + UP
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 3) == 78, "Up dash must be capped at -12 px even if spY > 6"
+
+
+def test_player_attack_and_mine_work_during_dash(vm: TradAmsVM) -> None:
+    """Verify skipping walk during dash still executes player_attack (bit 4) and player_place_mine (bit 6)."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("reset_player_mines_asm")
+
+    ppos = vm.addr("player_position")
+    vm.write_entity(ppos, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vm.addr("player_vision"), 2)  # RIGHT
+    vm.write_u8(vm.addr("player_bag") + 2, 2)  # 2 mines available
+
+    # Frame 1: Dash RIGHT + Fire (0x80 | 0x04 | 0x10)
+    vm.write_u8(vm.addr("actual_action"), 0x80 | 0x04 | 0x10)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 3
+    assert vm.read_u8(ppos + 0) == 38, "Dash step should move +2 bytes right"
+    assert vm.read_u8(vm.addr("all_attacks")) == 1, "Attack must still fire on an active dash frame"
+    assert vm.read_u8(vm.addr("player_cooldown")) > 0
+
+    # Frame 2 (mid-dash): Place mine (0x40) while dash continues
+    vm.write_u8(vm.addr("actual_action"), 0x40)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 2
+    assert vm.read_u8(ppos + 0) == 40, "Dash step should continue +2 bytes right"
+    assert vm.read_u8(vm.addr("player_mines_active")) == 1, "Mine must still place on an active dash frame"
+    assert vm.read_u8(vm.addr("player_mine_cooldown")) == 20
+    assert vm.read_u8(vm.addr("player_bag") + 2) == 1
+
+
+
+
+def test_player_cursor_aim_standing_and_independent_kiting(vm: TradAmsVM) -> None:
+    """Verify aim_action aims/fires while standing still and kiting independently of WASD movement."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # initialize_player_asm must clear aim_action
+    vm.write_u8(vm.addr("aim_action"), 0x0F)
+    vm.call("initialize_player_asm")
+    assert vm.read_u8(vm.addr("aim_action")) == 0
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    aim = vm.addr("aim_action")
+    dirty = vm.addr("frame_redraw_dirty")
+    atk = vm.addr("all_attacks")
+
+    # 1. Standing still (actual_action == 0) + Key_CursorRight (0x04):
+    #    updates player_vision -> 2, updates last_vision (select_player_sprite), marks dirty, fires RIGHT
+    vm.write_entity(ppos, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vision, 0)
+    vm.write_u8(vision + 1, 0)
+    vm.write_u8(dirty, 0)
+    vm.write_u8(action, 0x00)
+    vm.write_u8(aim, 0x04)  # CursorRight
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(vision + 1) == 2
+    assert vm.read_u8(dirty) == 1
+    assert vm.read_u8(ppos) == 36
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2  # bullet direction == RIGHT
+
+    # 2. Moving Left (A = 0x08) while aiming Right (0x04):
+    #    moves left (x decreases) while keeping vision == 2 and firing RIGHT
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(action, 0x08)  # Left
+    vm.write_u8(aim, 0x04)     # CursorRight
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(ppos) < 36
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2
+
+    # 3. Switch cursor aim to Up (0x02) while still moving Left (0x08):
+    #    moves left while updating facing and shot direction to UP (1)
+    x_prev = vm.read_u8(ppos)
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(dirty, 0)
+    vm.write_u8(action, 0x08)  # Left
+    vm.write_u8(aim, 0x02)     # CursorUp
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(ppos) < x_prev
+    assert vm.read_u8(vision) == 1
+    assert vm.read_u8(vision + 1) == 1
+    assert vm.read_u8(dirty) == 1
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 1  # UP
+
+
+def test_player_hold_fire_strafe_lock_and_release(vm: TradAmsVM) -> None:
+    """Verify holding SPACE/Joy0_Fire1 locks player_vision while backpedaling and releasing restores facing."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    atk = vm.addr("all_attacks")
+
+    vm.write_entity(ppos, x=40, w=4, y=92, h=16, lx=40, ly=92)
+    vm.write_u8(vm.addr("aim_action"), 0)
+
+    # 1. Face RIGHT by moving Right without fire
+    vm.write_u8(action, 0x04)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2
+    x1 = vm.read_u8(ppos)
+    assert x1 > 40
+
+    # 2. Hold SPACE (0x10) + move Left (0x08) -> backpedals left while facing/firing RIGHT
+    vm.write_u8(action, 0x10 | 0x08)
+    vm.call("player_update_asm")
+    x2 = vm.read_u8(ppos)
+    assert x2 < x1
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2  # shot fired RIGHT
+
+    # 3. Hold SPACE (0x10) + move Down (0x01) -> strafes down while facing stays locked RIGHT
+    y2 = vm.read_u8(ppos + 3)
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(action, 0x10 | 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 3) > y2
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2
+
+    # 4. Release SPACE while moving Left (0x08) -> normal movement-driven facing resumes (LEFT = 3)
+    vm.write_u8(action, 0x08)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 3
+    assert vm.read_u8(vision + 1) == 3
+
+
+
+
+def test_capped_max_life_and_skill_upgrades_set_hud_dirty_flags(vm: TradAmsVM) -> None:
+    """Verify clamping max_life to player_limit_skills increments both hud_changes and hud_changes+4."""
+    vm.call("initialize_player_asm")
+    skills = vm.addr("player_skills")
+    limits = vm.addr("player_limit_skills")
+    hud = vm.addr("hud_changes")
+
+    # Set max_life one step below cap, clear all HUD dirty flags, apply +2 max_life (clamps to cap)
+    max_life_limit = vm.read_u8(limits + 3)
+    vm.write_u8(skills + 3, max_life_limit - 1)
+    vm.write_bytes(hud, [0, 0, 0, 0, 0])
+    vm.call("player_add_skills_values_asm", a=3, e=2)
+
+    assert vm.read_u8(skills + 3) == max_life_limit
+    assert vm.read_u8(hud) == 1
+    assert vm.read_u8(hud + 4) == 1
+
+    # Also verify non-life skill cap (Attack Damage, index 4) increments hud_changes+4 without hud_changes
+    dmg_limit = vm.read_u8(limits + 4)
+    vm.write_u8(skills + 4, dmg_limit - 1)
+    vm.write_bytes(hud, [0, 0, 0, 0, 0])
+    vm.call("player_add_skills_values_asm", a=4, e=5)
+
+    assert vm.read_u8(skills + 4) == dmg_limit
+    assert vm.read_u8(hud) == 0
+    assert vm.read_u8(hud + 4) == 1
+
+
+def test_capped_consumable_updates_only_bag_hud_flag(vm: TradAmsVM) -> None:
+    """Verify clamping a consumable at player_limit_bag sets only its bag HUD flag and not skill/life HUD flags."""
+    vm.call("initialize_player_asm")
+    bag = vm.addr("player_bag")
+    limits = vm.addr("player_limit_bag")
+    hud = vm.addr("hud_changes")
+
+    for idx in (0, 1, 2):
+        limit = vm.read_u8(limits + idx)
+        vm.write_u8(bag + idx, limit - 1)
+        vm.write_bytes(hud, [0, 0, 0, 0, 0])
+        vm.call("player_add_consumables_values_asm", a=idx, e=5)
+
+        assert vm.read_u8(bag + idx) == limit
+        assert vm.read_u8(hud + 1 + idx) == 1
+        assert vm.read_u8(hud) == 0
+        assert vm.read_u8(hud + 4) == 0
+

@@ -289,3 +289,234 @@ def test_secret_wall_randomizes_across_rng_seeds_and_draws_multistroke_crack(vm:
     # Left glitch accent notch (bx+0, by+6..by+7) = 0x0F
     assert vm.read_u8(vm.cpc_vram_addr(bx, by + 6)) == 0x0F
 
+
+def test_exit_glitch_room_erases_all_four_glitch_bars_in_vram(vm: TradAmsVM) -> None:
+    """Verify exiting a glitch room clears all four 4x6 artifact bars from VRAM."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("generate_new_level_asm")
+
+    sw_room = vm.read_u8(vm.addr("secret_wall_room"))
+    sw_dir = vm.read_u8(vm.addr("secret_wall_dir"))
+    assert sw_room != 0xFF
+
+    # Enter glitch room from secret_wall_room
+    vm.write_bytes(vm.addr("actual_room"), [sw_room, 0x0F, 1, 1])
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("secret_wall_opened"), 1)
+    vm.write_u8(vm.addr("change_room"), 0x7F)
+    vm.call("change_room_asm")
+    assert vm.read_u8(vm.addr("glitch_room_active")) == 1
+
+    # Draw glitch room and verify all four 4x6 bars are painted in VRAM
+    vm.clear_playfield_vram()
+    vm.call("draw_room_asm")
+    bar_coords = [(10, 52), (66, 52), (10, 168), (66, 168)]
+    for bx, by in bar_coords:
+        assert vm.read_box_nonzero_count(bx, by, 4, 6) == 24
+
+    # Exit glitch room and verify all four 4x6 bars are completely erased to 0x00
+    vm.write_u8(vm.addr("change_room"), 0x7F)
+    vm.call("change_room_asm")
+    assert vm.read_u8(vm.addr("glitch_room_active")) == 0
+    for bx, by in bar_coords:
+        assert vm.read_box_nonzero_count(bx, by, 4, 6) == 0
+
+
+def test_temple_and_bet_denial_banners_sfx_and_debounce(vm: TradAmsVM) -> None:
+    """Verify Temple (<2 HP) and Bet (<2 bits) set sr_cooldown=25, play SFX_DENY (10), and show NEED 2HP / NEED BITS."""
+    def _render_symbol_row2(sym: str) -> list[bytes]:
+        tmp = TradAmsVM()
+        tmp.call("hud_show_msg_asm", hl=tmp.addr(sym))
+        return [tmp.read_bytes(tmp.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    need_hp_vram = _render_symbol_row2("SR_MSG_NEED_HP")
+    need_bits_vram = _render_symbol_row2("SR_MSG_NEED_BITS")
+
+    # Temple denial with 1 HP (< 2)
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("player_life"), 1)
+    vm.write_u8(vm.addr("sr_mode"), 2)      # TEMPLE
+    vm.write_u8(vm.addr("sr_cooldown"), 0)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("update_special_room_asm")
+
+    assert vm.read_u8(vm.addr("player_life")) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 2
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 25
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == need_hp_vram
+
+    # Next frame in Temple: debounced by sr_cooldown
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("update_special_room_asm")
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+    # Bet denial with 1 bit (< 2)
+    vm.write_u8(vm.addr("player_bag"), 1)
+    vm.write_u8(vm.addr("sr_mode"), 3)      # BET
+    vm.write_u8(vm.addr("sr_mode") + 2, 3)  # sr_uses = 3
+    vm.write_u8(vm.addr("sr_cooldown"), 0)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("update_special_room_asm")
+
+    assert vm.read_u8(vm.addr("player_bag")) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 3
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 25
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == need_bits_vram
+
+    # Next frame in Bet: debounced by sr_cooldown
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("update_special_room_asm")
+    assert vm.read_u8(vm.addr("sr_cooldown")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+
+
+
+
+def test_tier3_and_tier4_obstacle_templates_distinct_and_door_safe(vm: TradAmsVM) -> None:
+    """Verify Tier 3 (lv 9-12) and Tier 4 (lv 13-16) use distinct, door-safe templates with zero Tier 2 duplicates."""
+    vm.call("initialize_player_asm")
+    door_zones = [
+        (36, 8, 40, 20),   # UP entry corridor
+        (36, 8, 164, 20),  # DOWN entry corridor
+        (4, 14, 84, 40),   # LEFT entry corridor
+        (62, 14, 84, 40),  # RIGHT entry corridor
+    ]
+
+    tier_layouts: dict[int, list[frozenset[tuple[int, int]]]] = {}
+    for exp_tier, lvl in ((2, 6), (3, 10), (4, 14)):
+        vm.write_u8(vm.addr("actual_level"), lvl)
+        layouts = []
+        for room_idx in range(4):
+            vm.write_bytes(vm.addr("actual_room"), [room_idx, 0xFF, 1, 0])  # CONNECTOR_ROOM
+            vm.call("setup_room_obstacles")
+            assert vm.read_u8(vm.addr("active_room_tier")) == exp_tier
+            ocnt = vm.read_u8(vm.addr("room_obstacles_count"))
+            assert 6 <= ocnt <= 8
+            obs = [vm.read_bytes(vm.addr("room_obstacles") + i * 6, 6) for i in range(ocnt)]
+            coords = frozenset((o[0], o[3]) for o in obs)
+            assert len(coords) == ocnt, f"tier={exp_tier} room={room_idx} has duplicate obstacle slots"
+            layouts.append(coords)
+
+            # Door safety + contiguous wall segments + enemy spawn safety
+            for ox, ow, _, oy, oh, _ in obs:
+                for dx, dw, dy, dh in door_zones:
+                    assert not (ox < dx + dw and dx < ox + ow and oy < dy + dh and dy < oy + oh)
+            has_wall = any(
+                (abs(o1[0] - o2[0]) == 4 and o1[3] == o2[3])
+                or (o1[0] == o2[0] and abs(o1[3] - o2[3]) <= 20)
+                for i, o1 in enumerate(obs)
+                for o2 in obs[i + 1 :]
+            )
+            assert has_wall, f"tier={exp_tier} room={room_idx} lacks contiguous wall"
+
+            vm.call("reset_enemies_room_asm")
+            vm.write_entity(vm.addr("player_position"), x=36, w=4, y=54, h=16, lx=36, ly=54)
+            vm.call("set_enemies_room_asm")
+            for s in range(8):
+                row = vm.read_bytes(vm.addr("all_defined_enemies") + s * 5, 5)
+                if row[0] == 0:
+                    continue
+                vm.call("get_enemy_position", bc=s)
+                ex, ew, _, ey, eh, _ = vm.read_bytes(vm.cpu.hl, 6)
+                for ox, ow, _, oy, oh, _ in obs:
+                    assert not (ex < ox + ow and ox < ex + ew and ey < oy + oh and oy < ey + eh)
+        tier_layouts[exp_tier] = layouts
+
+    # All 12 templates across Tiers 2, 3, and 4 must be strictly unique (zero duplicates)
+    all_late = tier_layouts[2] + tier_layouts[3] + tier_layouts[4]
+    assert len(set(all_late)) == 12, "Found duplicate obstacle layouts across Tiers 2..4"
+
+
+def test_room_variants_hud_badges_and_reset_on_entry(vm: TradAmsVM) -> None:
+    """Verify room_env_variant and object_room_variant activate with HUD badges and reset cleanly on room entry."""
+    def _render_row2(sym: str) -> list[bytes]:
+        tmp = TradAmsVM()
+        tmp.call("hud_show_msg_asm", hl=tmp.addr(sym))
+        return [tmp.read_bytes(tmp.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    vram_fast = _render_row2("VAR_MSG_FAST")
+    vram_armor = _render_row2("VAR_MSG_ARMOR")
+    vram_over = _render_row2("VAR_MSG_OVER")
+    vram_dbl = _render_row2("VAR_MSG_DBL")
+    vram_sale = _render_row2("SR_LBL_SHOP_SALE")
+
+    vm.call("initialize_player_asm")
+
+    # 1. Combat room EVAR_OVERCLOCK: (room=7 + lvl=2) & 7 == 1
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.write_bytes(vm.addr("actual_room"), [7, 0x0F, 1, 0])  # CONNECTOR_ROOM
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("room_env_variant")) == 0x01
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_fast
+
+    # 2. Combat room EVAR_ARMORED: (room=0 + lvl=2) & 7 == 2
+    vm.write_bytes(vm.addr("actual_room"), [0, 0x0F, 1, 0])
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("room_env_variant")) == 0x02
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_armor
+
+    # 3. Combat room EVAR_OVERDRIVE (lv >= 5): (room=6 + lvl=5) & 7 == 3
+    vm.write_u8(vm.addr("actual_level"), 5)
+    vm.write_bytes(vm.addr("actual_room"), [6, 0x0F, 1, 0])
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("room_env_variant")) == 0x04
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_over
+
+    # 4. Store room OVAR_STORE_DISCOUNT: (room=2 + lvl=5) & 1 == 1 -> prices 1, 2, 4 & sticky SHOP SALE
+    vm.call("reset_objects_asm")
+    vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 6, 0])  # STORE_ROOM
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("room_env_variant")) == 0
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0x02
+    assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [1, 2, 4]
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_sale
+
+    # 5. Object room OVAR_DOUBLE_EFFECT: (room=2 + lvl=5) & 1 == 1 -> "2X ITEM"
+    vm.call("reset_objects_asm")
+    vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 8, 0])  # OBJECT_ROOM
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0x01
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_dbl
+
+    # 6. Entering INITIAL_ROOM resets both variants cleanly (no cross-room leak)
+    vm.write_bytes(vm.addr("actual_room"), [0, 0x0F, 10, 0])  # INITIAL_ROOM
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("room_env_variant")) == 0
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+
+    # 7. Boss room never activates room variants
+    vm.write_u8(vm.addr("room_env_variant"), 0x07)
+    vm.write_u8(vm.addr("object_room_variant"), 0x03)
+    vm.write_bytes(vm.addr("actual_room"), [2, 0x0F, 9, 0])  # BOSSES_ROOM
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("room_env_variant")) == 0
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+
+

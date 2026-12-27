@@ -276,6 +276,8 @@ MUSIC_FADE_SPEED = #3           ;; 50Hz ticks per fade step (~0.9s out + ~0.9s i
 .globl actual_room
 .globl sfx_active
 .globl audio_muted
+.globl audio_mute_silenced
+.globl audio_silence_once_asm
 
 .area _CODE
 
@@ -454,14 +456,12 @@ music_update_asm::
     ld a  , (audio_muted)
     or a
     jr z  , _mu_not_muted
-    ld e  , #0
-    ld a  , #9
-    call ay_write_reg
-    ld e  , #0
-    ld a  , #10
-    call ay_write_reg
-    ret
+    ld a  , (audio_mute_silenced)
+    or a
+    ret nz
+    jp audio_silence_once_asm
 _mu_not_muted:
+    ld (audio_mute_silenced) , a ;; A == 0 -> re-arm mute silence latch
     ld a  , (hl)
     or a
     ret z

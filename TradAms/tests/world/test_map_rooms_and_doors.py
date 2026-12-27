@@ -1,7 +1,7 @@
 """Tests for procedural floor generation, door sprites/locks, floor healing, stores, stairs, and rooms."""
 
 import pytest
-from z80_harness import TradAmsVM
+from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
 FRAME_BUDGET = 79_000
@@ -454,33 +454,37 @@ def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
         vm_run.write_u8(vm_run.addr("SEED"), 0x08)
         vm_run.write_u8(vm_run.addr("menu_entropy_tick"), 0)
 
-        selected_row = 0
         scan_count = 0
         trigger_scan: int | None = None
         tick_addr = vm_run.addr("menu_entropy_tick")
 
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_row, scan_count
-            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-                selected_row = val & 0x0F
-                if selected_row == 0:
-                    scan_count += 1
+        def on_row_select(row: int) -> None:
+            nonlocal scan_count
+            if row == 0:
+                scan_count += 1
 
-        def on_in(port: int) -> int:
+        def on_row_read(
+            row: int,
+            kbd: CPCKeyboardMatrix,
+            run_vm: TradAmsVM = vm_run,
+            target_frames: int = wait_frames,
+            entropy_addr: int = tick_addr,
+        ) -> None:
             nonlocal trigger_scan
-            if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-                # Press Key_Space (0x8005 -> row 5, bit 7 active-low) for a single scan
-                # once menu_entropy_tick reaches wait_frames, then release for _mm_wait_release2.
-                if selected_row == 5 and vm_run.read_u8(tick_addr) == wait_frames:
+            # Press Key_Space (0x8005 -> row 5, bit 7 active-low) for a single scan
+            # once menu_entropy_tick reaches wait_frames, then release for _mm_wait_release2.
+            if row == 5:
+                if run_vm.read_u8(entropy_addr) == target_frames:
                     if trigger_scan is None:
                         trigger_scan = scan_count
                     if scan_count == trigger_scan:
-                        return (~0x80) & 0xFF
-                return 0xFF
-            return 0xFF
+                        kbd.press(0x8005)
+                    else:
+                        kbd.release(0x8005)
+                else:
+                    kbd.release(0x8005)
 
-        vm_run.cpu.set_output_callback(on_out)
-        vm_run.cpu.set_input_callback(on_in)
+        vm_run.attach_keyboard(on_row_select=on_row_select, on_row_read=on_row_read)
 
         vm_run.call("main_menu", max_ticks=5_000_000)
         assert vm_run.read_u8(vm_run.addr("menu_entropy_tick")) == wait_frames
@@ -586,4 +590,260 @@ def test_dr_patch_doors_matches_initial_room_construction(vm: TradAmsVM) -> None
         assert read_tile(*slot) == expected[slot], (
             f"_dr_patch_doors mismatch at (x=0x{slot[0]:02X}, y=0x{slot[1]:02X})"
         )
+
+
+def test_locked_door_denial_banner_sfx_debounce_and_room_entry_reset(vm: TradAmsVM) -> None:
+    """Verify locked door with 0 keys plays SFX_DENY (10), shows NEED KEY, debounces 25 ticks, and resets on room entry."""
+    ref = TradAmsVM()
+    ref.call("hud_show_msg_asm", hl=ref.addr("DOOR_MSG_NEED_KEY"))
+    expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("player_bag") + 1, 0)  # 0 keys
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("door_deny_cd"), 0)
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x0F)
+    vm.write_bytes(vm.addr("EXISTING_DOORS"), [0, 0xFF, 0xFF, 0xFF])  # locked left door
+    lx = vm.read_u8(vm.addr("left_door_position"))
+    ly = vm.read_u8(vm.addr("left_door_position") + 3)
+    vm.write_entity(vm.addr("player_position"), x=lx, w=4, y=ly, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("doors_collision_asm")
+
+    assert vm.read_u8(vm.addr("EXISTING_DOORS")) == 0
+    assert vm.read_u8(vm.addr("change_room")) == 0
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 25
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == expected_row2
+
+    # Next frame while still pushing into door: debounced (no SFX or banner spam)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+    # Tick down remaining 24 frames: on the 24th frame cd drops 1->0 and re-triggers denial
+    for _ in range(23):
+        vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+    vm.call("doors_collision_asm")
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 25
+
+    # Room transition via update_actual_room resets door_deny_cd and shop_deny_cd to 0
+    vm.write_u8(vm.addr("shop_deny_cd"), 20)
+    vm.write_u8(vm.addr("change_room"), 1)  # CONNECT_RIGHT
+    vm.write_bytes(0x9000, [2, 0x0F, 1, 1])  # finished connector room
+    vm.call("update_actual_room", hl=0x9000, ix=vm.addr("actual_room"))
+    assert vm.read_u8(vm.addr("door_deny_cd")) == 0
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 0
+
+
+def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAmsVM) -> None:
+    """Verify touching an unaffordable shop item plays SFX_DENY (10), shows NEED BITS, and debounces 25 ticks."""
+    ref = TradAmsVM()
+    ref.call("hud_show_msg_asm", hl=ref.addr("OBJ_MSG_NEED_BITS"))
+    expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("player_bag"), 1)  # < price 2
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+
+    vm.call("objects_collision_asm")
+
+    assert vm.read_u8(vm.addr("all_objects")) != 0
+    assert vm.read_u8(vm.addr("player_bag")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 10
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 25
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    assert row2 == expected_row2
+
+    # Next frame while still touching item: debounced
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 24
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+
+    # Leaving the room (hide_room_objects_asm) clears shop_deny_cd
+    vm.call("hide_room_objects_asm")
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 0
+
+
+
+
+
+def _setup_two_room_floor(vm: TradAmsVM, room_type: int) -> None:
+    """Configure a 2-room floor: room 10 (INITIAL_ROOM) connected RIGHT (+1) to room 11 (room_type)."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 2)
+    gen = vm.addr("generated_rooms")
+    # Room 10: INITIAL_ROOM (10), RIGHT open (0x20 | 0x02), finished=1
+    # Room 11: target room_type, LEFT open (0x10 | 0x01), finished=0
+    vm.write_bytes(gen, [10, 0x22, 10, 1, 11, 0x11, room_type, 0])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0x22, 10, 1])
+
+
+@pytest.mark.parametrize(
+    ("room_type", "expected_sr_mode"),
+    [
+        (2, 1),  # PUZZLE_ROOM -> sr_mode 1
+        (3, 2),  # TEMPLE_ROOM -> sr_mode 2
+        (7, 3),  # BET_ROOM    -> sr_mode 3
+    ],
+)
+def test_unfinished_special_rooms_remain_interactive_across_exits(
+    vm: TradAmsVM, room_type: int, expected_sr_mode: int
+) -> None:
+    """Verify untouched PUZZLE, TEMPLE, and BET rooms stay unfinished on exit and restore interactivity on re-entry."""
+    _setup_two_room_floor(vm, room_type)
+
+    # Enter special room (10 -> 11, delta +1)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+    assert vm.read_u8(vm.addr("sr_mode")) == expected_sr_mode
+
+    # Exit untouched special room back to room 10 (delta -1 = 0xFF)
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    # Descriptor for room 11 in generated_rooms must still have finished == 0
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 0
+
+    # Re-enter special room (10 -> 11) -> interactivity restored
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+    assert vm.read_u8(vm.addr("sr_mode")) == expected_sr_mode
+
+
+def test_completed_special_rooms_stay_finished_on_reentry(vm: TradAmsVM) -> None:
+    """Verify completed PUZZLE, used TEMPLE, and exhausted BET rooms stay finished and non-interactive on re-entry."""
+    # 1. Completed PUZZLE_ROOM
+    _setup_two_room_floor(vm, 2)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 1
+    # Mark all 4 plates pressed with 0 active enemies -> completes puzzle
+    vm.write_u8(vm.addr("sr_mode") + 1, 0x0F)  # sr_plates = 0x0F
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    # Exit and re-enter -> stays finished & non-interactive
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+    # 2. Used TEMPLE_ROOM altar
+    _setup_two_room_floor(vm, 3)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 2
+    vm.write_u8(vm.addr("player_life"), 4)
+    vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+    # 3. Exhausted BET_ROOM (all 3 uses)
+    _setup_two_room_floor(vm, 7)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    for _ in range(3):
+        vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+        vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+
+def test_bet_room_single_wager_prevents_infinite_gambling_on_reentry(vm: TradAmsVM) -> None:
+    """Verify placing 1 wager in BET_ROOM allows further wagers in the same visit, but marks finished if player leaves."""
+    _setup_two_room_floor(vm, 7)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 3  # sr_uses == 3
+
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+
+    # Still active in the same visit with 2 uses remaining, but actual_room[3] is marked finished
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 2
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+
+    # Exit and re-enter -> BET_ROOM must be finished and non-interactive
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+
+@pytest.mark.parametrize("room_type", [1, 5, 6, 8])
+def test_non_gated_rooms_still_mark_finished_on_exit(vm: TradAmsVM, room_type: int) -> None:
+    """Verify CONNECTOR, HIDDEN, STORE, and OBJECT rooms still mark finished on exit to prevent farming."""
+    _setup_two_room_floor(vm, room_type)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+
 
