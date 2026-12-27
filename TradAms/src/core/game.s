@@ -134,9 +134,6 @@ victory_flag:       .db #0
 menu_entropy_tick:: .db #0
 
 BORDER_HW_BLACK    = #0x14
-BORDER_HW_RED      = #0x0C
-BORDER_HW_YELLOW   = #0x0A
-BORDER_HW_GREEN    = #0x12
 BORDER_FLASH_TICKS = #6
 
 border_flash_timer::  .db #0
@@ -245,7 +242,6 @@ come_back:
     call main_menu
     call game_bucle
     jp come_back
-ret
 
 ;; ============================================================================
 ;; get_max_level_cap_asm
