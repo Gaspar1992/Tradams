@@ -433,4 +433,40 @@ describe('gamepad evaluation and localStorage persistence', () => {
     assert.notEqual(legacyWithM.keyboard.mute, 'M');
     assert.equal(new Set(Object.values(legacyWithM.keyboard)).size, ACTIONS.length);
   });
+
+  it('defaults autoPauseOnBlur to true, round-trips boolean values, and falls back to true for legacy payloads', () => {
+    const defaults = createDefaultControlsConfig();
+    assert.equal(defaults.autoPauseOnBlur, true);
+
+    const disabled = { ...defaults, autoPauseOnBlur: false };
+    const serializedDisabled = serializeControlsConfig(disabled);
+    assert.equal(JSON.parse(serializedDisabled).autoPauseOnBlur, false);
+    assert.equal(parseControlsConfig(serializedDisabled).autoPauseOnBlur, false);
+
+    const enabled = { ...defaults, autoPauseOnBlur: true };
+    const serializedEnabled = serializeControlsConfig(enabled);
+    assert.equal(JSON.parse(serializedEnabled).autoPauseOnBlur, true);
+    assert.equal(parseControlsConfig(serializedEnabled).autoPauseOnBlur, true);
+
+    // Legacy tradams.controls.v1 payload without autoPauseOnBlur defaults to true
+    const legacyPayload = JSON.stringify({
+      preset: 'qwerty',
+      keyboard: { ...KEYBOARD_PRESETS.qwerty },
+      gamepad: { ...defaults.gamepad },
+      deadzone: 0.3,
+    });
+    const parsedLegacy = parseControlsConfig(legacyPayload);
+    assert.equal(parsedLegacy.autoPauseOnBlur, true);
+    assert.equal(parsedLegacy.deadzone, 0.3);
+
+    // Invalid non-boolean autoPauseOnBlur falls back to true
+    const invalidFlagPayload = JSON.stringify({
+      preset: 'qwerty',
+      keyboard: { ...KEYBOARD_PRESETS.qwerty },
+      gamepad: { ...defaults.gamepad },
+      deadzone: 0.25,
+      autoPauseOnBlur: 'false',
+    });
+    assert.equal(parseControlsConfig(invalidFlagPayload).autoPauseOnBlur, true);
+  });
 });

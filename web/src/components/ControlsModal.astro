@@ -74,6 +74,17 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
         </div>
       </div>
 
+      <div class="auto-pause-row">
+        <label class="auto-pause-toggle" for="controls-auto-pause">
+          <input
+            type="checkbox"
+            id="controls-auto-pause"
+            checked
+          />
+          <span data-i18n="modal.autoPauseOnBlur">Pausar al cambiar de pestaña o ventana</span>
+        </label>
+      </div>
+
       <p
         id="controls-feedback"
         class="controls-feedback"
@@ -388,6 +399,29 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
     border-color: var(--btn-active-border);
     color: #6ee7b7;
     font-weight: 700;
+  }
+  .auto-pause-row {
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid #334155;
+    background: rgba(7, 11, 15, 0.45);
+    font-size: 0.78rem;
+    color: var(--text);
+  }
+  .auto-pause-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .auto-pause-toggle input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+    flex-shrink: 0;
   }
   .controls-feedback {
     margin: 0;
