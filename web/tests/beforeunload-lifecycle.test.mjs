@@ -71,7 +71,7 @@ describe('beforeunload listener lifecycle for bfcache compatibility', () => {
 
     assert.match(
       source,
-      /window\.addEventListener\(\s*['"]pagehide['"]\s*,\s*teardownEmulator\s*\)/,
+      /window\.addEventListener\(\s*['"]pagehide['"]\s*,\s*(?:teardownEmulator|\(\)\s*=>\s*\{\s*teardownEmulator\(\);)/,
     );
   });
 });

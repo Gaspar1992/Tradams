@@ -114,6 +114,7 @@ describe('click-to-play launch overlay and focus cue', () => {
         'renderRecoveryPanel',
         'WEBGL_RECOVERY_CONFIG',
         'stopGamepadLoop',
+        'initOfflineIndicator',
         `
         let emulatorState = 'idle';
         const launchOverlayEl = { hidden: true };
@@ -130,7 +131,7 @@ describe('click-to-play launch overlay and focus cue', () => {
 
       const api = factory(win, doc, () => {
         fallbackCalls += 1;
-      }, {}, () => {});
+      }, {}, () => {}, () => {});
       return {
         ...api,
         getCounts: () => ({ getContextCalls, loseContextCalls, fallbackCalls }),
@@ -218,6 +219,30 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(logoImgBlock, /max-height:\s*100%;/);
     assert.match(logoImgBlock, /object-fit:\s*contain;/);
     assert.match(logoPBlock, /font-size:\s*clamp\(0\.75rem,\s*2\.5vw,\s*1rem\);/);
+  });
+
+  it('uses single-fetch disk Blob handoff and revokes cached object URLs on pagehide', () => {
+    const bootUtilPath = new URL('../src/utils/emulatorBoot.ts', import.meta.url).pathname;
+    const bootUtilSource = readFileSync(bootUtilPath, 'utf8');
+
+    assert.match(source, /diskBlobCache\.fetchAndCacheDisk\(/);
+    assert.match(source, /launchRvmSession\(rvmPlayer,\s*diskCheck\.diskUrl\)/);
+    assert.match(source, /diskBlobCache\.invalidate\(/);
+    assert.match(source, /addEventListener\('pagehide'/);
+    assert.doesNotMatch(
+      source,
+      /async function validateDiskImage[\s\S]*?return\s*\{\s*ok:\s*true\s*\};/,
+    );
+    assert.match(bootUtilSource, /await response\.blob\(\)/);
+    assert.match(bootUtilSource, /createObjectURL\(blob\)/);
+    assert.match(bootUtilSource, /revokeObjectURL/);
+  });
+
+  it('uses readiness-driven overlay dismissal with BOOT_DURATION_MS fallback instead of a fixed 8s lock', () => {
+    assert.match(source, /waitForEmulatorReady\(\{/);
+    assert.match(source, /fallbackTimeoutMs:\s*BOOT_DURATION_MS/);
+    assert.doesNotMatch(source, /setInterval\(/);
+    assert.doesNotMatch(source, /bootFinishTimeoutId\s*=\s*window\.setTimeout\(/);
   });
 
   it('passes security verification on built dist directory when present', () => {

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
+import { DISPLAY_STORAGE_KEY } from '../src/utils/displayConfig.ts';
+
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 
 describe('emulator toolbar and fullscreen controls', () => {
@@ -16,7 +18,24 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /document\.exitFullscreen/, 'Expected document.exitFullscreen() exit path');
     assert.match(source, /fullscreenchange/, 'Expected fullscreenchange listener');
     assert.match(source, /Atajo en pantalla completa:/, 'Expected fullscreen shortcut hint line');
+    assert.match(source, /<kbd>F12<\/kbd>\s*para capturar pantalla/, 'Expected F12 shortcut hint in toolbar-hint');
     assert.match(source, /<kbd>P<\/kbd>\s*\/\s*<kbd(?:\s+data-control-display="pause")?>ESC<\/kbd>\s*—\s*Pausa &amp; minimapa/, 'Expected P / ESC in CONTROLES card');
+    assert.match(source, /<kbd>F12<\/kbd>\s*—\s*Capturar pantalla \(PNG\)/, 'Expected F12 row in CONTROLES card');
+  });
+
+  it('renders screenshot toolbar button, status toast, WebGL buffer preservation, and F12 shortcut', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(source, /id="btn-screenshot"/, 'Expected #btn-screenshot button in toolbar');
+    assert.match(source, /Capturar pantalla \(F12\)/, 'Expected Spanish screenshot button label');
+    assert.match(
+      source,
+      /id="screenshot-toast"[^>]*role="status"[^>]*aria-live="polite"/,
+      'Expected #screenshot-toast live status banner',
+    );
+    assert.match(source, /withPreservedWebGLDrawingBuffer/, 'Expected WebGL buffer preservation in bootEmulator');
+    assert.match(source, /captureWebGLScreenshot/, 'Expected captureWebGLScreenshot usage');
+    assert.match(source, /e\.key === 'F12'/, 'Expected F12 capture-phase keyboard shortcut');
   });
 
   it('renders toolbar mute button, volume slider, Web Audio GainNode routing, fallback, touch M button, and M controls legend', () => {
@@ -43,6 +62,21 @@ describe('emulator toolbar and fullscreen controls', () => {
       source,
       /fullscreenchange[\s\S]*?syncFullscreenState\(\{\s*announceChange:\s*true,\s*syncA11y:\s*true\s*\}\)/,
       'Expected fullscreenchange listener to invoke unified syncFullscreenState once',
+    );
+  });
+
+  it('renders persistent CRT and pixel-crisp toolbar toggle with pixelated canvas scaling', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.equal(DISPLAY_STORAGE_KEY, 'tradams.display.v1');
+    assert.match(source, /id="btn-crt-mode"[^>]*aria-pressed="true"/, 'Expected #btn-crt-mode with initial aria-pressed="true"');
+    assert.match(source, /Modo CRT/, 'Expected Modo CRT label');
+    assert.match(source, /Modo Píxel Nítido/, 'Expected Modo Píxel Nítido label');
+    assert.match(source, /DISPLAY_STORAGE_KEY/, 'Expected index.astro to persist display preference via DISPLAY_STORAGE_KEY');
+    assert.match(
+      source,
+      /#cpc-screen\[data-crt="off"\]\s*:global\(canvas\)\s*\{[^}]*image-rendering:\s*pixelated;/,
+      'Expected pixelated canvas scaling CSS when data-crt="off"',
     );
   });
 });
