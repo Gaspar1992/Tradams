@@ -36,3 +36,21 @@ include cfg/build_config.mk
 ## USE GLOBAL MAKEFILE (general rules for building CPCtelera projects)
 ##
 include $(CPCT_PATH)/cfg/global_main_makefile.mk
+
+.PHONY: check-ceiling
+all: check-ceiling
+
+check-ceiling: $(BINFILE)
+	@bin_size=$$(wc -c < "$(BINFILE)" | tr -d '[:space:]'); \
+	load_addr=$$(( $(Z80CODELOC) )); \
+	ceiling=$$(( $(LOW_RAM_CEILING) )); \
+	end_addr=$$(( load_addr + bin_size )); \
+	highest_addr=$$(( end_addr - 1 )); \
+	headroom=$$(( ceiling - end_addr )); \
+	printf '[%s] Binary size: %d B | Highest addr: 0x%04X | End addr: 0x%04X | Low-RAM ceiling: 0x%04X | Headroom: %d B\n' \
+		"$(PROJNAME)" "$$bin_size" "$$highest_addr" "$$end_addr" "$$ceiling" "$$headroom"; \
+	if [ "$$end_addr" -ge "$$ceiling" ]; then \
+		printf 'ERROR: %s end address 0x%04X (highest 0x%04X) reached/crossed Low-RAM ceiling 0x%04X (overflow by %d B)\n' \
+			"$(BINFILE)" "$$end_addr" "$$highest_addr" "$$ceiling" "$$(( end_addr - ceiling ))" >&2; \
+		exit 1; \
+	fi
