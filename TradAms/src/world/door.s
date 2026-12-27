@@ -143,9 +143,11 @@ DOOR_OPEN = #1
 TILE_DOOR_OPEN = #4
 door_draw_idx:  .db #0
 door_entry_cd:: .db #0
+door_deny_cd::  .db #0
 DOOR_DIR_MASK:  .db #0x01, #0x02, #0x04, #0x08
 DOOR_MSG_BREACH:.db #4, #15, #15, #18, #0, #2, #18, #5, #1, #3, #8, #5, #4, #99 ;; "DOOR BREACHED"
 DOOR_MSG_GLITCH:.db #7, #12, #9, #20, #3, #8, #0, #2, #18, #5, #1, #3, #8, #99 ;; "GLITCH BREACH"
+DOOR_MSG_NEED_KEY:: .db #14, #5, #5, #4, #0, #11, #5, #25, #99 ;; "NEED KEY"
 GLITCH_ROOM_BANNER:: .db #7, #12, #9, #20, #3, #8, #0, #18, #15, #15, #13, #99 ;; "GLITCH ROOM"
 
 CHANGE_ROOM_GLITCH   == #0x7F
@@ -204,6 +206,12 @@ glitch_return_dir::   .db #0
 ;;     slots where (IX) < 0 (-1 = no door).
 ;;================================================================
 doors_collision_asm::
+	ld hl , #door_deny_cd
+	ld a  , (hl)
+	or a
+	jr z  , _dc_deny_ok
+	dec (hl)
+_dc_deny_ok:
 	ld hl , #door_entry_cd
 	ld a  , (hl)
 	or a
@@ -313,10 +321,30 @@ ret
 ;; Output: IX = &actual_room (on unlock)
 ;;======================================================================================
 check_door_changes::
-	ld iy , #player_bag						;; IX = PLAYER BAG
+	ld iy , #player_bag						;; IY = PLAYER BAG
 	ld  a , 1(iy)							;;  A = Number of Player keys
 	or  a 									;; Active Flags
-	ret z 									;; IF A == 0 THEN RETURN
+	jr nz , _cdc_unlock
+	push hl
+	ld hl , #door_deny_cd
+	ld a  , (hl)
+	or a
+	jr nz , _cdc_deny_ret
+	ld (hl) , #25
+	push bc
+	push de
+	push ix
+	ld a  , #10								;; SFX_DENY
+	call sfx_play_id_asm
+	ld hl , #DOOR_MSG_NEED_KEY
+	call hud_show_msg_asm
+	pop ix
+	pop de
+	pop bc
+_cdc_deny_ret:
+	pop hl
+	ret
+_cdc_unlock:
 	inc (ix)								;; Increment Door Value to Open
 	push bc 								;; Save BC
 	ld a , #1								;; A = Position in Player Bag

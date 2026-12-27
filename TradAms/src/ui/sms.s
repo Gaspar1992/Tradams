@@ -97,6 +97,15 @@ CharSet::
         .db #50 , #0x0F , #22
     _DPM_LEGEND_COUNT = #5
     _dpm_leg_buf: .db #0 , #99
+                ;;   P   _  R    E  S    U    M    E  _  _  R    _  R    E  S    T    A  R    T    _  _  X    _  T    I  T    L    E  FN
+    Pause_Actions:
+        .db 16 , 0 , 18 , 5 , 19 , 21 , 13 , 5 , 0 , 0 , 18 , 0 , 18 , 5 , 19 , 20 , 1 , 18 , 20 , 0 , 0 , 24 , 0 , 20 , 9 , 20 , 12 , 5 , 99
+                ;;   R    E  S    T    A  R    T    ?    _  Y    _  O    R    _  N    FN
+    Pause_Confirm_Restart:
+        .db 18 , 5 , 19 , 20 , 1 , 18 , 20 , 39 , 0 , 25 , 0 , 15 , 18 , 0 , 14 , 99
+                ;;   E  X    I  T    _  R    U    N    ?    _  Y    _  O    R    _  N    FN
+    Pause_Confirm_Title:
+        .db 5 , 24 , 9 , 20 , 0 , 18 , 21 , 14 , 39 , 0 , 25 , 0 , 15 , 18 , 0 , 14 , 99
                 ;;   P    R    E    S   S    _   A   N    Y    _   K    E   Y    FN
     Press_any:   .db 16 , 18 , 5 , 19 , 19 , 0 , 1 , 14 , 25 , 0 , 11 , 5 , 25 , 99
     KEY_W:       .db 23 , 99
@@ -115,6 +124,8 @@ CharSet::
     LBL_PAUSE:   .db 16 , 1  , 21 , 19 , 5 , 99
     KEY_C:       .db 3  , 99
     LBL_CODES:   .db 3  , 15 , 4  , 5  , 19 , 99
+    KEY_M:       .db 13 , 99
+    LBL_MUTE:    .db 13 , 21 , 20 , 5  , 99
     Enter_Code:  .db 5  , 14 , 20 , 5  , 18 , 0  , 3 , 15 , 4 , 5 , 99
     Code_Help:   .db 18 , 5  , 20 , 0  , 15 , 11 , 0 , 0  , 5 , 19 , 3 , 0 , 2 , 1 , 3 , 11 , 99
     Code_Valid:  .db 3  , 15 , 4  , 5  , 0  , 15 , 11 , 99
@@ -137,6 +148,7 @@ CharSet::
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
+.globl fast_get_screen_ptr_asm
 .globl int_to_string_asm
 .globl actual_level
 .globl actual_room
@@ -158,75 +170,94 @@ CharSet::
 ;;================================================================
 ;; DRAW_SENTENCE
 ;; Renders a 99-terminated character-index string starting at
-;; Sentences_values (X, Y), advancing X by 1 byte (Chars_Width) per glyph (0 = space).
+;; Sentences_values (X, Y), advancing X by 1 byte per glyph (0 = space).
+;; Uses fast_get_screen_ptr_asm once per sentence, constant-time 2n+4n
+;; CharSet indexing, and a specialized 1x6 Mode 1 VRAM blitter.
 ;; Input:  HL = pointer to 99-terminated sentence
 ;; Output: None
 ;;================================================================
 draw_sentence::
-    ld ix , #First_sentence_x_pos    ;; First Sentence X Pos
-    ld iy , #Sentences_values        ;; Sentence Values
-    ld a , (iy)
-    ld (ix) , a
-_draw_sentence_loop:         
-    ld a , (hl)                     ;; B = Number of Letter
-    cp #99                          ;; IF A = 99
-    ret z                           ;; FINISH SENTENCE
-    push hl                         ;; SAVE HL POINTER
-    or a                            ;; Active Flags
-    jp z , space_char               ;; IF Char is a Space
-    dec a                           ;; Decrement a
-    jr z , next_action              ;; IF A = 0
-    ld b , a                        ;; B = A
-    xor a 
-calculate_pos:
-    add #Chars_Height   ;; A = A + Char Height
-    djnz calculate_pos  ;; IF B = 0
-next_action:
-    ld bc , #0          ;; BC = 0
-    ld c  , a           ;; C = A
-    ld hl , #CharSet    ;; Pointer to Charset
-    add hl , bc         ;; HL = Pos Pointer(HL) + Letter Pos(BC)
-    call draw_letter    ;; Draw Letter
-    pop hl              ;; Recover Sentence Pointer
-    inc hl              ;; Next Char of Sentence
-    jp _draw_sentence_loop    ;; Continue Loop to finish the Sentence
+    ld a  , (Sentences_values)
+    ld (First_sentence_x_pos) , a
+    ld a  , (hl)
+    cp #99
+    ret z
+    push hl                         ;; Save sentence pointer across screen ptr lookup
+    ld hl , #Sentences_values
+    ld c  , (hl)                    ;; C = X Pos
+    inc hl
+    ld b  , (hl)                    ;; B = Y Pos
+    call fast_get_screen_ptr_asm    ;; HL = starting VRAM pointer (fallback-safe)
+    ex de , hl                      ;; DE = current VRAM column pointer
+    pop hl                          ;; HL = sentence pointer
+_draw_sentence_loop:
+    ld a  , (hl)                    ;; A = char code
+    cp #99                          ;; End of sentence?
+    ret z
+    inc hl                          ;; Next char pointer
+    push hl                         ;; Save sentence pointer
+    ld hl , #Sentences_values
+    inc (hl)                        ;; Advance X Pos by Chars_Width (1)
+    or a                            ;; Space (0)?
+    jr z  , _ds_space_char
+    ;; Constant-time glyph offset: (A - 1) * 6 = 2n + 4n
+    dec a                           ;; A = n (0..38)
+    add a                           ;; A = 2n
+    ld c  , a                       ;; C = 2n
+    add a                           ;; A = 4n
+    add c                           ;; A = 6n
+    ld c  , a
+    ld b  , #0
+    ld hl , #CharSet
+    add hl , bc                     ;; HL = &CharSet[6 * (char - 1)]
+    ;; Specialized 1x6 Mode 1 VRAM blitter (+0x0800/line, +0xC050 on carry)
+    push de                         ;; Preserve top-of-column VRAM pointer
+    ld b  , #Chars_Height - 1       ;; 5 stepped lines + 1 peeled final line
+_ds_blit_loop:
+    ld a  , (hl)
+    ld (de) , a
+    inc hl
+    ld a  , d
+    add #0x08
+    ld d  , a
+    jr nc , _ds_blit_next
+    ld a  , e
+    add #0x50
+    ld e  , a
+    ld a  , d
+    adc #0xC0
+    ld d  , a
+_ds_blit_next:
+    djnz _ds_blit_loop
+    ld a  , (hl)
+    ld (de) , a
+    pop de                          ;; Restore top-of-column VRAM pointer
+_ds_space_char:
+    inc de                          ;; Advance VRAM pointer by 1 byte
+    pop hl                          ;; Restore sentence pointer
+    jp _draw_sentence_loop
+
 ;;================================================================
-;; DRAW_LETTER
-;; INPUT : HL = LETTER   
-;; ==============================================================
+;; DRAW_LETTER (used by draw_codes_input_asm)
+;; INPUT : HL = LETTER
+;;================================================================
 draw_letter:
-    push hl                     ;; Save Letter Pos
-    ld de , #pvideomem          ;; Screen Start Position
-    ld hl , #Sentences_values   ;; Pointer to Values
-    ld c , (hl)                 ;; X Pos
-    inc hl                      ;; Next Position (Y Pos)
-    ld b , (hl)                 ;; Y Pos
-    dec hl                      ;; Previous Position X Pos
-    ld a , (hl)                 ;; A = Y Pos
-    add #Chars_Width            ;; A = Y Pos + Char Width
-    ;inc a                       ;; Give Space Between Chars
-    ld (hl) , a                 ;; Update HL to next Position
-    call cpct_getScreenPtr_asm  ;; Get Screen Position
-    ;; Return Position in HL
-
-    ex de , hl                  ;; Exchange DE<->HL
-    pop hl                      ;; Recover Letter Sprite Pointer
-    ld c , #Chars_Width         ;; Char Width
-    ld b , #Chars_Height        ;; Char Height
-    call cpct_drawSprite_asm    ;; Draw Char
-
-ret
-;;=====================================================
-;; SPACE_BAR 
-;;=====================================================
-space_char:
-    ld hl , #Sentences_values   ;; Pointer to Values
-    ld a , (hl)                 ;; A = X Pos
-    add #Chars_Width            ;; A = X Pos + Char Width
-    ld (hl) , a                 ;; Update HL to next Position
-    pop hl                      ;; Recover Sentence Pointer
-    inc hl                      ;; Next Char
-    jr _draw_sentence_loop      ;; Continue loop without overwriting First_sentence_x_pos
+    push hl
+    ld de , #pvideomem
+    ld hl , #Sentences_values
+    ld c , (hl)
+    inc hl
+    ld b , (hl)
+    dec hl
+    ld a , (hl)
+    add #Chars_Width
+    ld (hl) , a
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop hl
+    ld c , #Chars_Width
+    ld b , #Chars_Height
+    jp cpct_drawSprite_asm
 
 ;;======================================================
 ;;  RESET VALUES
@@ -374,7 +405,7 @@ ret
 
 ;;======================================================
 ;;  DRAW_MAIN_SENTECES_MENU
-;;  Draws the "PRESS ANY KEY" prompt and the WASD / SPACE / E / P / ESC / Q / C
+;;  Draws the "PRESS ANY KEY" prompt and the WASD / SPACE / E / P / ESC / Q / M / C
 ;;  keycap control legend on the main menu.
 ;;  Input:  None
 ;;  Output: None
@@ -478,6 +509,18 @@ draw_main_senteces_menu::
     ld 1(ix) , #156
     ld 2(ix) , #0
     ld hl , #LBL_CODES
+    call draw_sentence
+    ;; M + MUTE (left column aligned with C + CODES)
+    ld c  , #13
+    ld b  , #156
+    ld e  , #1
+    ld hl , #KEY_M
+    call draw_keycap_asm
+    ld ix , #Sentences_values
+    ld 0(ix) , #17
+    ld 1(ix) , #156
+    ld 2(ix) , #0
+    ld hl , #LBL_MUTE
     call draw_sentence
 ret
 
@@ -608,26 +651,107 @@ _dcs_draw:
     call reset_values
 ret
 
+_pause_draw_line:
+    ;; Entry: C = X, B = Y, HL = 99-terminated string ptr
+    push hl
+    ld hl , #Sentences_values
+    ld (hl) , c
+    inc hl
+    ld (hl) , b
+    inc hl
+    ld (hl) , #0
+    pop hl
+    call draw_sentence
+    jp reset_values
+
+_pause_confirm_frame:
+    ;; 4 box specs: X, Y, W, H, Color
+    .db #30 , #160 , #20 , #1  , #0x0F  ;; Top border
+    .db #30 , #171 , #20 , #1  , #0x0F  ;; Bottom border
+    .db #30 , #161 , #1  , #10 , #0x08  ;; Left border
+    .db #49 , #161 , #1  , #10 , #0x01  ;; Right border
+
 ;;======================================================
 ;;  DRAW_PAUSE_SCREEN
-;;  Renders "GAME PAUSED" and the procedural floor minimap.
+;;  Renders "GAME PAUSED", the procedural floor minimap, and the
+;;  "P RESUME  R RESTART  X TITLE" action strip below Y=141.
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
 draw_pause_screen::
-    ld ix , #Sentences_values
-    ld 0(ix) , #pause_text_pos_x
-    ld 1(ix) , #pause_text_pos_y
-    ld 2(ix) , #0
+    ld c  , #pause_text_pos_x
+    ld b  , #pause_text_pos_y
     ld hl , #Game_Paused
-    call draw_sentence
+    call _pause_draw_line
     call draw_pause_minimap_asm
-    call reset_values
-ret
+    ld c  , #24
+    ld b  , #148
+    ld e  , #32
+    ld d  , #10
+    xor a
+    call _dpm_draw_box
+    ld c  , #26
+    ld b  , #150
+    ld hl , #Pause_Actions
+    jp _pause_draw_line
+
+;;======================================================
+;;  DRAW_PAUSE_CONFIRM_ASM
+;;  Draws the inline confirmation box ("RESTART? Y OR N" or
+;;  "EXIT RUN? Y OR N") below the pause action strip.
+;;  Input:  A = 1 (restart), A = 2 (title exit)
+;;  Output: None
+;;======================================================
+draw_pause_confirm_asm::
+    push af
+    call clear_pause_confirm_asm
+    ld hl , #_pause_confirm_frame
+    ld b  , #4
+_dpc_border_loop:
+    push bc
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    inc hl
+    ld a  , (hl)
+    inc hl
+    push hl
+    call _dpm_draw_box
+    pop hl
+    pop bc
+    djnz _dpc_border_loop
+    pop af
+    cp #2
+    ld hl , #Pause_Confirm_Restart
+    jr nz , _dpc_draw
+    ld hl , #Pause_Confirm_Title
+_dpc_draw:
+    ld c  , #32
+    ld b  , #163
+    jp _pause_draw_line
+
+;;======================================================
+;;  CLEAR_PAUSE_CONFIRM_ASM
+;;  Erases the inline pause confirmation row (X=24..55, Y=160..171).
+;;  Input:  None
+;;  Output: None
+;;======================================================
+clear_pause_confirm_asm::
+    ld c  , #24
+    ld b  , #160
+    ld e  , #32
+    ld d  , #12
+    xor a
+    jp _dpm_draw_box
 
 ;;======================================================
 ;;  CLEAR_PAUSE_SCREEN
-;;  Erases "GAME PAUSED" and the minimap bounding box.
+;;  Erases "GAME PAUSED", the minimap bounding box, the action strip,
+;;  and the inline confirmation row.
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
@@ -639,8 +763,13 @@ clear_pause_screen::
     ld hl , #Game_Paused
     call clear_sentence
     call _clear_pause_minimap_box
-    call reset_values
-ret
+    ld c  , #24
+    ld b  , #148
+    ld e  , #32
+    ld d  , #24
+    xor a
+    call _dpm_draw_box
+    jp reset_values
 
 _dpm_min_col: .db #0
 _dpm_max_col: .db #0

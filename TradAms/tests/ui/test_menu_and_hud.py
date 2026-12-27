@@ -20,15 +20,22 @@ def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
     vram_q = vm.cpu.hl
     assert vm.read_u8(vram_q) != 0
 
+    # Verify M (x=13, y=156) and MUTE (x=17, y=156) render inside clearable area
+    mute_vram = []
+    for x_pos in (13, 17):
+        vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=(156 << 8) | x_pos)
+        assert vm.read_u8(vm.cpu.hl) != 0, f"Expected non-zero glyph at x={x_pos}, y=156"
+        mute_vram.append(vm.cpu.hl)
+
     vm2 = TradAmsVM()
     vm2.write_u8(vram_w, 0xAA)
     vm2.write_u8(vram_q, 0xAA)
-    for addr in pause_vram:
+    for addr in pause_vram + mute_vram:
         vm2.write_u8(addr, 0xAA)
     vm2.call("clear_main_menu_sentences")
     assert vm2.read_u8(vram_w) == 0
     assert vm2.read_u8(vram_q) == 0
-    for addr in pause_vram:
+    for addr in pause_vram + mute_vram:
         assert vm2.read_u8(addr) == 0
 
     assert vm.call("draw_codes_screen_asm") < 200_000
@@ -557,3 +564,277 @@ def test_pause_minimap_corridors_glitch_legend_and_clean_clear(vm: TradAmsVM) ->
     assert t_clear < 200_000, f"clear_pause_screen exceeded cycle budget: {t_clear}"
     assert vm.read_box_nonzero_count(34, 46, 11, 6) == 0
     assert vm.read_box_nonzero_count(24, 58, 32, 84) == 0
+
+
+def test_boss_bar_respects_active_banner_and_redraws_on_expiry(vm: TradAmsVM) -> None:
+    """Verify mid-fight row-2 banners are not overwritten by the boss bar and boss bar redraws on expiry."""
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+
+    # Initial boss bar draw
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+    assert vm.read_box_nonzero_count(24, 13, 32, 4) > 0
+
+    # Mid-fight banner ("OK") clears row 2 and invalidates boss-bar cache
+    msg_addr = 0x9000
+    vm.write_bytes(msg_addr, [15, 11, 99])
+    vm.call("hud_show_msg_asm", hl=msg_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
+
+    # While banner is active, hud_draw_boss_bar_asm must not overwrite row 2
+    banner_vram_before = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    banner_vram_after = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+    assert banner_vram_after == banner_vram_before
+
+    # Tick banner to expiry -> clears row 2 and leaves boss-bar cache invalidated
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
+
+    # Next boss-bar draw restores the bar even though boss HP/enrage never changed
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+    assert vm.read_box_nonzero_count(24, 13, 32, 4) > 0
+
+
+def test_boss_bar_inactive_preserves_active_banner_on_room_unlock(vm: TradAmsVM) -> None:
+    """Verify _hdb_inactive skips hud_clear_msg_asm when a row-2 banner is active on boss unlock."""
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_snake_boss_asm")
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+
+    # Simulate Snake self-eat banner shown right before boss room unlocks in the same frame
+    msg_addr = 0x9000
+    vm.write_bytes(msg_addr, [19, 14, 1, 11, 5, 99])  # "SNAKE"
+    vm.call("hud_show_msg_asm", hl=msg_addr)
+    # Force non-0xFF last_fill to exercise the _hdb_inactive guard directly
+    vm.write_u8(vm.addr("boss_bar_last_fill"), 32)
+    vm.write_u8(vm.addr("boss_bar_last_hp"), 10)
+    vm.write_u8(vm.addr("boss_bar_last_enrage"), 0)
+    banner_vram_before = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+
+    # Room unlocks -> hud_draw_boss_bar_asm enters _hdb_inactive
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("hud_draw_boss_bar_asm")
+
+    # Banner timer and VRAM must remain intact, while boss-bar cache bytes are reset
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
+    assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
+    banner_vram_after = [
+        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
+    ]
+    assert banner_vram_after == banner_vram_before
+
+
+def test_hud_audio_muted_indicator_updates_vram(vm: TradAmsVM) -> None:
+    """Verify draw_player_hud_asm renders and clears the dirty-tracked M mute cue at X=48, Y=0..7."""
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.erase_box_vram(40, 0, 10, 8)
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 0xFF
+
+    # Unmuted: X=48 stays blank and cache records 0
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 0
+    assert vm.read_box_nonzero_count(48, 0, 1, 8) == 0
+
+    # Muted: draws 'M' glyph at X=48, Y=1..6
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    t_draw = vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 1
+    assert vm.read_box_nonzero_count(48, 1, 1, 6) > 0
+
+    # Unchanged muted frame skips redraw cheaply
+    t_idle = vm.call("draw_player_hud_asm")
+    assert t_idle < 2_000 and t_idle * 2 < t_draw
+
+    # Unmuted again: clears X=48, Y=0..7 without disturbing dash cue at X=40..41
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_last_audio_muted")) == 0
+    assert vm.read_box_nonzero_count(48, 0, 1, 8) == 0
+    assert vm.read_box_nonzero_count(40, 0, 2, 8) > 0
+
+
+def test_hud_dirty_mask_clean_frame_skips_loops_and_tracks_updates(vm: TradAmsVM) -> None:
+    """Verify clean draw_player_hud_asm skips life/consumables/stats and tracks player.s dirty updates."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+
+    # Initial draw processes all dirty sections and clears hud_dirty_mask
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+    # Clean frame must skip draw_player_life_hud, consumable_objects_hud, and draw_player_stats_hud
+    bps = (
+        vm.addr("draw_player_life_hud"),
+        vm.addr("consumable_objects_hud"),
+        vm.addr("draw_player_stats_hud"),
+    )
+    for bp in bps:
+        vm.cpu.set_breakpoint(bp)
+    try:
+        t_clean = vm.call("draw_player_hud_asm", max_ticks=50_000)
+        assert t_clean < 200, f"Clean draw_player_hud_asm took {t_clean}T (expected <200T)"
+
+        # Direct combat-cue changes still update VRAM on clean frames without hitting skipped sections
+        vm.write_u8(vm.addr("player_dash_cd"), 20)
+        vm.call("draw_player_hud_asm", max_ticks=50_000)
+        assert vm.read_u8(vm.addr("hud_last_dash_ready")) == 0
+    finally:
+        for bp in bps:
+            vm.cpu.clear_breakpoint(bp)
+
+    # player_add_skills_values_asm (life and non-life) sets hud_dirty_mask non-zero
+    vm.call("player_add_skills_values_asm", a=2, e=0xFF)
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+    vm.call("player_add_skills_values_asm", a=4, e=1)
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+    # player_add_consumables_values_asm sets hud_dirty_mask non-zero
+    vm.call("player_add_consumables_values_asm", a=0, e=1)
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) != 0
+    vm.call("draw_player_hud_asm")
+    assert vm.read_u8(vm.addr("hud_dirty_mask")) == 0
+
+
+def test_consumable_objects_hud_never_reads_player_bag_plus_3(vm: TradAmsVM) -> None:
+    """Verify consumable_objects_hud reads only player_bag[0..2] and resets iterator/value to 0."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+
+    bag_addr = vm.addr("player_bag")
+    sentinel = 0xA5
+    vm.write_bytes(bag_addr, [12, 34, 56])
+    vm.write_u8(bag_addr + 3, sentinel)
+
+    # Step through draw_player_hud_asm instruction-by-instruction and assert
+    # player_bag_it never reaches 3 and player_bag_value never loads the sentinel at player_bag+3.
+    it_addr = vm.addr("player_bag_it")
+    val_addr = vm.addr("player_bag_value")
+
+    sentinel_ret = 0xFFFF
+    sp = 0xC000 - 2
+    vm.cpu.memory[sp] = sentinel_ret & 0xFF
+    vm.cpu.memory[sp + 1] = (sentinel_ret >> 8) & 0xFF
+    vm.cpu.sp = sp
+    vm.cpu.pc = vm.addr("draw_player_hud_asm")
+    vm.cpu.set_breakpoint(sentinel_ret)
+
+    steps = 0
+    while vm.cpu.pc != sentinel_ret and steps < 50_000:
+        vm.cpu.ticks_to_stop = 1
+        vm.cpu.run()
+        assert vm.read_u8(it_addr) < 3, f"player_bag_it reached {vm.read_u8(it_addr)} (out of bounds)"
+        assert vm.read_u8(val_addr) != sentinel, "consumable_objects_hud read sentinel from player_bag + 3"
+        steps += 1
+
+    assert vm.cpu.pc == sentinel_ret
+    assert vm.read_u8(it_addr) == 0
+    assert vm.read_u8(val_addr) == 0
+    assert vm.read_u8(bag_addr + 3) == sentinel
+
+
+def test_draw_sentence_pixel_exact_vram_across_y_coordinates(vm: TradAmsVM) -> None:
+    """Verify pixel-exact VRAM output of draw_sentence at Y=0, 1, 12 (8-line boundary), and 100."""
+    charset_addr = vm.addr("CharSet")
+    sv_addr = vm.addr("Sentences_values")
+    msg_addr = 0x9000
+    # Letters + spaces + all digits 0..9 + punctuation ('A', ' ', '0'..'9', ' ', 'Z', '!', '?')
+    codes = [1, 0, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 0, 26, 38, 39]
+    vm.write_bytes(msg_addr, codes + [99])
+
+    for use_lut in (False, True):
+        if use_lut:
+            vm.call("init_mask_lut_asm")
+        else:
+            vm.write_u8(vm.addr("mask_lut_ready"), 0)
+
+        for y_pos in (0, 1, 12, 100):
+            x_start = 10
+            # Pre-fill target strip with sentinel 0x5A so we verify spaces do not overwrite VRAM
+            for yy in range(y_pos, y_pos + 6):
+                vm.write_bytes(vm.cpc_vram_addr(x_start, yy), [0x5A] * len(codes))
+
+            vm.write_bytes(sv_addr, [x_start, y_pos, 0])
+            vm.call("draw_sentence", hl=msg_addr)
+
+            assert vm.read_u8(vm.addr("First_sentence_x_pos")) == x_start
+            assert vm.read_u8(sv_addr) == x_start + len(codes)
+
+            for idx, code in enumerate(codes):
+                x = x_start + idx
+                for row in range(6):
+                    actual = vm.read_u8(vm.cpc_vram_addr(x, y_pos + row))
+                    if code == 0:
+                        expected = 0x5A
+                    else:
+                        expected = vm.read_u8(charset_addr + (code - 1) * 6 + row)
+                    assert actual == expected, (
+                        f"VRAM mismatch (use_lut={use_lut}) at code={code}, x={x}, y={y_pos + row}: "
+                        f"got 0x{actual:02X}, expected 0x{expected:02X}"
+                    )
+
+
+def test_pause_action_strip_and_confirm_prompts_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
+    """Verify pause action cues (below Y=141) and inline confirmation prompts render and erase cleanly."""
+    vm.clear_playfield_vram()
+    assert vm.call("draw_pause_screen") < 200_000
+
+    # Action strip "P RESUME  R RESTART  X TITLE" renders at X=26..53, Y=150..155
+    assert vm.read_box_nonzero_count(26, 150, 28, 6) > 40
+    # Confirmation row starts clean before R/X is pressed
+    assert vm.read_box_nonzero_count(24, 160, 32, 12) == 0
+
+    # Confirmation for restart (A=1 -> "RESTART? Y OR N")
+    assert vm.call("draw_pause_confirm_asm", a=1) < 100_000
+    assert vm.read_u8(vm.cpc_vram_addr(30, 160)) == 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(30, 171)) == 0x0F
+    assert vm.read_u8(vm.cpc_vram_addr(30, 165)) == 0x08
+    assert vm.read_u8(vm.cpc_vram_addr(49, 165)) == 0x01
+    restart_vram = b"".join(vm.read_bytes(vm.cpc_vram_addr(32, y), 16) for y in range(163, 169))
+    assert any(restart_vram)
+
+    # clear_pause_confirm_asm erases only the confirmation row, keeping the action strip intact
+    assert vm.call("clear_pause_confirm_asm") < 50_000
+    assert vm.read_box_nonzero_count(24, 160, 32, 12) == 0
+    assert vm.read_box_nonzero_count(26, 150, 28, 6) > 40
+
+    # Confirmation for title exit (A=2 -> "EXIT RUN? Y OR N") renders distinct text
+    assert vm.call("draw_pause_confirm_asm", a=2) < 100_000
+    title_vram = b"".join(vm.read_bytes(vm.cpc_vram_addr(32, y), 16) for y in range(163, 169))
+    assert any(title_vram)
+    assert title_vram != restart_vram
+
+    # clear_pause_screen erases both action strip and confirmation row cleanly
+    assert vm.call("clear_pause_screen") < 200_000
+    assert vm.read_box_nonzero_count(24, 148, 32, 24) == 0
