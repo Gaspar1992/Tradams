@@ -95,12 +95,16 @@ def test_collision_entities_hit_and_miss(vm: TradAmsVM) -> None:
     vm.write_entity(ent_a, x=10, w=4, y=50, h=12)
     vm.write_entity(ent_b, x=12, w=4, y=56, h=12)
     vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
-    assert vm.cpu.a != 0
+    assert vm.cpu.a == 1
+    assert vm.cpu.ix == ent_a
+    assert vm.cpu.iy == ent_b
 
     # Non-overlapping boxes: (10, 50, 4x12) vs (20, 50, 4x12)
     vm.write_entity(ent_b, x=20, w=4, y=50, h=12)
     vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
     assert vm.cpu.a == 0
+    assert vm.cpu.ix == ent_a
+    assert vm.cpu.iy == ent_b
 
 
 def test_draw_merged_box_preserves_map_pixels(vm: TradAmsVM) -> None:
@@ -385,7 +389,7 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
     vm.call("update_border_flash_asm")
     assert ga_writes == []
 
-    # 2. Overlord enrage trigger (<= 50% HP -> yellow 0x0A, hw byte 0x4A)
+    # 2. Overlord enrage trigger (<= 50% HP -> bright red 0x0C, hw byte 0x4C)
     vm.write_u8(vm.addr("actual_level"), 8)
     vm.call("set_overlord_boss_asm")
     vm.call("get_enemy_skills", c=0)
@@ -395,9 +399,9 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
     vm.call("overlord_state_machine")
     assert vm.read_u8(vm.addr("overlord_enraged")) == 1
     assert vm.read_u8(vm.addr("border_flash_timer")) == 6
-    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0A
+    assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0C
     vm.call("update_border_flash_asm")
-    assert ga_writes[-1] == (0x10, 0x4A)
+    assert ga_writes[-1] == (0x10, 0x4C)
 
     # 3. Room clear trigger (check_room_clear_asm -> green 0x12, hw byte 0x52)
     vm.call("reset_border_flash_asm")
@@ -450,6 +454,187 @@ def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -
     assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
 
 
+def test_keyboard_function_all_bindings_flags_and_tstate_budget(vm: TradAmsVM) -> None:
+    """Verify all 16 bound inputs, multi-key/Joy0 masks, Z/NZ flags, IX/IY, and post-scan T-state budget."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def press(keycode: int) -> None:
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        matrix[row] &= (~mask) & 0xFF
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    # 1. Idle frame: actual_action == 0, A == C == 0, Z flag set (F & 0x40), IX/IY preserved
+    reset_matrix()
+    t_scan = vm.call("cpct_scanKeyboard_asm")
+    t_idle = vm.call("keyboard_function", ix=0x1357, iy=0x2468)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert vm.cpu.a == 0x00 and vm.cpu.c == 0x00
+    assert (vm.cpu.f & 0x40) != 0, "Expected Z flag set when no bound key is pressed"
+    assert vm.cpu.ix == 0x1357 and vm.cpu.iy == 0x2468
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    # 2. All 15 action-mapped inputs individually
+    action_bindings = [
+        (0x0803, 0x20),  # KEY_P      (row 3, bit 3) -> bit 5
+        (0x8005, 0x10),  # KEY_SPACE  (row 5, bit 7) -> bit 4
+        (0x0407, 0x40),  # KEY_E      (row 7, bit 2) -> bit 6
+        (0x0807, 0x02),  # KEY_W      (row 7, bit 3) -> bit 1
+        (0x1007, 0x01),  # KEY_S      (row 7, bit 4) -> bit 0
+        (0x2007, 0x04),  # KEY_D      (row 7, bit 5) -> bit 2
+        (0x0408, 0x20),  # KEY_ESC    (row 8, bit 2) -> bit 5
+        (0x0808, 0x80),  # KEY_Q      (row 8, bit 3) -> bit 7
+        (0x2008, 0x08),  # KEY_A      (row 8, bit 5) -> bit 3
+        (0x0109, 0x02),  # Joy0_Up    (row 9, bit 0) -> bit 1
+        (0x0209, 0x01),  # Joy0_Down  (row 9, bit 1) -> bit 0
+        (0x0409, 0x08),  # Joy0_Left  (row 9, bit 2) -> bit 3
+        (0x0809, 0x04),  # Joy0_Right (row 9, bit 3) -> bit 2
+        (0x1009, 0x10),  # Joy0_Fire1 (row 9, bit 4) -> bit 4
+        (0x2009, 0x80),  # Joy0_Fire2 (row 9, bit 5) -> bit 7
+    ]
+    for keycode, expected_mask in action_bindings:
+        reset_matrix()
+        press(keycode)
+        vm.call("keyboard_function", ix=0xBEEF, iy=0xCAFE)
+        assert vm.read_u8(vm.addr("actual_action")) == expected_mask, (
+            f"Keycode 0x{keycode:04X}: expected 0x{expected_mask:02X}, got 0x{vm.read_u8(vm.addr('actual_action')):02X}"
+        )
+        assert vm.cpu.a == expected_mask and vm.cpu.c == expected_mask
+        assert (vm.cpu.f & 0x40) == 0, f"Expected NZ flag for keycode 0x{keycode:04X}"
+        assert vm.cpu.ix == 0xBEEF and vm.cpu.iy == 0xCAFE
+        assert vm.read_u8(vm.addr("audio_muted")) == 0
+
+    # 3. 16th bound input: KEY_M (0x4004) toggles audio_muted without setting actual_action
+    reset_matrix()
+    press(0x4004)
+    vm.call("keyboard_function", ix=0x1111, iy=0x2222)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert vm.cpu.a == 0x00 and vm.cpu.c == 0x00
+    assert (vm.cpu.f & 0x40) != 0
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("key_m_prev")) == 1
+    assert vm.cpu.ix == 0x1111 and vm.cpu.iy == 0x2222
+
+    # Release KEY_M to reset key_m_prev
+    reset_matrix()
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    # 4. Unbound keys across all rows must not set any action bit or toggle audio_muted
+    reset_matrix()
+    matrix[0] = 0x00
+    matrix[1] = 0x00
+    matrix[2] = 0x00
+    matrix[3] = 0x08  # all bits pressed except bit 3 (KEY_P)
+    matrix[4] = 0x40  # all bits pressed except bit 6 (KEY_M)
+    matrix[5] = 0x80  # all bits pressed except bit 7 (KEY_SPACE)
+    matrix[6] = 0x00
+    matrix[7] = 0x3C  # all bits pressed except bits 2..5 (E/W/S/D)
+    matrix[8] = 0x2C  # all bits pressed except bits 2,3,5 (ESC/Q/A)
+    matrix[9] = 0x3F  # all bits pressed except bits 0..5 (Joy0)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert (vm.cpu.f & 0x40) != 0
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+
+    # 5. Combined multi-key + Joy0 masks OR cleanly (overlapping keyboard + Joy0 + pause aliases)
+    reset_matrix()
+    for kc in (0x0803, 0x0408, 0x0807, 0x0109, 0x2008, 0x0409, 0x1009, 0x0808):
+        press(kc)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == (0x20 | 0x02 | 0x08 | 0x10 | 0x80)
+    assert (vm.cpu.f & 0x40) == 0
+
+    # 6. All 16 bound inputs pressed simultaneously -> 0xFF, audio_muted toggles 1 -> 0, tight T-state budget
+    reset_matrix()
+    for kc, _ in action_bindings:
+        press(kc)
+    press(0x4004)
+    t_all = vm.call("keyboard_function", ix=0xABCD, iy=0xEF01)
+    assert vm.read_u8(vm.addr("actual_action")) == 0xFF
+    assert vm.cpu.a == 0xFF and vm.cpu.c == 0xFF
+    assert (vm.cpu.f & 0x40) == 0
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
+
+    post_scan_idle = t_idle - t_scan
+    post_scan_all = t_all - t_scan
+    assert post_scan_idle < 520, f"Idle post-scan overhead too high: {post_scan_idle} T-states"
+    assert post_scan_all < 960, f"All-pressed post-scan overhead too high: {post_scan_all} T-states"
+
+
+def test_keyboard_function_polls_cpc_cursor_keys_into_aim_action(vm: TradAmsVM) -> None:
+    """Verify keyboard_function maps the 4 CPC cursor keys into aim_action without mutating actual_action."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def press(keycode: int) -> None:
+        row = keycode & 0xFF
+        mask = (keycode >> 8) & 0xFF
+        matrix[row] &= (~mask) & 0xFF
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    cursor_cases = [
+        (0x0400, 0x01),  # Key_CursorDown  -> bit 0
+        (0x0100, 0x02),  # Key_CursorUp    -> bit 1
+        (0x0200, 0x04),  # Key_CursorRight -> bit 2
+        (0x0101, 0x08),  # Key_CursorLeft  -> bit 3
+    ]
+    for keycode, expected_aim in cursor_cases:
+        reset_matrix()
+        press(keycode)
+        vm.call("keyboard_function", ix=0x1122, iy=0x3344)
+        assert vm.read_u8(vm.addr("aim_action")) == expected_aim
+        assert vm.read_u8(vm.addr("actual_action")) == 0x00
+        assert vm.cpu.a == 0x00
+        assert vm.cpu.ix == 0x1122 and vm.cpu.iy == 0x3344
+
+    # Simultaneous WASD movement (KEY_A = 0x2008, bit 3) + Key_CursorRight (0x0200, bit 2)
+    reset_matrix()
+    press(0x2008)  # KEY_A
+    press(0x0200)  # Key_CursorRight
+    vm.call("keyboard_function", ix=0x5566, iy=0x7788)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x08
+    assert vm.read_u8(vm.addr("aim_action")) == 0x04
+    assert vm.cpu.a == 0x08
+    assert vm.cpu.ix == 0x5566 and vm.cpu.iy == 0x7788
+
+
 def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsVM) -> None:
     """Verify main_menu and game_over_bucle debounce held Joy0_Fire1/Fire2 and advance with rows 0..8 idle."""
     for entry_symbol, fire_keycode in (
@@ -494,3 +679,603 @@ def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> Non
     assert vm.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
     assert vm.read_u8(vm.addr("dirty_groups")) == 0x05
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x12
+
+
+def test_tier_just_unlocked_tracks_only_tier_increment(vm: TradAmsVM) -> None:
+    """Verify check_level_milestone_asm sets tier_just_unlocked=1 only when max_unlocked_tier increments."""
+    # Milestone not reached -> 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 0
+
+    # Milestone reached and tier increments 0 -> 1 -> tier_just_unlocked = 1
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 1
+
+    # Already at max tier 4, reaching level 16 -> milestone reached, but tier_just_unlocked = 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 4)
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 4
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 0
+
+
+def test_mark_special_dirty_covers_lower_spikes_and_plates(vm: TradAmsVM) -> None:
+    """Verify mark_special_dirty_if_overlap_asm sets dirty_groups bit 0 for Y=124..148."""
+    scratch = 0x9000
+
+    # Puzzle room (plates at Y=64 and Y=140)
+    vm.write_u8(vm.addr("sr_mode"), 1)
+    for ly in (124, 136, 140, 148):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
+            f"Expected dirty_groups bit 0 set for puzzle plate/hazard at ly={ly}"
+        )
+
+    # Below lower cutoff (ly >= 156) and above upper cutoff (ly + h <= 52) remain clean
+    for ly in (40, 156):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0, (
+            f"Expected dirty_groups bit 0 clean outside hazard zone at ly={ly}"
+        )
+
+    # Floor spikes in CONNECTOR_ROOM (level >= 3, sr_mode == 0)
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.call("setup_room_spikes_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    for ly in (124, 136, 148):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=16, w=4, y=ly, h=12, lx=16, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
+            f"Expected dirty_groups bit 0 set for floor spikes at ly={ly}"
+        )
+
+
+def test_pause_restore_heals_floor_art_under_pause_overlay(vm: TradAmsVM) -> None:
+    """Verify pause_restore_room_asm heals top PCB trace and center emblem erased by clear_pause_screen."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM (CPU socket emblem at X=37..42, Y=100..111)
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.call("clear_screen_asm")
+    vm.call("draw_room_floor_art")
+
+    # Sanity check: top vertical PCB trace (X=39, Y=46..59) and center emblem (X=37..42, Y=100..111) drawn
+    assert vm.read_box_nonzero_count(39, 46, 1, 14) > 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) > 0
+
+    # Drawing and clearing the pause overlay alone punches black holes through both regions
+    vm.call("draw_pause_screen")
+    vm.call("clear_pause_screen")
+    assert vm.read_box_nonzero_count(39, 46, 1, 6) == 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) == 0
+
+    # Full unpause restore heals floor art via floor_heal_needed = 0x7F + redraw_room_floor_art_asm
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0
+    assert vm.read_box_nonzero_count(39, 46, 1, 14) > 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) > 0
+
+
+def test_fast_masked_sprite_blit_exact_vram_all_widths(vm: TradAmsVM) -> None:
+    """Verify masked Mode-1 blit (w=2,3,4,6) preserves ink-0 transparency, sentinels, and fast budgets."""
+    vm.call("init_mask_lut_asm")
+    mask_lut = vm.read_bytes(0x9700, 256)
+    sprite_buf = 0x8E00
+
+    cases = [(2, 8, 10, 64 + s) for s in range(8)]
+    cases += [(3, 12, 20, 64 + s) for s in range(8)]
+    cases += [(4, 16, 40, 64 + s) for s in range(8)]
+    cases += [(4, 16, 75, 183), (6, 8, 30, 71)]
+
+    for w, h, x, y in cases:
+        # Mix 0x00 transparent bytes with non-zero Mode-1 pixel patterns
+        sprite_data = bytes(0x00 if (i % 3 == 0) else ((i * 53 + 0x11) & 0xFF) for i in range(w * h))
+        vm.write_bytes(sprite_buf, sprite_data)
+
+        for yy in range(y - 1, y + h + 1):
+            vm.write_bytes(vm.cpc_vram_addr(x - 1, yy), b"\xAA" + b"\x55" * w + b"\xAA")
+        vm.write_bytes(vm.cpc_vram_addr(x - 1, y - 1), b"\xAA" * (w + 2))
+        vm.write_bytes(vm.cpc_vram_addr(x - 1, y + h), b"\xAA" * (w + 2))
+
+        t_masked = vm.call(
+            "draw_sprite_masked_at_asm",
+            bc=(y << 8) | x,
+            de=(h << 8) | w,
+            hl=sprite_buf,
+            ix=0x1111,
+            iy=0x2222,
+        )
+        assert vm.cpu.ix == 0x1111 and vm.cpu.iy == 0x2222
+        if (w, h, x, y) == (3, 12, 20, 64):
+            assert t_masked < 3_500, f"draw_sprite_masked_at_asm 3x12 too slow: {t_masked}T"
+        if (w, h, x, y) == (4, 16, 40, 64):
+            assert t_masked < 4_950, f"draw_sprite_masked_at_asm 4x16 too slow: {t_masked}T"
+
+        for row in range(h):
+            actual_row = vm.read_bytes(vm.cpc_vram_addr(x, y + row), w)
+            for col in range(w):
+                sb = sprite_data[row * w + col]
+                expected_b = (0x55 & mask_lut[sb]) | sb
+                assert actual_row[col] == expected_b
+            assert vm.read_u8(vm.cpc_vram_addr(x - 1, y + row)) == 0xAA
+            assert vm.read_u8(vm.cpc_vram_addr(x + w, y + row)) == 0xAA
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, y - 1), w + 2) == b"\xAA" * (w + 2)
+        assert vm.read_bytes(vm.cpc_vram_addr(x - 1, y + h), w + 2) == b"\xAA" * (w + 2)
+
+
+def _run_pause_script(vm: TradAmsVM, key_schedule: dict[int, list[int]]) -> tuple[int, int]:
+    """Run pause_bucle with a per-VSYNC-tick scripted CPC keyboard matrix; return (A, vsync_ticks)."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+    vsync_ticks = 0
+
+    def update_matrix(tick: int) -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+        for keycode in key_schedule.get(tick, ()):
+            row = keycode & 0xFF
+            mask = (keycode >> 8) & 0xFF
+            matrix[row] &= (~mask) & 0xFF
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        nonlocal vsync_ticks
+        hi = port >> 8
+        if hi == 0xF5:
+            vsync_ticks += 1
+            update_matrix(vsync_ticks)
+            return 0xFF
+        if hi == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+    vm.call("pause_bucle", max_ticks=10_000_000)
+    return vm.cpu.a, vsync_ticks
+
+
+def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> None:
+    """Verify pause_bucle handles P/ESC resume, R/X confirmation, N/ESC cancel, and M mute toggle."""
+    KEY_P = 0x0803
+    KEY_ESC = 0x0408
+    KEY_R = 0x0406
+    KEY_X = 0x8007
+    KEY_Y = 0x0805
+    KEY_N = 0x4005
+    KEY_M = 0x4004
+
+    # 1. Resume via P (held on entry -> released -> pressed -> released) -> A = 0
+    vm1 = TradAmsVM()
+    vm1.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(vm1, {1: [KEY_P], 2: [KEY_P], 5: [KEY_P]})
+    assert ret_a == 0
+    assert ticks >= 6
+    assert vm1.read_u8(vm1.addr("music_pause_duck")) == 0
+
+    # 2. Press R -> cancel with N -> press R -> cancel with ESC -> resume with P -> A = 0
+    vm2 = TradAmsVM()
+    vm2.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(
+        vm2,
+        {
+            1: [KEY_P],      # Initial pause key held
+            4: [KEY_R],      # Trigger restart confirmation
+            8: [KEY_N],      # Cancel with N
+            13: [KEY_R],     # Trigger restart confirmation again
+            17: [KEY_ESC],   # Cancel with ESC (must NOT resume)
+            22: [KEY_P],     # Now resume cleanly with P
+        },
+    )
+    assert ret_a == 0
+    assert ticks >= 23
+    assert vm2.read_u8(vm2.addr("music_pause_duck")) == 0
+
+    # 3. Confirmed restart: R -> Y -> returns A = 1, restores music_pause_duck
+    vm3 = TradAmsVM()
+    vm3.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(vm3, {1: [KEY_P], 4: [KEY_R], 8: [KEY_Y]})
+    assert ret_a == 1
+    assert ticks >= 9
+    assert vm3.read_u8(vm3.addr("music_pause_duck")) == 0
+
+    # 4. Confirmed title exit: X -> Y -> returns A = 2, restores music_pause_duck
+    vm4 = TradAmsVM()
+    vm4.call("initialize_player_asm")
+    ret_a, ticks = _run_pause_script(vm4, {1: [KEY_P], 4: [KEY_X], 8: [KEY_Y]})
+    assert ret_a == 2
+    assert ticks >= 9
+    assert vm4.read_u8(vm4.addr("music_pause_duck")) == 0
+
+    # 5. Pressing M while paused toggles audio_muted without triggering title exit
+    vm5 = TradAmsVM()
+    vm5.call("initialize_player_asm")
+    vm5.write_u8(vm5.addr("audio_muted"), 0)
+    vm5.write_u8(vm5.addr("key_m_prev"), 0)
+    ret_a, ticks = _run_pause_script(vm5, {1: [KEY_P], 4: [KEY_M], 8: [KEY_P]})
+    assert ret_a == 0
+    assert vm5.read_u8(vm5.addr("audio_muted")) == 1
+
+
+def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm and pause_exit_to_title_asm reset run state and keep max_unlocked_tier."""
+    ga_writes: list[tuple[int, int]] = []
+    ga_pen = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal ga_pen
+        if (port >> 8) == 0x7F:
+            if (val & 0xC0) == 0x00:
+                ga_pen = val & 0x1F
+            elif (val & 0xC0) == 0x40:
+                ga_writes.append((ga_pen, val))
+
+    # 1. Restart preparation (A = 1 path)
+    vm.cpu.set_output_callback(on_out)
+    vm.call("initialize_player_asm")
+    init_life = vm.read_u8(vm.addr("player_life"))
+    vm.write_u8(vm.addr("max_unlocked_tier"), 3)
+    vm.write_u8(vm.addr("actual_level"), 6)
+    vm.write_u8(vm.addr("change_level"), 1)
+    vm.write_u8(vm.addr("music_pause_duck"), 6)
+    vm.write_u8(vm.addr("SEED"), 0x42)
+    vm.write_u8(vm.addr("player_life"), 1)
+    vm.call("player_add_shot_flag_asm", a=0x07)
+    ga_writes.clear()
+
+    vm.call("pause_restart_prepare_asm")
+    assert vm.read_u8(vm.addr("music_pause_duck")) == 0
+    assert vm.read_u8(vm.addr("actual_level")) == 0
+    assert vm.read_u8(vm.addr("change_level")) == 0
+    assert vm.read_u8(vm.addr("SEED")) != 0x42
+    assert vm.read_u8(vm.addr("player_life")) == init_life
+    assert vm.read_u8(vm.addr("player_shot_flags")) == 0
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 3
+    # palette_GREEN inks written: (0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)
+    for pen, hw_color in ((0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)):
+        assert (pen, hw_color) in ga_writes
+
+    # 2. Title exit preparation (A = 2 path)
+    vm2 = TradAmsVM()
+    ga_writes.clear()
+    vm2.cpu.set_output_callback(on_out)
+    vm2.write_u8(vm2.addr("max_unlocked_tier"), 4)
+    vm2.write_u8(vm2.addr("actual_level"), 9)
+    vm2.write_u8(vm2.addr("change_level"), 1)
+    vm2.write_u8(vm2.addr("music_pause_duck"), 6)
+    vm2.write_bytes(0xC000, b"\x55" * 0x4000)
+
+    vm2.call("pause_exit_to_title_asm")
+    assert vm2.read_u8(vm2.addr("music_pause_duck")) == 0
+    assert vm2.read_u8(vm2.addr("actual_level")) == 0
+    assert vm2.read_u8(vm2.addr("change_level")) == 0
+    assert vm2.read_u8(vm2.addr("max_unlocked_tier")) == 4
+    assert vm2.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
+    for pen, hw_color in ((0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)):
+        assert (pen, hw_color) in ga_writes
+
+
+
+
+def _attach_matrix_io(vm: TradAmsVM):
+    """Attach CPC keyboard matrix (0xF6/0xF4) helpers to a TradAmsVM."""
+    matrix = [0xFF] * 10
+    selected_row = 0
+
+    def on_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    def reset_matrix() -> None:
+        for i in range(10):
+            matrix[i] = 0xFF
+
+    def press(*keycodes: int) -> None:
+        for code in keycodes:
+            row = code & 0xFF
+            mask = (code >> 8) & 0xFF
+            matrix[row] &= (~mask) & 0xFF
+
+    return matrix, reset_matrix, press
+
+
+def test_joy0_short_chord_places_mine_and_suppresses_shoot_dash(vm: TradAmsVM) -> None:
+    """Short Joy0 Fire1+Fire2 chord suppresses Joy0 shoot/dash and pulses mine bit 6 on release."""
+    _, reset_matrix, press = _attach_matrix_io(vm)
+    vm.call("initialize_player_asm")
+    vm.call("reset_player_mines_asm")
+    mine_bag_addr = vm.addr("player_bag") + 2
+    vm.write_u8(mine_bag_addr, 3)
+    vm.write_u8(vm.addr("player_mine_cooldown"), 0)
+
+    # Single-button Fire1 (shoot) and Fire2 (dash) still trigger on first scan with zero latency
+    reset_matrix()
+    press(0x1009)
+    vm.call("keyboard_function", ix=0x1122, iy=0x3344)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x10
+    assert vm.cpu.ix == 0x1122 and vm.cpu.iy == 0x3344
+
+    reset_matrix()
+    press(0x2009)
+    vm.call("keyboard_function", ix=0x1122, iy=0x3344)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x80
+    assert vm.cpu.ix == 0x1122 and vm.cpu.iy == 0x3344
+
+    # Hold Fire1 + Fire2 for 10 ticks (< 25): Joy0 shoot (bit 4) and dash (bit 7) suppressed
+    for _ in range(10):
+        reset_matrix()
+        press(0x1009, 0x2009)
+        vm.call("keyboard_function", ix=0x5566, iy=0x7788)
+        assert vm.read_u8(vm.addr("actual_action")) == 0x00
+        assert vm.cpu.ix == 0x5566 and vm.cpu.iy == 0x7788
+
+    # Keyboard SPACE (0x8005) and Q (0x0808) still pass through during Joy0 chord
+    reset_matrix()
+    press(0x1009, 0x2009, 0x8005, 0x0808)
+    vm.call("keyboard_function", ix=0x5566, iy=0x7788)
+    assert vm.read_u8(vm.addr("actual_action")) == (0x10 | 0x80)
+    assert vm.cpu.ix == 0x5566 and vm.cpu.iy == 0x7788
+
+    # Release both Fire1 & Fire2 -> single-scan bit 6 pulse spawns exactly one mine
+    reset_matrix()
+    vm.call("keyboard_function", ix=0x5566, iy=0x7788)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x40
+    assert vm.cpu.ix == 0x5566 and vm.cpu.iy == 0x7788
+    vm.call("player_update_asm")
+    assert vm.read_u8(mine_bag_addr) == 2
+
+    # Next idle scan clears bit 6
+    reset_matrix()
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+
+    # Staggered release (Fire1 released before Fire2): pulses mine once, suppresses stray dash
+    for _ in range(4):
+        reset_matrix()
+        press(0x1009, 0x2009)
+        vm.call("keyboard_function")
+        assert vm.read_u8(vm.addr("actual_action")) == 0x00
+
+    reset_matrix()
+    press(0x2009)  # Fire2 still held for 1 frame
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x40
+
+    reset_matrix()
+    press(0x2009)  # Still lingering -> suppressed, no second mine, no dash
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+
+    reset_matrix()  # Both released -> returns to idle
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x00
+    assert vm.read_u8(vm.addr("joy0_chord_state")) == 0
+
+
+def test_joy0_long_hold_chord_triggers_pause_without_mine(vm: TradAmsVM) -> None:
+    """Holding Joy0 Fire1+Fire2 for 25 ticks asserts bit 5 (pause) and consumes zero mines on release."""
+    _, reset_matrix, press = _attach_matrix_io(vm)
+    vm.call("initialize_player_asm")
+    vm.call("reset_player_mines_asm")
+    mine_bag_addr = vm.addr("player_bag") + 2
+    vm.write_u8(mine_bag_addr, 3)
+    vm.write_u8(vm.addr("player_mine_cooldown"), 0)
+
+    # First 24 ticks: neither pause nor mine nor shoot/dash
+    for tick in range(1, 25):
+        reset_matrix()
+        press(0x1009, 0x2009)
+        vm.call("keyboard_function", ix=0xCAFE, iy=0xBEEF)
+        assert vm.read_u8(vm.addr("actual_action")) == 0x00, f"Unexpected action on tick {tick}"
+        assert vm.cpu.ix == 0xCAFE and vm.cpu.iy == 0xBEEF
+
+    # Tick 25 (0.5s at 50Hz): asserts bit 5 (pause) and marks chord consumed
+    reset_matrix()
+    press(0x1009, 0x2009)
+    vm.call("keyboard_function", ix=0xCAFE, iy=0xBEEF)
+    assert vm.read_u8(vm.addr("actual_action")) == 0x20
+    assert vm.read_u8(vm.addr("joy0_chord_state")) == 2
+    assert vm.cpu.ix == 0xCAFE and vm.cpu.iy == 0xBEEF
+
+    # Tick 26 (still held): bit 5 remains asserted
+    reset_matrix()
+    press(0x1009, 0x2009)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("actual_action")) == 0x20
+
+    # Staggered release then full release: zero mines emitted or consumed
+    for held in ((0x2009,), ()):
+        reset_matrix()
+        if held:
+            press(*held)
+        vm.call("keyboard_function")
+        assert (vm.read_u8(vm.addr("actual_action")) & 0x40) == 0
+        assert vm.read_u8(vm.addr("actual_action")) == 0x00
+        vm.call("player_update_asm")
+        assert vm.read_u8(mine_bag_addr) == 3
+
+
+def test_pause_bucle_resumes_on_joy0_fire_and_actual_action_bit5(vm: TradAmsVM) -> None:
+    """Verify pause_bucle debounces entry and resumes cleanly on Joy0_Fire1, Joy0_Fire2, or bit 5."""
+    vm.call("initialize_player_asm")
+    vm.call("generate_new_level_asm")
+
+    for mode in ("fire1", "fire2", "bit5"):
+        matrix = [0xFF] * 10
+        selected_row = 0
+        vsync_ticks = 0
+
+        def set_matrix_for_tick(tick: int, m: str = mode) -> None:
+            for i in range(10):
+                matrix[i] = 0xFF
+            # ticks 1..2: held entry pause (bit 5 + Joy0 chord)
+            # ticks 3..4: all released (enters _pause_wait_press)
+            # ticks 5..6: resume input pressed (enters _pause_wait_rel2)
+            # ticks 7+:   all released (resumes gameplay)
+            if tick in (1, 2):
+                vm.write_u8(vm.addr("actual_action"), 0x20)
+                if m in ("fire1", "fire2"):
+                    matrix[9] &= (~0x30) & 0xFF  # Fire1 + Fire2 held on entry
+                else:
+                    matrix[3] &= (~0x08) & 0xFF  # KEY_P held on entry
+            elif tick in (3, 4):
+                vm.write_u8(vm.addr("actual_action"), 0x00)
+            elif tick in (5, 6):
+                if m == "fire1":
+                    vm.write_u8(vm.addr("actual_action"), 0x00)
+                    matrix[9] &= (~0x10) & 0xFF
+                elif m == "fire2":
+                    vm.write_u8(vm.addr("actual_action"), 0x00)
+                    matrix[9] &= (~0x20) & 0xFF
+                else:
+                    vm.write_u8(vm.addr("actual_action"), 0x20)
+                    matrix[3] &= (~0x08) & 0xFF  # KEY_P pressed to resume
+            else:
+                vm.write_u8(vm.addr("actual_action"), 0x00)
+
+        def on_out(port: int, val: int) -> None:
+            nonlocal selected_row
+            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+                selected_row = val & 0x0F
+
+        def on_in(port: int) -> int:
+            nonlocal vsync_ticks
+            hi = port >> 8
+            if hi == 0xF5:
+                vsync_ticks += 1
+                set_matrix_for_tick(vsync_ticks)
+                return 0xFF
+            if hi == 0xF4 and 0 <= selected_row < 10:
+                return matrix[selected_row]
+            return 0xFF
+
+        vm.write_u8(vm.addr("actual_action"), 0x20)
+        vm.cpu.set_output_callback(on_out)
+        vm.cpu.set_input_callback(on_in)
+        vm.call("pause_bucle", max_ticks=5_000_000)
+
+        assert vsync_ticks >= 7, f"pause_bucle returned too early for {mode} (ticks={vsync_ticks})"
+        assert vm.read_u8(vm.addr("music_pause_duck")) == 0
+        assert vm.read_u8(vm.addr("actual_action")) == 0
+
+
+def test_codes_menu_key_enter_submits_and_joy0_fire_exits(vm: TradAmsVM) -> None:
+    """Verify codes_menu_bucle submits with Key_Enter (0x4000) and debounces/exits on Joy0 fire."""
+    # Part 1: Joy0_Fire1 and Joy0_Fire2 debounce on entry and exit cleanly without changing tier
+    for fire_keycode in (0x1009, 0x2009):
+        matrix = [0xFF] * 10
+        selected_row = 0
+        vsync_ticks = 0
+        vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+
+        def update_exit_matrix(tick: int, code: int = fire_keycode) -> None:
+            for i in range(10):
+                matrix[i] = 0xFF
+            # ticks 1..2: fire held on entry (must wait in _cmb_wait_rel0)
+            # ticks 3..4: released (enters _cmb_loop)
+            # ticks 5..6: fire pressed (triggers _cmb_exit, waits in _cmb_exit_wait_rel)
+            # ticks 7+:   released (returns to caller)
+            if tick in (1, 2, 5, 6):
+                row = code & 0xFF
+                mask = (code >> 8) & 0xFF
+                matrix[row] &= (~mask) & 0xFF
+
+        def on_out_exit(port: int, val: int) -> None:
+            nonlocal selected_row
+            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+                selected_row = val & 0x0F
+
+        def on_in_exit(port: int) -> int:
+            nonlocal vsync_ticks
+            hi = port >> 8
+            if hi == 0xF5:
+                vsync_ticks += 1
+                update_exit_matrix(vsync_ticks)
+                return 0xFF
+            if hi == 0xF4 and 0 <= selected_row < 10:
+                return matrix[selected_row]
+            return 0xFF
+
+        vm.cpu.set_output_callback(on_out_exit)
+        vm.cpu.set_input_callback(on_in_exit)
+        vm.call("codes_menu_bucle", max_ticks=5_000_000)
+
+        assert vsync_ticks >= 7, (
+            f"codes_menu_bucle returned too early on 0x{fire_keycode:04X} (ticks={vsync_ticks})"
+        )
+        assert vm.read_u8(vm.addr("max_unlocked_tier")) == 0
+
+    # Part 2: Type "T1R4" and submit with numeric-keypad Key_Enter (0x4000) -> unlocks Tier 1
+    matrix = [0xFF] * 10
+    selected_row = 0
+    vsync_ticks = 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+
+    # Tick schedule: entry release on tick 2, then press/release T, 1, R, 4, then Key_Enter (0x4000)
+    key_schedule = {
+        3: 0x0806,  # T (20)
+        5: 0x0108,  # 1 (28)
+        7: 0x0406,  # R (18)
+        9: 0x0107,  # 4 (31)
+        11: 0x4000,  # Key_Enter (numeric keypad)
+    }
+
+    def on_out_enter(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_in_enter(port: int) -> int:
+        nonlocal vsync_ticks
+        hi = port >> 8
+        if hi == 0xF5:
+            vsync_ticks += 1
+            for i in range(10):
+                matrix[i] = 0xFF
+            code = key_schedule.get(vsync_ticks)
+            if code is not None:
+                row = code & 0xFF
+                mask = (code >> 8) & 0xFF
+                matrix[row] &= (~mask) & 0xFF
+            return 0xFF
+        if hi == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out_enter)
+    vm.cpu.set_input_callback(on_in_enter)
+    vm.call("codes_menu_bucle", max_ticks=10_000_000)
+
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+

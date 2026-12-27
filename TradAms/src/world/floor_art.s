@@ -21,6 +21,7 @@
 
 .include "src/constants.inc"
 .include "src/world/room_constants.inc"
+.include "src/entities/enemy_constants.inc"
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -37,6 +38,7 @@
 .globl mark_enemies_dirty_for_floor_mask_asm
 .globl set_stairs
 .globl actual_room
+.globl all_defined_enemies
 
 ;;===============================================================================
 ;; MOTHERBOARD 2.5D FLOOR ART (DROP-SHADOWS, PCB TRACES & ROOM EMBLEMS)
@@ -160,6 +162,21 @@ redraw_room_floor_art_asm::
 	or a
 	ret z
 	ld (hl) , #0
+	;; Suppress center-emblem (bit 6) heals while Overlord patrols over it
+	bit 6 , a
+	jr z  , _rrfa_mask_ok
+	ld c  , a
+	ld a  , (all_defined_enemies)
+	or a
+	ld a  , c
+	jr z  , _rrfa_mask_ok
+	ld a  , (all_defined_enemies + 3)
+	cp #ENEMY_OVERLORD
+	ld a  , c
+	jr nz , _rrfa_mask_ok
+	and #0xBF
+	ret z
+_rrfa_mask_ok:
 	ld (floor_heal_cur) , a
 	ld hl , #dirty_groups
 	set 0 , (hl)
