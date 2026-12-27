@@ -359,20 +359,26 @@ player_update_asm::
 	dec (hl)
 _pu_chk_dash_btn:
 	ld a  , (actual_action)
+	or a
+	jr z  , _pu_dash_ctrl
+	call update_player_vision
+	ld a  , (actual_action)
 	bit 7 , a
 	call nz , player_try_dash_asm
+_pu_dash_ctrl:
 	call dash_control_asm
-	ld hl , #actual_action		;; Actual Action Pointer
-	ld a , (hl)					;; Action Bitmask
+	ld a , (actual_action)		;; Action Bitmask (preserves CF)
+	jr c , _pu_chk_attack		;; Skip walk pass when dash step ran
 	or a 						;; Active Flags
 	ret z						;; Return IF A = 0
 	call move_player_bitmask
-	ld hl , #actual_action
-	ld a , (hl)
+_pu_chk_attack:
+	ld a , (actual_action)
+	or a
+	ret z
 	bit 4 , a
 	call nz , player_attack
-	ld hl , #actual_action
-	ld a , (hl)
+	ld a , (actual_action)
 	bit 6 , a
 	call nz , player_place_mine
 ret
@@ -406,10 +412,11 @@ _ptd_ifr_ok:
 ;;===============================================================================
 ;; FUNCTION DASH_CONTROL_ASM
 ;; While player_dash_timer > 0, moves the player along player_vision at boosted
-;; dash velocity (2x walking speed, X capped at 6 to prevent obstacle tunneling)
-;; while preserving obstacle and solid-enemy collision reversion in _do_move_axes.
+;; dash velocity (2x walking speed, X capped at 6 bytes and Y capped at 12 pixels
+;; to prevent obstacle tunneling) while preserving obstacle and solid-enemy
+;; collision reversion in _do_move_axes.
 ;; Input:  None
-;; Output: None
+;; Output: A = 1, CF = 1 if a dash step ran; A = 0, CF = 0 otherwise
 ;;===============================================================================
 dash_control_asm::
 	ld hl , #player_dash_timer
@@ -436,7 +443,7 @@ dash_control_asm::
 _dc_left_ok:
 	neg
 	ld b  , a
-	jp _do_move_axes
+	jr _dc_move
 _dc_right:
 	ld a  , (hl)
 	add a
@@ -445,20 +452,32 @@ _dc_right:
 	ld a  , #6
 _dc_right_ok:
 	ld b  , a
-	jp _do_move_axes
+	jr _dc_move
 _dc_down:
 	inc hl
 	ld a  , (hl)
 	add a
+	cp #13
+	jr c  , _dc_down_ok
+	ld a  , #12
+_dc_down_ok:
 	ld c  , a
-	jp _do_move_axes
+	jr _dc_move
 _dc_up:
 	inc hl
 	ld a  , (hl)
 	add a
+	cp #13
+	jr c  , _dc_up_ok
+	ld a  , #12
+_dc_up_ok:
 	neg
 	ld c  , a
-	jp _do_move_axes
+_dc_move:
+	call _do_move_axes
+	ld a  , #1
+	scf
+	ret
 ;;===============================================================================
 ;; FUNCTION COOLDOWN_CONTROL
 ;; Decrements player_cooldown and player_mine_cooldown by 1 if non-zero.
@@ -593,18 +612,66 @@ _draw_player_force:
 ret
 
 ;;===============================================================================
+;; FUNCTION UPDATE_PLAYER_VISION
+;; Updates player_vision from directional bits (0..3) in A while preserving
+;; sticky diagonal facing when both axes are held and current vision matches
+;; either active axis. Leaves player_vision unchanged if no direction is held.
+;; Input:  A = actual_action bitmask
+;; Output: None
+;;===============================================================================
+update_player_vision:
+	and #0x0F					;; Keep only directional bits (S,W,D,A)
+	ret z						;; No directional input -> keep vision
+	ld d , a					;; D = directional bits
+	ld e , #0xFF				;; E = active horizontal dir (2/3) or 0xFF if none
+	bit 2 , d					;; D (Right)
+	jr z , _uv_chk_left
+	ld e , #2
+	jr _uv_chk_vert
+_uv_chk_left:
+	bit 3 , d					;; A (Left)
+	jr z , _uv_chk_vert
+	ld e , #3
+_uv_chk_vert:
+	bit 0 , d					;; S (Down)
+	jr z , _uv_chk_up
+	ld d , #0					;; D = active vertical dir (0=Down)
+	jr _uv_apply_vert
+_uv_chk_up:
+	bit 1 , d					;; W (Up)
+	jr z , _uv_horiz_only
+	ld d , #1					;; D = active vertical dir (1=Up)
+_uv_apply_vert:
+	ld a , e
+	cp #0xFF
+	jr z , _uv_set_vert			;; Vertical only -> update vision immediately
+	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
+	cp e
+	ret z
+	cp d
+	ret z
+_uv_set_vert:
+	ld a , d
+	ld (player_vision) , a
+	ret
+_uv_horiz_only:
+	ld a , e
+	cp #0xFF
+	ret z						;; Neither axis active -> keep vision
+	ld (player_vision) , a		;; Horizontal only -> update vision immediately
+	ret
+
+;;===============================================================================
 ;; FUNCTION MOVE_PLAYER_GENERAL
 ;;===============================================================================
 move_player_bitmask:
 	ld d , a					;; D = action bitmask
 	ld b , #0					;; B = dx
 	ld c , #0					;; C = dy
-	ld e , #0xFF				;; E = active horizontal dir (2/3) or 0xFF if none
 	ld hl , #player_skills
 	bit 2 , d					;; D (Right)
 	jr z , _check_bit_left
 	ld b , (hl)
-	ld e , #2
 	jr _check_bit_vert
 _check_bit_left:
 	bit 3 , d					;; A (Left)
@@ -612,41 +679,18 @@ _check_bit_left:
 	ld a , (hl)
 	neg
 	ld b , a
-	ld e , #3
 _check_bit_vert:
-	ld hl , #player_skills
 	inc hl						;; spY
 	bit 0 , d					;; S (Down)
 	jr z , _check_bit_up
 	ld c , (hl)
-	ld d , #0					;; D = active vertical dir (0=Down)
-	jr _update_vision
+	jr _do_move_axes
 _check_bit_up:
 	bit 1 , d					;; W (Up)
-	jr z , _no_vert_dir
+	jr z , _do_move_axes
 	ld a , (hl)
 	neg
 	ld c , a
-	ld d , #1					;; D = active vertical dir (1=Up)
-	jr _update_vision
-_no_vert_dir:
-	ld a , e
-	cp #0xFF
-	jr z , _do_move_axes		;; Neither axis active -> keep vision
-	ld (player_vision) , a		;; Horizontal only -> update vision immediately
-	jr _do_move_axes
-_update_vision:
-	ld a , e
-	cp #0xFF
-	jr z , _set_vert_vision		;; Vertical only -> update vision immediately
-	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
-	cp e
-	jr z , _do_move_axes
-	cp d
-	jr z , _do_move_axes
-_set_vert_vision:
-	ld a , d
-	ld (player_vision) , a
 _do_move_axes:
 	ld a , b
 	or c
