@@ -114,6 +114,7 @@ describe('click-to-play launch overlay and focus cue', () => {
         'renderRecoveryPanel',
         'WEBGL_RECOVERY_CONFIG',
         'stopGamepadLoop',
+        'initOfflineIndicator',
         `
         let emulatorState = 'idle';
         const launchOverlayEl = { hidden: true };
@@ -130,7 +131,7 @@ describe('click-to-play launch overlay and focus cue', () => {
 
       const api = factory(win, doc, () => {
         fallbackCalls += 1;
-      }, {}, () => {});
+      }, {}, () => {}, () => {});
       return {
         ...api,
         getCounts: () => ({ getContextCalls, loseContextCalls, fallbackCalls }),

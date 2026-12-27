@@ -103,41 +103,34 @@ const latest = allReleases[0];
         </div>
 
         <div class="launch-footer" aria-hidden="true">
-          <span class="launch-status-pill">
-            <span class="launch-status-dot"></span>
-            <span id="launch-footer-text">CPC 6128 listo</span>
-          </span>
+          <div class="launch-footer-status">
+            <span class="launch-status-pill">
+              <span class="launch-status-dot"></span>
+              <span id="launch-footer-text">CPC 6128 listo</span>
+            </span>
+            <span
+              id="launch-offline-pill"
+              class="launch-offline-pill"
+              data-offline-mode="hidden"
+              hidden
+            >
+              <svg
+                class="launch-offline-icon"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline>
+              </svg>
+              <span id="launch-offline-text">Listo sin conexión</span>
+            </span>
+          </div>
           <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
         </div>
-      </div>
-      <div class="launch-footer" aria-hidden="true">
-        <div class="launch-footer-status">
-          <span class="launch-status-pill">
-            <span class="launch-status-dot"></span>
-            <span id="launch-footer-text">CPC 6128 listo</span>
-          </span>
-          <span
-            id="launch-offline-pill"
-            class="launch-offline-pill"
-            data-offline-mode="hidden"
-            hidden
-          >
-            <svg
-              class="launch-offline-icon"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline>
-            </svg>
-            <span id="launch-offline-text">Listo sin conexión</span>
-          </span>
-        </div>
-        <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
       </div>
     </div>
 
@@ -197,7 +190,6 @@ const latest = allReleases[0];
             type="button"
             class="gamepad-btn action-btn primary"
             data-virtual-key="space"
-            aria-label="Disparar (SPACE)"
           >
             <span class="gamepad-key">SPACE</span>
             <span class="gamepad-sub">Disparar</span>
@@ -206,7 +198,7 @@ const latest = allReleases[0];
             type="button"
             class="gamepad-btn action-btn"
             data-virtual-key="e"
-            aria-label="Colocar mina (E)"
+            aria-describedby="vgp-desc-e"
           >
             <span class="gamepad-key">E</span>
             <span class="gamepad-sub">Mina</span>
@@ -215,7 +207,7 @@ const latest = allReleases[0];
             type="button"
             class="gamepad-btn action-btn"
             data-virtual-key="q"
-            aria-label="Dash defensivo (Q)"
+            aria-describedby="vgp-desc-q"
           >
             <span class="gamepad-key">Q</span>
             <span class="gamepad-sub">Dash</span>
@@ -224,22 +216,36 @@ const latest = allReleases[0];
             type="button"
             class="gamepad-btn action-btn utility"
             data-virtual-key="escape"
-            aria-label="Pausa y minimapa (ESC)"
+            aria-describedby="vgp-desc-escape"
           >
             <span class="gamepad-key">ESC</span>
             <span class="gamepad-sub">Pausa</span>
           </button>
           <button
             type="button"
-            class="gamepad-btn action-btn utility action-wide"
+            class="gamepad-btn action-btn utility"
             data-virtual-key="c"
-            aria-label="Introducir código en menú (C)"
+            aria-describedby="vgp-desc-c"
           >
             <span class="gamepad-key">C</span>
             <span class="gamepad-sub">Código</span>
           </button>
+          <button
+            type="button"
+            class="gamepad-btn action-btn utility"
+            data-virtual-key="m"
+            aria-describedby="vgp-desc-m"
+          >
+            <span class="gamepad-key">M</span>
+            <span class="gamepad-sub">Audio</span>
+          </button>
         </div>
       </div>
+      <span id="vgp-desc-e" class="sr-only">Colocar mina</span>
+      <span id="vgp-desc-q" class="sr-only">Dash defensivo</span>
+      <span id="vgp-desc-escape" class="sr-only">Pausa y minimapa</span>
+      <span id="vgp-desc-c" class="sr-only">Introducir código en menú</span>
+      <span id="vgp-desc-m" class="sr-only">Silenciar audio</span>
     </section>
   </div>
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
@@ -2334,6 +2340,9 @@ const latest = allReleases[0];
     function syncFullscreenState(options: { announceChange?: boolean; syncA11y?: boolean } = {}) {
       const { announceChange = false, syncA11y = false } = options;
       const isFullscreen = Boolean(document.fullscreenElement);
+      if (exitFullscreenBtn) {
+        exitFullscreenBtn.hidden = !isFullscreen;
+      }
       if (fullscreenBtn) {
         setAttrIfChanged(fullscreenBtn, 'aria-pressed', isFullscreen ? 'true' : 'false');
         const label = fullscreenBtn.querySelector('.btn-label');

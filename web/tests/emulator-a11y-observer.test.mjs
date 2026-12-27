@@ -337,6 +337,13 @@ function createHarness() {
     let pendingCanvasFocus = false;
     let syncingInternalMute = false;
     let activeSession = null;
+    let displayPreferenceAppliedForSession = false;
+    let isSyncingCrt = false;
+    let displayConfig = { crtEnabled: true };
+    const exitFullscreenBtn = null;
+    function saveDisplayConfig() {}
+    function syncCrtUi() {}
+    function applyDisplayPreferenceToEmulator() { return false; }
     function announce(msg) { __announcements.push(msg); }
     function buildEmulatorLaunchLabel(text) { return text ? \`\${text} — Iniciar\` : 'Iniciar'; }
     function focusEmulatorCanvas() {
@@ -637,7 +644,7 @@ describe('emulator accessibility MutationObserver optimization', () => {
     h.flushTimeouts();
     assert.equal(h.patchCallCount, 0, 'CRT click must not trigger full patchEmulatorA11y scan');
     assert.equal(crt.link.getAttribute('aria-pressed'), 'false');
-    assert.deepEqual(h.announcements, ['Filtro CRT desactivado.']);
+    assert.deepEqual(h.announcements, ['Modo Píxel Nítido activado.']);
 
     h.resetCounters();
 
@@ -687,7 +694,7 @@ describe('emulator accessibility MutationObserver optimization', () => {
     );
     assert.match(
       indexSource,
-      /teardownEmulator\(\);\s*screenEl\.innerHTML = '';\s*startObservingScreen\(\);/,
+      /teardownEmulator\(\);\s*(?:if \(!screenEl\) return null;\s*)?screenEl\.innerHTML = '';\s*startObservingScreen\(\);/,
       'Expected bootEmulator to clear screenEl.innerHTML before calling startObservingScreen()',
     );
     assert.match(
@@ -697,7 +704,7 @@ describe('emulator accessibility MutationObserver optimization', () => {
     );
     assert.match(
       indexSource,
-      /window\.addEventListener\('pagehide',\s*teardownEmulator\);/,
+      /window\.addEventListener\('pagehide',\s*(?:teardownEmulator|\(\)\s*=>\s*\{\s*teardownEmulator\(\);)/,
       'Expected pagehide listener to invoke teardownEmulator',
     );
   });
