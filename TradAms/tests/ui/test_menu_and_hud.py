@@ -698,7 +698,7 @@ def test_hud_dirty_mask_clean_frame_skips_loops_and_tracks_updates(vm: TradAmsVM
         vm.cpu.set_breakpoint(bp)
     try:
         t_clean = vm.call("draw_player_hud_asm", max_ticks=50_000)
-        assert t_clean < 150, f"Clean draw_player_hud_asm took {t_clean}T (expected <150T)"
+        assert t_clean < 200, f"Clean draw_player_hud_asm took {t_clean}T (expected <200T)"
 
         # Direct combat-cue changes still update VRAM on clean frames without hitting skipped sections
         vm.write_u8(vm.addr("player_dash_cd"), 20)

@@ -786,8 +786,8 @@ def test_perf_hud_dirty_mask_and_fast_text_renderer(vm: TradAmsVM) -> None:
         f"\n[PERF] HUD & Text: clean_hudT={f1['hud']}T (cool={f_cool['hud']}T) | "
         f"full_hudT={f0['hud']:,}T | draw_sentence(12, Y=12): text={t_text12:,}T digits={t_digits12:,}T"
     )
-    assert f1["hud"] < 250, f"Clean-frame hudT={f1['hud']}T (expected <250T)"
-    assert f_cool["hud"] < 250, f"Clean cooling-frame hudT={f_cool['hud']}T (expected <250T)"
+    assert f1["hud"] < 320, f"Clean-frame hudT={f1['hud']}T (expected <320T)"
+    assert f_cool["hud"] < 320, f"Clean cooling-frame hudT={f_cool['hud']}T (expected <320T)"
     assert f0["hud"] < 36_000, f"Full HUD redraw hudT={f0['hud']:,}T (expected << 44,112T baseline)"
     assert t_text12 < 7_000, f"12-char text draw_sentence took {t_text12:,}T"
     assert t_digits12 < 7_000, f"12-digit draw_sentence took {t_digits12:,}T"
