@@ -205,6 +205,8 @@ clean_last_position_vram_only_asm::
     jr z , _feb_2
     cp #12
     jr z , _feb_12
+    cp #6
+    jp z , _feb_6
     xor a               ;; A = Black Pixel
     jp cpct_drawSolidBox_asm
 _feb_4:
@@ -301,6 +303,31 @@ _feb12_loop:
     add hl , de
     pop de
     jr _feb12_loop
+_feb_6:
+    ex de , hl
+    ld de , #0x07FB
+    xor a
+_feb6_loop:
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    inc hl
+    ld (hl) , a
+    dec b
+    ret z
+    add hl , de
+    jr nc , _feb6_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _feb6_loop
 
 ;;===============================================================================
 ;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
@@ -1079,6 +1106,8 @@ draw_sprite_masked_at_asm::
     ld a  , c
     cp #4
     jr z  , _dsm_row_exact4
+    cp #6
+    jp z  , _dsm_row_exact6
     cp #3
     jr z  , _dsm_row_exact3
     cp #2
@@ -1150,6 +1179,95 @@ _dsme4_3:
     add hl , de
     pop de
     jr _dsme4_loop
+
+_dsm_row_exact6:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme6_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_2:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_3
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_3:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_4
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_4:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme6_5
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme6_5:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    dec hl
+    dec hl
+    dec hl
+    dec hl
+    dec hl
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsme6_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _dsme6_loop
 
 _dsm_row_exact3:
     ld a  , b
