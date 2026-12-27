@@ -32,6 +32,8 @@
 .globl music_pause_duck
 .globl cpct_waitVSYNC_asm
 .globl cpct_setPALColour_asm
+.globl cpct_setPalette_asm
+.globl palette_GREEN
 ;; GENERAL
 .globl interruption_function
 .globl actual_action
@@ -43,6 +45,7 @@
 .globl get_indexed_ptr_asm
 .globl dirty_groups
 .globl enemy_dirty_mask
+.globl floor_heal_needed
 .globl raster_zone
 ;; MAIN MENU
 .globl draw_main_menu
@@ -129,14 +132,12 @@
 .area _DATA
 
 max_unlocked_tier:: .db #0           ;; 0..4, persists across runs in RAM
+tier_just_unlocked:: .db #0          ;; 1 only when max_unlocked_tier incremented
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
 victory_flag:       .db #0
 menu_entropy_tick:: .db #0
 
 BORDER_HW_BLACK    = #0x14
-BORDER_HW_RED      = #0x0C
-BORDER_HW_YELLOW   = #0x0A
-BORDER_HW_GREEN    = #0x12
 BORDER_FLASH_TICKS = #6
 
 border_flash_timer::  .db #0
@@ -245,7 +246,6 @@ come_back:
     call main_menu
     call game_bucle
     jp come_back
-ret
 
 ;; ============================================================================
 ;; get_max_level_cap_asm
@@ -274,6 +274,8 @@ ret
 ;; Preserves: DE, IX, IY (clobbers A, B, HL).
 ;; ============================================================================
 check_level_milestone_asm::
+    xor a
+    ld (tier_just_unlocked) , a
     call get_max_level_cap_asm
     ld b  , a                       ;; B = cap
     ld a  , (actual_level)
@@ -284,6 +286,8 @@ check_level_milestone_asm::
     jr nc , _clm_done
     inc a
     ld (max_unlocked_tier) , a
+    ld a  , #1
+    ld (tier_just_unlocked) , a
 _clm_done:
     ld a  , #1
     or a
@@ -637,11 +641,17 @@ _erc_play_stinger:
     ld (hl) , #0
 ret
 
-level_transition_screen:
+_set_default_palette:
+    ld hl , #palette_GREEN
+    ld de , #4
+    jp cpct_setPalette_asm
+
+level_transition_screen::
     call wait_vsync_reset_raster
     call reset_border_flash_asm
     call clear_screen_asm
     call wait_vsync_reset_raster
+    call _set_default_palette
     call draw_level_screen
     ld b , #60
 _level_wait_loop:
@@ -678,7 +688,16 @@ _pause_wait_rel2:
     bit 5 , a
     jr nz , _pause_wait_rel2
     call wait_vsync_reset_raster
+    call pause_restore_room_asm
+    xor a
+    ld (music_pause_duck) , a
+ret
+
+pause_restore_room_asm::
     call clear_pause_screen
+    ld a  , #0x7F
+    ld (floor_heal_needed) , a
+    call redraw_room_floor_art_asm
     ld a  , #1
     ld (frame_redraw_dirty) , a
     ld a  , #0x0F
@@ -690,12 +709,11 @@ _pause_wait_rel2:
     call draw_objects_asm
     call draw_all_enemies_asm
     call draw_player_asm
-    xor a
-    ld (music_pause_duck) , a
 ret
 
 game_over_bucle::
     call wait_vsync_reset_raster
+    call _set_default_palette
     ld a  , (victory_flag)
     or a
     jr nz , _gob_victory

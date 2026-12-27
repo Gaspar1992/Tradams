@@ -9,21 +9,6 @@
 ;;     0x9A00..0x9CA3 via init_enemy_sprites_asm.
 ;; ============================================================================
 ;; Common enemy sprites (ZX7B compressed, decompressed to 0x9A00..0x9CA3 = 676 bytes)
-MINER_WIDTH    = #2
-MINER_HEIGHT   = #8
-ROBOT_WIDTH    = #4
-ROBOT_HEIGHT   = #16
-TURRET_WIDTH   = #3
-TURRET_HEIGHT  = #12
-CHARGER_WIDTH  = #4
-CHARGER_HEIGHT = #12
-SENTINEL_WIDTH = #4
-SENTINEL_HEIGHT = #12
-HOPPER_WIDTH   = #3
-HOPPER_HEIGHT  = #12
-MOLE_WIDTH     = #3
-MOLE_HEIGHT    = #12
-
 Tradams_miner_0    == #0x9A00
 Tradams_miner_1    == #0x9A10
 Tradams_Robot_0    == #0x9A20

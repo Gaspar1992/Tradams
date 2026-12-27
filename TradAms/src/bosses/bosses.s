@@ -58,14 +58,10 @@
 .globl boss_bar_last_fill
 .globl boss_bar_last_enrage
 
-ENEMY_JUMPER     = #3
-ENEMY_BURROWER   = #4
-ENEMY_SNAKE_HEAD = #5
-ENEMY_SNAKE_BODY = #6
-ENEMY_OVERLORD   = #7
+.include "src/entities/enemy_constants.inc"
+
 JUMPER_WIDTH     = #12                   ;; 3x player width (4)
 JUMPER_HEIGHT    = #48                   ;; 3x player height (16)
-states_filter    = #0x03
 
 ;; Asymmetric Boss Catalog (8 bytes per boss: Jumper=0, Burrower=1, Snake=2)
 ;; +0 base_hp, +1 hp_per_lvl, +2 max_hp, +3 base_dmg, +4 dmg_lvl_div,
