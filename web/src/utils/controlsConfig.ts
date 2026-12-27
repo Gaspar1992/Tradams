@@ -6,9 +6,14 @@ export type ActionId =
   | 'left'
   | 'right'
   | 'shoot'
+  | 'shootUp'
+  | 'shootDown'
+  | 'shootLeft'
+  | 'shootRight'
   | 'mine'
   | 'dash'
-  | 'pause';
+  | 'pause'
+  | 'mute';
 
 export type PresetName = 'qwerty' | 'azerty' | 'flechas' | 'personalizado';
 export type BuiltinPresetName = Exclude<PresetName, 'personalizado'>;
@@ -92,6 +97,26 @@ export const ACTIONS: readonly ActionDefinition[] = [
     target: toEmulatorKeySpec(CPC_KEYS.space),
   },
   {
+    id: 'shootUp',
+    label: 'Disparar arriba',
+    target: toEmulatorKeySpec(CPC_KEYS.arrowUp),
+  },
+  {
+    id: 'shootDown',
+    label: 'Disparar abajo',
+    target: toEmulatorKeySpec(CPC_KEYS.arrowDown),
+  },
+  {
+    id: 'shootLeft',
+    label: 'Disparar izquierda',
+    target: toEmulatorKeySpec(CPC_KEYS.arrowLeft),
+  },
+  {
+    id: 'shootRight',
+    label: 'Disparar derecha',
+    target: toEmulatorKeySpec(CPC_KEYS.arrowRight),
+  },
+  {
     id: 'mine',
     label: 'Colocar mina',
     target: toEmulatorKeySpec(CPC_KEYS.e),
@@ -105,6 +130,11 @@ export const ACTIONS: readonly ActionDefinition[] = [
     id: 'pause',
     label: 'Pausa & minimapa',
     target: toEmulatorKeySpec(CPC_KEYS.escape),
+  },
+  {
+    id: 'mute',
+    label: 'Silenciar audio',
+    target: toEmulatorKeySpec(CPC_KEYS.m),
   },
 ] as const;
 
@@ -121,9 +151,14 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     left: 'A',
     right: 'D',
     shoot: 'Space',
+    shootUp: 'ArrowUp',
+    shootDown: 'ArrowDown',
+    shootLeft: 'ArrowLeft',
+    shootRight: 'ArrowRight',
     mine: 'E',
     dash: 'Q',
     pause: 'Escape',
+    mute: 'M',
   },
   azerty: {
     up: 'Z',
@@ -131,9 +166,14 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     left: 'Q',
     right: 'D',
     shoot: 'Space',
+    shootUp: 'ArrowUp',
+    shootDown: 'ArrowDown',
+    shootLeft: 'ArrowLeft',
+    shootRight: 'ArrowRight',
     mine: 'E',
     dash: 'A',
     pause: 'Escape',
+    mute: 'M',
   },
   flechas: {
     up: 'ArrowUp',
@@ -141,9 +181,14 @@ export const KEYBOARD_PRESETS: Readonly<Record<BuiltinPresetName, Readonly<Keybo
     left: 'ArrowLeft',
     right: 'ArrowRight',
     shoot: 'Z',
+    shootUp: 'I',
+    shootDown: 'K',
+    shootLeft: 'J',
+    shootRight: 'L',
     mine: 'X',
     dash: 'C',
     pause: 'Escape',
+    mute: 'M',
   },
 };
 
@@ -153,9 +198,14 @@ export const DEFAULT_GAMEPAD_BINDINGS: Readonly<GamepadBindings> = {
   left: 14,
   right: 15,
   shoot: 0,
+  shootUp: 3,
+  shootDown: 7,
+  shootLeft: 4,
+  shootRight: 5,
   mine: 1,
   dash: 2,
   pause: 9,
+  mute: 8,
 };
 
 const GAMEPAD_BUTTON_LABELS: Readonly<Record<number, string>> = {
@@ -338,6 +388,13 @@ export function evaluateGamepadActions(
   if (axisY < -dz) active.add('up');
   if (axisY > dz) active.add('down');
 
+  const rightAxisX = axes[2] ?? 0;
+  const rightAxisY = axes[3] ?? 0;
+  if (rightAxisX < -dz) active.add('shootLeft');
+  if (rightAxisX > dz) active.add('shootRight');
+  if (rightAxisY < -dz) active.add('shootUp');
+  if (rightAxisY > dz) active.add('shootDown');
+
   return active;
 }
 
@@ -348,6 +405,65 @@ export function serializeControlsConfig(config: ControlsConfig): string {
     gamepad: config.gamepad,
     deadzone: clampDeadzone(config.deadzone),
   });
+}
+
+const LEGACY_ACTION_IDS: readonly ActionId[] = [
+  'up',
+  'down',
+  'left',
+  'right',
+  'shoot',
+  'mine',
+  'dash',
+  'pause',
+];
+
+const DIRECTIONAL_SHOOT_ACTION_IDS: readonly ActionId[] = [
+  'shootUp',
+  'shootDown',
+  'shootLeft',
+  'shootRight',
+];
+
+const DIRECTIONAL_SHOOT_FALLBACK_KEYS: readonly string[] = [
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'I',
+  'K',
+  'J',
+  'L',
+  'U',
+  'O',
+  'H',
+  'N',
+];
+
+function detectBackfillPreset(
+  legacyKeyboard: Partial<KeyboardBindings>,
+  storedPreset: unknown,
+): BuiltinPresetName {
+  const presetNames: BuiltinPresetName[] = ['qwerty', 'azerty', 'flechas'];
+  for (const name of presetNames) {
+    const preset = KEYBOARD_PRESETS[name];
+    if (LEGACY_ACTION_IDS.every((id) => legacyKeyboard[id] === preset[id])) {
+      return name;
+    }
+  }
+  if (storedPreset === 'flechas' || storedPreset === 'azerty' || storedPreset === 'qwerty') {
+    return storedPreset;
+  }
+  const usedValues = new Set(LEGACY_ACTION_IDS.map((id) => legacyKeyboard[id]));
+  if (
+    usedValues.has('ArrowUp') ||
+    usedValues.has('ArrowDown') ||
+    usedValues.has('ArrowLeft') ||
+    usedValues.has('ArrowRight')
+  ) {
+    return 'flechas';
+  }
+  return 'qwerty';
 }
 
 export function parseControlsConfig(raw: string | null | undefined): ControlsConfig {
@@ -369,12 +485,67 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
 
     const keyboard: KeyboardBindings = { ...fallback.keyboard };
     const usedKeys = new Set<string>();
-    for (const action of ACTIONS) {
+    for (const actionId of LEGACY_ACTION_IDS) {
       const candidate = normalizeKeyboardKey(
-        typeof keyboardObj[action.id] === 'string' ? (keyboardObj[action.id] as string) : '',
+        typeof keyboardObj[actionId] === 'string' ? (keyboardObj[actionId] as string) : '',
       );
       if (candidate && !usedKeys.has(candidate)) {
-        keyboard[action.id] = candidate;
+        keyboard[actionId] = candidate;
+        usedKeys.add(candidate);
+      } else {
+        return fallback;
+      }
+    }
+
+    const backfillPreset = detectBackfillPreset(keyboard, parsed.preset);
+    const primaryBackfill = KEYBOARD_PRESETS[backfillPreset];
+    const secondaryBackfill =
+      backfillPreset === 'flechas' ? KEYBOARD_PRESETS.qwerty : KEYBOARD_PRESETS.flechas;
+
+    const missingDirectional: ActionId[] = [];
+    for (const actionId of DIRECTIONAL_SHOOT_ACTION_IDS) {
+      if (keyboardObj[actionId] === undefined) {
+        missingDirectional.push(actionId);
+        continue;
+      }
+      const candidate = normalizeKeyboardKey(
+        typeof keyboardObj[actionId] === 'string' ? (keyboardObj[actionId] as string) : '',
+      );
+      if (candidate && !usedKeys.has(candidate)) {
+        keyboard[actionId] = candidate;
+        usedKeys.add(candidate);
+      } else {
+        return fallback;
+      }
+    }
+
+    for (const actionId of missingDirectional) {
+      const candidates = [
+        primaryBackfill[actionId],
+        secondaryBackfill[actionId],
+        ...DIRECTIONAL_SHOOT_FALLBACK_KEYS,
+      ];
+      const chosen = candidates.find((key) => !usedKeys.has(key));
+      if (!chosen) return fallback;
+      keyboard[actionId] = chosen;
+      usedKeys.add(chosen);
+    }
+
+    const fallbackMutePool = ['M', 'N', 'K', 'L', 'F10', 'F9', 'F8', 'F7'];
+    if (keyboardObj.mute === undefined) {
+      const defaultKey = fallback.keyboard.mute;
+      const chosen = !usedKeys.has(defaultKey)
+        ? defaultKey
+        : fallbackMutePool.find((k) => !usedKeys.has(k));
+      if (!chosen) return fallback;
+      keyboard.mute = chosen;
+      usedKeys.add(chosen);
+    } else {
+      const candidate = normalizeKeyboardKey(
+        typeof keyboardObj.mute === 'string' ? keyboardObj.mute : '',
+      );
+      if (candidate && !usedKeys.has(candidate)) {
+        keyboard.mute = candidate;
         usedKeys.add(candidate);
       } else {
         return fallback;
@@ -383,6 +554,7 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
 
     const gamepad: GamepadBindings = { ...fallback.gamepad };
     const usedButtons = new Set<number>();
+    const missingGamepad: ActionId[] = [];
     for (const action of ACTIONS) {
       const candidate = gamepadObj[action.id];
       if (
@@ -395,7 +567,22 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
         gamepad[action.id] = candidate;
         usedButtons.add(candidate);
       } else {
-        gamepad[action.id] = fallback.gamepad[action.id];
+        missingGamepad.push(action.id);
+      }
+    }
+    for (const actionId of missingGamepad) {
+      const defaultBtn = fallback.gamepad[actionId];
+      if (!usedButtons.has(defaultBtn)) {
+        gamepad[actionId] = defaultBtn;
+        usedButtons.add(defaultBtn);
+      } else {
+        for (let idx = 0; idx <= 31; idx += 1) {
+          if (!usedButtons.has(idx)) {
+            gamepad[actionId] = idx;
+            usedButtons.add(idx);
+            break;
+          }
+        }
       }
     }
 

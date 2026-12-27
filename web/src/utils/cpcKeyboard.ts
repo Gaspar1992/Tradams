@@ -4,11 +4,16 @@ export type CpcKeyId =
   | 's'
   | 'd'
   | 'space'
+  | 'arrowUp'
+  | 'arrowDown'
+  | 'arrowLeft'
+  | 'arrowRight'
   | 'e'
   | 'q'
   | 'escape'
   | 'c'
-  | 'p';
+  | 'p'
+  | 'm';
 
 export interface SyntheticKeySpec {
   readonly key: string;
@@ -40,11 +45,16 @@ export const CPC_KEYS: Readonly<Record<CpcKeyId, CpcKeySpec>> = {
   s: { id: 's', key: 's', code: 'KeyS', keyCode: 83, normalizedKey: 'S' },
   d: { id: 'd', key: 'd', code: 'KeyD', keyCode: 68, normalizedKey: 'D' },
   space: { id: 'space', key: ' ', code: 'Space', keyCode: 32, normalizedKey: 'Space' },
+  arrowUp: { id: 'arrowUp', key: 'ArrowUp', code: 'ArrowUp', keyCode: 38, normalizedKey: 'ArrowUp' },
+  arrowDown: { id: 'arrowDown', key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, normalizedKey: 'ArrowDown' },
+  arrowLeft: { id: 'arrowLeft', key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37, normalizedKey: 'ArrowLeft' },
+  arrowRight: { id: 'arrowRight', key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, normalizedKey: 'ArrowRight' },
   e: { id: 'e', key: 'e', code: 'KeyE', keyCode: 69, normalizedKey: 'E' },
   q: { id: 'q', key: 'q', code: 'KeyQ', keyCode: 81, normalizedKey: 'Q' },
   escape: { id: 'escape', key: 'Escape', code: 'Escape', keyCode: 27, normalizedKey: 'Escape' },
   c: { id: 'c', key: 'c', code: 'KeyC', keyCode: 67, normalizedKey: 'C' },
   p: { id: 'p', key: 'p', code: 'KeyP', keyCode: 80, normalizedKey: 'P' },
+  m: { id: 'm', key: 'm', code: 'KeyM', keyCode: 77, normalizedKey: 'M' },
 };
 
 export function createSyntheticKeyboardEvent(

@@ -15,6 +15,7 @@
 .globl check_obstacle_collision_asm
 .globl mark_obstacle_dirty_asm
 .globl mark_obstacles_in_blast_dirty_asm
+.globl mark_overlap_dirty_entity_asm
 .globl cpct_drawSolidBox_asm
 .globl fast_get_screen_ptr_asm
 .globl draw_merged_box_asm
@@ -27,6 +28,8 @@
 .globl try_blast_locked_doors_asm
 .globl destroy_obstacles_near_asm
 .globl extract_entity_last_aabb_asm
+.globl _ovl_ent_lx2
+.globl _ovl_ent_ly
 
 enemy_bullet_sprite:
     .db #0x66, #0xff, #0xff, #0x66
@@ -41,6 +44,7 @@ MINE_STRIDE       = 8
 player_mines::
     .ds MAX_PLAYER_MINES * MINE_STRIDE
 
+enemy_hazards_active::   .db #0
 enemy_mines_active::     .db #0
 player_mines_active::    .db #0
 player_mine_dirty_mask:: .db #0
@@ -53,6 +57,7 @@ blast_fx_y::    .db #0
 oct_base_x:     .db #0
 oct_base_y:     .db #0
 oct_color:      .db #0
+_blast_dirty_rect: .ds 6
 
 MINE_OCT_COUNT = #12
 ;; 12 segments x 4 bytes: dx (signed), dy (signed), w, h
@@ -83,6 +88,7 @@ mine_oct_segments:
 ;;===============================================================================
 reset_enemy_hazards_asm::
     xor a
+    ld (enemy_hazards_active) , a
     ld (enemy_mines_active) , a
     ld b  , #MAX_ENEMY_HAZARDS
     ld hl , #enemy_hazards
@@ -135,6 +141,8 @@ _eh_slot_ok:
     push hl
     pop ix
     ld 0(ix) , #1
+    ld hl , #enemy_hazards_active
+    inc (hl)
     ld 3(ix) , #45
     ld 5(ix) , #1
     ld 8(ix) , #4
@@ -201,6 +209,8 @@ spawn_enemy_mine_asm::
     ld 0(ix) , #2
     ld 1(ix) , #1                   ;; Dirty on spawn so first draw paints it
     ld 2(ix) , #0
+    ld hl , #enemy_hazards_active
+    inc (hl)
     ld hl , #enemy_mines_active
     inc (hl)
     ;; Fuse = 125 ticks (2.5s at 50Hz); mine stays solidly visible (no blink) until detonation
@@ -223,6 +233,9 @@ ret
 ;; Output: None
 ;;===============================================================================
 update_enemy_hazards_asm::
+    ld a  , (enemy_hazards_active)
+    or a
+    ret z
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_eh_update:
@@ -262,6 +275,12 @@ _eh_chk_obs:
     push bc
     push ix
     push af
+    ld hl , #enemy_hazards_active
+    ld a  , (hl)
+    or a
+    jr z  , _eh_obs_cnt_ok
+    dec (hl)
+_eh_obs_cnt_ok:
     push ix
     pop hl
     ld de , #4
@@ -305,11 +324,18 @@ _eh_check_player:
 _eh_expire:
     ld a  , 0(ix)
     ld 0(ix) , #0
+    ld c  , a
+    ld hl , #enemy_hazards_active
+    ld a  , (hl)
+    or a
+    jr z  , _eh_exp_hcnt_ok
+    dec (hl)
+_eh_exp_hcnt_ok:
+    ld a  , c
     cp #2
     jr nz , _eh_exp_not_mine
     ld 1(ix) , #0
     ld hl , #enemy_mines_active
-    ld c  , a
     ld a  , (hl)
     or a
     jr z  , _eh_exp_cnt_ok
@@ -386,6 +412,9 @@ _ehd4_loop:
 ;; Output: None
 ;;===============================================================================
 draw_enemy_hazards_asm::
+    ld a  , (enemy_hazards_active)
+    or a
+    ret z
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_eh_draw:
@@ -404,6 +433,11 @@ _loop_eh_draw:
     cp 9(ix)                        ;; ly
     jr z  , _eh_b_draw
 _eh_b_erase:
+    push ix
+    pop hl
+    ld de , #4
+    add hl , de
+    call mark_overlap_dirty_entity_asm
     ld c  , 6(ix)
     ld b  , 9(ix)
     call _eh_erase_1x4_at
@@ -524,6 +558,9 @@ ret
 ;; Output: None
 ;;===============================================================================
 update_player_mines_asm::
+    ld a  , (player_mines_active)
+    or a
+    ret z
     ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _loop_pm_update:
@@ -777,7 +814,29 @@ _mm_active:
     ;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _mh_ly=ly, _mh_ly2=ly+h]
     call extract_entity_last_aabb_asm
     ld (_mh_ly) , hl
+    call _mm_scan_body
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    pop af
+ret
 
+;;===============================================================================
+;; MARK_MINES_DIRTY_IF_OVERLAP_AABB_ASM
+;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2.
+;; Clobbers: AF, BC, DE, HL, IX (preserves IY).
+;;===============================================================================
+mark_mines_dirty_if_overlap_aabb_asm::
+    ld a  , (enemy_mines_active)
+    ld hl , #player_mines_active
+    or (hl)
+    ret z
+    ld de , (_ovl_ent_lx2)
+    ld hl , (_ovl_ent_ly)
+    ld (_mh_ly) , hl
+_mm_scan_body:
     ld a  , (enemy_mines_active)
     or a
     jr z  , _mm_chk_player
@@ -817,7 +876,7 @@ _mm_eh_next:
 _mm_chk_player:
     ld a  , (player_mines_active)
     or a
-    jr z  , _mm_done
+    ret z
     ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _mm_pm_loop:
@@ -854,13 +913,6 @@ _mm_pm_next:
     pop de
     sla c
     djnz _mm_pm_loop
-_mm_done:
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 
 ;;===============================================================================
@@ -943,6 +995,7 @@ update_blast_fx_asm::
     ld a  , #0x00
     call render_blast_fx_boxes
     call mark_obstacles_in_blast_dirty_asm
+    call _mark_blast_overlap_dirty
 ret
 
 start_blast_fx:
@@ -953,6 +1006,7 @@ start_blast_fx:
     ld a  , #0x00
     call render_blast_fx_boxes
     call mark_obstacles_in_blast_dirty_asm
+    call _mark_blast_overlap_dirty
 _sbf_new:
     ld hl , #blast_fx_x
     ld a  , 0(iy)
@@ -965,6 +1019,60 @@ _sbf_new:
     ld a  , #0xF2
     call render_blast_fx_boxes
 ret
+
+;; Computes clamped blast AABB [bx-9..bx+11) x [by-22..by+30) in _blast_dirty_rect
+;; and marks all overlapping non-obstacle layers dirty. Preserves: BC, IX, IY.
+_mark_blast_overlap_dirty:
+    ld a  , (blast_fx_x)
+    sub #9
+    jr nc , _mbod_x1_ok
+    xor a
+_mbod_x1_ok:
+    ld d  , a                       ;; D = x1
+    ld a  , (blast_fx_x)
+    add #11
+    jr c  , _mbod_x2_clamp
+    cp #SCREEN_W
+    jr c  , _mbod_x2_ok
+_mbod_x2_clamp:
+    ld a  , #SCREEN_W
+_mbod_x2_ok:
+    sub d
+    ret c
+    ret z
+    ld e  , a                       ;; E = w = x2 - x1
+    ld hl , #_blast_dirty_rect
+    ld (hl) , d                     ;; +0 = x
+    inc hl
+    ld (hl) , e                     ;; +1 = w
+    inc hl
+    ld (hl) , d                     ;; +2 = lx
+    inc hl
+    ld a  , (blast_fx_y)
+    sub #22
+    jr nc , _mbod_y1_ok
+    xor a
+_mbod_y1_ok:
+    ld d  , a                       ;; D = y1
+    ld a  , (blast_fx_y)
+    add #30
+    jr c  , _mbod_y2_clamp
+    cp #SCREEN_H
+    jr c  , _mbod_y2_ok
+_mbod_y2_clamp:
+    ld a  , #SCREEN_H
+_mbod_y2_ok:
+    sub d
+    ret c
+    ret z
+    ld e  , a                       ;; E = h = y2 - y1
+    ld (hl) , d                     ;; +3 = y
+    inc hl
+    ld (hl) , e                     ;; +4 = h
+    inc hl
+    ld (hl) , d                     ;; +5 = ly
+    ld hl , #_blast_dirty_rect
+    jp mark_overlap_dirty_entity_asm
 
 ;; Input: A = fill byte (#0xFF draw, #0x00 erase)
 render_blast_fx_boxes:

@@ -21,6 +21,7 @@ const VIRTUAL_KEY_IDS: readonly CpcKeyId[] = [
   'q',
   'escape',
   'c',
+  'm',
 ];
 
 export const VIRTUAL_KEYS: Readonly<Record<string, VirtualKeyDefinition>> = Object.fromEntries(

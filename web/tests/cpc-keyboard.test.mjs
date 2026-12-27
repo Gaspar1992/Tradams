@@ -42,13 +42,18 @@ class ZeroLegacyCodeKeyboardEvent {
 }
 
 describe('CPC_KEYS canonical registry', () => {
-  it('defines all 10 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
+  it('defines all 15 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
     assert.deepEqual(Object.keys(CPC_KEYS).sort(), [
       'a',
+      'arrowDown',
+      'arrowLeft',
+      'arrowRight',
+      'arrowUp',
       'c',
       'd',
       'e',
       'escape',
+      'm',
       'p',
       'q',
       's',
@@ -63,6 +68,13 @@ describe('CPC_KEYS canonical registry', () => {
       keyCode: 80,
       normalizedKey: 'P',
     });
+    assert.deepEqual(CPC_KEYS.m, {
+      id: 'm',
+      key: 'm',
+      code: 'KeyM',
+      keyCode: 77,
+      normalizedKey: 'M',
+    });
 
     assert.deepEqual(ACTION_BY_ID.up.target, {
       key: CPC_KEYS.w.key,
@@ -76,15 +88,28 @@ describe('CPC_KEYS canonical registry', () => {
       keyCode: CPC_KEYS.space.keyCode,
       normalizedKey: CPC_KEYS.space.normalizedKey,
     });
+    assert.deepEqual(ACTION_BY_ID.shootUp.target, {
+      key: CPC_KEYS.arrowUp.key,
+      code: CPC_KEYS.arrowUp.code,
+      keyCode: CPC_KEYS.arrowUp.keyCode,
+      normalizedKey: CPC_KEYS.arrowUp.normalizedKey,
+    });
     assert.deepEqual(ACTION_BY_ID.pause.target, {
       key: CPC_KEYS.escape.key,
       code: CPC_KEYS.escape.code,
       keyCode: CPC_KEYS.escape.keyCode,
       normalizedKey: CPC_KEYS.escape.normalizedKey,
     });
+    assert.deepEqual(ACTION_BY_ID.mute.target, {
+      key: CPC_KEYS.m.key,
+      code: CPC_KEYS.m.code,
+      keyCode: CPC_KEYS.m.keyCode,
+      normalizedKey: CPC_KEYS.m.normalizedKey,
+    });
 
-    assert.equal(Object.keys(VIRTUAL_KEYS).length, 9);
+    assert.equal(Object.keys(VIRTUAL_KEYS).length, 10);
     assert.equal(VIRTUAL_KEYS.p, undefined);
+    assert.ok(VIRTUAL_KEYS.m, 'Expected virtual key for mute "m"');
     for (const [id, vKey] of Object.entries(VIRTUAL_KEYS)) {
       const canonical = CPC_KEYS[id];
       assert.ok(canonical, `Expected canonical CPC key for virtual key "${id}"`);
