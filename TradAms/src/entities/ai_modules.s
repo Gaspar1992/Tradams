@@ -22,9 +22,7 @@
 .globl _robot_state_to_dir
 .globl _robot_pick_snake_dir
 
-ROBOT_UP_STATE    = #2
-ROBOT_LEFT_STATE  = #1
-ROBOT_RIGHT_STATE = #3
+.include "src/entities/enemy_constants.inc"
 
 enemy_hidden_mask:: .db #0
 enemy_phase::       .ds 8
