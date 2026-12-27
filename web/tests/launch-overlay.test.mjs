@@ -57,7 +57,7 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.ok(initStageMatch, 'Expected initStage() function in index.astro');
     const initStageBody = initStageMatch[0];
     assert.match(initStageBody, /typeof window\.WebGLRenderingContext !== 'function'/);
-    assert.match(initStageBody, /showWebGLFallback\(\);/);
+    assert.match(initStageBody, /renderRecoveryPanel\(WEBGL_RECOVERY_CONFIG\);/);
     assert.doesNotMatch(initStageBody, /hasWebGL\(/);
 
     const startBootMatch = source.match(/async function startBootSequence\([\s\S]*?\n    \}/);
@@ -111,7 +111,8 @@ describe('click-to-play launch overlay and focus cue', () => {
       const factory = new Function(
         'window',
         'document',
-        'showWebGLFallback',
+        'renderRecoveryPanel',
+        'WEBGL_RECOVERY_CONFIG',
         `
         let emulatorState = 'idle';
         const launchOverlayEl = { hidden: true };
@@ -128,7 +129,7 @@ describe('click-to-play launch overlay and focus cue', () => {
 
       const api = factory(win, doc, () => {
         fallbackCalls += 1;
-      });
+      }, {});
       return {
         ...api,
         getCounts: () => ({ getContextCalls, loseContextCalls, fallbackCalls }),
