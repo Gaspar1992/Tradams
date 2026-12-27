@@ -16,10 +16,10 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
+.include "src/constants.inc"
+
 Chars_Width  = #1   ;; Charset Width (Bytes)
 Chars_Height = #6   ;; Charset height (Pixels)
-
-pvideomem    = #0xC000  ;; First byte of video memory
 
 Sentences_values::
     .db initial_main_text_pos_x;; X Pos
@@ -176,8 +176,6 @@ next_action:
     pop hl              ;; Recover Sentence Pointer
     inc hl              ;; Next Char of Sentence
     jp _draw_sentence_loop    ;; Continue Loop to finish the Sentence
-
-ret
 ;;================================================================
 ;; DRAW_LETTER
 ;; INPUT : HL = LETTER   

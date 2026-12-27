@@ -129,7 +129,7 @@ MAIN_MENU_PACK_ZX7B_END::
 .globl cpct_setPalette_asm
 .globl cpct_zx7b_decrunch_s_asm
 
-palette_size 	= #4
+.include "src/constants.inc"
 ;;===============================================================================
 ;; CODE SECTION
 ;;===============================================================================

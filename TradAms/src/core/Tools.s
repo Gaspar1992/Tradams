@@ -25,7 +25,6 @@
 
 .include "src/constants.inc"
 
-pvideomem          = #0xC000  ;; First byte of video memory
 frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
 floor_heal_needed:: .db #1	;; set when a cleaned rect touches floor decor
