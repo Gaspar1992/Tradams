@@ -1161,7 +1161,7 @@ draw_sprite_masked_at_asm::
     cp #6
     jp z  , _dsm_row_exact6
     cp #3
-    jr z  , _dsm_row_exact3
+    jp z  , _dsm_row_exact3
     cp #2
     jp z  , _dsm_row_exact2
     and #3
