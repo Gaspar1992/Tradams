@@ -28,6 +28,7 @@
 .globl all_attack_position
 .globl check_obstacle_collision_asm
 .globl mark_obstacle_dirty_asm
+.globl mark_obstacles_dirty_if_overlap_asm
 .globl get_indexed_ptr_asm
 .globl sfx_play_shot_asm
 .globl player_shot_flags
@@ -121,6 +122,9 @@ ret
 
 draw_attack:
     call get_attack_position
+    ld a  , (player_shot_flags)
+    bit 1 , a
+    call nz , mark_obstacles_dirty_if_overlap_asm
     ld de , #bullet_sprite
     call draw_entity_asm
 ret
@@ -499,6 +503,9 @@ disabled_actual_attack::
 _daa_clean:
     push iy                 ;; Save IY
     pop hl                  ;; Recover IY into HL
+    ld a  , (player_shot_flags)
+    bit 1 , a
+    call nz , mark_obstacles_dirty_if_overlap_asm
     call clean_last_position_entity
 ret
 

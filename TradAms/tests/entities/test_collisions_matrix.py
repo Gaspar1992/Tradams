@@ -31,9 +31,11 @@ def test_aabb_collision_exact_boundaries(
     vm.write_entity(ent_b, x=bx, w=bw, y=by, h=bh)
     vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
     if expected_hit:
-        assert vm.cpu.a != 0
+        assert vm.cpu.a == 1
     else:
         assert vm.cpu.a == 0
+    assert vm.cpu.ix == ent_a
+    assert vm.cpu.iy == ent_b
 
 
 @pytest.mark.parametrize(

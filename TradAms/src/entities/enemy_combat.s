@@ -14,14 +14,7 @@
 
 .area _DATA
 
-ENEMY_JUMPER     = #3
-ENEMY_BURROWER   = #4
-ENEMY_SNAKE_HEAD = #5
-ENEMY_SNAKE_BODY = #6
-ENEMY_OVERLORD   = #7
-max_enemies_by_room = #8
-defined_enemy_params = #5
-states_filter = #0x03
+.include "src/entities/enemy_constants.inc"
 
 .globl all_defined_enemies
 .globl rebuild_active_enemies_asm
@@ -56,7 +49,6 @@ _pec_y2: .db #0
 .globl ai_is_slot_hidden_asm
 .globl enemy_phase
 
-ENEMY_MOLE = #11
 .globl enemy_hit_flash
 .globl enemy_stun_timer
 .globl enemy_ai_timer
