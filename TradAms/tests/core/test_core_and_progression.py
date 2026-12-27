@@ -1,6 +1,6 @@
 """Core engine utilities, Mode 1 rendering primitives, dirty-group observers, and tier progression tests."""
 
-from z80_harness import TradAmsVM
+from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
 def test_get_indexed_ptr_handles_carry_and_preserves_bc(vm: TradAmsVM) -> None:
@@ -18,7 +18,7 @@ def test_draw_sprite_masked_transparent_black(vm: TradAmsVM) -> None:
     scr_addr = vm.cpu.hl
     vm.write_u8(scr_addr, 0xAA)
 
-    spr_addr = 0x9100
+    spr_addr = 0x9000
     vm.write_u8(spr_addr, 0x00)
     vm.call("draw_sprite_masked_at_asm", c=10, b=40, e=1, d=1, hl=spr_addr)
     assert vm.read_u8(scr_addr) == 0xAA
@@ -95,12 +95,16 @@ def test_collision_entities_hit_and_miss(vm: TradAmsVM) -> None:
     vm.write_entity(ent_a, x=10, w=4, y=50, h=12)
     vm.write_entity(ent_b, x=12, w=4, y=56, h=12)
     vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
-    assert vm.cpu.a != 0
+    assert vm.cpu.a == 1
+    assert vm.cpu.ix == ent_a
+    assert vm.cpu.iy == ent_b
 
     # Non-overlapping boxes: (10, 50, 4x12) vs (20, 50, 4x12)
     vm.write_entity(ent_b, x=20, w=4, y=50, h=12)
     vm.call("collision_entities_asm", ix=ent_a, iy=ent_b)
     assert vm.cpu.a == 0
+    assert vm.cpu.ix == ent_a
+    assert vm.cpu.iy == ent_b
 
 
 def test_draw_merged_box_preserves_map_pixels(vm: TradAmsVM) -> None:
@@ -294,63 +298,40 @@ def test_fast_erase_and_sprite_blit_exact_vram_match_all_alignments(vm: TradAmsV
 
 def test_keyboard_function_binds_key_p_and_key_esc_to_pause_bit5(vm: TradAmsVM) -> None:
     """Verify keyboard_function sets action bit 5 for both KEY_P (0x0803) and KEY_ESC (0x0408)."""
-    matrix = [0xFF] * 10
-    selected_row = 0
-
-    def on_out(port: int, val: int) -> None:
-        nonlocal selected_row
-        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-            selected_row = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-            return matrix[selected_row]
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
-
-    def press(keycode: int) -> None:
-        row = keycode & 0xFF
-        mask = (keycode >> 8) & 0xFF
-        matrix[row] &= (~mask) & 0xFF
-
-    def reset_matrix() -> None:
-        for i in range(10):
-            matrix[i] = 0xFF
+    kbd = vm.attach_keyboard()
 
     # 1. No keys pressed -> actual_action == 0
-    reset_matrix()
+    kbd.reset()
     vm.call("keyboard_function", ix=0x1234, iy=0x5678)
     assert vm.read_u8(vm.addr("actual_action")) == 0x00
     assert vm.cpu.a == 0x00
     assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
 
     # 2. KEY_P (0x0803) alone -> bit 5 (0x20)
-    reset_matrix()
-    press(0x0803)
+    kbd.reset()
+    kbd.press(0x0803)
     vm.call("keyboard_function", ix=0x1234, iy=0x5678)
     assert vm.read_u8(vm.addr("actual_action")) == 0x20
     assert vm.cpu.a == 0x20
     assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
 
     # 3. KEY_ESC (0x0408) alone -> bit 5 (0x20)
-    reset_matrix()
-    press(0x0408)
+    kbd.reset()
+    kbd.press(0x0408)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x20
 
     # 4. Both KEY_P and KEY_ESC pressed -> bit 5 (0x20)
-    reset_matrix()
-    press(0x0803)
-    press(0x0408)
+    kbd.reset()
+    kbd.press(0x0803)
+    kbd.press(0x0408)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x20
 
     # 5. KEY_P combined with KEY_W (0x0807, bit 1) -> 0x22
-    reset_matrix()
-    press(0x0803)
-    press(0x0807)
+    kbd.reset()
+    kbd.press(0x0803)
+    kbd.press(0x0807)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("actual_action")) == 0x22
 
@@ -444,30 +425,7 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
 
 def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -> None:
     """Verify keyboard_function maps CPC Joystick 0 row-9 inputs into actual_action while preserving IX/IY."""
-    matrix = [0xFF] * 10
-    selected_row = 0
-
-    def on_out(port: int, val: int) -> None:
-        nonlocal selected_row
-        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-            selected_row = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if (port >> 8) == 0xF4 and 0 <= selected_row < 10:
-            return matrix[selected_row]
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
-
-    def press(keycode: int) -> None:
-        row = keycode & 0xFF
-        mask = (keycode >> 8) & 0xFF
-        matrix[row] &= (~mask) & 0xFF
-
-    def reset_matrix() -> None:
-        for i in range(10):
-            matrix[i] = 0xFF
+    kbd = vm.attach_keyboard()
 
     joy0_cases = [
         (0x0109, 0x02),  # Joy0_Up    -> bit 1
@@ -478,19 +436,19 @@ def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -
         (0x2009, 0x80),  # Joy0_Fire2 -> bit 7
     ]
     for keycode, expected_bit in joy0_cases:
-        reset_matrix()
-        press(keycode)
+        kbd.reset()
+        kbd.press(keycode)
         vm.call("keyboard_function", ix=0x1357, iy=0x2468)
         assert vm.read_u8(vm.addr("actual_action")) == expected_bit
         assert vm.cpu.a == expected_bit
         assert vm.cpu.ix == 0x1357 and vm.cpu.iy == 0x2468
 
     # Diagonal Joy0 + Fire1 + keyboard Mine (KEY_E 0x0407, bit 6) OR together cleanly
-    reset_matrix()
-    press(0x0809)  # Joy0_Right -> bit 2 (0x04)
-    press(0x0209)  # Joy0_Down  -> bit 0 (0x01)
-    press(0x1009)  # Joy0_Fire1 -> bit 4 (0x10)
-    press(0x0407)  # KEY_E      -> bit 6 (0x40)
+    kbd.reset()
+    kbd.press(0x0809)  # Joy0_Right -> bit 2 (0x04)
+    kbd.press(0x0209)  # Joy0_Down  -> bit 0 (0x01)
+    kbd.press(0x1009)  # Joy0_Fire1 -> bit 4 (0x10)
+    kbd.press(0x0407)  # KEY_E      -> bit 6 (0x40)
     vm.call("keyboard_function", ix=0xABCD, iy=0xEF01)
     assert vm.read_u8(vm.addr("actual_action")) == (0x04 | 0x01 | 0x10 | 0x40)
     assert vm.cpu.ix == 0xABCD and vm.cpu.iy == 0xEF01
@@ -504,8 +462,6 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
         ("main_menu", 0x2009),        # Joy0_Fire2
         ("game_over_bucle", 0x2009),  # Joy0_Fire2
     ):
-        matrix = [0xFF] * 10
-        selected_row = 0
         vsync_ticks = 0
 
         # Scripted frames across VSYNC ticks (rows 0..8 remain 0xFF throughout):
@@ -513,32 +469,14 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
         #   ticks 4..5: Fire released (enters wait-for-press)
         #   ticks 6..7: Fire pressed (triggers start/restart, enters release2 debounce)
         #   ticks 8+  : Fire released (exits menu / game-over loop)
-        def update_matrix_for_tick(tick: int, code: int = fire_keycode) -> None:
-            for i in range(10):
-                matrix[i] = 0xFF
-            if tick in (1, 2, 3, 6, 7):
-                row = code & 0xFF
-                mask = (code >> 8) & 0xFF
-                matrix[row] &= (~mask) & 0xFF
-
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_row
-            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-                selected_row = val & 0x0F
-
-        def on_in(port: int) -> int:
+        def handle_vsync(kbd: CPCKeyboardMatrix, code: int = fire_keycode) -> None:
             nonlocal vsync_ticks
-            hi = port >> 8
-            if hi == 0xF5:
-                vsync_ticks += 1
-                update_matrix_for_tick(vsync_ticks)
-                return 0xFF
-            if hi == 0xF4 and 0 <= selected_row < 10:
-                return matrix[selected_row]
-            return 0xFF
+            vsync_ticks += 1
+            kbd.reset()
+            if vsync_ticks in (1, 2, 3, 6, 7):
+                kbd.press(code)
 
-        vm.cpu.set_output_callback(on_out)
-        vm.cpu.set_input_callback(on_in)
+        kbd = vm.attach_keyboard(on_vsync=handle_vsync)
         vm.call(entry_symbol, max_ticks=5_000_000)
 
         # Must have waited through initial held-fire debounce, press, and post-press release
@@ -546,7 +484,7 @@ def test_main_menu_and_game_over_advance_on_joy0_fire_with_debounce(vm: TradAmsV
             f"{entry_symbol} returned too early on 0x{fire_keycode:04X} (ticks={vsync_ticks})"
         )
         # Rows 0..8 were never pressed
-        assert matrix[:9] == [0xFF] * 9
+        assert kbd.matrix[:9] == [0xFF] * 9
 
 
 def test_clear_screen_fast_vram_wipe_preserves_dirty_flags(vm: TradAmsVM) -> None:
@@ -859,3 +797,95 @@ def test_codes_menu_key_enter_submits_and_joy0_fire_exits(vm: TradAmsVM) -> None
 
     assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
 
+
+def test_tier_just_unlocked_tracks_only_tier_increment(vm: TradAmsVM) -> None:
+    """Verify check_level_milestone_asm sets tier_just_unlocked=1 only when max_unlocked_tier increments."""
+    # Milestone not reached -> 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 0)
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 0
+
+    # Milestone reached and tier increments 0 -> 1 -> tier_just_unlocked = 1
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 1
+
+    # Already at max tier 4, reaching level 16 -> milestone reached, but tier_just_unlocked = 0
+    vm.write_u8(vm.addr("max_unlocked_tier"), 4)
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    vm.call("check_level_milestone_asm")
+    assert vm.cpu.a == 1
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 4
+    assert vm.read_u8(vm.addr("tier_just_unlocked")) == 0
+
+
+def test_mark_special_dirty_covers_lower_spikes_and_plates(vm: TradAmsVM) -> None:
+    """Verify mark_special_dirty_if_overlap_asm sets dirty_groups bit 0 for Y=124..148."""
+    scratch = 0x9000
+
+    # Puzzle room (plates at Y=64 and Y=140)
+    vm.write_u8(vm.addr("sr_mode"), 1)
+    for ly in (124, 136, 140, 148):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
+            f"Expected dirty_groups bit 0 set for puzzle plate/hazard at ly={ly}"
+        )
+
+    # Below lower cutoff (ly >= 156) and above upper cutoff (ly + h <= 52) remain clean
+    for ly in (40, 156):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0, (
+            f"Expected dirty_groups bit 0 clean outside hazard zone at ly={ly}"
+        )
+
+    # Floor spikes in CONNECTOR_ROOM (level >= 3, sr_mode == 0)
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.call("setup_room_spikes_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    for ly in (124, 136, 148):
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_entity(scratch, x=16, w=4, y=ly, h=12, lx=16, ly=ly)
+        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
+            f"Expected dirty_groups bit 0 set for floor spikes at ly={ly}"
+        )
+
+
+def test_pause_restore_heals_floor_art_under_pause_overlay(vm: TradAmsVM) -> None:
+    """Verify pause_restore_room_asm heals top PCB trace and center emblem erased by clear_pause_screen."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM (CPU socket emblem at X=37..42, Y=100..111)
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.call("clear_screen_asm")
+    vm.call("draw_room_floor_art")
+
+    # Sanity check: top vertical PCB trace (X=39, Y=46..59) and center emblem (X=37..42, Y=100..111) drawn
+    assert vm.read_box_nonzero_count(39, 46, 1, 14) > 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) > 0
+
+    # Drawing and clearing the pause overlay alone punches black holes through both regions
+    vm.call("draw_pause_screen")
+    vm.call("clear_pause_screen")
+    assert vm.read_box_nonzero_count(39, 46, 1, 6) == 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) == 0
+
+    # Full unpause restore heals floor art via floor_heal_needed = 0x7F + redraw_room_floor_art_asm
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0
+    assert vm.read_box_nonzero_count(39, 46, 1, 14) > 0
+    assert vm.read_box_nonzero_count(37, 100, 6, 12) > 0
