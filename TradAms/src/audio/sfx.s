@@ -6,7 +6,8 @@
 ;;   background music continues uninterrupted.
 ;;
 ;; Data Layouts:
-;;   - audio_muted: 0 = unmuted, 1 = muted (silences AY regs 8, 9, 10).
+;;   - audio_muted: 0 = unmuted, 1 = muted (silences AY regs 8, 9, 10 once).
+;;   - audio_mute_silenced: 0 = needs PSG silence pass, 1 = muted PSG latched.
 ;;   - sfx_table: 8 x 8-byte descriptors:
 ;;       [priority (1..4), period_lo, period_hi, signed pitch_delta,
 ;;        noise_period, mixer (reg 7, bits 1-2 always 0), start_vol, duration]
@@ -19,7 +20,8 @@
 
 .area _DATA
 
-audio_muted::   .db #0          ;; 0 = active audio, 1 = muted
+audio_muted::           .db #0  ;; 0 = active audio, 1 = muted
+audio_mute_silenced::   .db #0  ;; 0 = needs PSG silence pass, 1 = muted PSG latched
 
 sfx_active::    .db #0          ;; 0 = idle, 1..8 = active SFX ID
 sfx_prio::      .db #0          ;; Active effect priority (1..4)
@@ -78,6 +80,11 @@ sfx_play_id_asm::
     ret z                       ;; Ignore ID 0
     cp #9
     ret nc                      ;; Ignore ID > 8
+    ld l  , a                   ;; Preserve effect ID while checking mute flag
+    ld a  , (audio_muted)
+    or a
+    ret nz                      ;; Ignore SFX triggers while muted
+    ld a  , l                   ;; Restore effect ID (1..8)
     push bc
     push de
     ld c  , a                   ;; C = effect ID (1..8)
@@ -124,6 +131,7 @@ sfx_update_asm::
     ld a  , (audio_muted)
     or a
     jr nz , _sfx_muted
+    ld (audio_mute_silenced) , a ;; A == 0 -> re-arm mute silence latch
     ld hl , #sfx_active
     ld a  , (hl)
     or a
@@ -183,12 +191,33 @@ _sfx_vol_min:
     call ay_write_reg
 ret
 _sfx_muted:
+    ld a  , (audio_mute_silenced)
+    or a
+    ret nz
+    jp audio_silence_once_asm
+
+;; ============================================================================
+;; audio_silence_once_asm
+;;   Clears active SFX state, silences AY volume registers 8, 9, and 10 once,
+;;   and latches audio_mute_silenced = 1 so subsequent muted ISR ticks return
+;;   immediately without performing PSG I/O.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: C, D, HL, IX, IY (clobbers A, B, E).
+;; ============================================================================
+audio_silence_once_asm::
     xor a
     ld (sfx_active) , a
     ld (sfx_prio) , a
     ld e  , a
     ld a  , #8                  ;; Channel A Volume = 0
     call ay_write_reg
+    ld a  , #9                  ;; Channel B Volume = 0 (E still 0)
+    call ay_write_reg
+    ld a  , #10                 ;; Channel C Volume = 0 (E still 0)
+    call ay_write_reg
+    ld a  , #1
+    ld (audio_mute_silenced) , a
 ret
 _sfx_stop:
     xor a
