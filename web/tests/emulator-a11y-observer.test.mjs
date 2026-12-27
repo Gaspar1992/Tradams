@@ -344,6 +344,29 @@ function createHarness() {
     function saveDisplayConfig() {}
     function syncCrtUi() {}
     function applyDisplayPreferenceToEmulator() { return false; }
+    const __esStrings = {
+      'emu.ctrlPause': 'Pausar emulador',
+      'emu.ctrlMute': 'Silenciar audio',
+      'emu.ctrlCrt': 'Alternar filtro CRT',
+      'emu.ctrlAbout': 'Acerca de RVMPlayer',
+      'emu.ctrlFullscreen': 'Pantalla completa',
+      'emu.ctrlUnknown': 'Control del emulador',
+      'emu.volumeAria': 'Volumen del emulador',
+      'emu.logoActivated': 'Emulador activado.',
+      'emu.pausedAnnounce': 'Emulador en pausa.',
+      'emu.resumedAnnounce': 'Emulador reanudado.',
+      'emu.mutedAnnounce': 'Audio silenciado.',
+      'emu.unmutedAnnounce': 'Audio activado.',
+      'emu.crtOnAnnounce': 'Modo CRT activado.',
+      'emu.crtOffAnnounce': 'Modo Píxel Nítido activado.',
+      'emu.fullscreenOnAnnounce': 'Pantalla completa activada.',
+      'emu.fullscreenOffAnnounce': 'Pantalla completa desactivada.',
+      'emu.aboutCloseAria': 'Cerrar Acerca de RVMPlayer',
+      'emu.aboutOpenAnnounce': 'Diálogo Acerca de RVMPlayer abierto.',
+      'emu.aboutCloseAnnounce': 'Diálogo Acerca de RVMPlayer cerrado.',
+    };
+    let currentLocale = 'es';
+    function tr(key) { return __esStrings[key] ?? key; }
     function announce(msg) { __announcements.push(msg); }
     function buildEmulatorLaunchLabel(text) { return text ? \`\${text} — Iniciar\` : 'Iniciar'; }
     function focusEmulatorCanvas() {
@@ -699,7 +722,7 @@ describe('emulator accessibility MutationObserver optimization', () => {
     );
     assert.match(
       indexSource,
-      /scheduleEmulatorA11yPatch\(\);[\s\S]*?announce\('Emulador Amstrad CPC 6128 iniciado\.'\);/,
+      /scheduleEmulatorA11yPatch\(\);[\s\S]*?announce\((?:'Emulador Amstrad CPC 6128 iniciado\.'|tr\('emu\.startedAnnounce'\))\);/,
       'Expected bootEmulator to use scheduleEmulatorA11yPatch() instead of synchronous patchEmulatorA11y(screenEl)',
     );
     assert.match(

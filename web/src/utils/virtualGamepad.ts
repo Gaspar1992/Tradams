@@ -238,6 +238,11 @@ export interface VirtualGamepadControllerOptions {
   onSyntheticEvent?: (event: KeyboardEvent) => void;
   dpadDeadzoneRatio?: number;
   announce?: (message: string) => void;
+  getAnnouncement?: (visible: boolean) => string;
+  announcements?: {
+    shown: string;
+    hidden: string;
+  };
   win?: TouchDetectionEnv & EventTargetLike;
   doc?: DocumentLike;
   storage?: StorageLike | null;
@@ -271,6 +276,11 @@ export function createVirtualGamepadController(
     onSyntheticEvent,
     dpadDeadzoneRatio = DEFAULT_DPAD_DEADZONE_RATIO,
     announce,
+    getAnnouncement,
+    announcements = {
+      shown: 'Controles táctiles mostrados.',
+      hidden: 'Controles táctiles ocultos.',
+    },
     win = window,
     doc = document,
     storage = typeof window !== 'undefined' ? window.sessionStorage : null,
@@ -589,7 +599,12 @@ export function createVirtualGamepadController(
     }
 
     if (announceChange) {
-      announce?.(nextVisible ? 'Controles táctiles mostrados.' : 'Controles táctiles ocultos.');
+      const message = getAnnouncement
+        ? getAnnouncement(nextVisible)
+        : nextVisible
+          ? announcements.shown
+          : announcements.hidden;
+      announce?.(message);
     }
   }
 
