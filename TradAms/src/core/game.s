@@ -30,6 +30,7 @@
 .globl music_room_theme_asm
 .globl music_pause_duck
 .globl cpct_waitVSYNC_asm
+.globl cpct_scanKeyboard_asm
 .globl cpct_setPALColour_asm
 .globl cpct_setPalette_asm
 .globl palette_GREEN
