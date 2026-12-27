@@ -73,12 +73,15 @@ describe('click-to-play launch overlay and focus cue', () => {
     const hasWebGLMatch = source.match(
       /let cachedWebGLSupport:\s*boolean \| null = null;[\s\S]*?function hasWebGL\(\)\s*\{[\s\S]*?\n    \}/,
     );
+    const setOverlayMatch = source.match(/function setLaunchOverlayVisible\([\s\S]*?\n    \}/);
     const initStageMatch = source.match(/function initStage\(\)\s*\{[\s\S]*?\n    \}/);
     assert.ok(hasWebGLMatch, 'Expected cachedWebGLSupport and hasWebGL() in index.astro');
+    assert.ok(setOverlayMatch, 'Expected setLaunchOverlayVisible() in index.astro');
     assert.ok(initStageMatch, 'Expected initStage() in index.astro');
 
-    const jsSnippet = `${hasWebGLMatch[0]}\n${initStageMatch[0]}`
+    const jsSnippet = `${hasWebGLMatch[0]}\n${setOverlayMatch[0]}\n${initStageMatch[0]}`
       .replace(/:\s*boolean \| null/g, '')
+      .replace(/:\s*boolean/g, '')
       .replace(/\s+as WebGL2?RenderingContext \| null/g, '');
 
     const createHarness = ({ hasApi = true, contextSupported = true } = {}) => {
@@ -117,6 +120,22 @@ describe('click-to-play launch overlay and focus cue', () => {
         'initOfflineIndicator',
         `
         let emulatorState = 'idle';
+        const screenAttrs = new Map();
+        const screenEl = {
+          inert: false,
+          getAttribute: (name) => screenAttrs.get(name) ?? null,
+          hasAttribute: (name) => screenAttrs.has(name),
+          setAttribute: (name, value) => screenAttrs.set(name, String(value)),
+          removeAttribute: (name) => screenAttrs.delete(name),
+        };
+        function setAttrIfChanged(el, name, value) {
+          if (value === null || value === undefined) {
+            if (el.hasAttribute(name)) el.removeAttribute(name);
+            return;
+          }
+          const next = String(value);
+          if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+        }
         const launchOverlayEl = { hidden: true };
         const launchIdleEl = { hidden: true };
         const launchBootEl = { hidden: false };
@@ -124,7 +143,14 @@ describe('click-to-play launch overlay and focus cue', () => {
         return {
           initStage,
           hasWebGL,
-          getState: () => ({ emulatorState, overlayHidden: launchOverlayEl.hidden, idleHidden: launchIdleEl.hidden, bootHidden: launchBootEl.hidden }),
+          getState: () => ({
+            emulatorState,
+            overlayHidden: launchOverlayEl.hidden,
+            screenInert: screenEl.inert,
+            screenAriaHidden: screenEl.getAttribute('aria-hidden'),
+            idleHidden: launchIdleEl.hidden,
+            bootHidden: launchBootEl.hidden,
+          }),
         };
         `,
       );
@@ -144,6 +170,8 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.equal(normal.getCounts().getContextCalls, 0);
     assert.equal(normal.getCounts().fallbackCalls, 0);
     assert.equal(normal.getState().overlayHidden, false);
+    assert.equal(normal.getState().screenInert, true);
+    assert.equal(normal.getState().screenAriaHidden, 'true');
 
     // Cold Play: startBootSequence() then bootEmulator()
     assert.equal(normal.hasWebGL(), true);
@@ -185,7 +213,7 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(source, /const WEBGL_RECOVERY_CONFIG:\s*RecoveryConfig\s*=\s*\{[\s\S]*?stage:\s*'webgl'[\s\S]*?canRetry:\s*false[\s\S]*?\};/);
     assert.match(
       source,
-      /function renderRecoveryPanel\([\s\S]*?clearBootTimers\(\);[\s\S]*?emulatorState = 'error';[\s\S]*?if \(launchOverlayEl\) launchOverlayEl\.hidden = true;[\s\S]*?panel\.setAttribute\('role',\s*'alert'\);/,
+      /function renderRecoveryPanel\([\s\S]*?clearBootTimers\(\);[\s\S]*?emulatorState = 'error';[\s\S]*?setLaunchOverlayVisible\(false\);[\s\S]*?panel\.setAttribute\('role',\s*'alert'\);/,
     );
     const webglRecoveryCalls = source.match(/renderRecoveryPanel\(WEBGL_RECOVERY_CONFIG\)/g) ?? [];
     assert.equal(
@@ -264,6 +292,162 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(source, /fallbackTimeoutMs:\s*BOOT_DURATION_MS/);
     assert.doesNotMatch(source, /setInterval\(/);
     assert.doesNotMatch(source, /bootFinishTimeoutId\s*=\s*window\.setTimeout\(/);
+  });
+
+  it('keeps #cpc-screen inert and aria-hidden in sync with #launch-overlay visibility', () => {
+    const screenTagMatch = source.match(/<div[\s\S]*?id="cpc-screen"[\s\S]*?>/);
+    assert.ok(screenTagMatch, 'Expected #cpc-screen element in index.astro');
+    assert.match(screenTagMatch[0], /\binert\b/);
+    assert.match(screenTagMatch[0], /aria-hidden="true"/);
+
+    const setOverlayMatch = source.match(/function setLaunchOverlayVisible\([\s\S]*?\n    \}/);
+    assert.ok(setOverlayMatch, 'Expected setLaunchOverlayVisible() in index.astro');
+
+    // All writes to launchOverlayEl.hidden should go through setLaunchOverlayVisible()
+    const directHiddenWrites = source.match(/launchOverlayEl\.hidden\s*=/g) ?? [];
+    assert.equal(
+      directHiddenWrites.length,
+      1,
+      'Expected launchOverlayEl.hidden to be assigned only inside setLaunchOverlayVisible()',
+    );
+
+    const jsSnippet = setOverlayMatch[0].replace(/:\s*boolean/g, '');
+    const factory = new Function(`
+      const attrs = new Map();
+      const screenEl = {
+        inert: false,
+        getAttribute: (name) => attrs.get(name) ?? null,
+        hasAttribute: (name) => attrs.has(name),
+        setAttribute: (name, value) => attrs.set(name, String(value)),
+        removeAttribute: (name) => attrs.delete(name),
+      };
+      const launchOverlayEl = { hidden: true };
+      function setAttrIfChanged(el, name, value) {
+        if (value === null || value === undefined) {
+          if (el.hasAttribute(name)) el.removeAttribute(name);
+          return;
+        }
+        const next = String(value);
+        if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+      }
+      ${jsSnippet}
+      return { setLaunchOverlayVisible, screenEl, launchOverlayEl };
+    `);
+
+    const { setLaunchOverlayVisible, screenEl, launchOverlayEl } = factory();
+    setLaunchOverlayVisible(true);
+    assert.equal(launchOverlayEl.hidden, false);
+    assert.equal(screenEl.inert, true);
+    assert.equal(screenEl.getAttribute('aria-hidden'), 'true');
+
+    setLaunchOverlayVisible(false);
+    assert.equal(launchOverlayEl.hidden, true);
+    assert.equal(screenEl.inert, false);
+    assert.equal(screenEl.getAttribute('aria-hidden'), null);
+  });
+
+  it('transfers focus to #launch-boot before hiding #launch-idle and focuses recovery actions on boot failure', () => {
+    const launchBootTagMatch = source.match(/<div[^>]*id="launch-boot"[^>]*>/);
+    assert.ok(launchBootTagMatch, 'Expected #launch-boot element in index.astro');
+    assert.match(launchBootTagMatch[0], /tabindex="-1"/);
+    assert.match(launchBootTagMatch[0], /aria-labelledby="boot-phase-label"/);
+
+    const startBootMatch = source.match(/async function startBootSequence\([\s\S]*?\n    \}/);
+    assert.ok(startBootMatch, 'Expected startBootSequence() in index.astro');
+    const body = startBootMatch[0];
+
+    assert.match(body, /if \(isBooting\) return;/);
+
+    const overlayShowIdx = body.indexOf('setLaunchOverlayVisible(true);');
+    const bootShowIdx = body.indexOf('launchBootEl.hidden = false;');
+    const bootFocusIdx = body.indexOf('launchBootEl.focus({ preventScroll: true });');
+    const idleHideIdx = body.indexOf('if (launchIdleEl) launchIdleEl.hidden = true;');
+    assert.ok(overlayShowIdx !== -1, 'Expected setLaunchOverlayVisible(true) in startBootSequence()');
+    assert.ok(bootShowIdx > overlayShowIdx, 'Expected #launch-boot to unhide after overlay becomes visible');
+    assert.ok(bootFocusIdx > bootShowIdx, 'Expected #launch-boot to receive focus after unhiding');
+    assert.ok(idleHideIdx > bootFocusIdx, 'Expected #launch-idle to hide only after #launch-boot is focused');
+
+    assert.match(
+      body,
+      /if \(!started\)\s*\{[\s\S]*?setLaunchOverlayVisible\(false\);[\s\S]*?focusRecoveryAction\(\);/,
+    );
+    assert.match(
+      body,
+      /emulatorState = 'running';[\s\S]*?setLaunchOverlayVisible\(false\);[\s\S]*?if \(focusEmulatorCanvas\(\)\)\s*\{\s*pendingCanvasFocus = false;\s*\}/,
+    );
+  });
+
+  it('guards focusEmulatorCanvas() against non-running, inert, or covered states and defers restart focus', () => {
+    const focusFnMatch = source.match(/function focusEmulatorCanvas\([\s\S]*?\n    \}/);
+    assert.ok(focusFnMatch, 'Expected focusEmulatorCanvas() in index.astro');
+
+    const jsSnippet = focusFnMatch[0].replace(/:\s*\{\s*click\?:\s*boolean\s*\}/g, '');
+    const factory = new Function(`
+      let emulatorState = 'idle';
+      let focusCalls = 0;
+      let clickCalls = 0;
+      const canvasAttrs = new Map();
+      const canvas = {
+        getAttribute: (name) => canvasAttrs.get(name) ?? null,
+        hasAttribute: (name) => canvasAttrs.has(name),
+        setAttribute: (name, value) => canvasAttrs.set(name, String(value)),
+        removeAttribute: (name) => canvasAttrs.delete(name),
+        focus: () => { focusCalls += 1; },
+        click: () => { clickCalls += 1; },
+      };
+      const screenEl = {
+        inert: true,
+        querySelector: (sel) => (sel === 'canvas' ? canvas : null),
+      };
+      const launchOverlayEl = { hidden: false };
+      function setAttrIfChanged(el, name, value) {
+        if (value === null || value === undefined) {
+          if (el.hasAttribute(name)) el.removeAttribute(name);
+          return;
+        }
+        const next = String(value);
+        if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+      }
+      ${jsSnippet}
+      return {
+        focusEmulatorCanvas,
+        setState: (state) => { emulatorState = state; },
+        screenEl,
+        launchOverlayEl,
+        getCounts: () => ({ focusCalls, clickCalls }),
+      };
+    `);
+
+    const harness = factory();
+    // Blocked while booting
+    harness.setState('booting');
+    assert.equal(harness.focusEmulatorCanvas({ click: true }), false);
+    assert.deepEqual(harness.getCounts(), { focusCalls: 0, clickCalls: 0 });
+
+    // Blocked while running if screenEl is still inert
+    harness.setState('running');
+    harness.launchOverlayEl.hidden = true;
+    harness.screenEl.inert = true;
+    assert.equal(harness.focusEmulatorCanvas(), false);
+    assert.deepEqual(harness.getCounts(), { focusCalls: 0, clickCalls: 0 });
+
+    // Blocked while running if launch overlay is still visible
+    harness.screenEl.inert = false;
+    harness.launchOverlayEl.hidden = false;
+    assert.equal(harness.focusEmulatorCanvas(), false);
+    assert.deepEqual(harness.getCounts(), { focusCalls: 0, clickCalls: 0 });
+
+    // Allowed once running, non-inert, and overlay hidden
+    harness.launchOverlayEl.hidden = true;
+    assert.equal(harness.focusEmulatorCanvas({ click: true }), true);
+    assert.deepEqual(harness.getCounts(), { focusCalls: 1, clickCalls: 1 });
+
+    // executeRestart() should defer canvas focus to startBootSequence() completion
+    const executeRestartMatch = source.match(/function executeRestart\(\)\s*\{[\s\S]*?\n    \}/);
+    assert.ok(executeRestartMatch, 'Expected executeRestart() in index.astro');
+    assert.match(executeRestartMatch[0], /pendingCanvasFocus = true;/);
+    assert.match(executeRestartMatch[0], /startBootSequence\(\{\s*isRestart:\s*true\s*\}\)/);
+    assert.doesNotMatch(executeRestartMatch[0], /focusEmulatorCanvas\(/);
   });
 
   it('passes security verification on built dist directory when present', () => {
