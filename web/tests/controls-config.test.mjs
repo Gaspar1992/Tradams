@@ -367,7 +367,7 @@ describe('gamepad evaluation and localStorage persistence', () => {
           right: 'D',
           shoot: 'Space',
           mine: 'M',
-          dash: 'Shift',
+          dash: 'X',
           pause: 'P',
         },
         deadzone: 0.2,
@@ -375,7 +375,7 @@ describe('gamepad evaluation and localStorage persistence', () => {
     );
     assert.equal(legacyCustom.preset, 'personalizado');
     assert.equal(legacyCustom.keyboard.mine, 'M');
-    assert.equal(legacyCustom.keyboard.dash, 'Shift');
+    assert.equal(legacyCustom.keyboard.dash, 'X');
     assert.equal(legacyCustom.keyboard.pause, 'P');
     assert.equal(legacyCustom.keyboard.shootUp, 'ArrowUp');
     assert.equal(legacyCustom.keyboard.shootDown, 'ArrowDown');

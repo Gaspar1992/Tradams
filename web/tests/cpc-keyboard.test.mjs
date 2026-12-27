@@ -42,13 +42,14 @@ class ZeroLegacyCodeKeyboardEvent {
 }
 
 describe('CPC_KEYS canonical registry', () => {
-  it('defines all 10 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
+  it('defines all 11 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
     assert.deepEqual(Object.keys(CPC_KEYS).sort(), [
       'a',
       'c',
       'd',
       'e',
       'escape',
+      'm',
       'p',
       'q',
       's',
@@ -83,7 +84,7 @@ describe('CPC_KEYS canonical registry', () => {
       normalizedKey: CPC_KEYS.escape.normalizedKey,
     });
 
-    assert.equal(Object.keys(VIRTUAL_KEYS).length, 9);
+    assert.equal(Object.keys(VIRTUAL_KEYS).length, 10);
     assert.equal(VIRTUAL_KEYS.p, undefined);
     for (const [id, vKey] of Object.entries(VIRTUAL_KEYS)) {
       const canonical = CPC_KEYS[id];

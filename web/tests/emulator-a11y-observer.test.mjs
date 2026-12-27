@@ -335,7 +335,10 @@ function createHarness() {
   const wrapped = `
     let lastFullscreenState = false;
     let pendingCanvasFocus = false;
+    let syncingInternalMute = false;
+    let activeSession = null;
     function announce(msg) { __announcements.push(msg); }
+    function buildEmulatorLaunchLabel(text) { return text ? \`\${text} — Iniciar\` : 'Iniciar'; }
     function focusEmulatorCanvas() {
       __onFocus();
       const canvas = screenEl?.querySelector('canvas');
@@ -640,7 +643,7 @@ describe('emulator accessibility MutationObserver optimization', () => {
 
     // Simulate fullscreen change: only updates fullscreen button and emulator fullscreen link
     h.documentMock.fullscreenElement = h.screenEl;
-    h.syncFullscreenState(true);
+    h.syncFullscreenState({ announceChange: true, syncA11y: true });
     assert.equal(h.patchCallCount, 0, 'syncFullscreenState must not trigger full patchEmulatorA11y scan');
     assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(fullscreen.link.getAttribute('aria-pressed'), 'true');
@@ -679,7 +682,7 @@ describe('emulator accessibility MutationObserver optimization', () => {
   it('wires teardownEmulator, bootEmulator, and pagehide lifecycle hooks in index.astro', () => {
     assert.match(
       indexSource,
-      /function teardownEmulator\(\)\s*\{\s*stopObservingScreen\(\);/,
+      /function teardownEmulator\(\)\s*\{[\s\S]*?stopObservingScreen\(\);/,
       'Expected teardownEmulator to call stopObservingScreen()',
     );
     assert.match(
@@ -689,7 +692,7 @@ describe('emulator accessibility MutationObserver optimization', () => {
     );
     assert.match(
       indexSource,
-      /scheduleEmulatorA11yPatch\(\);\s*announce\('Emulador Amstrad CPC 6128 iniciado\.'\);/,
+      /scheduleEmulatorA11yPatch\(\);[\s\S]*?announce\('Emulador Amstrad CPC 6128 iniciado\.'\);/,
       'Expected bootEmulator to use scheduleEmulatorA11yPatch() instead of synchronous patchEmulatorA11y(screenEl)',
     );
     assert.match(

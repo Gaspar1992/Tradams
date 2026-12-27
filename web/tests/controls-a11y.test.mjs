@@ -141,7 +141,7 @@ describe('ControlsModal and index.astro accessibility contracts', () => {
     const actionSection = actionPadMatch[0];
 
     const actionButtons = actionSection.match(/<button[\s\S]*?<\/button>/g) ?? [];
-    assert.equal(actionButtons.length, 5, 'Expected 5 action buttons in #virtual-gamepad');
+    assert.equal(actionButtons.length, 6, 'Expected 6 action buttons in #virtual-gamepad');
     for (const btn of actionButtons) {
       assert.doesNotMatch(
         btn,
