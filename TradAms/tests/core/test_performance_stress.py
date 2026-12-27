@@ -393,7 +393,7 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
 
 def test_perf_dirty_active_lists_and_guarded_enemy_loops(vm: TradAmsVM) -> None:
     """Verify dirty-flagged active lists and guarded enemy loops eliminate redundant scans in empty and combat frames."""
-    _init_playfield(vm, level=8, room_type=1)
+    init_playfield(vm, level=8, room_type=1)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
 
