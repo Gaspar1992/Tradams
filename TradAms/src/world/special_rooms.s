@@ -958,8 +958,8 @@ mark_special_dirty_if_overlap_aabb_asm::
     ret z
 _msd_aabb_chk:
     ld a  , c               ;; A = ly
-    cp #124
-    ret nc                  ;; ly >= 124 -> below special room zone
+    cp #156
+    ret nc                  ;; ly >= 156 -> below special room & lower spike/plate zone
     ld a  , b               ;; A = (ly + h) & 0xFF
     cp c                    ;; 8-bit wrap (ly + h >= 256) iff ((ly + h) & 0xFF) < ly
     jr c  , _msd_aabb_hit
