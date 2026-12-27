@@ -169,7 +169,6 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn primary"
           data-virtual-key="space"
-          aria-label="Disparar (SPACE)"
         >
           <span class="gamepad-key">SPACE</span>
           <span class="gamepad-sub">Disparar</span>
@@ -178,7 +177,7 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn"
           data-virtual-key="e"
-          aria-label="Colocar mina (E)"
+          aria-describedby="vgp-desc-e"
         >
           <span class="gamepad-key">E</span>
           <span class="gamepad-sub">Mina</span>
@@ -187,7 +186,7 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn"
           data-virtual-key="q"
-          aria-label="Dash defensivo (Q)"
+          aria-describedby="vgp-desc-q"
         >
           <span class="gamepad-key">Q</span>
           <span class="gamepad-sub">Dash</span>
@@ -196,7 +195,7 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn utility"
           data-virtual-key="escape"
-          aria-label="Pausa y minimapa (ESC)"
+          aria-describedby="vgp-desc-escape"
         >
           <span class="gamepad-key">ESC</span>
           <span class="gamepad-sub">Pausa</span>
@@ -205,7 +204,7 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn utility"
           data-virtual-key="c"
-          aria-label="Introducir código en menú (C)"
+          aria-describedby="vgp-desc-c"
         >
           <span class="gamepad-key">C</span>
           <span class="gamepad-sub">Código</span>
@@ -214,13 +213,18 @@ const latest = allReleases[0];
           type="button"
           class="gamepad-btn action-btn utility"
           data-virtual-key="m"
-          aria-label="Silenciar audio (M)"
+          aria-describedby="vgp-desc-m"
         >
           <span class="gamepad-key">M</span>
           <span class="gamepad-sub">Audio</span>
         </button>
       </div>
     </div>
+    <span id="vgp-desc-e" class="sr-only">Colocar mina</span>
+    <span id="vgp-desc-q" class="sr-only">Dash defensivo</span>
+    <span id="vgp-desc-escape" class="sr-only">Pausa y minimapa</span>
+    <span id="vgp-desc-c" class="sr-only">Introducir código en menú</span>
+    <span id="vgp-desc-m" class="sr-only">Silenciar audio</span>
   </section>
 
   <div class="toolbar" role="toolbar" aria-label="Controles del emulador y descargas">
@@ -1195,6 +1199,11 @@ const latest = allReleases[0];
       writeAudioConfig,
       type AudioConfig,
     } from '../utils/audioConfig';
+    import {
+      CPC_KEYS,
+      createSyntheticKeyboardEvent,
+      resolveEmulatorDispatchTarget,
+    } from '../utils/cpcKeyboard';
 
     interface RvmController {
       worker?: Worker;
@@ -1222,11 +1231,14 @@ const latest = allReleases[0];
       parseControlsConfig,
       resolveKeyboardTranslation,
       serializeControlsConfig,
+      shouldPollGamepad,
       type ActionId,
       type BuiltinPresetName,
       type ControlsConfig,
       type EmulatorKeySpec,
+      type EmulatorLifecycleState,
     } from '../utils/controlsConfig';
+    import { buildEmulatorLaunchLabel, buildKeycapAccessibleName } from '../utils/controlsA11y';
 
     type RvmPlayerFn = (
       container: HTMLElement,
@@ -1302,7 +1314,7 @@ const latest = allReleases[0];
     const WARP_FRAMES = 50 * 8;
     const BOOT_DURATION_MS = (WARP_FRAMES / 50) * 1000;
 
-    type EmulatorState = 'idle' | 'booting' | 'running' | 'error';
+    type EmulatorState = EmulatorLifecycleState;
     let emulatorState: EmulatorState = 'idle';
     let bootIntervalId: number | null = null;
     let bootFinishTimeoutId: number | null = null;
@@ -1322,6 +1334,22 @@ const latest = allReleases[0];
     const restartConfirmBtn = document.getElementById('btn-restart-confirm') as HTMLButtonElement | null;
     let sessionActive = false;
     let pendingCanvasFocus = false;
+
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      if (!sessionActive) return;
+      event.preventDefault();
+      event.returnValue = '';
+    }
+
+    function setSessionActive(active: boolean) {
+      if (sessionActive === active) return;
+      sessionActive = active;
+      if (active) {
+        window.addEventListener('beforeunload', handleBeforeUnload);
+      } else {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      }
+    }
 
     function announce(msg: string) {
       if (statusEl) statusEl.textContent = msg;
@@ -1486,7 +1514,7 @@ const latest = allReleases[0];
 
     function markSessionActive() {
       if (emulatorState === 'running' && screenEl?.querySelector('canvas')) {
-        sessionActive = true;
+        setSessionActive(true);
       }
     }
 
@@ -1530,11 +1558,6 @@ const latest = allReleases[0];
 
     function identifyEmulatorControl(link: HTMLAnchorElement) {
       const pathD = link.querySelector('svg path')?.getAttribute('d') || '';
-      const parent = link.parentElement;
-      const isLeft = parent?.classList.contains('rvmLeft');
-      const isRight = parent?.classList.contains('rvmRight');
-      const siblings = parent ? Array.from(parent.querySelectorAll(':scope > a')) : [];
-      const index = siblings.indexOf(link);
 
       // Pause/Play control (.rvmLeft index 0)
       if (pathD.startsWith('M14,19H18V5H14') || pathD.startsWith('M8,5.14V19.14')) {
@@ -1568,27 +1591,34 @@ const latest = allReleases[0];
       }
 
       // Position-based fallbacks if a future CDN update changes SVG paths
-      if (isLeft) {
-        if (index === 0) {
-          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+      const parent = link.parentElement;
+      const isLeft = parent?.classList.contains('rvmLeft');
+      const isRight = parent?.classList.contains('rvmRight');
+      if (isLeft || isRight) {
+        const siblings = parent ? Array.from(parent.querySelectorAll(':scope > a')) : [];
+        const index = siblings.indexOf(link);
+        if (isLeft) {
+          if (index === 0) {
+            const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+            return { kind: 'pause', label: 'Pausar emulador', toggle: true, pressed };
+          }
+          if (index === 1) {
+            const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+            return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed };
+          }
         }
-        if (index === 1) {
-          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'mute', label: 'Silenciar audio', toggle: true, pressed };
-        }
-      }
-      if (isRight) {
-        if (index === 0) {
-          const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
-          return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
-        }
-        if (index === 1) {
-          return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
-        }
-        if (index === 2) {
-          const isFullscreen = Boolean(document.fullscreenElement);
-          return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+        if (isRight) {
+          if (index === 0) {
+            const pressed = link.getAttribute('aria-pressed') === 'true' ? 'true' : 'false';
+            return { kind: 'crt', label: 'Alternar filtro CRT', toggle: true, pressed };
+          }
+          if (index === 1) {
+            return { kind: 'about', label: 'Acerca de RVMPlayer', toggle: false, pressed: null, haspopup: 'dialog' };
+          }
+          if (index === 2) {
+            const isFullscreen = Boolean(document.fullscreenElement);
+            return { kind: 'fullscreen', label: 'Pantalla completa', toggle: true, pressed: isFullscreen ? 'true' : 'false' };
+          }
         }
       }
 
@@ -1645,6 +1675,7 @@ const latest = allReleases[0];
             closeAboutDialog(true);
           });
           about.appendChild(closeBtn);
+          observer.takeRecords();
         }
       }
 
@@ -1673,6 +1704,25 @@ const latest = allReleases[0];
       }
     }
 
+    function patchEmulatorControlLink(link: HTMLAnchorElement) {
+      const control = identifyEmulatorControl(link);
+      setAttrIfChanged(link, 'href', '#cpc-screen');
+      setAttrIfChanged(link, 'role', 'button');
+      if (!link.textContent?.trim()) {
+        setAttrIfChanged(link, 'aria-label', control.label);
+      }
+      if (control.toggle) {
+        setAttrIfChanged(link, 'aria-pressed', control.pressed);
+      } else {
+        setAttrIfChanged(link, 'aria-pressed', null);
+      }
+      setAttrIfChanged(link, 'aria-haspopup', 'haspopup' in control ? control.haspopup : null);
+      if (link.dataset.a11yKind !== control.kind) {
+        link.dataset.a11yKind = control.kind;
+      }
+      return control;
+    }
+
     function patchEmulatorA11y(root: ParentNode | null) {
       if (!root) return;
       root.querySelectorAll('canvas').forEach((canvas) => {
@@ -1687,7 +1737,7 @@ const latest = allReleases[0];
       root.querySelectorAll<HTMLElement>('.rvmLogo').forEach((logo) => {
         setAttrIfChanged(logo, 'role', 'button');
         setAttrIfChanged(logo, 'tabindex', '0');
-        setAttrIfChanged(logo, 'aria-label', 'Iniciar emulador Amstrad CPC 6128');
+        setAttrIfChanged(logo, 'aria-label', buildEmulatorLaunchLabel(logo.textContent));
         logo.querySelectorAll('p').forEach((p) => {
           setAttrIfChanged(p, 'lang', 'en');
         });
@@ -1712,21 +1762,7 @@ const latest = allReleases[0];
         setAttrIfChanged(input, 'aria-label', 'Volumen del emulador Amstrad CPC');
       });
       root.querySelectorAll<HTMLAnchorElement>('.rvmLeft a, .rvmRight a, a:not([href])').forEach((link) => {
-        const control = identifyEmulatorControl(link);
-        setAttrIfChanged(link, 'href', '#cpc-screen');
-        setAttrIfChanged(link, 'role', 'button');
-        if (!link.textContent?.trim()) {
-          setAttrIfChanged(link, 'aria-label', control.label);
-        }
-        if (control.toggle) {
-          setAttrIfChanged(link, 'aria-pressed', control.pressed);
-        } else {
-          setAttrIfChanged(link, 'aria-pressed', null);
-        }
-        setAttrIfChanged(link, 'aria-haspopup', 'haspopup' in control ? control.haspopup : null);
-        if (link.dataset.a11yKind !== control.kind) {
-          link.dataset.a11yKind = control.kind;
-        }
+        patchEmulatorControlLink(link);
         if (!link.dataset.a11yBound) {
           link.dataset.a11yBound = '1';
           link.addEventListener('click', (e) => {
@@ -1738,7 +1774,7 @@ const latest = allReleases[0];
               announce(nextPressed === 'true' ? 'Emulador en pausa.' : 'Emulador reanudado.');
             } else if (kind === 'mute') {
               setTimeout(() => {
-                patchEmulatorA11y(screenEl);
+                patchEmulatorControlLink(link);
                 const muted = link.getAttribute('aria-pressed') === 'true';
                 if (!syncingInternalMute && activeSession?.audioMode === 'fallback') {
                   audioConfig = { ...audioConfig, muted };
@@ -1749,7 +1785,7 @@ const latest = allReleases[0];
               }, 0);
             } else if (kind === 'crt') {
               setTimeout(() => {
-                patchEmulatorA11y(screenEl);
+                patchEmulatorControlLink(link);
                 const crt = link.getAttribute('aria-pressed') === 'true';
                 announce(crt ? 'Filtro CRT activado.' : 'Filtro CRT desactivado.');
               }, 0);
@@ -1792,7 +1828,10 @@ const latest = allReleases[0];
         if (exitIcon) exitIcon.toggleAttribute('hidden', !isFullscreen);
       }
       if (syncA11y) {
-        patchEmulatorA11y(screenEl);
+        const emulatorFullscreenLink = screenEl?.querySelector<HTMLAnchorElement>('[data-a11y-kind="fullscreen"]');
+        if (emulatorFullscreenLink) {
+          patchEmulatorControlLink(emulatorFullscreenLink);
+        }
       }
       if (announceChange) {
         if (isFullscreen !== lastFullscreenState) {
@@ -1804,19 +1843,82 @@ const latest = allReleases[0];
       }
     }
 
-    const observer = new MutationObserver(() => {
+    let a11yPatchFrameId: number | null = null;
+    let isObservingScreen = false;
+
+    function isSelfInjectedAboutCloseNode(node: Node): boolean {
+      const el = node as HTMLElement | null;
+      return Boolean(
+        el &&
+          el.nodeType === 1 &&
+          (el.dataset?.a11yAboutClose !== undefined ||
+            (typeof el.hasAttribute === 'function' && el.hasAttribute('data-a11y-about-close'))),
+      );
+    }
+
+    function shouldPatchFromMutations(mutations: MutationRecord[]): boolean {
+      for (const mutation of mutations) {
+        if (mutation.type === 'attributes') {
+          const target = mutation.target as Element | null;
+          if (target?.classList?.contains('rvmAboutBackground')) {
+            return true;
+          }
+          continue;
+        }
+        if (mutation.type === 'childList') {
+          for (const node of mutation.addedNodes) {
+            if (!isSelfInjectedAboutCloseNode(node)) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    function cancelScheduledEmulatorA11yPatch() {
+      if (a11yPatchFrameId !== null) {
+        window.cancelAnimationFrame(a11yPatchFrameId);
+        a11yPatchFrameId = null;
+      }
+    }
+
+    function flushEmulatorA11yPatch() {
+      a11yPatchFrameId = null;
       patchEmulatorA11y(screenEl);
       if (pendingCanvasFocus && focusEmulatorCanvas()) {
         pendingCanvasFocus = false;
       }
+    }
+
+    function scheduleEmulatorA11yPatch() {
+      if (!screenEl || a11yPatchFrameId !== null) return;
+      a11yPatchFrameId = window.requestAnimationFrame(flushEmulatorA11yPatch);
+    }
+
+    const observer = new MutationObserver((mutations) => {
+      if (!shouldPatchFromMutations(mutations)) return;
+      scheduleEmulatorA11yPatch();
     });
-    if (screenEl) {
+
+    function startObservingScreen() {
+      if (!screenEl || isObservingScreen) return;
       observer.observe(screenEl, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ['class'],
       });
+      isObservingScreen = true;
+    }
+
+    function stopObservingScreen() {
+      cancelScheduledEmulatorA11yPatch();
+      observer.disconnect();
+      isObservingScreen = false;
+    }
+
+    if (screenEl) {
       screenEl.addEventListener('pointerdown', markSessionActive);
       screenEl.addEventListener('keydown', markSessionActive);
     }
@@ -1895,7 +1997,7 @@ const latest = allReleases[0];
     }
 
     function executeRestart() {
-      sessionActive = false;
+      setSessionActive(false);
       pendingCanvasFocus = true;
       void startBootSequence({ isRestart: true }).then(() => {
         if (focusEmulatorCanvas()) {
@@ -2049,6 +2151,9 @@ const latest = allReleases[0];
     }
 
     function teardownEmulator() {
+      setSessionActive(false);
+      stopObservingScreen();
+      stopGamepadLoop();
       const session = activeSession;
       const controller = activeController ?? session?.controller ?? null;
 
@@ -2347,6 +2452,7 @@ const latest = allReleases[0];
         try {
           teardownEmulator();
           screenEl.innerHTML = '';
+          startObservingScreen();
           const session: EmulatorSession = {
             controller: null,
             listeners: [],
@@ -2386,7 +2492,7 @@ const latest = allReleases[0];
           return false;
         }
 
-        patchEmulatorA11y(screenEl);
+        scheduleEmulatorA11yPatch();
         syncAudioUI();
         applyAudioToSession(activeSession, false);
         announce('Emulador Amstrad CPC 6128 iniciado.');
@@ -2406,6 +2512,7 @@ const latest = allReleases[0];
 
       clearBootTimers();
       emulatorState = 'booting';
+      stopGamepadLoop();
 
       if (launchOverlayEl) launchOverlayEl.hidden = false;
       if (launchIdleEl) launchIdleEl.hidden = true;
@@ -2421,6 +2528,7 @@ const latest = allReleases[0];
       if (!started) {
         clearBootTimers();
         emulatorState = 'error';
+        stopGamepadLoop();
         if (launchOverlayEl) launchOverlayEl.hidden = true;
         return;
       }
@@ -2449,6 +2557,7 @@ const latest = allReleases[0];
         emulatorState = 'running';
         if (launchOverlayEl) launchOverlayEl.hidden = true;
         focusEmulatorCanvas();
+        ensureGamepadLoop();
         announce('Emulador Amstrad CPC 6128 listo. Teclado y audio activos.');
       }, BOOT_DURATION_MS);
     }
@@ -2459,6 +2568,7 @@ const latest = allReleases[0];
         return;
       }
       emulatorState = 'idle';
+      stopGamepadLoop();
       if (launchOverlayEl) launchOverlayEl.hidden = false;
       if (launchIdleEl) launchIdleEl.hidden = false;
       if (launchBootEl) launchBootEl.hidden = true;
@@ -2531,31 +2641,16 @@ const latest = allReleases[0];
       }
     });
 
-    window.addEventListener('beforeunload', (event) => {
-      if (!sessionActive) return;
-      event.preventDefault();
-      event.returnValue = '';
-    });
-
     btnPause?.addEventListener('click', () => {
-      const canvas = screenEl?.querySelector('canvas') ?? null;
       focusEmulatorCanvas();
-      const target: EventTarget = canvas ?? screenEl ?? window;
-      const eventInit: KeyboardEventInit = {
-        key: 'p',
-        code: 'KeyP',
-        keyCode: 80,
-        which: 80,
-        bubbles: true,
-        cancelable: true,
-      };
+      const target = resolveEmulatorDispatchTarget(screenEl, window);
       if (pauseReleaseTimer !== undefined) {
         window.clearTimeout(pauseReleaseTimer);
       }
-      target.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+      target.dispatchEvent(createSyntheticKeyboardEvent('keydown', CPC_KEYS.p));
       pauseReleaseTimer = window.setTimeout(() => {
         pauseReleaseTimer = undefined;
-        target.dispatchEvent(new KeyboardEvent('keyup', eventInit));
+        target.dispatchEvent(createSyntheticKeyboardEvent('keyup', CPC_KEYS.p));
       }, 100);
       announce('Pausa y minimapa alternados (tecla P).');
     });
@@ -2634,8 +2729,10 @@ const latest = allReleases[0];
         panel: virtualGamepadEl,
         toggleButton: touchToggleBtn,
         getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
-        onPressStart: () => {
-          focusEmulatorCanvas({ click: false });
+        onPressStart: (source) => {
+          if (source === 'pointer') {
+            focusEmulatorCanvas({ click: false });
+          }
           markSessionActive();
         },
         announce,
@@ -2689,30 +2786,14 @@ const latest = allReleases[0];
     const syntheticEvents = new WeakSet<Event>();
     const heldKeyboardActions = new Map<string, ActionId>();
     const heldGamepadActions = new Set<ActionId>();
+    const nextGamepadActions = new Set<ActionId>();
     let gamepadRafId: number | null = null;
     let gpCapturePrevButtons: boolean[] = [];
 
-    function getEmulatorDispatchTarget(): EventTarget {
-      return screenEl?.querySelector('canvas') ?? screenEl ?? window;
-    }
-
     function dispatchEmulatorKey(type: 'keydown' | 'keyup', targetSpec: EmulatorKeySpec) {
-      const event = new KeyboardEvent(type, {
-        key: targetSpec.key,
-        code: targetSpec.code,
-        keyCode: targetSpec.keyCode,
-        which: targetSpec.keyCode,
-        bubbles: true,
-        cancelable: true,
-      });
-      if (event.keyCode !== targetSpec.keyCode) {
-        Object.defineProperty(event, 'keyCode', { value: targetSpec.keyCode });
-      }
-      if (event.which !== targetSpec.keyCode) {
-        Object.defineProperty(event, 'which', { value: targetSpec.keyCode });
-      }
+      const event = createSyntheticKeyboardEvent(type, targetSpec);
       syntheticEvents.add(event);
-      getEmulatorDispatchTarget().dispatchEvent(event);
+      resolveEmulatorDispatchTarget(screenEl, window).dispatchEvent(event);
     }
 
     function releaseAllSyntheticKeys() {
@@ -2739,13 +2820,7 @@ const latest = allReleases[0];
 
     function setFeedback(message: string | null) {
       if (!feedbackEl) return;
-      if (!message) {
-        feedbackEl.textContent = '';
-        feedbackEl.hidden = true;
-      } else {
-        feedbackEl.textContent = message;
-        feedbackEl.hidden = false;
-      }
+      feedbackEl.textContent = message ?? '';
     }
 
     function renderModalState() {
@@ -2759,8 +2834,19 @@ const latest = allReleases[0];
         const actionId = btn.dataset.kbAction as ActionId | undefined;
         if (!actionId) return;
         const isCapturing = capturingKbAction === actionId;
+        const visibleText = isCapturing ? 'Pulsa tecla...' : formatKeyLabel(config.keyboard[actionId]);
         btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = isCapturing ? 'Pulsa tecla...' : formatKeyLabel(config.keyboard[actionId]);
+        btn.textContent = visibleText;
+        btn.setAttribute('aria-pressed', isCapturing ? 'true' : 'false');
+        btn.setAttribute(
+          'aria-label',
+          buildKeycapAccessibleName({
+            visibleText,
+            actionLabel: ACTION_BY_ID[actionId].label,
+            inputType: 'keyboard',
+            isCapturing,
+          }),
+        );
         const row = btn.closest('tr');
         row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
       });
@@ -2769,8 +2855,19 @@ const latest = allReleases[0];
         const actionId = btn.dataset.gpAction as ActionId | undefined;
         if (!actionId) return;
         const isCapturing = capturingGpAction === actionId;
+        const visibleText = isCapturing ? 'Pulsa botón...' : formatGamepadButton(config.gamepad[actionId]);
         btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = isCapturing ? 'Pulsa botón...' : formatGamepadButton(config.gamepad[actionId]);
+        btn.textContent = visibleText;
+        btn.setAttribute('aria-pressed', isCapturing ? 'true' : 'false');
+        btn.setAttribute(
+          'aria-label',
+          buildKeycapAccessibleName({
+            visibleText,
+            actionLabel: ACTION_BY_ID[actionId].label,
+            inputType: 'gamepad',
+            isCapturing,
+          }),
+        );
         const row = btn.closest('tr');
         row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
       });
@@ -2787,6 +2884,7 @@ const latest = allReleases[0];
       activeTab = nextTab;
       capturingKbAction = null;
       capturingGpAction = null;
+      stopGamepadLoop();
       setFeedback(null);
 
       tabButtons.forEach((btn) => {
@@ -2841,12 +2939,12 @@ const latest = allReleases[0];
 
     function openControlsModal() {
       if (!modalOverlay || isModalOpen) return;
-      releaseAllSyntheticKeys();
       lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
       isModalOpen = true;
       capturingKbAction = null;
       capturingGpAction = null;
       highlightedAction = null;
+      stopGamepadLoop();
       setFeedback(null);
       updateGamepadStatusUI();
       renderModalState();
@@ -2867,6 +2965,11 @@ const latest = allReleases[0];
         announce('Configuración de controles guardada.');
       }
       (lastFocusedBeforeModal ?? controlsBtn)?.focus();
+      if (canPollGamepad()) {
+        ensureGamepadLoop();
+      } else {
+        stopGamepadLoop();
+      }
     }
 
     controlsBtn?.addEventListener('click', openControlsModal);
@@ -2888,6 +2991,7 @@ const latest = allReleases[0];
       capturingKbAction = null;
       capturingGpAction = null;
       highlightedAction = null;
+      stopGamepadLoop();
       saveControlsConfig(config);
       updateControlsCard();
       renderModalState();
@@ -2923,13 +3027,18 @@ const latest = allReleases[0];
       btn.addEventListener('click', () => {
         const actionId = btn.dataset.kbAction as ActionId | undefined;
         if (!actionId) return;
+        const actionLabel = ACTION_BY_ID[actionId].label;
         if (capturingKbAction === actionId) {
           capturingKbAction = null;
           setFeedback(null);
+          announce(`Captura de tecla cancelada para ${actionLabel}.`);
         } else {
           capturingKbAction = actionId;
           capturingGpAction = null;
-          setFeedback(`Pulsa una tecla para "${ACTION_BY_ID[actionId].label}"...`);
+          stopGamepadLoop();
+          const prompt = `Pulsa una tecla para "${actionLabel}" (pulsa Esc para cancelar)...`;
+          setFeedback(prompt);
+          announce(prompt);
         }
         renderModalState();
       });
@@ -2945,14 +3054,19 @@ const latest = allReleases[0];
           announce('No hay ningún mando conectado.');
           return;
         }
+        const actionLabel = ACTION_BY_ID[actionId].label;
         if (capturingGpAction === actionId) {
           capturingGpAction = null;
+          stopGamepadLoop();
           setFeedback(null);
+          announce(`Captura de botón de mando cancelada para ${actionLabel}.`);
         } else {
           capturingGpAction = actionId;
           capturingKbAction = null;
           gpCapturePrevButtons = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.5));
-          setFeedback(`Pulsa un botón del mando para "${ACTION_BY_ID[actionId].label}"...`);
+          const prompt = `Pulsa un botón del mando para "${actionLabel}"...`;
+          setFeedback(prompt);
+          announce(prompt);
           ensureGamepadLoop();
         }
         renderModalState();
@@ -2999,30 +3113,56 @@ const latest = allReleases[0];
 
         if (isModalOpen) {
           if (capturingKbAction) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            const normalized = normalizeKeyboardKey(e.key);
-            if (!normalized) return;
-            const targetAction = capturingKbAction;
-            const { keyboard, swappedWith } = assignKeyboardBinding(config.keyboard, targetAction, normalized);
-            config = {
-              ...config,
-              keyboard,
-              preset: detectPreset(keyboard),
-            };
-            capturingKbAction = null;
-            highlightedAction = targetAction;
-            saveControlsConfig(config);
-            updateControlsCard();
-            renderModalState();
-            const keyLabel = formatKeyLabel(normalized);
-            const actionLabel = ACTION_BY_ID[targetAction].label;
-            const msg = swappedWith
-              ? `${actionLabel} asignado a ${keyLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
-              : `${actionLabel} asignado a ${keyLabel}.`;
-            setFeedback(msg);
-            announce(msg);
-            return;
+            if (e.key === 'Escape' || e.key === 'Esc') {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              const cancelledLabel = ACTION_BY_ID[capturingKbAction].label;
+              capturingKbAction = null;
+              renderModalState();
+              const cancelMsg = `Asignación de tecla para ${cancelledLabel} cancelada.`;
+              setFeedback(cancelMsg);
+              announce(cancelMsg);
+              return;
+            }
+
+            if (e.key === 'Tab') {
+              const cancelledLabel = ACTION_BY_ID[capturingKbAction].label;
+              capturingKbAction = null;
+              renderModalState();
+              const cancelMsg = `Asignación de tecla para ${cancelledLabel} cancelada.`;
+              setFeedback(cancelMsg);
+              announce(cancelMsg);
+            } else {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              const normalized = normalizeKeyboardKey(e.key);
+              if (!normalized) {
+                const ignoredMsg = 'Esa tecla no se puede asignar. Pulsa otra tecla o Esc para cancelar.';
+                setFeedback(ignoredMsg);
+                announce(ignoredMsg);
+                return;
+              }
+              const targetAction = capturingKbAction;
+              const { keyboard, swappedWith } = assignKeyboardBinding(config.keyboard, targetAction, normalized);
+              config = {
+                ...config,
+                keyboard,
+                preset: detectPreset(keyboard),
+              };
+              capturingKbAction = null;
+              highlightedAction = targetAction;
+              saveControlsConfig(config);
+              updateControlsCard();
+              renderModalState();
+              const keyLabel = formatKeyLabel(normalized);
+              const actionLabel = ACTION_BY_ID[targetAction].label;
+              const msg = swappedWith
+                ? `${actionLabel} asignado a ${keyLabel} (intercambiado con ${ACTION_BY_ID[swappedWith].label}).`
+                : `${actionLabel} asignado a ${keyLabel}.`;
+              setFeedback(msg);
+              announce(msg);
+              return;
+            }
           }
 
           if (e.key === 'Escape') {
@@ -3047,6 +3187,7 @@ const latest = allReleases[0];
           return;
         }
 
+        if (e.key === 'Tab') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (!isEmulatorStageFocused(e.target)) return;
 
@@ -3098,12 +3239,34 @@ const latest = allReleases[0];
       true,
     );
 
+    function canPollGamepad(pad: Gamepad | null = getConnectedGamepad()): boolean {
+      return shouldPollGamepad({
+        isDocumentVisible: !document.hidden,
+        hasConnectedGamepad: pad !== null,
+        emulatorState,
+        isModalOpen,
+        capturingGpAction,
+      });
+    }
+
+    function stopGamepadLoop() {
+      if (gamepadRafId !== null) {
+        window.cancelAnimationFrame(gamepadRafId);
+        gamepadRafId = null;
+      }
+      releaseAllSyntheticKeys();
+    }
+
     function pollGamepadFrame() {
+      gamepadRafId = null;
       const pad = getConnectedGamepad();
       if (!pad) {
-        gamepadRafId = null;
         releaseAllSyntheticKeys();
         updateGamepadStatusUI();
+        return;
+      }
+      if (!canPollGamepad(pad)) {
+        releaseAllSyntheticKeys();
         return;
       }
 
@@ -3132,14 +3295,14 @@ const latest = allReleases[0];
           gpCapturePrevButtons = pressedNow;
         }
       } else {
-        const nextPressed = evaluateGamepadActions(pad, config.gamepad, config.deadzone);
+        const nextPressed = evaluateGamepadActions(pad, config.gamepad, config.deadzone, nextGamepadActions);
         for (const actionId of nextPressed) {
           if (!heldGamepadActions.has(actionId)) {
             heldGamepadActions.add(actionId);
             dispatchEmulatorKey('keydown', ACTION_BY_ID[actionId].target);
           }
         }
-        for (const actionId of Array.from(heldGamepadActions)) {
+        for (const actionId of heldGamepadActions) {
           if (!nextPressed.has(actionId)) {
             heldGamepadActions.delete(actionId);
             dispatchEmulatorKey('keyup', ACTION_BY_ID[actionId].target);
@@ -3147,11 +3310,13 @@ const latest = allReleases[0];
         }
       }
 
-      gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
+      if (canPollGamepad(pad)) {
+        gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
+      }
     }
 
     function ensureGamepadLoop() {
-      if (gamepadRafId === null && getConnectedGamepad()) {
+      if (gamepadRafId === null && canPollGamepad()) {
         gamepadRafId = window.requestAnimationFrame(pollGamepadFrame);
       }
     }
@@ -3166,11 +3331,11 @@ const latest = allReleases[0];
     });
 
     window.addEventListener('gamepaddisconnected', () => {
-      releaseAllSyntheticKeys();
       updateGamepadStatusUI();
-      if (!getConnectedGamepad() && gamepadRafId !== null) {
-        window.cancelAnimationFrame(gamepadRafId);
-        gamepadRafId = null;
+      if (!canPollGamepad()) {
+        stopGamepadLoop();
+      } else {
+        releaseAllSyntheticKeys();
       }
       announce('Mando desconectado.');
     });
@@ -3181,7 +3346,9 @@ const latest = allReleases[0];
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        releaseAllSyntheticKeys();
+        stopGamepadLoop();
+      } else {
+        ensureGamepadLoop();
       }
     });
 

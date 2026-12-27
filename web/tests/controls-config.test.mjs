@@ -18,6 +18,7 @@ import {
   parseControlsConfig,
   resolveKeyboardTranslation,
   serializeControlsConfig,
+  shouldPollGamepad,
 } from '../src/utils/controlsConfig.ts';
 
 describe('controlsConfig presets and key normalization', () => {
@@ -26,8 +27,12 @@ describe('controlsConfig presets and key normalization', () => {
     assert.equal(normalizeKeyboardKey(' '), 'Space');
     assert.equal(normalizeKeyboardKey('Spacebar'), 'Space');
     assert.equal(normalizeKeyboardKey('Esc'), 'Escape');
+    assert.equal(normalizeKeyboardKey('Escape'), 'Escape');
     assert.equal(normalizeKeyboardKey('ArrowUp'), 'ArrowUp');
     assert.equal(normalizeKeyboardKey('Unidentified'), null);
+    for (const ignored of ['Tab', 'Shift', 'Control', 'Alt', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock']) {
+      assert.equal(normalizeKeyboardKey(ignored), null);
+    }
 
     assert.equal(formatKeyLabel('Space'), 'SPACE');
     assert.equal(formatKeyLabel('Escape'), 'ESC');
@@ -130,6 +135,73 @@ describe('gamepad evaluation and localStorage persistence', () => {
     assert.equal(clampDeadzone(Number.NaN), DEFAULT_DEADZONE);
   });
 
+  it('clears and returns a reused out Set in evaluateGamepadActions without reallocating', () => {
+    const defaults = createDefaultControlsConfig();
+    const makeButtons = (pressedIndices) =>
+      Array.from({ length: 16 }, (_, idx) => ({
+        pressed: pressedIndices.includes(idx),
+        value: pressedIndices.includes(idx) ? 1 : 0,
+      }));
+
+    const reused = new Set(['up', 'mine']);
+    const first = evaluateGamepadActions(
+      { axes: [0.8, 0], buttons: makeButtons([0]) },
+      defaults.gamepad,
+      0.25,
+      reused,
+    );
+    assert.strictEqual(first, reused);
+    assert.deepEqual(Array.from(reused).sort(), ['right', 'shoot']);
+
+    // Passing null gamepadState clears stale entries and still returns the same Set
+    const cleared = evaluateGamepadActions(null, defaults.gamepad, 0.25, reused);
+    assert.strictEqual(cleared, reused);
+    assert.equal(reused.size, 0);
+  });
+
+  it('gates gamepad polling via shouldPollGamepad across lifecycle, visibility, and modal states', () => {
+    const base = {
+      isDocumentVisible: true,
+      hasConnectedGamepad: true,
+      emulatorState: 'running',
+      isModalOpen: false,
+      capturingGpAction: null,
+    };
+
+    // Active gameplay on visible tab with connected gamepad
+    assert.equal(shouldPollGamepad(base), true);
+
+    // Capturing a gamepad button inside modal on visible tab
+    assert.equal(
+      shouldPollGamepad({ ...base, emulatorState: 'idle', isModalOpen: true, capturingGpAction: 'shoot' }),
+      true,
+    );
+    assert.equal(
+      shouldPollGamepad({ ...base, emulatorState: 'running', isModalOpen: true, capturingGpAction: 'dash' }),
+      true,
+    );
+
+    // Non-running emulator states without button capture must not poll
+    assert.equal(shouldPollGamepad({ ...base, emulatorState: 'idle' }), false);
+    assert.equal(shouldPollGamepad({ ...base, emulatorState: 'booting' }), false);
+    assert.equal(shouldPollGamepad({ ...base, emulatorState: 'error' }), false);
+
+    // Modal open without capturing must not poll even while emulator is running
+    assert.equal(shouldPollGamepad({ ...base, isModalOpen: true, capturingGpAction: null }), false);
+
+    // Hidden tab or disconnected gamepad must never poll, even while running or capturing
+    assert.equal(shouldPollGamepad({ ...base, isDocumentVisible: false }), false);
+    assert.equal(
+      shouldPollGamepad({ ...base, isDocumentVisible: false, isModalOpen: true, capturingGpAction: 'shoot' }),
+      false,
+    );
+    assert.equal(shouldPollGamepad({ ...base, hasConnectedGamepad: false }), false);
+    assert.equal(
+      shouldPollGamepad({ ...base, hasConnectedGamepad: false, isModalOpen: true, capturingGpAction: 'shoot' }),
+      false,
+    );
+  });
+
   it('round-trips valid configs through JSON and falls back cleanly on invalid payloads', () => {
     const base = applyKeyboardPreset(createDefaultControlsConfig(), 'flechas');
     base.deadzone = 0.4;
@@ -148,6 +220,17 @@ describe('gamepad evaluation and localStorage persistence', () => {
       }),
     );
     assert.deepEqual(dupes, createDefaultControlsConfig());
+
+    // Stored Tab or modifier/lock keys self-heal by falling back to default QWERTY bindings
+    for (const ignored of ['Tab', 'Shift', 'Control', 'Alt', 'CapsLock']) {
+      const trapped = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, dash: ignored },
+        }),
+      );
+      assert.deepEqual(trapped, createDefaultControlsConfig());
+    }
   });
 
   it('exposes 4-way directional shoot actions and maps arrows in qwerty/azerty and I/K/J/L in flechas', () => {
@@ -284,7 +367,7 @@ describe('gamepad evaluation and localStorage persistence', () => {
           right: 'D',
           shoot: 'Space',
           mine: 'M',
-          dash: 'Shift',
+          dash: 'X',
           pause: 'P',
         },
         deadzone: 0.2,
@@ -292,7 +375,7 @@ describe('gamepad evaluation and localStorage persistence', () => {
     );
     assert.equal(legacyCustom.preset, 'personalizado');
     assert.equal(legacyCustom.keyboard.mine, 'M');
-    assert.equal(legacyCustom.keyboard.dash, 'Shift');
+    assert.equal(legacyCustom.keyboard.dash, 'X');
     assert.equal(legacyCustom.keyboard.pause, 'P');
     assert.equal(legacyCustom.keyboard.shootUp, 'ArrowUp');
     assert.equal(legacyCustom.keyboard.shootDown, 'ArrowDown');

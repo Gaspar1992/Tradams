@@ -1,3 +1,5 @@
+import { CPC_KEYS, type CpcKeySpec } from './cpcKeyboard.ts';
+
 export type ActionId =
   | 'up'
   | 'down'
@@ -49,6 +51,16 @@ export interface GamepadStateLike {
   readonly buttons: readonly GamepadButtonLike[];
 }
 
+export type EmulatorLifecycleState = 'idle' | 'booting' | 'running' | 'error';
+
+export interface GamepadPollingState {
+  readonly isDocumentVisible: boolean;
+  readonly hasConnectedGamepad: boolean;
+  readonly emulatorState: EmulatorLifecycleState;
+  readonly isModalOpen: boolean;
+  readonly capturingGpAction: ActionId | null;
+}
+
 export type TranslationResult =
   | { readonly mode: 'passthrough' }
   | { readonly mode: 'block' }
@@ -59,31 +71,40 @@ export const DEFAULT_DEADZONE = 0.25;
 export const MIN_DEADZONE = 0.05;
 export const MAX_DEADZONE = 0.7;
 
+function toEmulatorKeySpec(spec: CpcKeySpec): EmulatorKeySpec {
+  return {
+    key: spec.key,
+    code: spec.code,
+    keyCode: spec.keyCode,
+    normalizedKey: spec.normalizedKey,
+  };
+}
+
 export const ACTIONS: readonly ActionDefinition[] = [
   {
     id: 'up',
     label: 'Arriba',
-    target: { key: 'w', code: 'KeyW', keyCode: 87, normalizedKey: 'W' },
+    target: toEmulatorKeySpec(CPC_KEYS.w),
   },
   {
     id: 'down',
     label: 'Abajo',
-    target: { key: 's', code: 'KeyS', keyCode: 83, normalizedKey: 'S' },
+    target: toEmulatorKeySpec(CPC_KEYS.s),
   },
   {
     id: 'left',
     label: 'Izquierda',
-    target: { key: 'a', code: 'KeyA', keyCode: 65, normalizedKey: 'A' },
+    target: toEmulatorKeySpec(CPC_KEYS.a),
   },
   {
     id: 'right',
     label: 'Derecha',
-    target: { key: 'd', code: 'KeyD', keyCode: 68, normalizedKey: 'D' },
+    target: toEmulatorKeySpec(CPC_KEYS.d),
   },
   {
     id: 'shoot',
     label: 'Disparar',
-    target: { key: ' ', code: 'Space', keyCode: 32, normalizedKey: 'Space' },
+    target: toEmulatorKeySpec(CPC_KEYS.space),
   },
   {
     id: 'shootUp',
@@ -108,17 +129,17 @@ export const ACTIONS: readonly ActionDefinition[] = [
   {
     id: 'mine',
     label: 'Colocar mina',
-    target: { key: 'e', code: 'KeyE', keyCode: 69, normalizedKey: 'E' },
+    target: toEmulatorKeySpec(CPC_KEYS.e),
   },
   {
     id: 'dash',
     label: 'Dash defensivo',
-    target: { key: 'q', code: 'KeyQ', keyCode: 81, normalizedKey: 'Q' },
+    target: toEmulatorKeySpec(CPC_KEYS.q),
   },
   {
     id: 'pause',
     label: 'Pausa & minimapa',
-    target: { key: 'Escape', code: 'Escape', keyCode: 27, normalizedKey: 'Escape' },
+    target: toEmulatorKeySpec(CPC_KEYS.escape),
   },
   {
     id: 'mute',
@@ -216,7 +237,22 @@ const GAMEPAD_BUTTON_LABELS: Readonly<Record<number, string>> = {
   15: 'D-Pad →',
 };
 
-const IGNORED_KEYS = new Set(['Unidentified', 'Dead', 'Process', 'Meta', 'OS', 'ContextMenu']);
+const IGNORED_KEYS = new Set([
+  'Unidentified',
+  'Dead',
+  'Process',
+  'Meta',
+  'OS',
+  'ContextMenu',
+  'Tab',
+  'Shift',
+  'Control',
+  'Alt',
+  'AltGraph',
+  'CapsLock',
+  'NumLock',
+  'ScrollLock',
+]);
 
 export function createDefaultControlsConfig(): ControlsConfig {
   return {
@@ -350,13 +386,24 @@ export function resolveKeyboardTranslation(
   return { mode: 'passthrough' };
 }
 
+export function shouldPollGamepad(state: GamepadPollingState): boolean {
+  if (!state.isDocumentVisible || !state.hasConnectedGamepad) {
+    return false;
+  }
+  return (
+    state.capturingGpAction !== null ||
+    (state.emulatorState === 'running' && !state.isModalOpen)
+  );
+}
+
 export function evaluateGamepadActions(
   gamepadState: GamepadStateLike | null | undefined,
   bindings: Readonly<GamepadBindings>,
   deadzone: number = DEFAULT_DEADZONE,
+  out: Set<ActionId> = new Set<ActionId>(),
 ): Set<ActionId> {
-  const active = new Set<ActionId>();
-  if (!gamepadState) return active;
+  out.clear();
+  if (!gamepadState) return out;
 
   const dz = clampDeadzone(deadzone);
   const buttons = gamepadState.buttons ?? [];
@@ -366,25 +413,25 @@ export function evaluateGamepadActions(
     const idx = bindings[action.id];
     const btn = buttons[idx];
     if (btn && (btn.pressed || (typeof btn.value === 'number' && btn.value > 0.5))) {
-      active.add(action.id);
+      out.add(action.id);
     }
   }
 
   const axisX = axes[0] ?? 0;
   const axisY = axes[1] ?? 0;
-  if (axisX < -dz) active.add('left');
-  if (axisX > dz) active.add('right');
-  if (axisY < -dz) active.add('up');
-  if (axisY > dz) active.add('down');
+  if (axisX < -dz) out.add('left');
+  if (axisX > dz) out.add('right');
+  if (axisY < -dz) out.add('up');
+  if (axisY > dz) out.add('down');
 
   const rightAxisX = axes[2] ?? 0;
   const rightAxisY = axes[3] ?? 0;
-  if (rightAxisX < -dz) active.add('shootLeft');
-  if (rightAxisX > dz) active.add('shootRight');
-  if (rightAxisY < -dz) active.add('shootUp');
-  if (rightAxisY > dz) active.add('shootDown');
+  if (rightAxisX < -dz) out.add('shootLeft');
+  if (rightAxisX > dz) out.add('shootRight');
+  if (rightAxisY < -dz) out.add('shootUp');
+  if (rightAxisY > dz) out.add('shootDown');
 
-  return active;
+  return out;
 }
 
 export function serializeControlsConfig(config: ControlsConfig): string {
