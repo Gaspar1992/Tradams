@@ -3,6 +3,25 @@
 from z80_harness import TradAmsVM
 
 
+def _attach_ay_capture(vm: TradAmsVM) -> list[tuple[int, int]]:
+    """Attach an AY-3-8912 PPI port 0xF4/0xF6 capture hook and return (reg, val) writes."""
+    writes: list[tuple[int, int]] = []
+    state = {"data": 0, "reg": 0}
+
+    def on_out(port: int, val: int) -> None:
+        hi = (port >> 8) & 0xFF
+        if hi == 0xF4:
+            state["data"] = val & 0xFF
+        elif hi == 0xF6:
+            if val == 0xC0:
+                state["reg"] = state["data"]
+            elif val == 0x80:
+                writes.append((state["reg"], state["data"]))
+
+    vm.cpu.set_output_callback(on_out)
+    return writes
+
+
 def test_music_set_theme_loads_track_once(vm: TradAmsVM) -> None:
     """Verify music_set_theme_asm initializes the track and ignores redundant reloads."""
     vm.call("music_set_theme_asm", a=2)
@@ -70,20 +89,7 @@ def test_music_update_loops_at_track_end(vm: TradAmsVM) -> None:
 
 def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
     """Verify SFX updates never mute AY-3-8912 tone channels B and C (bits 1-2 of reg 7)."""
-    ay_state = {"data": 0, "reg": 0, "reg7": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 PPI port writes (0xF4xx data, 0xF6xx latch/write)."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay_state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay_state["reg"] = ay_state["data"]
-            elif val == 0x80 and ay_state["reg"] == 7:
-                ay_state["reg7"].append(ay_state["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
 
     vm.call("sfx_play_shot_asm")
     for _ in range(20):
@@ -93,32 +99,20 @@ def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
     for _ in range(30):
         vm.call("sfx_update_asm")
 
-    assert len(ay_state["reg7"]) > 0
-    assert all((v & 0x06) == 0 for v in ay_state["reg7"]), ay_state["reg7"]
-
+    reg7 = [v for r, v in writes if r == 7]
+    assert len(reg7) > 0
+    assert all((v & 0x06) == 0 for v in reg7), reg7
 
 
 def test_sfx_shot_triggers_and_decays_to_idle(vm: TradAmsVM) -> None:
     """Verify shot SFX writes channel A volume (reg 8) and decays back to 0."""
-    ay = {"data": 0, "reg": 0, "vol_a": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 register 8 (channel A amplitude) writes."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay["reg"] = ay["data"]
-            elif val == 0x80 and ay["reg"] == 8:
-                ay["vol_a"].append(ay["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
     vm.call("sfx_play_shot_asm")
     for _ in range(32):
         vm.call("sfx_update_asm")
-    assert len(ay["vol_a"]) > 1
-    assert ay["vol_a"][-1] == 0
+    vol_a = [v for r, v in writes if r == 8]
+    assert len(vol_a) > 1
+    assert vol_a[-1] == 0
 
 
 def test_music_fade_to_theme_crossfades_out_and_in(vm: TradAmsVM) -> None:
@@ -176,21 +170,7 @@ def test_music_fade_noop_same_theme_and_stop_resets_fade(vm: TradAmsVM) -> None:
 
 def test_ay_write_reg_outputs_register_and_data(vm: TradAmsVM) -> None:
     """Verify ay_write_reg outputs register/data pairs and music fade completes attenuation."""
-    writes = []
-    state = {"data": 0, "reg": 0}
-
-    def on_out(port: int, val: int) -> None:
-        """Record (register, data) pairs latched to the AY-3-8912 PSG."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                state["reg"] = state["data"]
-            elif val == 0x80:
-                writes.append((state["reg"], state["data"]))
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
     vm.call("ay_write_reg", a=9, e=12)
     assert (9, 12) in writes
 
@@ -213,64 +193,38 @@ def test_boss_clear_triggers_music_fade_to_normal(vm: TradAmsVM) -> None:
 
 def test_interruption_function_advances_sfx_at_50hz(vm: TradAmsVM) -> None:
     """Verify interruption_function advances sfx_update_asm once every 6 300Hz calls (50Hz)."""
-    ay = {"data": 0, "reg": 0, "vol_a": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 register 8 (channel A amplitude) writes."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay["reg"] = ay["data"]
-            elif val == 0x80 and ay["reg"] == 8:
-                ay["vol_a"].append(ay["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
     vm.call("sfx_play_shot_asm")
     assert vm.read_u8(vm.addr("sfx_active")) == 1
 
     # First 5 300Hz ticks must not step SFX
     for _ in range(5):
         vm.call("interruption_function")
-    assert ay["vol_a"] == []
+    assert [v for r, v in writes if r == 8] == []
     assert vm.read_u8(vm.addr("sfx_active")) == 1
 
     # 6th 300Hz tick (first 50Hz tick) advances SFX once
     vm.call("interruption_function")
-    assert ay["vol_a"] == [13]
+    assert [v for r, v in writes if r == 8] == [13]
     assert vm.read_u8(vm.addr("sfx_active")) == 1
 
     # Next 5 ticks do not advance SFX; 12th tick advances a second time
     for _ in range(5):
         vm.call("interruption_function")
-    assert ay["vol_a"] == [13]
+    assert [v for r, v in writes if r == 8] == [13]
     vm.call("interruption_function")
-    assert ay["vol_a"] == [13, 12]
+    assert [v for r, v in writes if r == 8] == [13, 12]
 
     # Finish remaining 4 active ticks + 1 stop tick (5 * 6 = 30 more 300Hz ticks)
     for _ in range(30):
         vm.call("interruption_function")
-    assert ay["vol_a"] == [13, 12, 11, 10, 9, 8, 0]
+    assert [v for r, v in writes if r == 8] == [13, 12, 11, 10, 9, 8, 0]
     assert vm.read_u8(vm.addr("sfx_active")) == 0
 
 
 def test_music_update_skips_mixer_write_while_sfx_active(vm: TradAmsVM) -> None:
     """Verify music_update_asm skips writing 0x39 to AY reg 7 on start when sfx_active != 0."""
-    ay = {"data": 0, "reg": 0, "reg7": []}
-
-    def on_out(port: int, val: int) -> None:
-        """Capture AY-3-8912 register 7 (mixer) writes."""
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            ay["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                ay["reg"] = ay["data"]
-            elif val == 0x80 and ay["reg"] == 7:
-                ay["reg7"].append(ay["data"])
-
-    vm.cpu.set_output_callback(on_out)
+    writes = _attach_ay_capture(vm)
 
     # Active SFX: starting music transitions music_on 3 -> 1 without overwriting reg 7
     vm.call("sfx_play_shot_asm")
@@ -279,7 +233,7 @@ def test_music_update_skips_mixer_write_while_sfx_active(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("music_on")) == 3
     vm.call("music_update_asm")
     assert vm.read_u8(vm.addr("music_on")) == 1
-    assert ay["reg7"] == []
+    assert [v for r, v in writes if r == 7] == []
 
     # Idle SFX: starting music writes MUSIC_MIXER (0x39) to reg 7 as expected
     vm.write_u8(vm.addr("sfx_active"), 0)
@@ -287,7 +241,7 @@ def test_music_update_skips_mixer_write_while_sfx_active(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("music_on")) == 3
     vm.call("music_update_asm")
     assert vm.read_u8(vm.addr("music_on")) == 1
-    assert ay["reg7"] == [0x39]
+    assert [v for r, v in writes if r == 7] == [0x39]
 
 
 def test_music_fade_to_theme_during_fade_in_preserves_same_theme_and_switches_different(
@@ -357,25 +311,6 @@ def test_music_fade_track_swap_sets_div_6_and_on_1_without_double_tick(
         assert vm.read_u8(vm.addr("music_on") + 1) == expected_div
         ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
         assert ptr == ptr_after_swap
-
-
-def _attach_ay_capture(vm: TradAmsVM) -> list[tuple[int, int]]:
-    """Attach an AY-3-8912 PPI port 0xF4/0xF6 capture hook and return (reg, val) writes."""
-    writes: list[tuple[int, int]] = []
-    state = {"data": 0, "reg": 0}
-
-    def on_out(port: int, val: int) -> None:
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                state["reg"] = state["data"]
-            elif val == 0x80:
-                writes.append((state["reg"], state["data"]))
-
-    vm.cpu.set_output_callback(on_out)
-    return writes
 
 
 def test_sfx_table_all_8_ids_play_decay_and_preserve_music_mixer(vm: TradAmsVM) -> None:
@@ -463,24 +398,12 @@ def test_audio_muted_forces_ay_volumes_to_zero(vm: TradAmsVM) -> None:
 
 def test_keyboard_key_m_toggles_audio_muted_once_per_press_release(vm: TradAmsVM) -> None:
     """Verify keyboard_function toggles audio_muted once per Key_M (0x4004) press-and-release."""
-    kbd_state = {"line": 0, "m_pressed": False}
-
-    def on_out(port: int, val: int) -> None:
-        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
-            kbd_state["line"] = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
-            return 0xFF ^ 0x40  # Key_M = 0x4004 (line 4, bit 6, active-low)
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
+    kbd = vm.attach_keyboard()
 
     assert vm.read_u8(vm.addr("audio_muted")) == 0
 
     # Press Key_M -> toggles 0 -> 1
-    kbd_state["m_pressed"] = True
+    kbd.press(0x4004)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 1
 
@@ -490,18 +413,91 @@ def test_keyboard_key_m_toggles_audio_muted_once_per_press_release(vm: TradAmsVM
     assert vm.read_u8(vm.addr("audio_muted")) == 1
 
     # Release Key_M -> stays 1 and resets debounce
-    kbd_state["m_pressed"] = False
+    kbd.reset()
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 1
 
     # Second press Key_M -> toggles 1 -> 0
-    kbd_state["m_pressed"] = True
+    kbd.press(0x4004)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 0
 
     # Holding again does not re-toggle
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 0
+
+
+def test_keyboard_key_m_mute_suppressed_when_disabled_and_in_codes_menu(vm: TradAmsVM) -> None:
+    """Verify key_m_mute_disabled prevents Key_M from toggling audio_muted and is toggled by codes_menu_bucle."""
+    kbd_state = {"line": 0, "m_pressed": True}
+
+    def on_out(port: int, val: int) -> None:
+        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
+            kbd_state["line"] = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
+            return 0xFF ^ 0x40  # Key_M = 0x4004
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    # 1. With key_m_mute_disabled == 1, Key_M does not toggle audio_muted and clears stale key_m_prev
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.write_u8(vm.addr("key_m_prev"), 1)
+    vm.write_u8(vm.addr("key_m_mute_disabled"), 1)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("key_m_prev")) == 0
+
+    # 2. Re-enabling mute resumes normal Key_M toggling
+    vm.write_u8(vm.addr("key_m_mute_disabled"), 0)
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 0
+    assert vm.read_u8(vm.addr("key_m_prev")) == 1
+
+    # 3. codes_menu_bucle sets key_m_mute_disabled = 1 while active, reads Key_M as letter M (13), and clears it on exit
+    matrix = [0xFF] * 10
+    selected_row = 0
+    vsync_ticks = 0
+    observed_disabled_flags: list[int] = []
+
+    def on_codes_out(port: int, val: int) -> None:
+        nonlocal selected_row
+        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+            selected_row = val & 0x0F
+
+    def on_codes_in(port: int) -> int:
+        nonlocal vsync_ticks
+        hi = port >> 8
+        if hi == 0xF5:
+            vsync_ticks += 1
+            observed_disabled_flags.append(vm.read_u8(vm.addr("key_m_mute_disabled")))
+            for i in range(10):
+                matrix[i] = 0xFF
+            if vsync_ticks == 3:
+                matrix[4] &= (~0x40) & 0xFF  # Key_M -> CharSet index 13
+            elif vsync_ticks == 5:
+                matrix[8] &= (~0x04) & 0xFF  # Key_Esc -> exit codes_menu_bucle
+            return 0xFF
+        if hi == 0xF4 and 0 <= selected_row < 10:
+            return matrix[selected_row]
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_codes_out)
+    vm.cpu.set_input_callback(on_codes_in)
+    vm.call("codes_menu_bucle", max_ticks=5_000_000)
+
+    assert observed_disabled_flags and all(flag == 1 for flag in observed_disabled_flags)
+    assert vm.read_u8(vm.addr("key_m_mute_disabled")) == 0
+    assert vm.read_u8(vm.addr("code_input_len")) == 1
+    assert vm.read_u8(vm.addr("code_input_buf")) == 13
 
 
 def test_music_pause_duck_attenuates_and_restores_volume(vm: TradAmsVM) -> None:
@@ -592,3 +588,175 @@ def test_gameplay_sfx_call_sites_trigger_expected_ids(vm: TradAmsVM) -> None:
 
     vm.call("set_damage_cooldown")
     assert vm.read_u8(vm.addr("sfx_active")) == 3
+
+
+def test_audio_muted_silences_psg_once_then_emits_zero_writes(vm: TradAmsVM) -> None:
+    """Verify muted mode writes AY regs 8, 9, 10 to 0 once and emits zero PSG writes on later ticks."""
+    writes = _attach_ay_capture(vm)
+
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("music_update_asm")
+    vm.call("sfx_play_id_asm", a=2)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    writes.clear()
+
+    # Mute via RAM and run first 300Hz tick -> must silence regs 8, 9, 10 once and latch
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 0
+    vm.call("music_update_asm")
+    assert writes == [(8, 0), (9, 0), (10, 0)]
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    # Subsequent 300Hz music ticks and 50Hz SFX ticks must perform zero PSG writes
+    writes.clear()
+    for _ in range(3):
+        for _ in range(6):
+            vm.call("music_update_asm")
+        vm.call("sfx_update_asm")
+    assert writes == [], f"Expected zero PSG writes while muted, got {writes}"
+
+
+def test_sfx_play_id_ignored_while_muted_and_preserves_registers(vm: TradAmsVM) -> None:
+    """Verify sfx_play_id_asm ignores SFX triggers while muted and preserves BC, DE, IX, IY."""
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    for sfx_id in range(1, 9):
+        vm.call(
+            "sfx_play_id_asm",
+            a=sfx_id,
+            bc=0x1122,
+            de=0x3344,
+            ix=0x5566,
+            iy=0x7788,
+        )
+        assert vm.cpu.bc == 0x1122
+        assert vm.cpu.de == 0x3344
+        assert vm.cpu.ix == 0x5566
+        assert vm.cpu.iy == 0x7788
+        assert vm.read_u8(vm.addr("sfx_active")) == 0
+        assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    # Compatibility wrappers must also be ignored while muted
+    vm.call("sfx_play_shot_asm", bc=0xAAAA, de=0xBBBB, ix=0xCCCC, iy=0xDDDD)
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.ix, vm.cpu.iy) == (0xAAAA, 0xBBBB, 0xCCCC, 0xDDDD)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+    vm.call("sfx_play_explosion_asm", bc=0x1234, de=0x5678, ix=0x9ABC, iy=0xDEF0)
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.ix, vm.cpu.iy) == (0x1234, 0x5678, 0x9ABC, 0xDEF0)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+
+def test_audio_unmute_and_theme_switch_while_muted_resumes_cleanly(vm: TradAmsVM) -> None:
+    """Verify unmuting clears the latch, resumes music, and starts a theme switched while muted."""
+    writes = _attach_ay_capture(vm)
+
+    # Start theme 0 and play one tick
+    vm.call("music_set_theme_asm", a=0)
+    vm.call("music_update_asm")
+    writes.clear()
+
+    # Mute and latch silence
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.call("music_update_asm")
+    assert writes == [(8, 0), (9, 0), (10, 0)]
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
+
+    # Switch to boss theme (2) while muted -> stays silent with zero PSG writes
+    writes.clear()
+    vm.call("music_set_theme_asm", a=2)
+    assert vm.read_u8(vm.addr("music_theme")) == 2
+    assert vm.read_u8(vm.addr("music_on")) == 3
+    for _ in range(6):
+        vm.call("music_update_asm")
+    vm.call("sfx_update_asm")
+    assert writes == []
+
+    # Unmute -> clears latch and immediately starts theme 2 with audible output
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.call("music_update_asm")
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 0
+    assert vm.read_u8(vm.addr("music_on")) == 1
+    vol_b = [v for r, v in writes if r == 9]
+    vol_c = [v for r, v in writes if r == 10]
+    assert vol_b and vol_b[-1] > 0, f"Expected audible Channel B after unmute, got {writes}"
+    assert vol_c and vol_c[-1] > 0, f"Expected audible Channel C after unmute, got {writes}"
+
+    # Re-muting must trigger one fresh silence pass
+    writes.clear()
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.call("sfx_update_asm")
+    assert writes == [(8, 0), (9, 0), (10, 0)]
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
+    writes.clear()
+    vm.call("music_update_asm")
+    assert writes == []
+
+
+def test_keyboard_key_m_toggle_resets_audio_mute_silenced_latch(vm: TradAmsVM) -> None:
+    """Verify toggling KEY_M clears audio_mute_silenced so every mute edge silences once."""
+    kbd_state = {"line": 0, "m_pressed": False}
+
+    def on_out(port: int, val: int) -> None:
+        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
+            kbd_state["line"] = val & 0x0F
+
+    def on_in(port: int) -> int:
+        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
+            return 0xFF ^ 0x40  # Key_M = 0x4004
+        return 0xFF
+
+    vm.cpu.set_output_callback(on_out)
+    vm.cpu.set_input_callback(on_in)
+
+    # Simulate stale latch before pressing Key_M
+    vm.write_u8(vm.addr("audio_mute_silenced"), 1)
+    kbd_state["m_pressed"] = True
+    vm.call("keyboard_function")
+    assert vm.read_u8(vm.addr("audio_muted")) == 1
+    assert vm.read_u8(vm.addr("audio_mute_silenced")) == 0
+
+
+def test_sfx_clink_and_deny_ids_9_and_10_play_decay_and_respect_priority(vm: TradAmsVM) -> None:
+    """Verify SFX IDs 9 (clink) and 10 (deny) play, decay to 0, preserve music mixer, and use prio 2."""
+    writes = _attach_ay_capture(vm)
+
+    for sfx_id in (9, 10):
+        writes.clear()
+        vm.call("sfx_play_id_asm", a=sfx_id)
+        assert vm.read_u8(vm.addr("sfx_active")) == sfx_id
+        assert vm.read_u8(vm.addr("sfx_prio")) == 2
+
+        for _ in range(32):
+            vm.call("sfx_update_asm")
+
+        vol_a = [v for r, v in writes if r == 8]
+        reg7 = [v for r, v in writes if r == 7]
+        assert len(vol_a) > 1, f"SFX {sfx_id} produced no Channel A volume writes"
+        assert vol_a[0] > 0, f"SFX {sfx_id} started silent"
+        assert vol_a[-1] == 0, f"SFX {sfx_id} did not decay to 0"
+        assert len(reg7) > 0, f"SFX {sfx_id} produced no mixer writes"
+        assert all((v & 0x06) == 0 for v in reg7), f"SFX {sfx_id} muted music channels: {reg7}"
+        assert vm.read_u8(vm.addr("sfx_active")) == 0
+        assert vm.read_u8(vm.addr("sfx_prio")) == 0
+
+    # Priority 2 overrides shot (ID 1, prio 1)
+    vm.call("sfx_play_id_asm", a=1)
+    vm.call("sfx_play_id_asm", a=9)
+    assert vm.read_u8(vm.addr("sfx_active")) == 9
+
+    # Higher priority explosion (ID 2, prio 4) overrides clink and blocks both clink and deny
+    vm.call("sfx_play_id_asm", a=2)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    vm.call("sfx_play_id_asm", a=9)
+    vm.call("sfx_play_id_asm", a=10)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+
+    # Out-of-range ID 11 is safely ignored when idle
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.call("sfx_play_id_asm", a=11)
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
