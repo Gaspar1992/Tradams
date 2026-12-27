@@ -130,7 +130,9 @@ HUD_LBL_Q:     .db #17, #99                 ;; "Q" (dash ready)
 HUD_LBL_P:     .db #16, #99                 ;; "P" (SHOT_PIERCE)
 HUD_LBL_A:     .db #1, #99                  ;; "A" (SHOT_PARABOLIC)
 HUD_LBL_B:     .db #2, #99                  ;; "B" (SHOT_BOUNCE)
-HUD_LBL_M:     .db #13, #99                 ;; "M" (audio_muted)
+HUD_LBL_M:          .db #13, #99                 ;; "M" (audio_muted)
+HUD_MSG_AUDIO_OFF:: .db #1, #21, #4, #9, #15, #0, #15, #6, #6, #99 ;; "AUDIO OFF"
+HUD_MSG_AUDIO_ON::  .db #1, #21, #4, #9, #15, #0, #15, #14, #99    ;; "AUDIO ON"
 boss_bar_max_hp::     .db #0
 boss_bar_last_fill::   .db #0xFF
 boss_bar_last_hp::    .db #0xFF
@@ -182,6 +184,7 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 .globl int_to_string_asm
 .globl draw_sentence
 .globl Sentences_values
+.globl audio_mute_hud_pending
 
 .area _CODE 
 
@@ -203,6 +206,8 @@ _init_hud_loop:
 	ld (hud_last_dash_ready) , a
 	ld (hud_last_shot_flags) , a
 	ld (hud_last_audio_muted) , a
+	xor a
+	ld (audio_mute_hud_pending) , a
 ret
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_HUD_ASM
@@ -504,6 +509,19 @@ ret
 ;; Output: None
 ;;===============================================================================
 hud_update_msg_asm::
+	ld a  , (audio_mute_hud_pending)
+	or a
+	jr z  , _hum_tick_timer
+	xor a
+	ld (audio_mute_hud_pending) , a
+	ld a  , (audio_muted)
+	or a
+	ld hl , #HUD_MSG_AUDIO_ON
+	jr z  , _hum_show_audio_msg
+	ld hl , #HUD_MSG_AUDIO_OFF
+_hum_show_audio_msg:
+	jp hud_show_msg_asm
+_hum_tick_timer:
 	ld a  , (hud_msg_timer)
 	or a
 	ret z

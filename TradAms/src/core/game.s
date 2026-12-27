@@ -25,12 +25,12 @@
 ;; CPCTELERA
 .globl cpct_isAnyKeyPressed_asm
 .globl cpct_isKeyPressed_asm
-.globl cpct_scanKeyboard_asm
 .globl cpct_setInterruptHandler_asm
 .globl music_set_theme_asm
 .globl music_room_theme_asm
 .globl music_pause_duck
 .globl cpct_waitVSYNC_asm
+.globl cpct_scanKeyboard_asm
 .globl cpct_setPALColour_asm
 .globl cpct_setPalette_asm
 .globl palette_GREEN
@@ -38,6 +38,7 @@
 .globl interruption_function
 .globl keyboard_function
 .globl actual_action
+.globl key_m_mute_disabled
 .globl clear_screen_asm
 .globl change_level
 .globl stairs_collision_asm
@@ -303,7 +304,7 @@ ret
 ;; is_any_key_or_joy0_fire_asm
 ;;   Returns non-zero (NZ) if Joy0_Fire1 (0x1009), Joy0_Fire2 (0x2009), or any
 ;;   keyboard key is pressed in the scanned CPC matrix buffer.
-;; Inputs: None (requires prior cpct_scanKeyboard_asm).
+;; Inputs: None (reads cpct_keyboardStatusBuffer refreshed by ISR).
 ;; Outputs: A != 0 (NZ) if pressed, A == 0 (Z) if released.
 ;; Preserves: IX, IY (clobbers A, BC, D, HL).
 ;; ============================================================================
@@ -356,6 +357,7 @@ menu_bucle:
     call is_any_key_or_joy0_fire_asm
     jp z , menu_bucle
     ld a  , r
+    rlca
     ld hl , #menu_entropy_tick
     add a , (hl)
     ld hl , #SEED
@@ -417,7 +419,9 @@ _asc_next:
     xor a
 ret
 
-codes_menu_bucle:
+codes_menu_bucle::
+    ld a  , #1
+    ld (key_m_mute_disabled) , a
     xor a
     ld (code_input_len) , a
     ld hl , #code_input_buf
@@ -436,7 +440,7 @@ codes_menu_bucle:
 _cmb_wait_rel0:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _cmb_wait_rel0
 _cmb_loop:
     call wait_vsync_reset_raster
@@ -444,7 +448,16 @@ _cmb_loop:
     ld hl , #0x0408                 ;; Key_Esc
     call cpct_isKeyPressed_asm
     jp nz , _cmb_exit
+    ld hl , #0x1009                 ;; Joy0_Fire1 -> exit to main_menu
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_exit
+    ld hl , #0x2009                 ;; Joy0_Fire2 -> exit to main_menu
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_exit
     ld hl , #0x0402                 ;; Key_Return
+    call cpct_isKeyPressed_asm
+    jp nz , _cmb_submit
+    ld hl , #0x4000                 ;; Key_Enter (numeric keypad)
     call cpct_isKeyPressed_asm
     jp nz , _cmb_submit
     ld hl , #0x8009                 ;; Key_Del
@@ -499,7 +512,7 @@ _cmb_del:
 _cmb_wait_rel:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
-    call cpct_isAnyKeyPressed_asm
+    call is_any_key_or_joy0_fire_asm
     jr nz , _cmb_wait_rel
     jp _cmb_loop
 _cmb_submit:
@@ -512,8 +525,15 @@ _cmb_wait_status:
     pop bc
     djnz _cmb_wait_status
 _cmb_exit:
+_cmb_exit_wait_rel:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _cmb_exit_wait_rel
     call wait_vsync_reset_raster
     call clear_screen_asm
+    xor a
+    ld (key_m_mute_disabled) , a
 ret
 
     
@@ -676,7 +696,7 @@ ret
 
 ;; ============================================================================
 ;; pause_bucle
-;;   Ducks audio, renders the pause screen, and waits for resume (P/ESC -> A=0),
+;;   Ducks audio, renders the pause screen, and waits for resume (P/ESC/Joy0 -> A=0),
 ;;   confirmed restart (R then Y -> A=1), or confirmed title exit (X then Y -> A=2).
 ;;   Pressing M while paused toggles audio mute via keyboard_function without exiting.
 ;; Inputs: None.
@@ -692,6 +712,27 @@ _pause_wait_all_rel:
     call _pause_poll_frame
     call cpct_isAnyKeyPressed_asm
     jr nz , _pause_wait_all_rel
+
+;; ============================================================================
+;; is_pause_resume_input_asm
+;;   Returns non-zero (NZ) if actual_action bit 5 (KEY_P/KEY_ESC/chord hold)
+;;   or either Joystick 0 fire button (0x1009 / 0x2009) is currently pressed.
+;; Inputs: None.
+;; Outputs: A != 0 (NZ) if active, A == 0 (Z) if released.
+;; Preserves: IX, IY (clobbers A, BC, D, HL).
+;; ============================================================================
+is_pause_resume_input_asm:
+    ld a  , (actual_action)
+    bit 5 , a
+    ret nz
+    call cpct_scanKeyboard_asm
+    ld hl , #0x1009                 ;; Joy0_Fire1
+    call cpct_isKeyPressed_asm
+    or a
+    ret nz
+    ld hl , #0x2009                 ;; Joy0_Fire2
+    call cpct_isKeyPressed_asm
+    or a
 ret
 
 pause_bucle::
@@ -702,11 +743,11 @@ pause_bucle::
     call draw_pause_screen
 _pause_wait_rel1:
     call _pause_poll_frame
-    bit 5 , a
+    call is_pause_resume_input_asm
     jr nz , _pause_wait_rel1
 _pause_wait_press:
     call _pause_poll_frame
-    bit 5 , a
+    call is_pause_resume_input_asm
     jr nz , _pause_wait_rel2
     ld hl , #0x0406                 ;; Key_R -> confirm restart
     call cpct_isKeyPressed_asm
@@ -748,7 +789,7 @@ _pause_confirm_cancel:
     jr _pause_wait_press
 _pause_wait_rel2:
     call _pause_poll_frame
-    bit 5 , a
+    call is_pause_resume_input_asm
     jr nz , _pause_wait_rel2
     call wait_vsync_reset_raster
     call pause_restore_room_asm
@@ -782,6 +823,7 @@ ret
 ;; ============================================================================
 _pause_teardown_common:
     xor a
+    ld (actual_action) , a
     ld (music_pause_duck) , a
     ld (actual_level) , a
     ld (change_level) , a
