@@ -153,6 +153,16 @@ const ES_TRANSLATIONS = {
   'modal.assignedSwapped': '{action} asignado a {input} (intercambiado con {swapped}).',
   'modal.gamepadConnectedAnnounce': 'Mando conectado: {label}.',
   'modal.gamepadDisconnectedAnnounce': 'Mando desconectado.',
+  'modal.autoPauseOnBlur': 'Pausar al cambiar de pestaña o ventana',
+
+  // Auto-pause overlay
+  'autoPause.heading': 'Juego en pausa',
+  'autoPause.subtitle': 'Pausado automáticamente al salir de la pestaña',
+  'autoPause.resume': 'Reanudar partida',
+  'autoPause.hintPrefix': 'Haz clic o pulsa',
+  'autoPause.hintSuffix': 'para continuar con audio activo',
+  'autoPause.footer': 'Auto-pausa activa · Configurable en Configurar Controles',
+  'autoPause.announced': 'Juego pausado automáticamente.',
 
   // Action names
   'action.up': 'Arriba',
@@ -366,6 +376,16 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'modal.assignedSwapped': '{action} assigned to {input} (swapped with {swapped}).',
   'modal.gamepadConnectedAnnounce': 'Gamepad connected: {label}.',
   'modal.gamepadDisconnectedAnnounce': 'Gamepad disconnected.',
+  'modal.autoPauseOnBlur': 'Pause when switching tab or window',
+
+  // Auto-pause overlay
+  'autoPause.heading': 'Game Paused',
+  'autoPause.subtitle': 'Automatically paused when leaving the tab',
+  'autoPause.resume': 'Resume game',
+  'autoPause.hintPrefix': 'Click or press',
+  'autoPause.hintSuffix': 'to continue with active audio',
+  'autoPause.footer': 'Auto-pause active · Configurable in Configure Controls',
+  'autoPause.announced': 'Game automatically paused.',
 
   // Action names
   'action.up': 'Up',

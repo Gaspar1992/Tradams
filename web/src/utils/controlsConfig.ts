@@ -39,6 +39,7 @@ export interface ControlsConfig {
   keyboard: KeyboardBindings;
   gamepad: GamepadBindings;
   deadzone: number;
+  autoPauseOnBlur: boolean;
 }
 
 export interface GamepadButtonLike {
@@ -70,6 +71,7 @@ export const STORAGE_KEY = 'tradams.controls.v1';
 export const DEFAULT_DEADZONE = 0.25;
 export const MIN_DEADZONE = 0.05;
 export const MAX_DEADZONE = 0.7;
+export const DEFAULT_AUTO_PAUSE_ON_BLUR = true;
 
 function toEmulatorKeySpec(spec: CpcKeySpec): EmulatorKeySpec {
   return {
@@ -287,6 +289,7 @@ export function createDefaultControlsConfig(): ControlsConfig {
     keyboard: { ...KEYBOARD_PRESETS.qwerty },
     gamepad: { ...DEFAULT_GAMEPAD_BINDINGS },
     deadzone: DEFAULT_DEADZONE,
+    autoPauseOnBlur: DEFAULT_AUTO_PAUSE_ON_BLUR,
   };
 }
 
@@ -467,6 +470,10 @@ export function serializeControlsConfig(config: ControlsConfig): string {
     keyboard: config.keyboard,
     gamepad: config.gamepad,
     deadzone: clampDeadzone(config.deadzone),
+    autoPauseOnBlur:
+      typeof config.autoPauseOnBlur === 'boolean'
+        ? config.autoPauseOnBlur
+        : DEFAULT_AUTO_PAUSE_ON_BLUR,
   });
 }
 
@@ -652,11 +659,17 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
     const deadzone =
       typeof parsed.deadzone === 'number' ? clampDeadzone(parsed.deadzone) : fallback.deadzone;
 
+    const autoPauseOnBlur =
+      typeof parsed.autoPauseOnBlur === 'boolean'
+        ? parsed.autoPauseOnBlur
+        : fallback.autoPauseOnBlur;
+
     return {
       preset: detectPreset(keyboard),
       keyboard,
       gamepad,
       deadzone,
+      autoPauseOnBlur,
     };
   } catch {
     return fallback;

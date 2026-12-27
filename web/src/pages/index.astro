@@ -51,6 +51,8 @@ const latest = allReleases[0];
         data-i18n-aria="stage.screenAria"
         data-dsk-url={`${base}/TradAms.dsk`}
         data-cdt-url={`${base}/TradAms.cdt`}
+        inert
+        aria-hidden="true"
       ></div>
 
       <div
@@ -86,7 +88,7 @@ const latest = allReleases[0];
           </div>
         </div>
 
-        <div id="launch-boot" class="launch-view" hidden>
+        <div id="launch-boot" class="launch-view" tabindex="-1" aria-labelledby="boot-phase-label" hidden>
           <p class="launch-subtitle" data-i18n="launch.subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
           <p id="boot-phase-label" class="boot-phase" data-i18n="boot.starting">Iniciando Amstrad CPC 6128...</p>
           <div
@@ -134,6 +136,44 @@ const latest = allReleases[0];
         <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
       </div>
     </div>
+
+      <div
+        id="auto-pause-overlay"
+        class="auto-pause-overlay"
+        hidden
+      >
+        <div class="crt-scanlines" aria-hidden="true"></div>
+        <div
+          class="auto-pause-card"
+          role="dialog"
+          aria-labelledby="auto-pause-heading"
+          aria-describedby="auto-pause-subtitle"
+        >
+          <div class="auto-pause-icon" aria-hidden="true">
+            <span class="auto-pause-bar"></span>
+            <span class="auto-pause-bar"></span>
+          </div>
+          <h2 id="auto-pause-heading" class="auto-pause-heading" data-i18n="autoPause.heading">
+            Juego en pausa
+          </h2>
+          <p id="auto-pause-subtitle" class="auto-pause-subtitle" data-i18n="autoPause.subtitle">
+            Pausado automáticamente al salir de la pestaña
+          </p>
+          <button id="btn-resume-auto-pause" class="auto-pause-resume-btn" type="button">
+            <svg class="auto-pause-play-icon" viewBox="0 0 12 12" aria-hidden="true">
+              <polygon points="2,1 11,6 2,11" fill="currentColor"></polygon>
+            </svg>
+            <span data-i18n="autoPause.resume">Reanudar partida</span>
+          </button>
+          <p class="auto-pause-hint">
+            <span data-i18n="autoPause.hintPrefix">Haz clic o pulsa</span> <kbd>Enter</kbd> <span data-i18n="autoPause.hintSuffix">para continuar con audio activo</span>
+          </p>
+          <div class="auto-pause-divider" aria-hidden="true"></div>
+          <p class="auto-pause-footer" data-i18n="autoPause.footer">
+            Auto-pausa activa · Configurable en Configurar Controles
+          </p>
+        </div>
+      </div>
     </div>
 
     <section
@@ -520,8 +560,120 @@ const latest = allReleases[0];
       outline-offset: -2px;
     }
     .launch-overlay[hidden],
-    .launch-view[hidden] {
+    .launch-view[hidden],
+    .auto-pause-overlay[hidden] {
       display: none !important;
+    }
+    #launch-boot:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 6px;
+      border-radius: 6px;
+    }
+    #launch-boot:focus:not(:focus-visible) {
+      outline: none;
+    }
+    .auto-pause-overlay {
+      grid-area: 1 / 1;
+      position: relative;
+      z-index: 25;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 16px;
+      background: rgba(3, 8, 5, 0.72);
+    }
+    .auto-pause-card {
+      position: relative;
+      z-index: 1;
+      width: 90%;
+      max-width: 420px;
+      border-radius: 12px;
+      border: 1px solid #1f4d2e;
+      background: rgba(8, 16, 11, 0.95);
+      padding: 28px;
+      text-align: center;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.8);
+    }
+    .auto-pause-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .auto-pause-bar {
+      width: 6px;
+      height: 20px;
+      border-radius: 2px;
+      background: var(--accent);
+      box-shadow: 0 0 12px rgba(57, 255, 90, 0.45);
+    }
+    .auto-pause-heading {
+      margin: 0 0 6px;
+      font-size: 1.125rem;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--accent);
+      text-shadow: 0 0 14px rgba(57, 255, 90, 0.35);
+    }
+    .auto-pause-subtitle {
+      margin: 0 0 24px;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .auto-pause-resume-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 44px;
+      padding: 11px 28px;
+      border: 1px solid #6ef27e;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #051008;
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      box-shadow: 0 0 20px rgba(57, 255, 90, 0.32);
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+    .auto-pause-resume-btn:hover {
+      background: #52ff6e;
+      transform: translateY(-1px);
+    }
+    .auto-pause-resume-btn:active {
+      background: #2bd13f;
+      transform: scale(0.99);
+    }
+    .auto-pause-play-icon {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+    .auto-pause-hint {
+      margin: 14px 0 0;
+      font-size: 0.72rem;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .auto-pause-hint kbd {
+      font-size: 0.7rem;
+      padding: 1px 5px;
+    }
+    .auto-pause-divider {
+      border-top: 1px solid #162d1e;
+      margin: 16px 0;
+    }
+    .auto-pause-footer {
+      margin: 0;
+      font-size: 0.7rem;
+      color: #64748b;
     }
     .launch-overlay {
       grid-area: 1 / 1;
@@ -848,6 +1000,7 @@ const latest = allReleases[0];
       transform: none;
     }
     #cpc-screen :global(.rvmLogo) {
+      animation: none;
       box-sizing: border-box;
       display: flex;
       flex-direction: column;
@@ -1733,6 +1886,10 @@ const latest = allReleases[0];
     const statusEl = document.getElementById('emu-status');
     const restartBtn = document.getElementById('btn-restart') as HTMLButtonElement | null;
     const launchOverlayEl = document.getElementById('launch-overlay');
+    const autoPauseOverlayEl = document.getElementById('auto-pause-overlay');
+    const btnResumeAutoPause = document.getElementById('btn-resume-auto-pause') as HTMLButtonElement | null;
+    let autoPausedByPortal: 'none' | 'focus' | 'modal' = 'none';
+    let isProgrammaticPauseToggle = false;
     const launchIdleEl = document.getElementById('launch-idle');
     const launchBootEl = document.getElementById('launch-boot');
     const launchBtnEl = document.getElementById('btn-launch-cpc') as HTMLButtonElement | null;
@@ -1928,7 +2085,27 @@ const latest = allReleases[0];
       }
     }
 
+    function setLaunchOverlayVisible(visible: boolean) {
+      if (launchOverlayEl) {
+        launchOverlayEl.hidden = !visible;
+      }
+      if (screenEl) {
+        screenEl.inert = visible;
+        setAttrIfChanged(screenEl, 'aria-hidden', visible ? 'true' : null);
+      }
+    }
+
+    function focusRecoveryAction() {
+      const target = screenEl?.querySelector<HTMLElement>(
+        '.emu-retry-btn, .emu-recovery-actions a[href], a[href]',
+      );
+      target?.focus({ preventScroll: true });
+    }
+
     function focusEmulatorCanvas(options: { click?: boolean } = {}) {
+      if (emulatorState !== 'running') return false;
+      if (screenEl?.inert) return false;
+      if (launchOverlayEl && !launchOverlayEl.hidden) return false;
       const canvas = screenEl?.querySelector('canvas');
       if (!canvas) return false;
       setAttrIfChanged(canvas, 'tabindex', '0');
@@ -2311,7 +2488,13 @@ const latest = allReleases[0];
             if (kind === 'pause') {
               const nextPressed = link.getAttribute('aria-pressed') === 'true' ? 'false' : 'true';
               setAttrIfChanged(link, 'aria-pressed', nextPressed);
-              announce(nextPressed === 'true' ? tr('emu.pausedAnnounce') : tr('emu.resumedAnnounce'));
+              if (!isProgrammaticPauseToggle) {
+                clearAutoPauseState();
+                if (nextPressed === 'false') {
+                  resumeEmulatorAudio();
+                }
+                announce(nextPressed === 'true' ? tr('emu.pausedAnnounce') : tr('emu.resumedAnnounce'));
+              }
             } else if (kind === 'mute') {
               setTimeout(() => {
                 patchEmulatorControlLink(link);
@@ -2549,11 +2732,7 @@ const latest = allReleases[0];
     function executeRestart() {
       setSessionActive(false);
       pendingCanvasFocus = true;
-      void startBootSequence({ isRestart: true }).then(() => {
-        if (focusEmulatorCanvas()) {
-          pendingCanvasFocus = false;
-        }
-      });
+      void startBootSequence({ isRestart: true });
     }
 
     function cancelRestart() {
@@ -2700,7 +2879,120 @@ const latest = allReleases[0];
       };
     }
 
+    function getEmulatorPauseControl(): HTMLAnchorElement | null {
+      let pauseControl = screenEl?.querySelector<HTMLAnchorElement>('[data-a11y-kind="pause"]') ?? null;
+      if (!pauseControl && screenEl) {
+        patchEmulatorA11y(screenEl);
+        pauseControl = screenEl.querySelector<HTMLAnchorElement>('[data-a11y-kind="pause"]') ?? null;
+      }
+      return pauseControl;
+    }
+
+    function isEmulatorPaused(): boolean {
+      return getEmulatorPauseControl()?.getAttribute('aria-pressed') === 'true';
+    }
+
+    function suspendEmulatorAudio() {
+      const ctx = activeController?.audioContext ?? activeSession?.audioContext ?? null;
+      if (ctx && typeof ctx.suspend === 'function' && ctx.state === 'running') {
+        try {
+          const result = ctx.suspend();
+          if (result && typeof result.catch === 'function') {
+            result.catch(() => {});
+          }
+        } catch {
+          // Ignore AudioContext suspend errors.
+        }
+      }
+    }
+
+    function resumeEmulatorAudio() {
+      const ctx = activeController?.audioContext ?? activeSession?.audioContext ?? null;
+      if (ctx && typeof ctx.resume === 'function' && ctx.state === 'suspended') {
+        try {
+          const result = ctx.resume();
+          if (result && typeof result.catch === 'function') {
+            result.catch(() => {});
+          }
+        } catch {
+          // Ignore AudioContext resume errors.
+        }
+      }
+    }
+
+    function showAutoPauseOverlay() {
+      if (autoPauseOverlayEl) {
+        autoPauseOverlayEl.hidden = false;
+      }
+    }
+
+    function hideAutoPauseOverlay() {
+      if (autoPauseOverlayEl) {
+        autoPauseOverlayEl.hidden = true;
+      }
+    }
+
+    function clearAutoPauseState() {
+      autoPausedByPortal = 'none';
+      hideAutoPauseOverlay();
+    }
+
+    function requestAutoPause(reason: 'focus' | 'modal') {
+      if (emulatorState !== 'running') return;
+      if (autoPausedByPortal !== 'none') return;
+      const pauseControl = getEmulatorPauseControl();
+      if (!pauseControl || isEmulatorPaused()) return;
+
+      autoPausedByPortal = reason;
+      isProgrammaticPauseToggle = true;
+      try {
+        pauseControl.click();
+      } finally {
+        isProgrammaticPauseToggle = false;
+      }
+      suspendEmulatorAudio();
+      stopGamepadLoop();
+
+      if (reason === 'focus') {
+        showAutoPauseOverlay();
+        announce(tr('autoPause.announced'));
+      }
+    }
+
+    function resumeFromAutoPause(options: { focusCanvas?: boolean; announceResume?: boolean } = {}) {
+      const prevReason = autoPausedByPortal;
+      clearAutoPauseState();
+      if (prevReason === 'none') return;
+
+      if (emulatorState === 'running') {
+        const pauseControl = getEmulatorPauseControl();
+        if (pauseControl && isEmulatorPaused()) {
+          isProgrammaticPauseToggle = true;
+          try {
+            pauseControl.click();
+          } finally {
+            isProgrammaticPauseToggle = false;
+          }
+        }
+        resumeEmulatorAudio();
+        if (options.focusCanvas !== false) {
+          focusEmulatorCanvas();
+        }
+        if (canPollGamepad()) {
+          ensureGamepadLoop();
+        }
+        if (options.announceResume !== false) {
+          announce(tr('emu.resumedAnnounce'));
+        }
+      }
+    }
+
+    btnResumeAutoPause?.addEventListener('click', () => {
+      resumeFromAutoPause({ focusCanvas: true, announceResume: true });
+    });
+
     function teardownEmulator() {
+      clearAutoPauseState();
       setSessionActive(false);
       stopObservingScreen();
       stopGamepadLoop();
@@ -2843,7 +3135,7 @@ const latest = allReleases[0];
       if (!screenEl) return;
       clearBootTimers();
       emulatorState = 'error';
-      if (launchOverlayEl) launchOverlayEl.hidden = true;
+      setLaunchOverlayVisible(false);
       activeRecovery = state;
       const { stage, canRetry } = state;
       const { title, message, statusMessage } = getRecoveryCopy(state);
@@ -3101,21 +3393,27 @@ const latest = allReleases[0];
     }
 
     async function startBootSequence(options: { isRestart?: boolean } = {}) {
+      if (isBooting) return;
       if (emulatorState === 'booting' && !options.isRestart) return;
       if (!hasWebGL()) {
         renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
+        focusRecoveryAction();
         return;
       }
 
       clearBootTimers();
+      clearAutoPauseState();
       const bootGeneration = ++activeBootGeneration;
       activeRecovery = null;
       emulatorState = 'booting';
       stopGamepadLoop();
 
-      if (launchOverlayEl) launchOverlayEl.hidden = false;
+      setLaunchOverlayVisible(true);
+      if (launchBootEl) {
+        launchBootEl.hidden = false;
+        launchBootEl.focus({ preventScroll: true });
+      }
       if (launchIdleEl) launchIdleEl.hidden = true;
-      if (launchBootEl) launchBootEl.hidden = false;
       if (launchFooterTextEl) launchFooterTextEl.textContent = tr('launch.footerBooting');
 
       const initialPhaseKey: TranslationKey = options.isRestart
@@ -3136,10 +3434,12 @@ const latest = allReleases[0];
       if (bootGeneration !== activeBootGeneration) return;
       if (!started) {
         clearBootTimers();
+        pendingCanvasFocus = false;
         activeBootPhaseKey = null;
         emulatorState = 'error';
         stopGamepadLoop();
-        if (launchOverlayEl) launchOverlayEl.hidden = true;
+        setLaunchOverlayVisible(false);
+        focusRecoveryAction();
         return;
       }
 
@@ -3171,7 +3471,7 @@ const latest = allReleases[0];
       activeBootPhaseKey = null;
       updateBootProgress(100);
       emulatorState = 'running';
-      if (launchOverlayEl) launchOverlayEl.hidden = true;
+      setLaunchOverlayVisible(false);
       if (focusEmulatorCanvas()) {
         pendingCanvasFocus = false;
       }
@@ -3231,7 +3531,7 @@ const latest = allReleases[0];
       }
       emulatorState = 'idle';
       stopGamepadLoop();
-      if (launchOverlayEl) launchOverlayEl.hidden = false;
+      setLaunchOverlayVisible(true);
       if (launchIdleEl) launchIdleEl.hidden = false;
       if (launchBootEl) launchBootEl.hidden = true;
     }
@@ -3492,7 +3792,7 @@ const latest = allReleases[0];
     // Controls Configuration, Keyboard Remapping & Gamepad API Bridge
     // =========================================================================
     const controlsBtn = document.getElementById('btn-controls') as HTMLButtonElement | null;
-    const modalOverlay = document.getElementById('controls-modal-overlay') as HTMLElement | null;
+    const modalOverlay = document.getElementById('controls-modal-overlay') as HTMLDialogElement | null;
     const closeModalBtn = document.getElementById('controls-close-btn') as HTMLButtonElement | null;
     const resetModalBtn = document.getElementById('controls-reset-btn') as HTMLButtonElement | null;
     const saveModalBtn = document.getElementById('controls-save-btn') as HTMLButtonElement | null;
@@ -3501,9 +3801,12 @@ const latest = allReleases[0];
     const gamepadStatusText = document.getElementById('gamepad-status-text') as HTMLElement | null;
     const deadzoneInput = document.getElementById('gamepad-deadzone') as HTMLInputElement | null;
     const deadzoneValueEl = document.getElementById('gamepad-deadzone-value') as HTMLElement | null;
+    const autoPauseCheckbox = document.getElementById('controls-auto-pause') as HTMLInputElement | null;
     const panelTeclado = document.getElementById('panel-teclado') as HTMLElement | null;
     const panelMando = document.getElementById('panel-mando') as HTMLElement | null;
     const presetButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.preset-btn'));
+    const customPresetBadge = document.querySelector<HTMLElement>('.preset-badge[data-preset="personalizado"]');
+    const inputTablist = modalOverlay?.querySelector<HTMLElement>('[role="tablist"]') ?? null;
     const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.input-tab-btn'));
     const kbButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-kb-action]'));
     const gpButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-gp-action]'));
@@ -3526,6 +3829,8 @@ const latest = allReleases[0];
 
     let config: ControlsConfig = loadControlsConfig();
     let isModalOpen = false;
+    let pendingAnnounceClose = false;
+    let suppressNextDialogCancel = false;
     let activeTab: 'teclado' | 'mando' = 'teclado';
     let capturingKbAction: ActionId | null = null;
     let capturingGpAction: ActionId | null = null;
@@ -3577,6 +3882,15 @@ const latest = allReleases[0];
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       });
+      if (customPresetBadge) {
+        const isCustom = config.preset === 'personalizado';
+        customPresetBadge.classList.toggle('active', isCustom);
+        if (isCustom) {
+          customPresetBadge.setAttribute('aria-current', 'true');
+        } else {
+          customPresetBadge.removeAttribute('aria-current');
+        }
+      }
 
       kbButtons.forEach((btn) => {
         const actionId = btn.dataset.kbAction as ActionId | undefined;
@@ -3626,24 +3940,33 @@ const latest = allReleases[0];
       if (deadzoneValueEl) {
         deadzoneValueEl.textContent = `${Math.round(config.deadzone * 100)}%`;
       }
+      if (autoPauseCheckbox) {
+        autoPauseCheckbox.checked = config.autoPauseOnBlur;
+      }
     }
 
-    function switchTab(nextTab: 'teclado' | 'mando') {
+    function switchTab(nextTab: 'teclado' | 'mando', options: { focusTab?: boolean } = {}) {
       activeTab = nextTab;
       capturingKbAction = null;
       capturingGpAction = null;
       stopGamepadLoop();
       setFeedback(null);
 
+      let selectedBtn: HTMLButtonElement | null = null;
       tabButtons.forEach((btn) => {
         const isSelected = btn.dataset.tab === nextTab;
         btn.classList.toggle('active', isSelected);
         btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        btn.setAttribute('tabindex', isSelected ? '0' : '-1');
+        if (isSelected) selectedBtn = btn;
       });
 
       if (panelTeclado) panelTeclado.hidden = nextTab !== 'teclado';
       if (panelMando) panelMando.hidden = nextTab !== 'mando';
       renderModalState();
+      if (options.focusTab) {
+        (selectedBtn as HTMLButtonElement | null)?.focus();
+      }
     }
 
     function getConnectedGamepad(): Gamepad | null {
@@ -3675,58 +3998,88 @@ const latest = allReleases[0];
       }
     }
 
-    function getModalFocusableElements(): HTMLElement[] {
-      if (!modalOverlay) return [];
-      const candidates = Array.from(
-        modalOverlay.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      return candidates.filter((el) => !el.hidden && el.offsetParent !== null);
+    function handleControlsModalClosed() {
+      if (!isModalOpen) return;
+      isModalOpen = false;
+      suppressNextDialogCancel = false;
+      capturingKbAction = null;
+      capturingGpAction = null;
+      setFeedback(null);
+      if (pendingAnnounceClose) {
+        pendingAnnounceClose = false;
+        announce(tr('modal.savedAnnounce'));
+      }
+      if (autoPausedByPortal === 'modal') {
+        resumeFromAutoPause({ focusCanvas: true, announceResume: !announceClose });
+      } else {
+        (lastFocusedBeforeModal ?? controlsBtn)?.focus();
+        if (canPollGamepad()) {
+          ensureGamepadLoop();
+        } else {
+          stopGamepadLoop();
+        }
+      }
     }
 
     function openControlsModal() {
       if (!modalOverlay || isModalOpen) return;
       lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
       isModalOpen = true;
+      pendingAnnounceClose = false;
+      suppressNextDialogCancel = false;
       capturingKbAction = null;
       capturingGpAction = null;
       highlightedAction = null;
+      releaseAllSyntheticKeys();
       stopGamepadLoop();
+      requestAutoPause('modal');
       setFeedback(null);
       updateGamepadStatusUI();
       renderModalState();
-      modalOverlay.hidden = false;
-      const firstFocusable = getModalFocusableElements()[0] ?? closeModalBtn;
-      firstFocusable?.focus();
+      if (typeof modalOverlay.showModal === 'function') {
+        if (!modalOverlay.open) {
+          modalOverlay.showModal();
+        }
+      } else {
+        modalOverlay.setAttribute('open', '');
+      }
+      closeModalBtn?.focus();
       announce(tr('modal.openedAnnounce'));
     }
 
     function closeControlsModal(announceClose = false) {
       if (!modalOverlay || !isModalOpen) return;
-      isModalOpen = false;
-      capturingKbAction = null;
-      capturingGpAction = null;
-      setFeedback(null);
-      modalOverlay.hidden = true;
-      if (announceClose) {
-        announce(tr('modal.savedAnnounce'));
-      }
-      (lastFocusedBeforeModal ?? controlsBtn)?.focus();
-      if (canPollGamepad()) {
-        ensureGamepadLoop();
+      pendingAnnounceClose = announceClose;
+      if (typeof modalOverlay.close === 'function' && modalOverlay.open) {
+        modalOverlay.close();
       } else {
-        stopGamepadLoop();
+        modalOverlay.removeAttribute('open');
+        handleControlsModalClosed();
       }
     }
 
     controlsBtn?.addEventListener('click', openControlsModal);
     closeModalBtn?.addEventListener('click', () => closeControlsModal(false));
     saveModalBtn?.addEventListener('click', () => {
+      if (autoPauseCheckbox) {
+        config = {
+          ...config,
+          autoPauseOnBlur: autoPauseCheckbox.checked,
+        };
+      }
       saveControlsConfig(config);
       updateControlsCard();
       closeControlsModal(true);
     });
+
+    modalOverlay?.addEventListener('cancel', (e) => {
+      if (capturingKbAction || suppressNextDialogCancel) {
+        e.preventDefault();
+        suppressNextDialogCancel = false;
+      }
+    });
+
+    modalOverlay?.addEventListener('close', handleControlsModalClosed);
 
     modalOverlay?.addEventListener('click', (e) => {
       if (e.target === modalOverlay) {
@@ -3769,6 +4122,32 @@ const latest = allReleases[0];
         const tab = btn.dataset.tab === 'mando' ? 'mando' : 'teclado';
         switchTab(tab);
       });
+    });
+
+    inputTablist?.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (tabButtons.length === 0) return;
+      const focusedIndex = tabButtons.findIndex((btn) => btn === document.activeElement);
+      const currentIndex =
+        focusedIndex >= 0
+          ? focusedIndex
+          : Math.max(
+              0,
+              tabButtons.findIndex((btn) => btn.getAttribute('aria-selected') === 'true'),
+            );
+      let nextIndex: number | null = null;
+      if (e.key === 'ArrowRight') {
+        nextIndex = (currentIndex + 1) % tabButtons.length;
+      } else if (e.key === 'ArrowLeft') {
+        nextIndex = (currentIndex - 1 + tabButtons.length) % tabButtons.length;
+      } else if (e.key === 'Home') {
+        nextIndex = 0;
+      } else if (e.key === 'End') {
+        nextIndex = tabButtons.length - 1;
+      }
+      if (nextIndex === null) return;
+      e.preventDefault();
+      const targetTab = tabButtons[nextIndex]?.dataset.tab === 'mando' ? 'mando' : 'teclado';
+      switchTab(targetTab, { focusTab: true });
     });
 
     kbButtons.forEach((btn) => {
@@ -3831,6 +4210,15 @@ const latest = allReleases[0];
       announce(tr('modal.deadzoneAnnounce', { pct: Math.round(config.deadzone * 100) }));
     });
 
+    autoPauseCheckbox?.addEventListener('change', () => {
+      config = {
+        ...config,
+        autoPauseOnBlur: autoPauseCheckbox.checked,
+      };
+      saveControlsConfig(config);
+      renderModalState();
+    });
+
     function isEditableElement(el: Element | null): boolean {
       if (!el) return false;
       const tag = el.tagName;
@@ -3864,6 +4252,7 @@ const latest = allReleases[0];
             if (e.key === 'Escape' || e.key === 'Esc') {
               e.preventDefault();
               e.stopImmediatePropagation();
+              suppressNextDialogCancel = true;
               const cancelledLabel = getActionLabel(capturingKbAction, currentLocale);
               capturingKbAction = null;
               renderModalState();
@@ -3917,24 +4306,31 @@ const latest = allReleases[0];
             }
           }
 
-          if (e.key === 'Escape') {
+          if (
+            (e.key === 'Escape' || e.key === 'Esc') &&
+            (!modalOverlay || typeof modalOverlay.showModal !== 'function')
+          ) {
             e.preventDefault();
             closeControlsModal(false);
-            return;
           }
+          return;
+        }
 
-          if (e.key === 'Tab') {
-            const focusables = getModalFocusableElements();
-            if (focusables.length === 0) return;
-            const first = focusables[0];
-            const last = focusables[focusables.length - 1];
-            if (e.shiftKey && document.activeElement === first) {
-              e.preventDefault();
-              last.focus();
-            } else if (!e.shiftKey && document.activeElement === last) {
-              e.preventDefault();
-              first.focus();
-            }
+        if (
+          !isModalOpen &&
+          !restartDialog?.open &&
+          autoPausedByPortal === 'focus' &&
+          autoPauseOverlayEl &&
+          !autoPauseOverlayEl.hidden &&
+          e.key === 'Enter' &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey
+        ) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (!e.repeat) {
+            resumeFromAutoPause({ focusCanvas: true, announceResume: true });
           }
           return;
         }
@@ -3992,7 +4388,14 @@ const latest = allReleases[0];
           return;
         }
 
-        if (isModalOpen) return;
+        if (isModalOpen) {
+          if (suppressNextDialogCancel && (e.key === 'Escape' || e.key === 'Esc')) {
+            window.setTimeout(() => {
+              suppressNextDialogCancel = false;
+            }, 0);
+          }
+          return;
+        }
         if (!isEmulatorStageFocused(e.target)) return;
 
         const resolution = resolveKeyboardTranslation(config.keyboard, normalized);
@@ -4005,6 +4408,7 @@ const latest = allReleases[0];
     );
 
     function canPollGamepad(pad: Gamepad | null = getConnectedGamepad()): boolean {
+      if (autoPausedByPortal !== 'none') return false;
       return shouldPollGamepad({
         isDocumentVisible: !document.hidden,
         hasConnectedGamepad: pad !== null,
@@ -4137,11 +4541,37 @@ const latest = allReleases[0];
 
     window.addEventListener('blur', () => {
       releaseAllSyntheticKeys();
+      if (config.autoPauseOnBlur) {
+        requestAutoPause('focus');
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      releaseAllSyntheticKeys();
+      if (config.autoPauseOnBlur) {
+        requestAutoPause('focus');
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      if (
+        autoPausedByPortal === 'focus' &&
+        autoPauseOverlayEl &&
+        !autoPauseOverlayEl.hidden &&
+        !isModalOpen &&
+        !restartDialog?.open
+      ) {
+        btnResumeAutoPause?.focus({ preventScroll: true });
+      }
     });
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        releaseAllSyntheticKeys();
         stopGamepadLoop();
+        if (config.autoPauseOnBlur) {
+          requestAutoPause('focus');
+        }
       } else {
         ensureGamepadLoop();
       }

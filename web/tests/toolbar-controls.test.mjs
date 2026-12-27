@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { DISPLAY_STORAGE_KEY } from '../src/utils/displayConfig.ts';
 
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
 
 describe('emulator toolbar and fullscreen controls', () => {
   it('renders pause toolbar button, stateful fullscreen toggle, hint line, and P/ESC controls card', () => {
@@ -77,6 +78,34 @@ describe('emulator toolbar and fullscreen controls', () => {
       source,
       /#cpc-screen\[data-crt="off"\]\s*:global\(canvas\)\s*\{[^}]*image-rendering:\s*pixelated;/,
       'Expected pixelated canvas scaling CSS when data-crt="off"',
+    );
+  });
+
+  it('renders #auto-pause-overlay, wires autoPausedByPortal lifecycle, and exposes auto-pause toggle in ControlsModal', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+    const modalSource = readFileSync(controlsModalPath, 'utf8');
+
+    assert.match(indexSource, /id="auto-pause-overlay"/, 'Expected #auto-pause-overlay inside #emulator-stage');
+    assert.match(indexSource, /id="btn-resume-auto-pause"/, 'Expected #btn-resume-auto-pause button');
+    assert.match(indexSource, /Juego en pausa/, 'Expected "Juego en pausa" heading in auto-pause overlay');
+    assert.match(indexSource, /Reanudar partida/, 'Expected "Reanudar partida" button label');
+    assert.match(indexSource, /let autoPausedByPortal:/, 'Expected autoPausedByPortal state tracking');
+    assert.match(indexSource, /function requestAutoPause\(/, 'Expected requestAutoPause helper');
+    assert.match(indexSource, /requestAutoPause\('focus'\)/, 'Expected focus/blur/visibility auto-pause trigger');
+    assert.match(indexSource, /requestAutoPause\('modal'\)/, 'Expected modal open auto-pause trigger');
+    assert.match(indexSource, /autoPausedByPortal === 'modal'/, 'Expected modal close conditional auto-resume');
+    assert.match(indexSource, /\[data-a11y-kind="pause"\]/, 'Expected RVMPlayer pause control selector');
+    assert.match(indexSource, /ctx\.suspend\(\)/, 'Expected AudioContext.suspend() on auto-pause');
+
+    assert.match(
+      modalSource,
+      /type="checkbox"[\s\S]*?id="controls-auto-pause"/,
+      'Expected #controls-auto-pause checkbox in ControlsModal.astro',
+    );
+    assert.match(
+      modalSource,
+      /Pausar al cambiar de pestaña o ventana/,
+      'Expected Spanish label for auto-pause toggle in ControlsModal.astro',
     );
   });
 });
