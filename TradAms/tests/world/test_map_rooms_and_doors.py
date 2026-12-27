@@ -1,7 +1,7 @@
 """Tests for procedural floor generation, door sprites/locks, floor healing, stores, stairs, and rooms."""
 
 import pytest
-from z80_harness import TradAmsVM
+from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
 FRAME_BUDGET = 79_000
@@ -458,19 +458,22 @@ def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
         vm_run.write_bytes(kbd_buf_addr, [0xFF] * 10)
         vsync_ticks = 0
 
-        def on_in(port: int) -> int:
+        def handle_vsync(
+            kbd: CPCKeyboardMatrix,
+            run_vm: TradAmsVM = vm_run,
+            buf_addr: int = kbd_buf_addr,
+            target_frames: int = wait_frames,
+        ) -> None:
             nonlocal vsync_ticks
-            if (port >> 8) == 0xF5:
-                vsync_ticks += 1
-                matrix = [0xFF] * 10
-                # VSYNC #1: before draw_main_menu; VSYNC #2: _mm_wait_release1;
-                # VSYNC #(2 + wait_frames): wait_frames-th menu_bucle iteration -> press Key_Space (0x8005).
-                if vsync_ticks == 2 + wait_frames:
-                    matrix[5] &= (~0x80) & 0xFF
-                vm_run.write_bytes(kbd_buf_addr, matrix)
-            return 0xFF
+            vsync_ticks += 1
+            kbd.reset()
+            # VSYNC #1: before draw_main_menu; VSYNC #2: _mm_wait_release1;
+            # VSYNC #(2 + wait_frames): wait_frames-th menu_bucle iteration -> press Key_Space (0x8005).
+            if vsync_ticks == 2 + target_frames:
+                kbd.press(0x8005)
+            run_vm.write_bytes(buf_addr, kbd.matrix)
 
-        vm_run.cpu.set_input_callback(on_in)
+        vm_run.attach_keyboard(on_vsync=handle_vsync)
 
         vm_run.call("main_menu", max_ticks=5_000_000)
         assert vm_run.read_u8(vm_run.addr("menu_entropy_tick")) == wait_frames
