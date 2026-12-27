@@ -251,7 +251,6 @@ object_room_variant:: .db #0
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
 .globl check_obstacle_collision_asm
-.globl hud_show_msg_asm
 
 shop_deny_cd::     .db #0
 OBJ_MSG_NEED_BITS:: .db #14, #5, #5, #4, #0, #2, #9, #20, #19, #99 ;; "NEED BITS"
