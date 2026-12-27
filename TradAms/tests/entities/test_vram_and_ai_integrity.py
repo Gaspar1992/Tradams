@@ -471,7 +471,7 @@ def test_overlap_helpers_preserve_registers_stack_and_memory_canaries(vm: TradAm
     def_snap = vm.read_bytes(def_base, 40)
     pos_snap = vm.read_bytes(pos_base, 48)
 
-    cleaned = 0x7000
+    cleaned = 0x9000
     vm.write_entity(cleaned, x=24, w=4, y=80, h=16, lx=24, ly=80)
 
     # 1. mark_enemies_dirty_if_overlap_asm must preserve AF, BC, DE, HL, IX, IY, SP
@@ -526,7 +526,7 @@ def test_overlap_helpers_all_8_slots_and_exact_boundaries(vm: TradAmsVM) -> None
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
 
     # Exact adjacency on X (slot 0 at x=8..12, probe at lx=12..16) -> NO overlap
-    probe = 0x7000
+    probe = 0x9000
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
     vm.write_entity(probe, x=12, w=4, y=80, h=16, lx=12, ly=80)
     vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
@@ -644,7 +644,7 @@ def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
 
-    probe = 0x7000
+    probe = 0x9000
     vm.write_entity(probe, x=64, w=4, y=80, h=16, lx=64, ly=80)
     t_med = vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
     t_chk = vm.call("check_other_enemy_collision_asm", c=0, iy=pos_base)
