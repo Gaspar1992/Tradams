@@ -51,6 +51,8 @@ const latest = allReleases[0];
         data-i18n-aria="stage.screenAria"
         data-dsk-url={`${base}/TradAms.dsk`}
         data-cdt-url={`${base}/TradAms.cdt`}
+        inert
+        aria-hidden="true"
       ></div>
 
       <div
@@ -86,7 +88,7 @@ const latest = allReleases[0];
           </div>
         </div>
 
-        <div id="launch-boot" class="launch-view" hidden>
+        <div id="launch-boot" class="launch-view" tabindex="-1" aria-labelledby="boot-phase-label" hidden>
           <p class="launch-subtitle" data-i18n="launch.subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
           <p id="boot-phase-label" class="boot-phase" data-i18n="boot.starting">Iniciando Amstrad CPC 6128...</p>
           <div
@@ -522,6 +524,14 @@ const latest = allReleases[0];
     .launch-overlay[hidden],
     .launch-view[hidden] {
       display: none !important;
+    }
+    #launch-boot:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 6px;
+      border-radius: 6px;
+    }
+    #launch-boot:focus:not(:focus-visible) {
+      outline: none;
     }
     .launch-overlay {
       grid-area: 1 / 1;
@@ -1928,7 +1938,27 @@ const latest = allReleases[0];
       }
     }
 
+    function setLaunchOverlayVisible(visible: boolean) {
+      if (launchOverlayEl) {
+        launchOverlayEl.hidden = !visible;
+      }
+      if (screenEl) {
+        screenEl.inert = visible;
+        setAttrIfChanged(screenEl, 'aria-hidden', visible ? 'true' : null);
+      }
+    }
+
+    function focusRecoveryAction() {
+      const target = screenEl?.querySelector<HTMLElement>(
+        '.emu-retry-btn, .emu-recovery-actions a[href], a[href]',
+      );
+      target?.focus({ preventScroll: true });
+    }
+
     function focusEmulatorCanvas(options: { click?: boolean } = {}) {
+      if (emulatorState !== 'running') return false;
+      if (screenEl?.inert) return false;
+      if (launchOverlayEl && !launchOverlayEl.hidden) return false;
       const canvas = screenEl?.querySelector('canvas');
       if (!canvas) return false;
       setAttrIfChanged(canvas, 'tabindex', '0');
@@ -2549,11 +2579,7 @@ const latest = allReleases[0];
     function executeRestart() {
       setSessionActive(false);
       pendingCanvasFocus = true;
-      void startBootSequence({ isRestart: true }).then(() => {
-        if (focusEmulatorCanvas()) {
-          pendingCanvasFocus = false;
-        }
-      });
+      void startBootSequence({ isRestart: true });
     }
 
     function cancelRestart() {
@@ -2843,7 +2869,7 @@ const latest = allReleases[0];
       if (!screenEl) return;
       clearBootTimers();
       emulatorState = 'error';
-      if (launchOverlayEl) launchOverlayEl.hidden = true;
+      setLaunchOverlayVisible(false);
       activeRecovery = state;
       const { stage, canRetry } = state;
       const { title, message, statusMessage } = getRecoveryCopy(state);
@@ -3101,9 +3127,11 @@ const latest = allReleases[0];
     }
 
     async function startBootSequence(options: { isRestart?: boolean } = {}) {
+      if (isBooting) return;
       if (emulatorState === 'booting' && !options.isRestart) return;
       if (!hasWebGL()) {
         renderRecoveryPanel(WEBGL_RECOVERY_CONFIG);
+        focusRecoveryAction();
         return;
       }
 
@@ -3113,9 +3141,12 @@ const latest = allReleases[0];
       emulatorState = 'booting';
       stopGamepadLoop();
 
-      if (launchOverlayEl) launchOverlayEl.hidden = false;
+      setLaunchOverlayVisible(true);
+      if (launchBootEl) {
+        launchBootEl.hidden = false;
+        launchBootEl.focus({ preventScroll: true });
+      }
       if (launchIdleEl) launchIdleEl.hidden = true;
-      if (launchBootEl) launchBootEl.hidden = false;
       if (launchFooterTextEl) launchFooterTextEl.textContent = tr('launch.footerBooting');
 
       const initialPhaseKey: TranslationKey = options.isRestart
@@ -3136,10 +3167,12 @@ const latest = allReleases[0];
       if (bootGeneration !== activeBootGeneration) return;
       if (!started) {
         clearBootTimers();
+        pendingCanvasFocus = false;
         activeBootPhaseKey = null;
         emulatorState = 'error';
         stopGamepadLoop();
-        if (launchOverlayEl) launchOverlayEl.hidden = true;
+        setLaunchOverlayVisible(false);
+        focusRecoveryAction();
         return;
       }
 
@@ -3171,7 +3204,7 @@ const latest = allReleases[0];
       activeBootPhaseKey = null;
       updateBootProgress(100);
       emulatorState = 'running';
-      if (launchOverlayEl) launchOverlayEl.hidden = true;
+      setLaunchOverlayVisible(false);
       if (focusEmulatorCanvas()) {
         pendingCanvasFocus = false;
       }
@@ -3231,7 +3264,7 @@ const latest = allReleases[0];
       }
       emulatorState = 'idle';
       stopGamepadLoop();
-      if (launchOverlayEl) launchOverlayEl.hidden = false;
+      setLaunchOverlayVisible(true);
       if (launchIdleEl) launchIdleEl.hidden = false;
       if (launchBootEl) launchBootEl.hidden = true;
     }
