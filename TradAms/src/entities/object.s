@@ -239,6 +239,11 @@ object_room_variant:: .db #0
 .globl get_object_by_id
 .globl get_item_pickup_msg_asm
 .globl hud_show_msg_asm
+.globl hud_show_sticky_msg_asm
+.globl hud_msg_timer
+.globl actual_action
+.globl sr_mode
+.globl show_store_banner_msg_asm
 .globl room_combat_locked
 .globl draw_sprite_at_asm
 .globl actual_room
@@ -252,7 +257,12 @@ object_room_variant:: .db #0
 .globl cpct_drawSolidBox_asm
 .globl check_obstacle_collision_asm
 
-shop_deny_cd::     .db #0
+shop_deny_cd::      .db #0
+shop_hover_slot::   .db #0xFF   ;; Currently hovered priced slot (0..9), or 0xFF = none
+shop_confirm_prev:: .db #0      ;; Previous frame actual_action bit 4 state for rising edge
+_shop_frame_hover:  .db #0xFF   ;; Scratch: priced slot overlapped during current scan
+_shop_frame_id:     .db #0      ;; Scratch: object ID of overlapped priced slot
+_shop_confirm_edge: .db #0      ;; Scratch: 1 on rising edge of actual_action bit 4
 OBJ_MSG_NEED_BITS:: .db #14, #5, #5, #4, #0, #2, #9, #20, #19, #99 ;; "NEED BITS"
 
 .area _CODE 
@@ -613,6 +623,9 @@ _loop_reset_objects_price:
     xor a
     ld (active_objects_count) , a
     ld (shop_deny_cd) , a
+    ld (shop_confirm_prev) , a
+    ld a  , #0xFF
+    ld (shop_hover_slot) , a
     ld hl , #dirty_groups
     res 1 , (hl)
 ret
@@ -693,6 +706,9 @@ _fero_dispatch:
 hide_room_objects_asm::
     xor a
     ld (shop_deny_cd) , a
+    ld (shop_confirm_prev) , a
+    ld a  , #0xFF
+    ld (shop_hover_slot) , a
     ld hl , #dirty_groups
     set 1 , (hl)
     ld ix , #hide_single_object
@@ -868,9 +884,32 @@ _draw_obj_no_price:
     pop  hl                                     ;; Recover HL Values
 ret
 ;;=============================================================
+;; FUNCTION RESTORE_SHOP_HUD_MSG_ASM
+;; Restores the hovered shop item's sticky preview if still hovering an
+;; active slot, otherwise restores the store banner (SR_LBL_SHOP or
+;; SR_LBL_SHOP_SALE). Called on timed HUD message expiry in sr_mode == 4.
+;; Input:  None
+;; Output: None
+;;=============================================================
+restore_shop_hud_msg_asm::
+    ld a  , (shop_hover_slot)
+    cp #0xFF
+    jr z  , _rshm_banner
+    ld hl , #all_objects
+    call get_indexed_ptr_asm
+    ld a  , (hl)
+    or a
+    jr z  , _rshm_banner
+    call get_item_pickup_msg_asm
+    jp hud_show_sticky_msg_asm
+_rshm_banner:
+    jp show_store_banner_msg_asm
+
+;;=============================================================
 ;; FUNCTION OBJECTS_COLLISION_ASM
-;; Checks player_position against all active objects in actual_room and
-;; triggers pickup or shop purchase (if player_bag[0] >= price).
+;; Checks player_position against all active objects in actual_room.
+;; Free items collect on contact; priced shop items preview on HUD row 2
+;; while hovered and buy/deny only on a rising edge of actual_action bit 4.
 ;; Input:  None
 ;; Output: None
 ;;=============================================================
@@ -881,8 +920,52 @@ objects_collision_asm::
     jr z  , _oc_cd_ok
     dec (hl)
 _oc_cd_ok:
+    ld a  , (actual_action)
+    and #0x10
+    ld b  , a
+    ld hl , #shop_confirm_prev
+    ld c  , (hl)
+    ld (hl) , b
+    xor a
+    or b
+    jr z  , _oc_store_edge
+    ld a  , c
+    or a
+    ld a  , #0
+    jr nz , _oc_store_edge
+    inc a
+_oc_store_edge:
+    ld (_shop_confirm_edge) , a
+    ld a  , #0xFF
+    ld (_shop_frame_hover) , a
     ld ix , #collision_single_object
-    jp for_each_room_object
+    call for_each_room_object
+    ld a  , (_shop_frame_hover)
+    cp #0xFF
+    jr z  , _oc_no_hover
+    ld hl , #shop_hover_slot
+    cp (hl)
+    ret z                           ;; Same hovered slot -> skip HUD redraw
+    ld (hl) , a
+    ld a  , (_shop_frame_id)
+    call get_item_pickup_msg_asm
+    jp hud_show_sticky_msg_asm
+_oc_no_hover:
+    ld hl , #shop_hover_slot
+    ld a  , (hl)
+    cp #0xFF
+    ret z
+    ld (hl) , #0xFF
+    ld a  , (sr_mode)
+    cp #4
+    ret nz
+    ld a  , (hud_msg_timer)
+    or a
+    jr z  , _oc_restore_banner
+    cp #0xFF
+    ret nz                          ;; Timed message active -> preserve until expiry
+_oc_restore_banner:
+    jp show_store_banner_msg_asm
 ;;=============================================================
 ;; FUNCTION COLLISION_SINGLE_OBJECT
 ;; Input Parameters : A = ID
@@ -912,6 +995,11 @@ collision_single_object:
     or a
     jr z  , _col_obj_free
     ld b  , a
+    ld a  , (_shop_confirm_edge)
+    or a
+    jr z  , _col_obj_hover_only
+    xor a
+    ld (_shop_confirm_edge) , a
     ld de , #player_bag
     ld a  , (de)
     cp b
@@ -919,16 +1007,31 @@ collision_single_object:
     ld hl , #shop_deny_cd
     ld a  , (hl)
     or a
-    jr nz , _col_obj_deny_done
+    jr nz , _col_obj_deny_hover
     ld (hl) , #25
     ld a  , #10                 ;; SFX_DENY
     call sfx_play_id_asm
     ld hl , #OBJ_MSG_NEED_BITS
     call hud_show_msg_asm
-_col_obj_deny_done:
+_col_obj_deny_hover:
     pop de
     pop bc
     pop hl
+    ld a  , c
+    ld (_shop_frame_hover) , a
+    ld (shop_hover_slot) , a
+    ld a  , d
+    ld (_shop_frame_id) , a
+    pop hl
+ret
+_col_obj_hover_only:
+    pop de
+    pop bc
+    pop hl
+    ld a  , c
+    ld (_shop_frame_hover) , a
+    ld a  , d
+    ld (_shop_frame_id) , a
 _col_obj_done:
     pop  hl
 ret

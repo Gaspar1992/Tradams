@@ -185,6 +185,8 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 .globl draw_sentence
 .globl Sentences_values
 .globl audio_mute_hud_pending
+.globl sr_mode
+.globl restore_shop_hud_msg_asm
 
 .area _CODE 
 
@@ -530,6 +532,9 @@ _hum_tick_timer:
 	dec a
 	ld (hud_msg_timer) , a
 	ret nz
+	ld a  , (sr_mode)
+	cp #4
+	jp z  , restore_shop_hud_msg_asm
 ;;===============================================================================
 ;; HUD_CLEAR_MSG_ASM
 ;; Resets hud_msg_timer to 0 and erases the row-2 banner (Y=12, height=6).

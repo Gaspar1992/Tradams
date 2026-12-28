@@ -146,22 +146,34 @@ def test_floor_heal_re_marks_objects_dirty(vm: TradAmsVM) -> None:
 
 
 def test_store_purchase_checks_bits_and_marks_objects_dirty(vm: TradAmsVM) -> None:
-    """Verify store purchase deducts bits, consumes the item, and marks dirty_groups bit 1."""
+    """Verify store purchase requires confirm press, deducts bits, consumes the item, and marks dirty_groups bit 1."""
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_room"), 1)
     vm.call("reset_objects_asm")
     vm.call("setup_store_room_asm")
     vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
 
-    # Insufficient bits (1 < 2)
+    # Walking onto item without confirm press only hovers (spends 0 bits)
+    vm.write_u8(vm.addr("player_bag"), 5)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects")) != 0
+    assert vm.read_u8(vm.addr("player_bag")) == 5
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0
+
+    # Insufficient bits (1 < 2) on confirm press
     vm.write_u8(vm.addr("player_bag"), 1)
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("all_objects")) != 0
     assert vm.read_u8(vm.addr("player_bag")) == 1
 
-    # Enough bits (5 >= 2)
+    # Release confirm, then press confirm with enough bits (5 >= 2)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
     vm.write_u8(vm.addr("player_bag"), 5)
     vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("player_bag")) == 3
     assert vm.read_u8(vm.addr("all_objects")) == 0
@@ -651,7 +663,7 @@ def test_locked_door_denial_banner_sfx_debounce_and_room_entry_reset(vm: TradAms
 
 
 def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAmsVM) -> None:
-    """Verify touching an unaffordable shop item plays SFX_DENY (10), shows NEED BITS, and debounces 25 ticks."""
+    """Verify confirming an unaffordable shop item plays SFX_DENY (10), shows NEED BITS, and debounces 25 ticks."""
     ref = TradAmsVM()
     ref.call("hud_show_msg_asm", hl=ref.addr("OBJ_MSG_NEED_BITS"))
     expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
@@ -666,6 +678,15 @@ def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAms
     vm.write_u8(vm.addr("sfx_prio"), 0)
     vm.write_u8(vm.addr("hud_msg_timer"), 0)
 
+    # Hovering without confirm press does not trigger deny SFX
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 0
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0
+
+    # Pressing confirm (Space / Joy0 Fire 1) triggers SFX_DENY and NEED BITS
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
 
     assert vm.read_u8(vm.addr("all_objects")) != 0
@@ -676,18 +697,185 @@ def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAms
     row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
     assert row2 == expected_row2
 
-    # Next frame while still touching item: debounced
+    # Next frame (release + re-press while shop_deny_cd > 0): debounced
     vm.write_u8(vm.addr("sfx_active"), 0)
     vm.write_u8(vm.addr("sfx_prio"), 0)
     vm.write_u8(vm.addr("hud_msg_timer"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("shop_deny_cd")) == 24
+    vm.write_u8(vm.addr("actual_action"), 0x10)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 23
     assert vm.read_u8(vm.addr("sfx_active")) == 0
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
 
-    # Leaving the room (hide_room_objects_asm) clears shop_deny_cd
+    # Leaving the room (hide_room_objects_asm) clears shop_deny_cd, shop_hover_slot, and shop_confirm_prev
     vm.call("hide_room_objects_asm")
     assert vm.read_u8(vm.addr("shop_deny_cd")) == 0
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
+    assert vm.read_u8(vm.addr("shop_confirm_prev")) == 0
+
+
+def test_shop_hover_preview_no_flicker_and_zero_cost(vm: TradAmsVM) -> None:
+    """Walking onto any priced store item shows ITEM_PICKUP_MSGS on row 2, spends 0 bits, and avoids redraw flicker."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.write_u8(vm.addr("object_room_variant"), 0)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_u8(vm.addr("actual_action"), 0)
+
+    obj_ids = vm.read_bytes(vm.addr("all_objects"), 3)
+    slot_xs = (22, 38, 54)
+    for slot, (item_id, sx) in enumerate(zip(obj_ids, slot_xs)):
+        assert item_id != 0
+        ref = TradAmsVM()
+        ref.call("get_item_pickup_msg_asm", a=item_id)
+        ref.call("hud_show_sticky_msg_asm", hl=ref.cpu.hl)
+        expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+        vm.write_entity(vm.addr("player_position"), x=sx, w=4, y=92, h=16)
+        vm.call("objects_collision_asm")
+
+        assert vm.read_u8(vm.addr("shop_hover_slot")) == slot
+        assert vm.read_u8(vm.addr("player_bag")) == 10
+        assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+        row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+        assert row2 == expected_row2
+
+        # Subsequent frame on same slot must NOT redraw HUD row 2 (no flicker)
+        sentinel_addr = vm.cpc_vram_addr(2, 12)
+        vm.write_u8(sentinel_addr, 0xA5)
+        vm.call("objects_collision_asm")
+        assert vm.read_u8(sentinel_addr) == 0xA5
+
+
+def test_shop_confirm_suppresses_player_shot_and_hold_does_not_autobuy(vm: TradAmsVM) -> None:
+    """Confirming a shop purchase fires no projectile, and holding Space does not auto-buy adjacent items."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.write_u8(vm.addr("object_room_variant"), 0)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_u8(vm.addr("aim_action"), 0)
+
+    # Frame 1: walk onto slot 0 (price 2) -> enters hover
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16, lx=22, ly=92)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("player_update_asm")
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+
+    # Frame 2: press Space (bit 4) -> player_update_asm suppresses shot, objects_collision_asm buys slot 0
+    vm.write_u8(vm.addr("actual_action"), 0x10)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 8
+    assert vm.read_u8(vm.addr("all_objects")) == 0
+    assert vm.read_u8(vm.addr("all_objects_price")) == 0
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
+
+    # Frame 3: keep Space held (0x10) and move onto adjacent slot 1 (price 3) -> must NOT auto-buy
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.write_u8(vm.addr("actual_action"), 0x10)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects") + 1) != 0
+    assert vm.read_u8(vm.addr("player_bag")) == 8
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 1
+
+    # Frame 4: release Space -> still not bought
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects") + 1) != 0
+    assert vm.read_u8(vm.addr("player_bag")) == 8
+
+    # Frame 5: fresh Space press -> now buys slot 1 without firing a shot
+    vm.write_u8(vm.addr("actual_action"), 0x10)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects") + 1) == 0
+    assert vm.read_u8(vm.addr("player_bag")) == 5
+
+
+def test_shop_leave_pedestal_restores_banner_and_free_pickup_still_instant(vm: TradAmsVM) -> None:
+    """Leaving a pedestal restores SR_LBL_SHOP / SR_LBL_SHOP_SALE (respecting timed messages), and free pickups stay instant."""
+    def _expected_row2(label: str) -> list[bytes]:
+        ref = TradAmsVM()
+        ref.call("hud_show_sticky_msg_asm", hl=ref.addr(label))
+        return [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    expected_shop = _expected_row2("SR_LBL_SHOP")
+    expected_sale = _expected_row2("SR_LBL_SHOP_SALE")
+    expected_need = _expected_row2("OBJ_MSG_NEED_BITS")
+
+    # 1. Normal store: hover -> leave -> immediately restores SR_LBL_SHOP
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_room"), 1)
+    vm.write_u8(vm.addr("object_room_variant"), 0)
+    vm.call("reset_objects_asm")
+    vm.call("setup_store_room_asm")
+    vm.write_u8(vm.addr("actual_action"), 0)
+
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0
+
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_shop
+
+    # 2. Sale store (object_room_variant bit 1): hover -> leave -> restores SR_LBL_SHOP_SALE
+    vm.write_u8(vm.addr("object_room_variant"), 0x02)
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
+    vm.call("objects_collision_asm")
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+
+    # 3. Timed NEED BITS message preserved on leave, then SR_LBL_SHOP_SALE restored on timer expiry
+    vm.write_u8(vm.addr("player_bag"), 0)
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    vm.write_u8(vm.addr("actual_action"), 0x10)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_need
+
+    for _ in range(49):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 1
+    vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+
+    # 4. Free pickup (price == 0) still collects immediately on contact with actual_action == 0
+    vm.call("reset_objects_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
+    assert vm.read_u8(vm.addr("shop_confirm_prev")) == 0
+    vm.write_u8(vm.addr("player_bag"), 2)
+    vm.call("set_object_screen_asm", d=3, bc=(60 << 8) | 30)  # Free bit coin (+1)
+    vm.write_entity(vm.addr("player_position"), x=30, w=4, y=60, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 3
+    assert vm.read_u8(vm.addr("all_objects")) == 0
 
 
 

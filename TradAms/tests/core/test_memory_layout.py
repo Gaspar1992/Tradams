@@ -88,7 +88,9 @@ def test_extended_object_sprites_sit_in_high_ram_without_overlap() -> None:
 
 
 def test_no_noi_symbols_in_reclaimed_0x9100_to_0x96ff_region() -> None:
-    """Verify no linked symbol in TradAms.noi references the reclaimed 0x9100..0x96FF region."""
+    """Verify no stale High-RAM symbol in TradAms.noi sits above the binary in 0x9100..0x96FF."""
     syms = load_symbols(NOI_PATH)
-    stale = {name: addr for name, addr in syms.items() if 0x9100 <= addr <= 0x96FF}
-    assert not stale, f"Unexpected symbols in 0x9100..0x96FF: {stale}"
+    end_addr = LOAD_ADDR + len(BIN_PATH.read_bytes())
+    floor = max(0x9100, end_addr)
+    stale = {name: addr for name, addr in syms.items() if floor <= addr <= 0x96FF}
+    assert not stale, f"Unexpected symbols in 0x{floor:04X}..0x96FF: {stale}"

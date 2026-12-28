@@ -809,8 +809,14 @@ def test_shop_purchase_clears_price_tag_vram_at_item_position(vm: TradAmsVM) -> 
         vm.write_bytes(vm.cpc_vram_addr(shifted_x, shifted_y + dy), b"\x55\x55\x55\x55")
         vm.write_bytes(vm.cpc_vram_addr(unrelated_x, unrelated_y + dy), b"\x55\x55\x55\x55")
 
-    # Overlap player with shop item and purchase
+    # Overlap player with shop item: hover does not buy, then Space/Fire1 rising edge purchases
     vm.write_entity(vm.addr("player_position"), x=obj_x, w=4, y=obj_y, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 10
+    assert vm.read_u8(vm.addr("all_objects_price")) == 3
+
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
 
     assert vm.read_u8(vm.addr("player_bag")) == 7
