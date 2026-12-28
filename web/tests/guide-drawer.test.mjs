@@ -372,8 +372,8 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
     assert.match(indexSource, /<GuideDrawer \/>/, 'Expected <GuideDrawer /> mounted in index.astro');
     assert.match(
       indexSource,
-      /function openGuideDrawer\([\s\S]*?releaseAllSyntheticKeys\(\);[\s\S]*?stopGamepadLoop\(\);[\s\S]*?requestAutoPause\('modal'\);[\s\S]*?guideDrawer\.showModal\(\)/,
-      'Expected openGuideDrawer() to release keys, stop gamepad loop, request modal auto-pause, and call showModal()',
+      /function openGuideDrawer\([\s\S]*?releaseAllSyntheticKeys\(\);[\s\S]*?virtualGamepadController\?\.releaseAllKeys\(\);[\s\S]*?stopGamepadLoop\(\);[\s\S]*?requestAutoPause\('modal'\);[\s\S]*?guideDrawer\.showModal\(\)/,
+      'Expected openGuideDrawer() to release synthetic and virtual gamepad keys, stop gamepad loop, request modal auto-pause, and call showModal()',
     );
     assert.match(
       indexSource,

@@ -1692,3 +1692,174 @@ describe('touch layout preference serialization and panel application', () => {
     assert.equal(classicWrapNode.hidden, true);
   });
 });
+
+describe('pad geometry caching, D-pad click suppression, and overlay blur removal', () => {
+  it('measures D-pad bounds once across pointerdown + 5 pointermoves and suppresses trailing click', () => {
+    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const { dpad, dirButtons } = harness;
+
+    let rectReads = 0;
+    const baseGetRect = dpad.getBoundingClientRect.bind(dpad);
+    dpad.getBoundingClientRect = () => {
+      rectReads += 1;
+      return baseGetRect();
+    };
+
+    // D-pad rect is { left: 100, top: 100, width: 120, height: 120 } -> center (160, 160)
+    // 1 pointerdown (North = W) + 5 pointermoves staying in North sector + 1 pointerup
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 160, 120));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 161, 118));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 159, 119));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 162, 117));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 160, 116));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 158, 120));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 158, 120));
+
+    // Trailing browser-synthesized click on the W D-pad button must be suppressed
+    dirButtons.w.dispatchEvent({ type: 'click' });
+
+    assert.equal(rectReads, 1, 'Expected exactly 1 getBoundingClientRect() call for the entire gesture');
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:KeyW', 'keyup:KeyW'],
+      'Expected exactly 1 KeyW press-release cycle without duplicate click pulse',
+    );
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+  });
+
+  it('measures aim pad bounds once across pointerdown + 5 pointermoves', () => {
+    const harness = createTwinStickHarness();
+    const { aimPad } = harness;
+
+    let rectReads = 0;
+    const baseGetRect = aimPad.getBoundingClientRect.bind(aimPad);
+    aimPad.getBoundingClientRect = () => {
+      rectReads += 1;
+      return baseGetRect();
+    };
+
+    // Aim pad rect is { left: 260, top: 100, width: 120, height: 120 } -> center (320, 160)
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerdown', 2, 360, 160));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 2, 362, 158));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 2, 320, 118));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 2, 280, 160));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 2, 320, 202));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 2, 360, 162));
+
+    assert.equal(rectReads, 1, 'Expected exactly 1 getBoundingClientRect() call for aim pad gesture');
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowright']);
+  });
+
+  it('clears cached pad rects on pointerup, pointercancel, lostpointercapture, releaseAllKeys, resize, and orientationchange', () => {
+    const harness = createTwinStickHarness();
+    const { dpad, aimPad, win, controller } = harness;
+
+    let dpadRect = { left: 40, top: 100, width: 120, height: 120 };
+    let aimRect = { left: 260, top: 100, width: 120, height: 120 };
+    let dpadReads = 0;
+    let aimReads = 0;
+
+    dpad.getBoundingClientRect = () => {
+      dpadReads += 1;
+      return dpadRect;
+    };
+    aimPad.getBoundingClientRect = () => {
+      aimReads += 1;
+      return aimRect;
+    };
+
+    // 1. pointerup clears cache -> next gesture re-measures
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 100, 120));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 100, 120));
+    assert.equal(dpadReads, 1);
+
+    // 2. pointercancel clears cache
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 2, 100, 120));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointercancel', 2, 100, 120));
+    assert.equal(dpadReads, 2);
+
+    // 3. lostpointercapture clears cache
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 3, 100, 120));
+    dpad.dispatchEvent(createPositionedPointerEvent('lostpointercapture', 3, 100, 120));
+    assert.equal(dpadReads, 3);
+
+    // 4. releaseAllKeys clears cache
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 4, 100, 120));
+    controller.releaseAllKeys();
+    assert.equal(dpadReads, 4);
+
+    // 5. resize invalidates cached rect mid-gesture so next pointermove re-measures once
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 5, 100, 120));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerdown', 6, 360, 160));
+    assert.equal(dpadReads, 5);
+    assert.equal(aimReads, 1);
+
+    dpadRect = { left: 200, top: 200, width: 120, height: 120 };
+    aimRect = { left: 400, top: 200, width: 120, height: 120 };
+    win.dispatchEvent({ type: 'resize' });
+
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 5, 260, 220));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 5, 260, 218));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 6, 500, 260));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 6, 502, 260));
+    assert.equal(dpadReads, 6, 'Expected single re-measure after resize');
+    assert.equal(aimReads, 2, 'Expected single re-measure after resize');
+
+    // 6. orientationchange invalidates cached rect mid-gesture
+    win.dispatchEvent({ type: 'orientationchange' });
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 5, 260, 220));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 6, 500, 260));
+    assert.equal(dpadReads, 7, 'Expected single re-measure after orientationchange');
+    assert.equal(aimReads, 3, 'Expected single re-measure after orientationchange');
+
+    controller.destroy();
+  });
+
+  it('keeps direct click and keyboard Enter/Space activation working on D-pad buttons', async () => {
+    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const { dirButtons } = harness;
+
+    // Direct click without prior pointer gesture (assistive technology)
+    dirButtons.w.dispatchEvent({ type: 'click' });
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['w']);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Keyboard Enter and Space activation
+    dirButtons.a.dispatchEvent(createKeyEvent('keydown', 'Enter'));
+    dirButtons.a.dispatchEvent(createKeyEvent('keyup', 'Enter'));
+    dirButtons.d.dispatchEvent(createKeyEvent('keydown', ' '));
+    dirButtons.d.dispatchEvent(createKeyEvent('keyup', ' '));
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:KeyW', 'keyup:KeyW', 'keydown:KeyA', 'keyup:KeyA', 'keydown:KeyD', 'keyup:KeyD'],
+    );
+  });
+
+  it('removes backdrop-filter from fullscreen and mobile landscape .dpad and .utility-row in index.astro', () => {
+    const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const fullscreenDpad = source.match(/#emulator-stage:fullscreen\s+\.dpad\s*\{[^}]*\}/);
+    const fullscreenUtility = source.match(/#emulator-stage:fullscreen\s+\.utility-row\s*\{[^}]*\}/);
+    const landscapeBlock = source.match(
+      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*540px\)\s*\{[\s\S]*?@media\s*\(max-width:\s*359px\)/,
+    );
+
+    assert.ok(fullscreenDpad, 'Expected #emulator-stage:fullscreen .dpad rule');
+    assert.ok(fullscreenUtility, 'Expected #emulator-stage:fullscreen .utility-row rule');
+    assert.ok(landscapeBlock, 'Expected mobile landscape media query block');
+
+    assert.doesNotMatch(fullscreenDpad[0], /backdrop-filter/i);
+    assert.doesNotMatch(fullscreenUtility[0], /backdrop-filter/i);
+
+    const landscapeDpad = landscapeBlock[0].match(/\.dpad\s*\{[^}]*\}/);
+    const landscapeUtility = landscapeBlock[0].match(/\.utility-row\s*\{[^}]*\}/);
+    assert.ok(landscapeDpad, 'Expected mobile landscape .dpad rule');
+    assert.ok(landscapeUtility, 'Expected mobile landscape .utility-row rule');
+    assert.doesNotMatch(landscapeDpad[0], /backdrop-filter/i);
+    assert.doesNotMatch(landscapeUtility[0], /backdrop-filter/i);
+  });
+});
+
