@@ -90,6 +90,7 @@
 .globl hud_clear_msg_asm
 .globl room_walls_drawn
 .globl breached_room_hard
+.globl breached_room_id
 .globl redraw_room_floor_art_asm
 .globl update_wall_hardware_asm
 .globl draw_player_early_asm
@@ -910,6 +911,8 @@ reset_room_state::
     call hud_reset_boss_bar_asm
     call hud_clear_msg_asm
     call reset_border_flash_asm
+    ld hl , #breached_room_id
+    ld (hl) , #0xFF
     xor a
     ld hl , #room_walls_drawn
     ld (hl) , a
