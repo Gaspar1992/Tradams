@@ -28,7 +28,6 @@
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
 .globl destroy_obstacles_near_asm
-.globl extract_entity_last_aabb_asm
 .globl _ovl_ent_lx2
 .globl _ovl_ent_ly
 
@@ -788,42 +787,6 @@ _imn_next:
     pop bc
     djnz _imn_loop
     xor a
-ret
-
-;;===============================================================================
-;; MARK_MINES_DIRTY_IF_OVERLAP_ASM
-;; Marks any active enemy or player mine dirty when a cleaned TEntity's last
-;; position overlaps its 2x8 footprint, so stationary mines repaint same-frame.
-;; Input:  HL = cleaned TEntity [x, w, lx, y, h, ly]
-;; Output: None
-;; Preserves: AF, BC, DE, HL, IX, IY
-;;===============================================================================
-mark_mines_dirty_if_overlap_asm::
-    push af
-    ld a  , (enemy_mines_active)
-    push hl
-    ld hl , #player_mines_active
-    or (hl)
-    pop hl
-    jr nz , _mm_active
-    pop af
-    ret
-_mm_active:
-    push bc
-    push de
-    push hl
-    push ix
-    push iy
-    ;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _mh_ly=ly, _mh_ly2=ly+h]
-    call extract_entity_last_aabb_asm
-    ld (_mh_ly) , hl
-    call _mm_scan_body
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 
 ;;===============================================================================

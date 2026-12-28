@@ -246,8 +246,6 @@ object_room_variant:: .db #0
 .globl int_to_string_asm
 .globl draw_sentence
 .globl _ovl_ent_lx2
-.globl _ovl_ent_ly
-.globl extract_entity_last_aabb_asm
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
 .globl check_obstacle_collision_asm
@@ -960,36 +958,6 @@ _col_obj_free:
     call use_object_asm                         ;; USE Object
     pop  bc                                     ;; Recover BC Values
     pop  hl                                     ;; Recover HL Values
-ret
-
-;;===============================================================================
-;; MARK_OBJECTS_DIRTY_IF_OVERLAP_ASM
-;; Input: HL = TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
-;;===============================================================================
-mark_objects_dirty_if_overlap_asm::
-    push af
-    ld a  , (dirty_groups)
-    bit 1 , a
-    jr nz , _mod_ret
-    ld a  , (active_objects_count)
-    or a
-    jr z  , _mod_ret
-    push bc
-    push de
-    push hl
-    push ix
-    push iy
-    call extract_entity_last_aabb_asm
-    ld (_ovl_ent_lx2) , de
-    ld (_ovl_ent_ly)  , hl
-    call _mod_scan_aabb
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-_mod_ret:
-    pop af
 ret
 
 ;;===============================================================================

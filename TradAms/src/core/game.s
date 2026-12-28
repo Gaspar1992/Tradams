@@ -320,6 +320,21 @@ is_any_key_or_joy0_fire_asm:
     jp cpct_isAnyKeyPressed_asm
 
 ;; ============================================================================
+;; _wait_input_release
+;;   Polls VSYNC and keyboard/Joy0 fire state until all keys and Joystick 0
+;;   fire buttons are released.
+;; Inputs: None.
+;; Outputs: A = 0 (Z set); raster_zone = 0.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+_wait_input_release:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _wait_input_release
+ret
+
+;; ============================================================================
 ;; main_menu
 ;;   Stops music, draws the main menu (plus dev tier banner in DEBUG_BUILD),
 ;;   handles 'C' to open the secret codes screen, and starts a run on any key
@@ -336,11 +351,7 @@ main_menu::
 .ifne DEBUG_BUILD
     call debug_menu_draw_asm
 .endif
-_mm_wait_release1:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _mm_wait_release1
+    call _wait_input_release
 menu_bucle:
     call wait_vsync_reset_raster
     ld hl , #menu_entropy_tick
@@ -363,11 +374,7 @@ menu_bucle:
     ld hl , #SEED
     xor (hl)
     ld (hl) , a
-_mm_wait_release2:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _mm_wait_release2
+    call _wait_input_release
     call wait_vsync_reset_raster
     call clear_main_menu
     call initialize_player_asm
@@ -437,11 +444,7 @@ codes_menu_bucle::
     call draw_codes_screen_asm
     ld hl , #code_input_buf
     call draw_codes_input_asm
-_cmb_wait_rel0:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _cmb_wait_rel0
+    call _wait_input_release
 _cmb_loop:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
@@ -510,26 +513,15 @@ _cmb_del:
     ld hl , #code_input_buf
     call draw_codes_input_asm
 _cmb_wait_rel:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _cmb_wait_rel
+    call _wait_input_release
     jp _cmb_loop
 _cmb_submit:
     call apply_secret_code_asm
     call draw_codes_status_asm
     ld b  , #45
-_cmb_wait_status:
-    push bc
-    call wait_vsync_reset_raster
-    pop bc
-    djnz _cmb_wait_status
+    call _wait_vsync_frames
 _cmb_exit:
-_cmb_exit_wait_rel:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _cmb_exit_wait_rel
+    call _wait_input_release
     call wait_vsync_reset_raster
     call clear_screen_asm
     xor a
@@ -689,12 +681,8 @@ level_transition_screen::
     call wait_vsync_reset_raster
     call _set_default_palette
     call draw_level_screen
-    ld b , #60
-_level_wait_loop:
-    push bc
-    call wait_vsync_reset_raster
-    pop bc
-    djnz _level_wait_loop
+    ld b  , #60
+    call _wait_vsync_frames
     call wait_vsync_reset_raster
     call clear_screen_asm
 ret
@@ -838,9 +826,7 @@ _pause_teardown_common:
     call wait_vsync_reset_raster
     call reset_room_state
     call unset_stairs_asm
-    ld hl , #palette_GREEN
-    ld de , #4
-    jp cpct_setPalette_asm
+    jp _set_default_palette
 
 ;; ============================================================================
 ;; pause_restart_prepare_asm
@@ -876,10 +862,7 @@ game_over_bucle::
 _gob_victory:
     call draw_victory_screen
 _go_wait_release1:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _go_wait_release1
+    call _wait_input_release
 _go_wait_press:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
@@ -895,12 +878,7 @@ _go_retry_pressed:
     ld c  , #1                      ;; Return 1 -> quick restart
 _go_wait_release2:
     push bc
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    pop bc
-    jr nz , _go_wait_release2
-    push bc
+    call _wait_input_release
     call wait_vsync_reset_raster
     call clear_screen_asm
     pop bc
@@ -948,6 +926,20 @@ wait_vsync_reset_raster:
     call cpct_waitVSYNC_asm
     xor a
     ld (raster_zone) , a
+ret
+
+;; ============================================================================
+;; _wait_vsync_frames
+;;   Waits for B hardware VSYNC frames (1..255), resetting raster_zone each frame.
+;; Inputs: B = number of VSYNC frames to wait (1..255).
+;; Outputs: A = 0 (Z set); B = 0; raster_zone = 0.
+;; Preserves: C, DE, HL, IX, IY (clobbers AF, B).
+;; ============================================================================
+_wait_vsync_frames:
+    push bc
+    call wait_vsync_reset_raster
+    pop bc
+    djnz _wait_vsync_frames
 ret
 
 ;; ============================================================================
