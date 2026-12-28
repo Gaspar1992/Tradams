@@ -24,6 +24,7 @@
 .globl clean_last_position_entity
 .globl collision_entities_asm
 .globl player_damage_cooldown
+.globl last_damage_source
 .globl player_add_skills_values_asm
 .globl set_damage_cooldown
 .globl dirty_groups
@@ -176,6 +177,8 @@ _bs_telegraph:
     ld a  , (player_damage_cooldown)
     or a
     jr nz , _bs_enter_dive
+    ld a  , #5                      ;; DMG_SRC_BURROWER (ENEMY_BURROWER + 1)
+    ld (last_damage_source) , a
     ld a  , (burrower_dmg)
     neg
     ld e  , a

@@ -106,6 +106,8 @@ player_cooldown:: .db #0
 player_mine_cooldown:: .db #0
 player_damage_cooldown:: .db #0
 player_shot_flags:: .db #0
+;; Last fatal/non-fatal damage source ID (0=none, 1..12=enemy_type+1, 13=BULLET, 14=MINE, 15=SPIKES)
+last_damage_source:: .db #0
 
 SHOT_PIERCE    = #0x01
 SHOT_PARABOLIC = #0x02
@@ -191,6 +193,8 @@ _third_init_loop:
 	ld hl , #player_damage_cooldown
 	ld (hl) , a
 	ld hl , #player_shot_flags
+	ld (hl) , a
+	ld hl , #last_damage_source
 	ld (hl) , a
 	ld hl , #player_dash_timer
 	ld (hl) , a

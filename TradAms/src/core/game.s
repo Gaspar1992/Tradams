@@ -668,6 +668,11 @@ _erc_play_stinger:
     call reset_room_state
     call clear_screen_asm
     call game_over_bucle
+    or a
+    jr z  , _erc_to_menu
+    call pause_restart_prepare_asm
+    jp game_bucle
+_erc_to_menu:
     ld hl , #actual_level
     ld (hl) , #0
 ret
@@ -878,15 +883,29 @@ _go_wait_release1:
 _go_wait_press:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
+    ld hl , #0x0406                 ;; Key_R -> quick restart
+    call cpct_isKeyPressed_asm
+    or a
+    jr nz , _go_retry_pressed
     call is_any_key_or_joy0_fire_asm
-    jr z , _go_wait_press
+    jr z  , _go_wait_press
+    ld c  , #0                      ;; Return 0 -> main_menu
+    jr _go_wait_release2
+_go_retry_pressed:
+    ld c  , #1                      ;; Return 1 -> quick restart
 _go_wait_release2:
+    push bc
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
     call is_any_key_or_joy0_fire_asm
+    pop bc
     jr nz , _go_wait_release2
+    push bc
     call wait_vsync_reset_raster
     call clear_screen_asm
+    pop bc
+    ld a  , c
+    or a
 ret
 
 ;; ============================================================================

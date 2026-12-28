@@ -1092,3 +1092,38 @@ def test_pause_minimap_full_8x8_grid_fits_without_clipping_within_budget(vm: Tra
     t_clear = vm.call("clear_pause_screen")
     assert t_clear < 200_000, f"8x8 clear_pause_screen exceeded 200kT budget: {t_clear}"
     assert vm.read_box_nonzero_count(12, 46, 56, 126) == 0
+
+
+def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm: TradAmsVM) -> None:
+    """Verify draw_game_over_screen renders killer attribution under 200kT and skips invalid source IDs."""
+    vm.write_u8(vm.addr("actual_level"), 6)
+    vm.write_u8(vm.addr("run_rooms_cleared"), 14)
+    vm.write_u8(vm.addr("run_items_collected"), 4)
+
+    # Valid killer ID (8 = OVERLORD): draws title, BY OVERLORD (Y=84..89), stats (Y=98..103), prompt (Y=114..119)
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("last_damage_source"), 8)
+    t_overlord = vm.call("draw_game_over_screen")
+    assert t_overlord < 200_000, f"draw_game_over_screen with killer exceeded 200kT: {t_overlord}"
+    assert vm.read_box_nonzero_count(35, 72, 9, 6) > 0
+    assert vm.read_box_nonzero_count(34, 84, 11, 6) > 0
+    assert vm.read_box_nonzero_count(22, 98, 35, 6) > 0
+    assert vm.read_box_nonzero_count(33, 114, 13, 6) > 0
+
+    # Zero and out-of-range IDs skip the killer row cleanly without reading past _SMS_KILLER_TABLE
+    for invalid_src in (0, 16, 255):
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("last_damage_source"), invalid_src)
+        t_inv = vm.call("draw_game_over_screen")
+        assert t_inv < 200_000, f"draw_game_over_screen (src={invalid_src}) exceeded 200kT: {t_inv}"
+        assert vm.read_box_nonzero_count(0, 84, 80, 6) == 0, (
+            f"Expected blank killer row for last_damage_source={invalid_src}"
+        )
+        assert vm.read_box_nonzero_count(33, 114, 13, 6) > 0
+
+    # Victory screen renders retry prompt on Y=122..127 within budget
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    assert vm.call("draw_victory_screen") < 350_000
+    assert vm.read_box_nonzero_count(33, 122, 13, 6) > 0
+

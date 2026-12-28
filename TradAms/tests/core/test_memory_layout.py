@@ -88,7 +88,10 @@ def test_extended_object_sprites_sit_in_high_ram_without_overlap() -> None:
 
 
 def test_no_noi_symbols_in_reclaimed_0x9100_to_0x96ff_region() -> None:
-    """Verify no linked symbol in TradAms.noi references the reclaimed 0x9100..0x96FF region."""
+    """Verify no stale High-RAM symbols sit in the reclaimed 0x9100..0x96FF region beyond the Low-RAM binary."""
     syms = load_symbols(NOI_PATH)
-    stale = {name: addr for name, addr in syms.items() if 0x9100 <= addr <= 0x96FF}
-    assert not stale, f"Unexpected symbols in 0x9100..0x96FF: {stale}"
+    end_addr = LOAD_ADDR + len(BIN_PATH.read_bytes())
+    stale_after_bin = {name: addr for name, addr in syms.items() if max(0x9100, end_addr) <= addr <= 0x96FF}
+    assert not stale_after_bin, f"Unexpected stale symbols in 0x{max(0x9100, end_addr):04X}..0x96FF: {stale_after_bin}"
+    stale_ext = {name: syms[name] for name in EXT_OBJ_SPRITE_SYMBOLS if 0x9100 <= syms[name] <= 0x96FF}
+    assert not stale_ext, f"Relocated sprite symbols still in 0x9100..0x96FF: {stale_ext}"

@@ -41,6 +41,7 @@ _pec_y2: .db #0
 .globl max_attack_into_screen_asm
 .globl player_position
 .globl player_damage_cooldown
+.globl last_damage_source
 .globl player_add_skills_values_asm
 .globl set_damage_cooldown
 .globl player_shot_flags
@@ -361,6 +362,9 @@ _pec_on_hit:
 	pop bc 								;; Recover BC Values
 	push bc 							;; Save BC Values
 	push hl 							;; Save HL Values
+	call _get_enemy_type_from_def
+	inc a
+	ld (last_damage_source) , a
 	call get_enemy_skills
 	push hl 							;; Save HL Values
 	pop  ix 							;; Recover HL Values into IX

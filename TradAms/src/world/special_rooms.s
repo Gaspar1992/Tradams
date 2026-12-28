@@ -97,6 +97,7 @@ SAFE_SPIKE_SLOTS:
 .globl set_object_screen_asm
 .globl set_priced_object_screen_asm
 .globl player_add_skills_values_asm
+.globl last_damage_source
 .globl player_add_consumables_values_asm
 .globl set_damage_cooldown
 .globl player_position
@@ -844,6 +845,8 @@ _loop_upd_spk:
     djnz _loop_upd_spk
 ret
 _spk_hit_player:
+    ld a  , #15                     ;; DMG_SRC_SPIKES
+    ld (last_damage_source) , a
     ld a  , #2
     ld e  , #-1
     call player_add_skills_values_asm
