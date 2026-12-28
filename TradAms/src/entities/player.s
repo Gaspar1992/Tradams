@@ -149,6 +149,7 @@ SHOT_BOUNCE    = #0x04
 .globl check_solid_enemy_collision_asm
 .globl actual_action
 .globl aim_action
+.globl shop_hover_slot
 .globl trigger_border_flash_asm
 
 .globl number_of_bag_parameters
@@ -402,6 +403,9 @@ _pu_chk_attack:
 	call player_attack
 	jr _pu_chk_mine
 _pu_chk_fire:
+	ld a  , (shop_hover_slot)
+	inc a
+	jr nz , _pu_chk_mine
 	ld a  , (actual_action)
 	bit 4 , a
 	call nz , player_attack
