@@ -7,6 +7,7 @@ import vm from 'node:vm';
 
 import {
   CACHE_PREFIX,
+  PRECACHE_CONCURRENCY,
   RVMPLAYER_CDN_URL,
   generateServiceWorker,
 } from '../scripts/generate-sw.mjs';
@@ -101,6 +102,9 @@ function evaluateServiceWorker(swSource, { caches, fetchImpl, clientsList = [] }
     Set,
     Promise,
     Error,
+    AbortController,
+    setTimeout,
+    clearTimeout,
   });
 
   async function dispatchLifecycle(type) {
@@ -290,10 +294,159 @@ describe('generateServiceWorker and sw.js runtime behavior', () => {
     }
   });
 
-  it('rejects opaque cross-origin CDN responses during install', async () => {
+  it('precaches same-origin assets concurrently and uses cache: default only for hashed /_astro/* bundles', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-parallel-'));
+    try {
+      mkdirSync(join(tempDir, '_astro'), { recursive: true });
+      writeFileSync(join(tempDir, 'index.html'), '<html>portal</html>');
+      writeFileSync(join(tempDir, 'site.webmanifest'), '{}');
+      writeFileSync(join(tempDir, 'favicon.svg'), '<svg/>');
+      writeFileSync(join(tempDir, 'icon-192.png'), 'png192');
+      writeFileSync(join(tempDir, '_astro', 'app.111.js'), 'export const a = 1;');
+      writeFileSync(join(tempDir, '_astro', 'chunk.222.js'), 'export const b = 2;');
+      writeFileSync(join(tempDir, '_astro', 'styles.333.css'), 'body{}');
+      writeFileSync(join(tempDir, '_astro', 'extra.444.css'), 'main{}');
+      writeFileSync(join(tempDir, 'TradAms.dsk'), Buffer.from('MV - CPCEMU Disk-File'));
+
+      const generated = generateServiceWorker({
+        distDir: tempDir,
+        basePath: '/Tradams/',
+        cacheVersionOverride: 'v1.4.0-parallel',
+      });
+      const swSource = readFileSync(generated.swOutputPath, 'utf8');
+      const mockCaches = createMockCacheStorage();
+
+      let inFlight = 0;
+      let maxConcurrency = 0;
+      const cacheModesByUrl = new Map();
+
+      const runtime = evaluateServiceWorker(swSource, {
+        caches: mockCaches,
+        fetchImpl: async (url, init = {}) => {
+          if (url === RVMPLAYER_CDN_URL) {
+            cacheModesByUrl.set(url, init.cache);
+            return makeResponse('window.rvmPlayer_cpc6128 = () => {};', { type: 'cors' });
+          }
+
+          inFlight += 1;
+          if (inFlight > maxConcurrency) {
+            maxConcurrency = inFlight;
+          }
+          cacheModesByUrl.set(url, init.cache);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          inFlight -= 1;
+          return makeResponse(`asset:${url}`, { type: 'basic' });
+        },
+      });
+
+      await runtime.dispatchLifecycle('install');
+
+      assert.ok(maxConcurrency > 1, `Expected concurrent precaching (maxConcurrency > 1), got ${maxConcurrency}`);
+      assert.ok(
+        maxConcurrency <= PRECACHE_CONCURRENCY,
+        `Expected bounded concurrency <= ${PRECACHE_CONCURRENCY}, got ${maxConcurrency}`,
+      );
+
+      // Immutable hashed /_astro/* assets reuse HTTP cache
+      assert.equal(cacheModesByUrl.get('/Tradams/_astro/app.111.js'), 'default');
+      assert.equal(cacheModesByUrl.get('/Tradams/_astro/chunk.222.js'), 'default');
+      assert.equal(cacheModesByUrl.get('/Tradams/_astro/styles.333.css'), 'default');
+      assert.equal(cacheModesByUrl.get('/Tradams/_astro/extra.444.css'), 'default');
+
+      // Mutable unhashed assets retain cache: 'reload'
+      assert.equal(cacheModesByUrl.get('/Tradams/'), 'reload');
+      assert.equal(cacheModesByUrl.get('/Tradams/site.webmanifest'), 'reload');
+      assert.equal(cacheModesByUrl.get('/Tradams/favicon.svg'), 'reload');
+      assert.equal(cacheModesByUrl.get('/Tradams/icon-192.png'), 'reload');
+      assert.equal(cacheModesByUrl.get('/Tradams/TradAms.dsk'), 'reload');
+      assert.equal(runtime.skipWaitingCalled, true);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('completes install and caches same-origin assets when CDN fetch rejects or times out', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-cdn-timeout-'));
+    try {
+      mkdirSync(join(tempDir, '_astro'), { recursive: true });
+      writeFileSync(join(tempDir, 'index.html'), '<html>portal</html>');
+      writeFileSync(join(tempDir, 'site.webmanifest'), '{}');
+      writeFileSync(join(tempDir, '_astro', 'app.111.js'), 'export {};');
+      writeFileSync(join(tempDir, 'TradAms.dsk'), Buffer.from('MV - CPCEMU Disk-File'));
+
+      // Case 1: CDN network error
+      const generatedReject = generateServiceWorker({
+        distDir: tempDir,
+        basePath: '/Tradams/',
+        cacheVersionOverride: 'v1.4.0-cdn-reject',
+      });
+      const rejectCaches = createMockCacheStorage();
+      const rejectRuntime = evaluateServiceWorker(readFileSync(generatedReject.swOutputPath, 'utf8'), {
+        caches: rejectCaches,
+        fetchImpl: async (url) => {
+          if (url === RVMPLAYER_CDN_URL) {
+            throw new Error('CDN unreachable');
+          }
+          return makeResponse(`asset:${url}`, { type: 'basic' });
+        },
+      });
+
+      await rejectRuntime.dispatchLifecycle('install');
+      assert.equal(rejectRuntime.skipWaitingCalled, true);
+      const rejectBucket = rejectCaches.store.get(generatedReject.cacheName);
+      assert.ok(rejectBucket.has('/Tradams/'));
+      assert.ok(rejectBucket.has('/Tradams/site.webmanifest'));
+      assert.ok(rejectBucket.has('/Tradams/_astro/app.111.js'));
+      assert.ok(rejectBucket.has('/Tradams/TradAms.dsk'));
+      assert.equal(rejectBucket.has(RVMPLAYER_CDN_URL), false);
+
+      // Case 2: CDN hangs and hits AbortController timeout
+      const generatedTimeout = generateServiceWorker({
+        distDir: tempDir,
+        basePath: '/Tradams/',
+        cacheVersionOverride: 'v1.4.0-cdn-timeout',
+        cdnPrecacheTimeoutMs: 25,
+      });
+      const timeoutCaches = createMockCacheStorage();
+      let cdnAbortObserved = false;
+      const timeoutRuntime = evaluateServiceWorker(readFileSync(generatedTimeout.swOutputPath, 'utf8'), {
+        caches: timeoutCaches,
+        fetchImpl: async (url, init = {}) => {
+          if (url === RVMPLAYER_CDN_URL) {
+            assert.ok(init.signal, 'Expected AbortSignal for CDN precache fetch');
+            return await new Promise((_, reject) => {
+              init.signal.addEventListener(
+                'abort',
+                () => {
+                  cdnAbortObserved = true;
+                  reject(new Error('Aborted due to timeout'));
+                },
+                { once: true },
+              );
+            });
+          }
+          return makeResponse(`asset:${url}`, { type: 'basic' });
+        },
+      });
+
+      await timeoutRuntime.dispatchLifecycle('install');
+      assert.equal(cdnAbortObserved, true);
+      assert.equal(timeoutRuntime.skipWaitingCalled, true);
+      const timeoutBucket = timeoutCaches.store.get(generatedTimeout.cacheName);
+      assert.ok(timeoutBucket.has('/Tradams/'));
+      assert.ok(timeoutBucket.has('/Tradams/_astro/app.111.js'));
+      assert.ok(timeoutBucket.has('/Tradams/TradAms.dsk'));
+      assert.equal(timeoutBucket.has(RVMPLAYER_CDN_URL), false);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects opaque cross-origin CDN responses from Cache Storage during install and fetch', async () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-opaque-'));
     try {
       writeFileSync(join(tempDir, 'index.html'), '<html></html>');
+      writeFileSync(join(tempDir, 'TradAms.dsk'), Buffer.from('MV - CPCEMU Disk-File'));
       const generated = generateServiceWorker({
         distDir: tempDir,
         basePath: '/Tradams/',
@@ -304,7 +457,8 @@ describe('generateServiceWorker and sw.js runtime behavior', () => {
 
       const runtime = evaluateServiceWorker(swSource, {
         caches: mockCaches,
-        fetchImpl: async (url) => {
+        fetchImpl: async (reqOrUrl) => {
+          const url = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
           if (url === RVMPLAYER_CDN_URL) {
             return makeResponse('', { status: 0, type: 'opaque' });
           }
@@ -312,9 +466,23 @@ describe('generateServiceWorker and sw.js runtime behavior', () => {
         },
       });
 
-      await assert.rejects(() => runtime.dispatchLifecycle('install'), /Failed to precache CORS asset/);
+      await runtime.dispatchLifecycle('install');
+      assert.equal(runtime.skipWaitingCalled, true);
       const bucket = mockCaches.store.get(generated.cacheName);
-      assert.equal(bucket?.has(RVMPLAYER_CDN_URL) ?? false, false);
+      assert.ok(bucket.has('/Tradams/'));
+      assert.ok(bucket.has('/Tradams/TradAms.dsk'));
+      assert.equal(bucket.has(RVMPLAYER_CDN_URL), false);
+
+      // Runtime fetch must also never store an opaque CDN response in Cache Storage
+      const cdnFetch = runtime.dispatchFetch({
+        method: 'GET',
+        mode: 'cors',
+        url: RVMPLAYER_CDN_URL,
+      });
+      assert.equal(cdnFetch.responded, true);
+      const cdnResp = await cdnFetch.responsePromise;
+      assert.equal(cdnResp.type, 'opaque');
+      assert.equal(bucket.has(RVMPLAYER_CDN_URL), false);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -357,5 +525,8 @@ describe('client Service Worker helpers and BaseLayout wiring', () => {
     assert.match(layout, /script-src 'self' https:\/\/cdn\.rvmplayer\.org 'wasm-unsafe-eval' blob:/);
     assert.match(layout, /import \{ registerTradamsServiceWorker \} from '\.\.\/utils\/serviceWorker';/);
     assert.doesNotMatch(layout, /<script[^>]*is:inline[^>]*>[\s\S]*registerTradamsServiceWorker/);
+    assert.match(layout, /window\.addEventListener\('load',\s*scheduleServiceWorkerRegistration/);
+    assert.match(layout, /requestIdleCallback/);
+    assert.match(layout, /setTimeout/);
   });
 });
