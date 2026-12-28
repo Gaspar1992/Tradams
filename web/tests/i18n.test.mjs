@@ -124,6 +124,17 @@ describe('i18n dictionary parity and interpolation', () => {
     );
   });
 
+  it('keeps the dynamically referenced action.* translation keys defined in both locales', () => {
+    const coreActionIds = ['up', 'down', 'left', 'right', 'shoot', 'mine', 'dash', 'pause'];
+    for (const actionId of coreActionIds) {
+      const key = `action.${actionId}`;
+      assert.ok(key in TRANSLATIONS.es, `Expected Spanish translation for ${key}`);
+      assert.ok(key in TRANSLATIONS.en, `Expected English translation for ${key}`);
+      assert.equal(TRANSLATIONS.es[key], getActionLabel(actionId, 'es'));
+      assert.equal(TRANSLATIONS.en[key], getActionLabel(actionId, 'en'));
+    }
+  });
+
   it('provides localized action labels in controlsConfig without mutating ACTIONS', () => {
     for (const action of ACTIONS) {
       assert.equal(getActionLabel(action.id, 'es'), action.label);

@@ -43,29 +43,10 @@ const ES_TRANSLATIONS = {
   // Boot phases
   'boot.starting': 'Iniciando Amstrad CPC 6128...',
   'boot.restarting': 'Reiniciando Amstrad CPC 6128...',
-  'boot.loadingDisk': 'Cargando disco TradAms.dsk...',
   'boot.running': 'Ejecutando run"tradams...',
   'boot.syncing': 'Sincronizando audio y teclado...',
-  'boot.readyAnnounce': 'Emulador Amstrad CPC 6128 listo. Teclado y audio activos.',
 
   // Virtual gamepad
-  'vpad.sectionAria': 'Controles táctiles virtuales',
-  'vpad.dpadAria': 'Cruceta direccional WASD',
-  'vpad.upAria': 'Arriba (W)',
-  'vpad.leftAria': 'Izquierda (A)',
-  'vpad.rightAria': 'Derecha (D)',
-  'vpad.downAria': 'Abajo (S)',
-  'vpad.actionsAria': 'Botones de acción',
-  'vpad.shootAria': 'Disparar (SPACE)',
-  'vpad.shootSub': 'Disparar',
-  'vpad.mineAria': 'Colocar mina (E)',
-  'vpad.mineSub': 'Mina',
-  'vpad.dashAria': 'Dash defensivo (Q)',
-  'vpad.dashSub': 'Dash',
-  'vpad.pauseAria': 'Pausa y minimapa (ESC)',
-  'vpad.pauseSub': 'Pausa',
-  'vpad.codeAria': 'Introducir código en menú (C)',
-  'vpad.codeSub': 'Código',
   'vpad.shownAnnounce': 'Controles táctiles mostrados.',
   'vpad.hiddenAnnounce': 'Controles táctiles ocultos.',
 
@@ -76,14 +57,10 @@ const ES_TRANSLATIONS = {
   'toolbar.restart': 'Reiniciar CPC',
   'toolbar.pause': 'Pausar / Minimapa (P)',
   'toolbar.fullscreenEnter': 'Pantalla Completa',
-  'toolbar.fullscreenExit': 'Salir de Pantalla Completa',
   'toolbar.downloadDsk': 'Descargar .DSK',
   'toolbar.downloadCdt': 'Descargar .CDT',
   'toolbar.changelogCount': 'Ver Evolutivo ({count} Releases)',
   'toolbar.touchControls': 'Controles Táctiles',
-  'toolbar.hintPrefix': 'Atajo en pantalla completa:',
-  'toolbar.hintOr': 'o',
-  'toolbar.hintSuffix': 'para Pausa & minimapa · El foco vuelve automáticamente al juego',
 
   // Restart dialog
   'restart.title': '¿Reiniciar el Amstrad CPC?',
@@ -156,10 +133,6 @@ const ES_TRANSLATIONS = {
   'modal.gamepadNote': 'El stick izquierdo y la cruceta (D-Pad) controlan el movimiento automáticamente.',
   'modal.reset': 'Restablecer',
   'modal.save': 'Guardar',
-  'modal.pressKey': 'Pulsa tecla...',
-  'modal.pressButton': 'Pulsa botón...',
-  'modal.changeKeyAria': 'Cambiar tecla para {action}',
-  'modal.changeButtonAria': 'Cambiar botón de mando para {action}',
   'modal.openedAnnounce': 'Modal de configuración de controles abierto.',
   'modal.savedAnnounce': 'Configuración de controles guardada.',
   'modal.resetFeedback': 'Controles restablecidos a los valores por defecto (QWERTY).',
@@ -220,7 +193,6 @@ const ES_TRANSLATIONS = {
 
   // Emulator a11y & runtime announcements
   'emu.canvasAria': 'Pantalla interactiva del emulador Amstrad CPC 6128 TradAms',
-  'emu.logoAria': 'Iniciar emulador Amstrad CPC 6128',
   'emu.logoActivated': 'Emulador Amstrad CPC 6128 activado.',
   'emu.volumeAria': 'Volumen del emulador Amstrad CPC',
   'emu.ctrlPause': 'Pausar emulador',
@@ -246,7 +218,6 @@ const ES_TRANSLATIONS = {
   'emu.focusIdleAnnounce': 'Pulsa Jugar en CPC 6128 para iniciar el emulador.',
   'emu.focusBootingAnnounce': 'El emulador Amstrad CPC 6128 se está iniciando.',
   'emu.pauseToggledAnnounce': 'Pausa y minimapa alternados (tecla P).',
-  'emu.fullscreenExitUnsupported': 'Tu navegador no permite salir de pantalla completa desde este botón.',
   'emu.fullscreenUnsupported': 'Tu navegador no admite el modo de pantalla completa.',
   'emu.fullscreenError': 'No se pudo cambiar el modo de pantalla completa en este navegador.',
 } as const;
@@ -288,29 +259,10 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   // Boot phases
   'boot.starting': 'Starting Amstrad CPC 6128...',
   'boot.restarting': 'Restarting Amstrad CPC 6128...',
-  'boot.loadingDisk': 'Loading TradAms.dsk disk...',
   'boot.running': 'Running run"tradams...',
   'boot.syncing': 'Syncing audio and keyboard...',
-  'boot.readyAnnounce': 'Amstrad CPC 6128 emulator ready. Keyboard and audio active.',
 
   // Virtual gamepad
-  'vpad.sectionAria': 'Virtual touch controls',
-  'vpad.dpadAria': 'WASD directional pad',
-  'vpad.upAria': 'Up (W)',
-  'vpad.leftAria': 'Left (A)',
-  'vpad.rightAria': 'Right (D)',
-  'vpad.downAria': 'Down (S)',
-  'vpad.actionsAria': 'Action buttons',
-  'vpad.shootAria': 'Shoot (SPACE)',
-  'vpad.shootSub': 'Shoot',
-  'vpad.mineAria': 'Place mine (E)',
-  'vpad.mineSub': 'Mine',
-  'vpad.dashAria': 'Defensive dash (Q)',
-  'vpad.dashSub': 'Dash',
-  'vpad.pauseAria': 'Pause and minimap (ESC)',
-  'vpad.pauseSub': 'Pause',
-  'vpad.codeAria': 'Enter code in menu (C)',
-  'vpad.codeSub': 'Code',
   'vpad.shownAnnounce': 'Touch controls shown.',
   'vpad.hiddenAnnounce': 'Touch controls hidden.',
 
@@ -321,14 +273,10 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'toolbar.restart': 'Restart CPC',
   'toolbar.pause': 'Pause / Minimap (P)',
   'toolbar.fullscreenEnter': 'Fullscreen',
-  'toolbar.fullscreenExit': 'Exit Fullscreen',
   'toolbar.downloadDsk': 'Download .DSK',
   'toolbar.downloadCdt': 'Download .CDT',
   'toolbar.changelogCount': 'View Changelog ({count} Releases)',
   'toolbar.touchControls': 'Touch Controls',
-  'toolbar.hintPrefix': 'Fullscreen shortcut:',
-  'toolbar.hintOr': 'or',
-  'toolbar.hintSuffix': 'for Pause & minimap · Focus returns automatically to the game',
 
   // Restart dialog
   'restart.title': 'Restart the Amstrad CPC?',
@@ -401,10 +349,6 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'modal.gamepadNote': 'The left stick and D-Pad control movement automatically.',
   'modal.reset': 'Reset',
   'modal.save': 'Save',
-  'modal.pressKey': 'Press key...',
-  'modal.pressButton': 'Press button...',
-  'modal.changeKeyAria': 'Change key for {action}',
-  'modal.changeButtonAria': 'Change gamepad button for {action}',
   'modal.openedAnnounce': 'Controls configuration modal opened.',
   'modal.savedAnnounce': 'Controls configuration saved.',
   'modal.resetFeedback': 'Controls reset to default values (QWERTY).',
@@ -465,7 +409,6 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
 
   // Emulator a11y & runtime announcements
   'emu.canvasAria': 'Interactive Amstrad CPC 6128 TradAms emulator screen',
-  'emu.logoAria': 'Start Amstrad CPC 6128 emulator',
   'emu.logoActivated': 'Amstrad CPC 6128 emulator activated.',
   'emu.volumeAria': 'Amstrad CPC emulator volume',
   'emu.ctrlPause': 'Pause emulator',
@@ -491,7 +434,6 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'emu.focusIdleAnnounce': 'Press Play on CPC 6128 to start the emulator.',
   'emu.focusBootingAnnounce': 'The Amstrad CPC 6128 emulator is starting.',
   'emu.pauseToggledAnnounce': 'Pause and minimap toggled (P key).',
-  'emu.fullscreenExitUnsupported': 'Your browser does not allow exiting fullscreen from this button.',
   'emu.fullscreenUnsupported': 'Your browser does not support fullscreen mode.',
   'emu.fullscreenError': 'Could not toggle fullscreen mode in this browser.',
 };
