@@ -8,6 +8,7 @@
 .globl TradamsMina_0
 .globl player_position
 .globl player_damage_cooldown
+.globl last_damage_source
 .globl player_add_skills_values_asm
 .globl set_damage_cooldown
 .globl mine_check_enemy_contact_asm
@@ -318,6 +319,8 @@ _eh_check_player:
     jr z  , _eh_expire
     push bc
     push ix
+    ld a  , #13                     ;; DMG_SRC_BULLET
+    ld (last_damage_source) , a
     ld a  , #2
     ld e  , #-1
     call player_add_skills_values_asm
@@ -952,6 +955,8 @@ _pm_pdy_ok:
     cp #29
     ret nc
     push iy
+    ld a  , #14                     ;; DMG_SRC_MINE
+    ld (last_damage_source) , a
     ld a  , #2
     ld e  , #-2
     call player_add_skills_values_asm

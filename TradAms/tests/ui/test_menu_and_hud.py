@@ -1116,7 +1116,7 @@ def test_boss_hp_bar_renders_zero_fill_on_overkill_frame(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0
 def test_seed_xx_renders_on_pause_game_over_and_victory_and_clears_cleanly(vm: TradAmsVM) -> None:
-    """Verify SEED XX renders exact CharSet glyphs on Pause (35,62), Game Over (36,100), and Victory (36,114)."""
+    """Verify SEED XX renders exact CharSet glyphs on Pause (35,62), Game Over (36,106), and Victory (36,114)."""
     charset_addr = vm.addr("CharSet")
 
     def assert_seed_glyphs(m: TradAmsVM, x_start: int, y_start: int, seed_val: int) -> None:
@@ -1143,11 +1143,11 @@ def test_seed_xx_renders_on_pause_game_over_and_victory_and_clears_cleanly(vm: T
         assert vm.call("clear_pause_screen") < 200_000
         assert vm.read_box_nonzero_count(35, 62, 7, 6) == 0
 
-        # 2. Game Over screen (X=36, Y=100)
+        # 2. Game Over screen (X=36, Y=106)
         vm.call("clear_screen_asm")
         vm.write_u8(vm.addr("run_seed"), seed_val)
         assert vm.call("draw_game_over_screen") < 350_000
-        assert_seed_glyphs(vm, 36, 100, seed_val)
+        assert_seed_glyphs(vm, 36, 106, seed_val)
 
         # 3. Victory screen (X=36, Y=114)
         vm.call("clear_screen_asm")
@@ -1156,4 +1156,36 @@ def test_seed_xx_renders_on_pause_game_over_and_victory_and_clears_cleanly(vm: T
         vm.write_u8(vm.addr("run_seed"), seed_val)
         assert vm.call("draw_victory_screen") < 450_000
         assert_seed_glyphs(vm, 36, 114, seed_val)
+def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm: TradAmsVM) -> None:
+    """Verify draw_game_over_screen renders killer attribution under 200kT and skips invalid source IDs."""
+    vm.write_u8(vm.addr("actual_level"), 6)
+    vm.write_u8(vm.addr("run_rooms_cleared"), 14)
+    vm.write_u8(vm.addr("run_items_collected"), 4)
+
+    # Valid killer ID (8 = OVERLORD): draws title, BY OVERLORD (Y=84..89), stats (Y=98..103), prompt (Y=114..119)
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("last_damage_source"), 8)
+    t_overlord = vm.call("draw_game_over_screen")
+    assert t_overlord < 200_000, f"draw_game_over_screen with killer exceeded 200kT: {t_overlord}"
+    assert vm.read_box_nonzero_count(35, 72, 9, 6) > 0
+    assert vm.read_box_nonzero_count(34, 84, 11, 6) > 0
+    assert vm.read_box_nonzero_count(22, 98, 35, 6) > 0
+    assert vm.read_box_nonzero_count(33, 114, 13, 6) > 0
+
+    # Zero and out-of-range IDs skip the killer row cleanly without reading past _SMS_KILLER_TABLE
+    for invalid_src in (0, 16, 255):
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("last_damage_source"), invalid_src)
+        t_inv = vm.call("draw_game_over_screen")
+        assert t_inv < 200_000, f"draw_game_over_screen (src={invalid_src}) exceeded 200kT: {t_inv}"
+        assert vm.read_box_nonzero_count(0, 84, 80, 6) == 0, (
+            f"Expected blank killer row for last_damage_source={invalid_src}"
+        )
+        assert vm.read_box_nonzero_count(33, 114, 13, 6) > 0
+
+    # Victory screen renders retry prompt on Y=122..127 within budget
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    assert vm.call("draw_victory_screen") < 350_000
+    assert vm.read_box_nonzero_count(33, 122, 13, 6) > 0
 

@@ -1497,4 +1497,146 @@ def test_main_menu_honors_seed_locked_clears_lock_and_seeds_xsp40(vm: TradAmsVM)
     assert locku == 0
 
 
+def test_game_over_bucle_quick_restart_and_menu_exit(vm: TradAmsVM) -> None:
+    """Verify game_over_bucle returns 1 on Key_R (with entry debounce) and 0 on Joy0_Fire1 or non-R keys."""
+    cases = [
+        (0x0406, 0x0406, 1),  # Held R on entry -> debounced -> fresh R -> retry (A=1)
+        (0x1009, 0x1009, 0),  # Joy0_Fire1 -> menu exit (A=0)
+        (0x8005, 0x8005, 0),  # Key_Space -> menu exit (A=0)
+    ]
+    for entry_code, press_code, expected_ret in cases:
+        matrix = [0xFF] * 10
+        selected_row = 0
+        vsync_ticks = 0
+
+        def set_matrix_for_tick(
+            tick: int, ec: int = entry_code, pc: int = press_code
+        ) -> None:
+            for i in range(10):
+                matrix[i] = 0xFF
+            # ticks 1..2: held key on entry (must wait in _go_wait_release1)
+            # ticks 3..4: all released (enters _go_wait_press)
+            # ticks 5..6: target key pressed (enters _go_wait_release2)
+            # ticks 7+:   all released (clears screen and returns A)
+            if tick in (1, 2):
+                matrix[ec & 0xFF] &= (~((ec >> 8) & 0xFF)) & 0xFF
+            elif tick in (5, 6):
+                matrix[pc & 0xFF] &= (~((pc >> 8) & 0xFF)) & 0xFF
+
+        def on_out(port: int, val: int) -> None:
+            nonlocal selected_row
+            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+                selected_row = val & 0x0F
+
+        def on_in(port: int) -> int:
+            nonlocal vsync_ticks
+            hi = port >> 8
+            if hi == 0xF5:
+                vsync_ticks += 1
+                set_matrix_for_tick(vsync_ticks)
+                return 0xFF
+            if hi == 0xF4 and 0 <= selected_row < 10:
+                return matrix[selected_row]
+            return 0xFF
+
+        vm.write_u8(vm.addr("last_damage_source"), 2)  # ROBOT
+        vm.cpu.set_output_callback(on_out)
+        vm.cpu.set_input_callback(on_in)
+        vm.call("game_over_bucle", max_ticks=5_000_000)
+
+        assert vsync_ticks >= 7, (
+            f"game_over_bucle returned too early for 0x{press_code:04X} (ticks={vsync_ticks})"
+        )
+        assert vm.cpu.a == expected_ret, (
+            f"Expected A={expected_ret} for 0x{press_code:04X}, got {vm.cpu.a}"
+        )
+
+
+def test_pause_restart_prepare_preserves_tier_and_clears_damage_source(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm keeps max_unlocked_tier while resetting run state and last_damage_source."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("max_unlocked_tier"), 3)
+    vm.write_u8(vm.addr("actual_level"), 7)
+    vm.write_u8(vm.addr("last_damage_source"), 8)  # OVERLORD
+
+    vm.call("pause_restart_prepare_asm")
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 3
+    assert vm.read_u8(vm.addr("actual_level")) == 0
+    assert vm.read_u8(vm.addr("last_damage_source")) == 0
+
+
+def test_last_damage_source_tracks_contact_burrower_bullet_mine_and_spikes(vm: TradAmsVM) -> None:
+    """Verify all five fatal damage sites record the expected last_damage_source ID."""
+    # 1. Enemy contact: Robot (type 1 -> ID 2) and Mole (type 11 -> ID 12)
+    for enemy_type, expected_src in ((1, 2), (11, 12)):
+        vm.call("initialize_player_asm")
+        assert vm.read_u8(vm.addr("last_damage_source")) == 0
+        vm.call("reset_enemies_room_asm")
+        vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, enemy_type, 0])
+        vm.write_u8(vm.addr("enemy_phase"), 0)
+        vm.call("get_enemy_position", bc=0)
+        vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
+        vm.call("get_enemy_skills", bc=0)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+        vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
+        vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+        vm.call("player_enemies_collision_asm")
+        assert vm.read_u8(vm.addr("last_damage_source")) == expected_src
+
+    # 2. Burrower emerge strike (_bs_telegraph -> ID 5)
+    vm.call("initialize_player_asm")
+    vm.call("set_burrower_boss_asm")
+    vm.call("get_enemy_position", bc=0)
+    boss_pos = vm.cpu.hl
+    vm.write_entity(boss_pos, x=36, w=12, y=80, h=48, lx=36, ly=80)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.write_u8(vm.addr("burrower_phase"), 3)  # BURROWER_PHASE_TELEGRAPH
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("burrower_state_machine", bc=0)
+    assert vm.read_u8(vm.addr("last_damage_source")) == 5
+
+    # 3. Enemy bullet hit (update_enemy_hazards_asm -> ID 13)
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16, lx=40, ly=92)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    hz = vm.addr("enemy_hazards")
+    # [0]=type(1=bullet), [1]=vx(1), [2]=vy(0), [3]=ttl(20), [4..9]=TEntity(x,w,lx,y,h,ly)
+    vm.write_bytes(hz, [1, 1, 0, 20, 39, 2, 39, 94, 4, 94])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("last_damage_source")) == 13
+
+    # 4. Mine blast hit (detonate_mine_at_asm via update_player_mines_asm -> ID 14)
+    vm.call("initialize_player_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16, lx=40, ly=92)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    pm = vm.addr("player_mines")
+    # [0]=active(1), [1]=timer(1), [2..7]=TEntity(x,w,lx,y,h,ly)
+    vm.write_bytes(pm, [1, 1, 40, 2, 40, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.call("update_player_mines_asm")
+    assert vm.read_u8(vm.addr("last_damage_source")) == 14
+
+    # 5. Room spikes hit (_spk_hit_player via update_special_room_asm -> ID 15)
+    vm.call("initialize_player_asm")
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.call("setup_room_spikes_asm")
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    safe_slots = (
+        (16, 68), (60, 68), (16, 136), (60, 136),
+        (28, 84), (48, 84), (28, 124), (48, 124),
+    )
+    for sx, sy in safe_slots:
+        vm.write_entity(vm.addr("player_position"), x=sx, w=4, y=sy, h=16, lx=sx, ly=sy)
+        vm.call("update_special_room_asm")
+        if vm.read_u8(vm.addr("last_damage_source")) == 15:
+            break
+    assert vm.read_u8(vm.addr("last_damage_source")) == 15
 

@@ -94,3 +94,5 @@ def test_no_noi_symbols_in_reclaimed_0x9100_to_0x96ff_region() -> None:
     assert end_addr < LOW_RAM_CEILING
     stale = {name: addr for name, addr in syms.items() if end_addr <= addr < LOW_RAM_CEILING}
     assert not stale, f"Unexpected stale symbols in [0x{end_addr:04X}..0x{LOW_RAM_CEILING - 1:04X}]: {stale}"
+    stale_ext = {name: syms[name] for name in EXT_OBJ_SPRITE_SYMBOLS if 0x9100 <= syms[name] <= 0x96FF}
+    assert not stale_ext, f"Relocated sprite symbols still in 0x9100..0x96FF: {stale_ext}"
