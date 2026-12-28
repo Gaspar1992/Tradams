@@ -1648,3 +1648,350 @@ describe('touch layout preference serialization and panel application', () => {
     assert.equal(classicWrapNode.hidden, true);
   });
 });
+
+function createInstrumentedDpadHarness(initialRect = { left: 100, top: 100, width: 120, height: 120 }) {
+  let currentRect = initialRect;
+  let rectReadCount = 0;
+  let dpadClassWriteCount = 0;
+  let thumbTransformWriteCount = 0;
+  let indicatorClassWriteCount = 0;
+  let indicatorAttrWriteCount = 0;
+  let datasetReadCount = 0;
+
+  const target = new MockEventTarget();
+  const classes = new Set();
+  const capturedPointers = [];
+
+  let thumbTransform = 'translate(0px, 0px)';
+  const thumb = {
+    style: {
+      get transform() {
+        return thumbTransform;
+      },
+      set transform(value) {
+        thumbTransformWriteCount += 1;
+        thumbTransform = value;
+      },
+    },
+  };
+
+  const makeIndicator = (rawDataset) => {
+    const indClasses = new Set();
+    const attrs = new Map();
+    const dataset = new Proxy(rawDataset, {
+      get(obj, prop, receiver) {
+        datasetReadCount += 1;
+        return Reflect.get(obj, prop, receiver);
+      },
+    });
+    return {
+      dataset,
+      classes: indClasses,
+      attrs,
+      classList: {
+        add(token) {
+          indicatorClassWriteCount += 1;
+          indClasses.add(token);
+        },
+        remove(token) {
+          indicatorClassWriteCount += 1;
+          indClasses.delete(token);
+        },
+      },
+      setAttribute(name, value) {
+        indicatorAttrWriteCount += 1;
+        attrs.set(name, String(value));
+      },
+    };
+  };
+
+  const indicators = {
+    w: makeIndicator({ dpadKey: 'w' }),
+    a: makeIndicator({ dpadKey: 'a' }),
+    s: makeIndicator({ dpadKey: 's' }),
+    d: makeIndicator({ dpadKey: 'd' }),
+    nw: makeIndicator({ dpadDir: 'nw' }),
+    ne: makeIndicator({ dpadDir: 'ne' }),
+    sw: makeIndicator({ dpadDir: 'sw' }),
+    se: makeIndicator({ dpadDir: 'se' }),
+  };
+
+  const dpad = {
+    classes,
+    capturedPointers,
+    thumb,
+    indicators,
+    classList: {
+      add(token) {
+        dpadClassWriteCount += 1;
+        classes.add(token);
+      },
+      remove(token) {
+        dpadClassWriteCount += 1;
+        classes.delete(token);
+      },
+    },
+    getBoundingClientRect() {
+      rectReadCount += 1;
+      return currentRect;
+    },
+    querySelector(selector) {
+      if (selector === '[data-dpad-thumb]') return thumb;
+      return null;
+    },
+    querySelectorAll() {
+      return Object.values(indicators);
+    },
+    setPointerCapture(pointerId) {
+      capturedPointers.push(pointerId);
+    },
+    addEventListener: target.addEventListener.bind(target),
+    removeEventListener: target.removeEventListener.bind(target),
+    dispatchEvent: target.dispatchEvent.bind(target),
+  };
+
+  const panelTarget = new MockEventTarget();
+  const panel = {
+    hidden: false,
+    querySelector(selector) {
+      if (selector === '[data-virtual-dpad]') return dpad;
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    addEventListener: panelTarget.addEventListener.bind(panelTarget),
+    removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
+    dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
+  };
+
+  const dispatchedEvents = [];
+  const canvasTarget = {
+    dispatchEvent(event) {
+      dispatchedEvents.push(event);
+      return true;
+    },
+  };
+
+  const winListeners = new Map();
+  const winTarget = new MockEventTarget();
+  const win = {
+    matchMedia: () => ({ matches: true }),
+    navigator: { maxTouchPoints: 5 },
+    addEventListener(type, listener) {
+      winTarget.addEventListener(type, listener);
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) {
+      winTarget.removeEventListener(type, listener);
+      winListeners.get(type)?.delete(listener);
+    },
+    dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
+  };
+
+  const docTarget = new MockEventTarget();
+  const doc = {
+    hidden: false,
+    addEventListener: docTarget.addEventListener.bind(docTarget),
+    removeEventListener: docTarget.removeEventListener.bind(docTarget),
+    dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
+  };
+
+  const controller = createVirtualGamepadController({
+    panel,
+    getEventTarget: () => canvasTarget,
+    win,
+    doc,
+    storage: createMockStorage(),
+    EventCtor: MockKeyboardEvent,
+  });
+
+  return {
+    dpad,
+    panel,
+    win,
+    winListeners,
+    doc,
+    dispatchedEvents,
+    controller,
+    setRect(nextRect) {
+      currentRect = nextRect;
+    },
+    counts: {
+      get rectReads() {
+        return rectReadCount;
+      },
+      get dpadClassWrites() {
+        return dpadClassWriteCount;
+      },
+      get thumbTransformWrites() {
+        return thumbTransformWriteCount;
+      },
+      get indicatorClassWrites() {
+        return indicatorClassWriteCount;
+      },
+      get indicatorAttrWrites() {
+        return indicatorAttrWriteCount;
+      },
+      get datasetReads() {
+        return datasetReadCount;
+      },
+      reset() {
+        rectReadCount = 0;
+        dpadClassWriteCount = 0;
+        thumbTransformWriteCount = 0;
+        indicatorClassWriteCount = 0;
+        indicatorAttrWriteCount = 0;
+        datasetReadCount = 0;
+      },
+    },
+  };
+}
+
+describe('D-pad geometry caching and redundant pointermove DOM update skipping', () => {
+  it('calls getBoundingClientRect once per drag across many pointermove events and refreshes on resize/scroll', () => {
+    const harness = createInstrumentedDpadHarness({ left: 100, top: 100, width: 120, height: 120 });
+    const { dpad, win, counts, controller } = harness;
+
+    // Indicators are pre-parsed during controller creation; no dataset reads should occur during drag.
+    assert.ok(counts.datasetReads > 0);
+    counts.reset();
+
+    // Start drag at North (center = 160, 160)
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 160, 120));
+    assert.equal(counts.rectReads, 1);
+    assert.deepEqual(controller.getActiveKeyIds(), ['w']);
+
+    // 20 pointermoves across directions during the same drag -> zero additional getBoundingClientRect calls
+    for (let i = 0; i < 10; i += 1) {
+      dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 160 + i, 120));
+    }
+    for (let i = 0; i < 10; i += 1) {
+      dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 195, 160 + i));
+    }
+    assert.equal(counts.rectReads, 1);
+    assert.equal(counts.datasetReads, 0);
+
+    // Mid-drag resize invalidates cache -> next pointermove reads fresh rect once and re-caches it
+    harness.setRect({ left: 200, top: 100, width: 120, height: 120 }); // new center = (260, 160)
+    win.dispatchEvent({ type: 'resize' });
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 220, 160)); // West of new center
+    assert.equal(counts.rectReads, 2);
+    assert.deepEqual(controller.getActiveKeyIds(), ['a']);
+
+    // Subsequent moves reuse refreshed rect
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 221, 160));
+    assert.equal(counts.rectReads, 2);
+
+    // Mid-drag scroll invalidates cache -> next pointermove reads fresh rect once
+    harness.setRect({ left: 200, top: 200, width: 120, height: 120 }); // new center = (260, 260)
+    win.dispatchEvent({ type: 'scroll' });
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 260, 300)); // South of new center
+    assert.equal(counts.rectReads, 3);
+    assert.deepEqual(controller.getActiveKeyIds(), ['s']);
+
+    // Release pointer clears cache -> next drag reads fresh rect once
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 260, 300));
+    assert.equal(counts.rectReads, 3);
+
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 2, 260, 220));
+    assert.equal(counts.rectReads, 4);
+    assert.deepEqual(controller.getActiveKeyIds(), ['w']);
+
+    // Destroy detaches resize and scroll listeners
+    controller.destroy();
+    assert.equal(harness.winListeners.get('resize')?.size ?? 0, 0);
+    assert.equal(harness.winListeners.get('scroll')?.size ?? 0, 0);
+  });
+
+  it('does not cache zero-size rects when hidden and recovers once dimensions become positive', () => {
+    const harness = createInstrumentedDpadHarness({ left: 0, top: 0, width: 0, height: 0 });
+    const { dpad, counts, controller } = harness;
+    counts.reset();
+
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 50, 10));
+    assert.equal(counts.rectReads, 1);
+    assert.deepEqual(controller.getActiveKeyIds(), []);
+
+    // Still zero-size on move -> retries rather than using a stale cached 0x0 geometry
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 50, 10));
+    assert.equal(counts.rectReads, 2);
+    assert.deepEqual(controller.getActiveKeyIds(), []);
+
+    // Panel becomes visible with valid bounds -> caches and resolves normally
+    harness.setRect({ left: 100, top: 100, width: 120, height: 120 });
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 160, 120));
+    assert.equal(counts.rectReads, 3);
+    assert.deepEqual(controller.getActiveKeyIds(), ['w']);
+
+    // Next move reuses cached positive geometry
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 160, 118));
+    assert.equal(counts.rectReads, 3);
+  });
+
+  it('skips indicator class, aria-pressed, and thumb transform writes when state is unchanged', () => {
+    const harness = createInstrumentedDpadHarness({ left: 100, top: 100, width: 120, height: 120 });
+    const { dpad, counts, controller } = harness;
+    counts.reset();
+
+    // Initial pointerdown at far North (clamped to maxThumbRadius = 60 * 0.48 = 28.8)
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 160, 80));
+    assert.deepEqual(controller.getActiveKeyIds(), ['w']);
+    assert.equal(dpad.thumb.style.transform, 'translate(0px, -28.8px)');
+    assert.ok(counts.dpadClassWrites > 0);
+    assert.ok(counts.thumbTransformWrites > 0);
+    assert.ok(counts.indicatorClassWrites > 0);
+    assert.ok(counts.indicatorAttrWrites > 0);
+
+    // Move further North while clamped at the exact same rounded (0, -28.8) and direction 'n'
+    counts.reset();
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 160, 70));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 160, 60));
+    assert.equal(counts.dpadClassWrites, 0);
+    assert.equal(counts.thumbTransformWrites, 0);
+    assert.equal(counts.indicatorClassWrites, 0);
+    assert.equal(counts.indicatorAttrWrites, 0);
+    assert.equal(counts.datasetReads, 0);
+
+    // Move within same 'n' sector where thumb position changes -> only thumb transform updates
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 160, 140));
+    assert.equal(counts.dpadClassWrites, 0);
+    assert.equal(counts.thumbTransformWrites, 1);
+    assert.equal(counts.indicatorClassWrites, 0);
+    assert.equal(counts.indicatorAttrWrites, 0);
+    assert.equal(dpad.thumb.style.transform, 'translate(0px, -20px)');
+  });
+
+  it('resets tracked visual state and cached geometry on releaseAllKeys (blur / visibilitychange / fullscreenchange)', () => {
+    const harness = createInstrumentedDpadHarness({ left: 100, top: 100, width: 120, height: 120 });
+    const { dpad, win, doc, counts, controller } = harness;
+    counts.reset();
+
+    // Drag to NE then blur window
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 195, 125));
+    assert.equal(dpad.classes.has('is-active'), true);
+    assert.equal(dpad.indicators.ne.classes.has('is-active'), true);
+    assert.equal(dpad.indicators.w.attrs.get('aria-pressed'), 'true');
+    assert.notEqual(dpad.thumb.style.transform, 'translate(0px, 0px)');
+
+    win.dispatchEvent({ type: 'blur' });
+    assert.deepEqual(controller.getActiveKeyIds(), []);
+    assert.equal(dpad.classes.has('is-active'), false);
+    assert.equal(dpad.indicators.ne.classes.has('is-active'), false);
+    assert.equal(dpad.indicators.w.attrs.get('aria-pressed'), 'false');
+    assert.equal(dpad.thumb.style.transform, 'translate(0px, 0px)');
+
+    // Next drag reads fresh geometry and restores active state cleanly
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 2, 160, 120));
+    assert.equal(counts.rectReads, 2);
+    assert.equal(dpad.classes.has('is-active'), true);
+
+    // Fullscreen exit restores neutral indicators and thumb
+    doc.dispatchEvent({ type: 'fullscreenchange' });
+    assert.equal(dpad.classes.has('is-active'), false);
+    assert.equal(dpad.indicators.w.classes.has('is-active'), false);
+    assert.equal(dpad.thumb.style.transform, 'translate(0px, 0px)');
+  });
+});
+
