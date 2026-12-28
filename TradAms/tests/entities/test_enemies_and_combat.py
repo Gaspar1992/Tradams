@@ -1274,6 +1274,91 @@ def test_mine_overkill_clamps_hp_to_zero_and_skips_same_frame_contact(vm: TradAm
     vm.call("player_enemies_collision_asm")
     assert vm.read_u8(vm.addr("player_life")) == life_before
     assert vm.read_u8(vm.addr("player_damage_cooldown")) == 0
+def test_for_each_active_enemy_sparse_slots_empty_and_dirty_rebuild(vm: TradAmsVM) -> None:
+    """Verify _for_each_active_enemy callers early-exit when empty, handle sparse high slots in
+    active_enemy_list, preserve IY, and rebuild automatically when active_enemies_dirty is set."""
+    vm.call("reset_enemies_room_asm")
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+
+    probe = 0x9000
+    vm.write_entity(probe, x=24, w=4, y=80, h=16)
+
+    # 1. Empty clean active_enemy_list -> fast early exit (< 150T), A == 0 (Z), preserves IY
+    for fn in ("mine_check_enemy_contact_asm", "check_solid_enemy_collision_asm", "mine_explode_damage_asm"):
+        t = vm.call(fn, iy=probe)
+        assert vm.cpu.a == 0
+        assert (vm.cpu.f & 0x40) != 0  # Z
+        assert vm.cpu.iy == probe
+        assert t < 150, f"{fn} did not early-exit when active_enemy_count == 0: {t}T"
+
+    # 2. Sparse high slots: slot 3 = Robot (type 1, non-solid) at (24, 80),
+    #    slot 7 = Bomber (type 0, EFLAG_SOLID) at (52, 120)
+    def_base = vm.addr("all_defined_enemies")
+    vm.write_bytes(def_base + 3 * 5, [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", c=3)
+    vm.write_entity(vm.cpu.hl, x=24, w=4, y=80, h=16)
+    vm.call("get_enemy_skills", c=3)
+    vm.write_bytes(vm.cpu.hl, [1, 1, 20, 20, 1, 0, 0, 0])
+
+    vm.write_bytes(def_base + 7 * 5, [1, 0, 0, 0, 0])
+    vm.call("get_enemy_position", c=7)
+    vm.write_entity(vm.cpu.hl, x=52, w=2, y=120, h=8)
+    vm.call("get_enemy_skills", c=7)
+    vm.write_bytes(vm.cpu.hl, [1, 1, 20, 20, 1, 0, 0, 0])
+
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 2
+    assert list(vm.read_bytes(vm.addr("active_enemy_list"), 2)) == [3, 7]
+
+    # mine_check_enemy_contact_asm hits both sparse slots and misses elsewhere, preserving IY
+    vm.write_entity(probe, x=52, w=2, y=120, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+
+    vm.write_entity(probe, x=24, w=2, y=80, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+
+    vm.write_entity(probe, x=10, w=2, y=50, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+
+    # check_solid_enemy_collision_asm hits solid slot 7 (Bomber) and misses non-solid slot 3 (Robot)
+    vm.write_entity(probe, x=52, w=4, y=120, h=16)
+    vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+
+    vm.write_entity(probe, x=24, w=4, y=80, h=16)
+    vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+
+    # mine_explode_damage_asm damages slot 3 (-8 HP, hit flash = 10) and leaves distant slot 7 intact
+    vm.write_u8(vm.addr("enemy_hit_flash") + 3, 0)
+    vm.write_u8(vm.addr("enemy_hit_flash") + 7, 0)
+    vm.write_entity(probe, x=24, w=2, y=80, h=8)
+    vm.call("mine_explode_damage_asm", iy=probe)
+    assert vm.cpu.iy == probe
+    vm.call("get_enemy_skills", c=3)
+    assert vm.read_u8(vm.cpu.hl + 2) == 12
+    assert vm.read_u8(vm.addr("enemy_hit_flash") + 3) == 10
+    vm.call("get_enemy_skills", c=7)
+    assert vm.read_u8(vm.cpu.hl + 2) == 20
+    assert vm.read_u8(vm.addr("enemy_hit_flash") + 7) == 0
+
+    # 3. Dirty rebuild: add slot 5 and mark active_enemies_dirty = 1 without manual rebuild
+    vm.write_bytes(def_base + 5 * 5, [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", c=5)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+
+    vm.write_entity(probe, x=40, w=2, y=100, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+    assert list(vm.read_bytes(vm.addr("active_enemy_list"), 3)) == [3, 5, 7]
 
 
 

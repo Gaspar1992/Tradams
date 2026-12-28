@@ -590,34 +590,32 @@ _mine_dmg_ret:
 
 ;;===============================================================================
 ;; _FOR_EACH_ACTIVE_ENEMY
-;; Walks all 8 all_defined_enemies slots (stride = defined_enemy_params).
-;; For each active slot, saves BC, DE, HL and invokes callback DE via trampoline.
+;; Ensures active_enemy_list is up to date and iterates its active_enemy_count
+;; entries. For each active slot C, resolves HL = &all_defined_enemies[C], saves
+;; BC, DE, HL, and invokes callback DE via trampoline (preserving IY).
 ;; Stops early returning A (NZ) when callback returns A != 0; otherwise returns
-;; A = 0 (Z) after all 8 slots finish.
+;; A = 0 (Z) after all active entries finish.
 ;; Input:  DE = callback address
 ;; Output: A  = callback result (NZ) or 0 (Z)
 ;;===============================================================================
 _for_each_active_enemy:
-	ld hl , #all_defined_enemies
-	ld b  , #max_enemies_by_room
-	ld c  , #0
+	call ensure_active_enemies_asm
+	ret z
+	ld b  , a
+	ld hl , #active_enemy_list
 _feae_loop:
-	ld a  , (hl)
-	or a
-	jr z  , _feae_next
+	ld c  , (hl)
 	push bc
 	push de
 	push hl
+	call get_enemy_def_ptr_asm
 	call _feae_invoke
 	pop hl
 	pop de
 	pop bc
 	or a
 	ret nz
-_feae_next:
-	ld a  , #defined_enemy_params
-	call simple_loop_inc_hl
-	inc c
+	inc hl
 	djnz _feae_loop
 	xor a
 	ret
