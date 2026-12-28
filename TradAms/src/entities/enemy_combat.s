@@ -121,6 +121,9 @@ _loop_enemies_bullet_collision:
 	push hl 							;; Save active_enemy_list ptr --------(1)
 	call get_enemy_def_ptr_asm
 	push hl								;; Save defined enemy ptr ------------(2)
+	ld  a , (hl)						;; A = active flag
+	or  a
+	jr  z , _next_enemy_to_evaluate		;; Skip slot deactivated earlier this pass
 	call _is_burrower_intangible
 	jr nz , _next_enemy_to_evaluate
 	call bullet_enemy_check_collision   ;; A = Collision && IY = Bullet Pointer
@@ -170,7 +173,7 @@ _next_enemy_to_evaluate:
 	inc hl								;; Next active slot in list
 	pop bc 								;; Recover BC -----------------------(0B)
 	djnz _loop_enemies_bullet_collision
-ret
+	jp ensure_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION BULLET_ENEMY_CHECK_COLLISION
 ;; Input Parameters:	HL = Define Enemy Pointer

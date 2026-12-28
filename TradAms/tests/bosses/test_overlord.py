@@ -319,3 +319,109 @@ def test_overlord_minion_spawn_avoids_player_and_falls_back_or_defers(vm: TradAm
     assert vm.read_u8(vm.cpu.hl + 3) == 120
 
 
+def test_overlord_summon_in_enemies_update_runs_slot2_and_compacts_list(vm: TradAmsVM) -> None:
+    """Verify Overlord summoning slot 1 mid-loop does not skip active slot 2 AI and compacts active_enemy_list on exit."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=160, h=16)
+
+    # Activate an existing Robot minion in slot 2 while slot 1 is free
+    base = vm.addr("all_defined_enemies")
+    robot_spr = vm.addr("Tradams_Robot_0")
+    vm.write_bytes(base + 10, [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=2)
+    vm.write_entity(vm.cpu.hl, x=54, w=4, y=120, h=16, lx=54, ly=120)
+    vm.call("get_enemy_skills", bc=2)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_hit_flash") + 2, 5)
+    vm.write_u8(vm.addr("enemy_ai_timer") + 2, 10)
+    vm.write_u8(vm.addr("enemy_stun_timer") + 2, 0)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 2
+    assert list(vm.read_bytes(vm.addr("active_enemy_list"), 2)) == [0, 2]
+
+    # Trigger Overlord summon on slot 0; with enemy_ai_tick=1 -> 2 and mask=1, both slots 0 and 2 execute AI
+    vm.write_u8(vm.addr("overlord_phase"), 1)
+    vm.write_u8(vm.addr("overlord_timer"), 1)
+    vm.write_u8(vm.addr("enemy_ai_tick"), 1)
+
+    vm.call("enemies_update_asm")
+
+    assert vm.read_u8(base + 5) == 1  # Slot 1 minion summoned
+    assert vm.read_u8(vm.addr("enemy_hit_flash") + 2) == 4  # Slot 2 flash ticked
+    assert vm.read_u8(vm.addr("enemy_ai_timer") + 2) == 9  # Slot 2 AI executed on same frame
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert list(vm.read_bytes(vm.addr("active_enemy_list"), 3)) == [0, 1, 2]
+
+
+def test_overlord_minion_spawn_clears_stale_per_slot_timers(vm: TradAmsVM) -> None:
+    """Verify spawning an Overlord minion into a reused slot resets all five per-slot timers to 0."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=160, h=16)
+
+    timer_syms = (
+        "enemy_hit_flash",
+        "enemy_ai_timer",
+        "enemy_stun_timer",
+        "enemy_attack_timer",
+        "enemy_spawn_grace",
+    )
+
+    for slot in (1, 2):
+        for idx, sym in enumerate(timer_syms, start=5):
+            vm.write_u8(vm.addr(sym) + slot, idx)
+
+        vm.write_u8(vm.addr("overlord_phase"), 1)
+        vm.write_u8(vm.addr("overlord_timer"), 1)
+        vm.call("overlord_state_machine")
+
+        assert vm.read_u8(vm.addr("all_defined_enemies") + slot * 5) == 1
+        for sym in timer_syms:
+            assert vm.read_u8(vm.addr(sym) + slot) == 0, f"{sym}[{slot}] was not cleared"
+
+
+def test_overlord_death_in_enemies_update_skips_deactivated_minions(vm: TradAmsVM) -> None:
+    """Verify defeating Overlord inside enemies_update_asm deactivates slots 1..2, skips them, and compacts list to 0."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=160, h=16)
+
+    # Summon both support minions into slots 1 and 2
+    for _ in range(2):
+        vm.write_u8(vm.addr("overlord_phase"), 1)
+        vm.write_u8(vm.addr("overlord_timer"), 1)
+        vm.call("overlord_state_machine")
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+
+    # Sentinel timers on slots 1 and 2: must remain untouched if deactivated slots are skipped
+    for slot in (1, 2):
+        vm.write_u8(vm.addr("enemy_hit_flash") + slot, 6)
+        vm.write_u8(vm.addr("enemy_spawn_grace") + slot, 6)
+
+    # Kill Overlord (slot 0 HP = 0)
+    vm.write_u8(vm.addr("all_enemy_skills") + 2, 0)
+    vm.call("enemies_update_asm")
+
+    base = vm.addr("all_defined_enemies")
+    for slot in (0, 1, 2):
+        assert vm.read_u8(base + slot * 5) == 0
+    for slot in (1, 2):
+        assert vm.read_u8(vm.addr("enemy_hit_flash") + slot) == 6
+        assert vm.read_u8(vm.addr("enemy_spawn_grace") + slot) == 6
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+
+
+

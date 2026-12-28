@@ -317,7 +317,7 @@ def test_bouncing_bullet_clean_marks_player_dirty_and_redraws(vm: TradAmsVM) -> 
     vm.write_u8(vm.addr("player_dirty_after"), 0)
 
     # Clean a bullet rect overlapping player_position -> must mark player_dirty_after = 1
-    bullet = 0x7000
+    bullet = 0x9600
     vm.write_entity(bullet, x=36, w=2, y=96, h=6, lx=36, ly=96)
     vm.call("clean_last_position_entity", hl=bullet)
     assert vm.read_u8(vm.addr("player_dirty_after")) == 1
