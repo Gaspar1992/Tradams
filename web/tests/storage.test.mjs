@@ -122,4 +122,17 @@ describe('shared storage helper', () => {
       `Expected sole StorageLike declaration in utils/storage.ts, found: ${declarations.join(', ')}`,
     );
   });
+
+  it('prevents direct window.localStorage access outside web/src/utils/storage.ts', () => {
+    const srcDir = new URL('../src', import.meta.url).pathname;
+    const directAccesses = collectFiles(srcDir).filter((filePath) =>
+      /\bwindow\.localStorage\b/.test(readFileSync(filePath, 'utf8')),
+    );
+
+    assert.equal(directAccesses.length, 1);
+    assert.ok(
+      directAccesses[0].endsWith('/utils/storage.ts'),
+      `Expected sole window.localStorage access in utils/storage.ts, found: ${directAccesses.join(', ')}`,
+    );
+  });
 });
