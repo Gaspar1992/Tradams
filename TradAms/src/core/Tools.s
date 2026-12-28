@@ -1103,7 +1103,7 @@ _fgsp_fallback:
 ;; ============================================================================
 ;; draw_sprite_masked_at_asm
 ;;   Blits a Mode 1 sprite with transparent ink-0 pixels using the 0x9700 mask
-;;   LUT, dispatching to specialized loops for width==4, width%4==0, or generic.
+;;   LUT, dispatching to specialized loops for width 2/3/4/6/12, width%4==0, or generic.
 ;; Inputs: C = X (bytes), B = Y (lines), E = width (bytes), D = height (lines),
 ;;         HL = sprite ptr.
 ;; Outputs: None.
@@ -1127,6 +1127,8 @@ draw_sprite_masked_at_asm::
     jp z  , _dsm_row_exact3
     cp #2
     jp z  , _dsm_row_exact2
+    cp #12
+    jp z  , _dsm_row_exact12
     and #3
     jp nz , _dsm_row_generic
     jp _dsm_row_4
@@ -1377,6 +1379,160 @@ _dsme2_1:
     add hl , de
     pop de
     jr _dsme2_loop
+
+_dsm_row_exact12:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme12_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_2:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_3
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_3:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_4
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_4:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_5
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_5:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_6
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_6:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_7
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_7:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_8
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_8:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_9
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_9:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_10
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_10:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_11
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_11:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    ld a  , l
+    sub #11
+    ld l  , a
+    ld a  , h
+    sbc #0
+    add #0x08
+    ld h  , a
+    jp nc , _dsme12_loop
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jp _dsme12_loop
 
 _dsm_row_4:
     push bc

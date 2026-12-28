@@ -49,7 +49,6 @@ enemy_draw_y_cache: .ds 8
 .globl update_entity_position
 .globl ai_is_slot_hidden_asm
 .globl check_floor_decor_overlap_asm
-.globl collision_entities_asm
 .globl draw_sprite_at_asm
 .globl draw_sprite_masked_at_asm
 .globl active_enemy_count
@@ -175,22 +174,20 @@ _cme_chk_flash:
 	ld  a , (hl)
 	or a
 	jr nz , _cme_defer_dirty
-	ld  a , 3(ix)
-	cp #ENEMY_OVERLORD
-	jr z  , _cme_chk_player
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
+	jr z  , _cme_chk_snake
+	and #0xBF
 	jr nz , _cme_defer_dirty
-_cme_chk_player:
-	push ix
-	push iy
-	ld ix , #player_position
-	call collision_entities_asm
-	pop iy
-	pop ix
-	or a
+	ld  a , 3(ix)
+	cp #ENEMY_OVERLORD
+	jr z  , _cme_chk_snake
+	cp #ENEMY_BURROWER
+	jr z  , _cme_chk_snake
+	cp #ENEMY_JUMPER
 	jr nz , _cme_defer_dirty
+_cme_chk_snake:
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
 	jr z  , _cme_defer_dirty
@@ -388,19 +385,18 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
-	push ix
-	push iy
-	ld ix , #player_position
-	call collision_entities_asm
-	pop iy
-	pop ix
-	or a
+	call check_floor_decor_overlap_asm
+	jr z  , _dse_chk_snake
+	and #0xBF
 	jr nz , _use_masked_e
 	ld a  , 3(ix)
 	cp #ENEMY_OVERLORD
-	jr z  , _dse_fast_draw
-	call check_floor_decor_overlap_asm
+	jr z  , _dse_chk_snake
+	cp #ENEMY_BURROWER
+	jr z  , _dse_chk_snake
+	cp #ENEMY_JUMPER
 	jr nz , _use_masked_e
+_dse_chk_snake:
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
 	jr z  , _use_masked_e
