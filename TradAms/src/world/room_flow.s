@@ -35,6 +35,7 @@ down_initial_pos:   .db #0x24 , #0xA0
 .globl actual_room
 .globl actual_level
 .globl breached_room_hard
+.globl breached_room_id
 .globl change_room
 .globl find_room_by_id
 .globl hide_room_objects_asm
@@ -415,6 +416,15 @@ set_specific_setting_room::
 	xor a
 	ld (room_env_variant) , a
 	ld (object_room_variant) , a
+	ld (breached_room_hard) , a
+	ld hl , #breached_room_id
+	ld a  , (actual_room)
+	cp (hl)
+	jr nz , _sssr_no_breach
+	ld (hl) , #0xFF
+	ld a  , #1
+	ld (breached_room_hard) , a
+_sssr_no_breach:
 	call music_room_theme_asm
 	call unset_stairs_asm
 	call reset_enemies_room_asm
