@@ -1016,5 +1016,191 @@ def test_player_dash_standing_fallback_and_sticky_diagonal_preservation(vm: Trad
     assert vm.read_u8(dash_dir) == 0
     assert vm.read_u8(ppos + 0) == 40
     assert vm.read_u8(ppos + 3) == 90 + step_y
+def test_shot_spawn_right_edge_rejected_without_sfx_or_wall_notch(vm: TradAmsVM) -> None:
+    """Verify firing RIGHT at player_x=71 rejects spawn without playing shot SFX or notching right wall VRAM."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    # Paint right wall sentinel bytes at x=76..79 across y=80..120
+    for y in range(80, 120):
+        vm.write_bytes(vm.cpc_vram_addr(76, y), [0xAA, 0xAA, 0xAA, 0xAA])
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    atk = vm.addr("all_attacks")
+    active_cnt = vm.addr("active_attack_count")
+    sfx_active = vm.addr("sfx_active")
+
+    # At player_x=71 (w=4), RIGHT shot would spawn at x=75 (overlapping right wall at x=76)
+    vm.write_entity(ppos, x=71, w=4, y=92, h=16, lx=71, ly=92)
+    vm.write_u8(vision, 2)  # RIGHT
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.write_u8(sfx_active, 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+
+    vm.call("player_attack")
+    assert vm.read_u8(atk) == 0
+    assert vm.read_u8(active_cnt) == 0
+    assert vm.read_u8(sfx_active) == 0
+
+    # Run update and draw passes and verify right wall VRAM is completely untouched
+    vm.call("update_attacks_asm")
+    vm.call("draw_attack_asm")
+    for y in range(80, 120):
+        assert vm.read_bytes(vm.cpc_vram_addr(76, y), 4) == bytes([0xAA, 0xAA, 0xAA, 0xAA])
+
+    # Wrapped coordinate near 0/255: player_x=1 firing LEFT wraps spawn_x to 0xFF and must reject cleanly
+    vm.write_entity(ppos, x=1, w=4, y=92, h=16, lx=1, ly=92)
+    vm.write_u8(vision, 3)  # LEFT
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(sfx_active, 0)
+    vm.call("player_attack")
+    assert vm.read_u8(atk) == 0
+    assert vm.read_u8(active_cnt) == 0
+    assert vm.read_u8(sfx_active) == 0
+
+    # Valid RIGHT shot at player_x=69 (spawn_x=73 < 74) must succeed and play shot SFX
+    vm.write_entity(ppos, x=69, w=4, y=92, h=16, lx=69, ly=92)
+    vm.write_u8(vision, 2)  # RIGHT
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(sfx_active, 0)
+    vm.call("player_attack")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(active_cnt) == 1
+    assert vm.read_u8(sfx_active) == 1
+
+
+def test_shot_spawn_bottom_edge_rejected_without_sfx_or_wall_notch(vm: TradAmsVM) -> None:
+    """Verify firing DOWN at player_y=162..166 rejects spawn without playing shot SFX or notching bottom wall VRAM."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    # Paint bottom wall sentinel bytes at y=183..191 across x=36..44
+    for y in range(183, 192):
+        vm.write_bytes(vm.cpc_vram_addr(36, y), [0x55] * 8)
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    atk = vm.addr("all_attacks")
+    active_cnt = vm.addr("active_attack_count")
+    sfx_active = vm.addr("sfx_active")
+    vm.write_u8(vm.addr("audio_muted"), 0)
+
+    for py in range(162, 167):
+        vm.write_entity(ppos, x=38, w=4, y=py, h=16, lx=38, ly=py)
+        vm.write_u8(vision, 0)  # DOWN
+        vm.write_u8(vm.addr("player_cooldown"), 0)
+        vm.write_u8(sfx_active, 0)
+        vm.write_u8(vm.addr("sfx_prio"), 0)
+
+        vm.call("player_attack")
+        assert vm.read_u8(atk) == 0, f"expected DOWN shot rejected at player_y={py}"
+        assert vm.read_u8(active_cnt) == 0
+        assert vm.read_u8(sfx_active) == 0
+
+        vm.call("update_attacks_asm")
+        vm.call("draw_attack_asm")
+
+    for y in range(183, 192):
+        assert vm.read_bytes(vm.cpc_vram_addr(36, y), 8) == bytes([0x55] * 8)
+
+    # Valid DOWN shot at player_y=160 (spawn_y=176 < 177) must succeed and play shot SFX
+    vm.write_entity(ppos, x=38, w=4, y=160, h=16, lx=38, ly=160)
+    vm.write_u8(vision, 0)  # DOWN
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(sfx_active, 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.call("player_attack")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(active_cnt) == 1
+    assert vm.read_u8(sfx_active) == 1
+
+
+def test_shot_bounce_reverts_position_and_recovers_over_multiple_ticks(vm: TradAmsVM) -> None:
+    """Verify SHOT_BOUNCE reverts (x, y) to (last_x, last_y) on obstacle impact and travels away cleanly."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
+
+    vm.call("player_add_shot_flag_asm", a=0x04)  # SHOT_BOUNCE
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 15, 2, 4])  # RIGHT (dir=2, speed=2, life=15)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    pos = vm.cpu.hl
+    vm.write_entity(pos, x=40, w=2, y=82, h=6, lx=40, ly=82)
+    vm.write_u8(vm.addr("attack_bounced"), 0)
+
+    # Tick 1: moves to x=42 -> hits obstacle -> bounces and reverts to (40, 82)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 1) == 0xFE  # speed = -2
+    assert vm.read_u8(atk + 3) == 3     # LEFT
+    assert vm.read_u8(vm.addr("attack_bounced")) == 1
+    assert vm.read_u8(pos) == 40
+    assert vm.read_u8(pos + 3) == 82
+
+    # Tick 2 & 3: bullet stays alive and travels LEFT away from the obstacle
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(pos) == 38
+    assert vm.read_u8(pos + 3) == 82
+
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(pos) == 36
+    assert vm.read_u8(pos + 3) == 82
+
+
+def test_shot_bounce_parabolic_resets_arc_and_recovers_over_multiple_ticks(vm: TradAmsVM) -> None:
+    """Verify SHOT_BOUNCE | SHOT_PARABOLIC reverts (x, y), resets attack_arc_step to 0, and arcs cleanly on return."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
+
+    vm.call("player_add_shot_flag_asm", a=0x06)  # SHOT_PARABOLIC | SHOT_BOUNCE
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 15, 2, 4])  # RIGHT (dir=2, speed=2, life=15)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    pos = vm.cpu.hl
+    vm.write_entity(pos, x=40, w=2, y=82, h=6, lx=40, ly=82)
+    vm.write_u8(vm.addr("attack_bounced"), 0)
+    # Near end of arc (>= 14) so obstacle collision is active on descent
+    vm.write_u8(vm.addr("attack_arc_step"), 14)
+
+    # Tick 1: descends into obstacle at x=42 -> bounces, reverts to (40, 82), resets arc step to 0
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 1) == 0xFE  # speed = -2
+    assert vm.read_u8(atk + 3) == 3     # LEFT
+    assert vm.read_u8(vm.addr("attack_bounced")) == 1
+    assert vm.read_u8(vm.addr("attack_arc_step")) == 0
+    assert vm.read_u8(pos) == 40
+    assert vm.read_u8(pos + 3) == 82
+
+    # Tick 2: travels LEFT and arcs UPWARD (PARABOLIC_ARC_DY[0] = -3) with arc_step advancing to 1
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(pos) == 38
+    assert vm.read_u8(pos + 3) < 82
+    assert vm.read_u8(vm.addr("attack_arc_step")) == 1
+
+    # Tick 3: continues LEFT and upward along the fresh return arc
+    y_after_tick2 = vm.read_u8(pos + 3)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(pos) == 36
+    assert vm.read_u8(pos + 3) < y_after_tick2
+    assert vm.read_u8(vm.addr("attack_arc_step")) == 2
 
 

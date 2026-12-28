@@ -67,7 +67,7 @@ def test_dirty_groups_re_marks_when_clean_overlaps_store_item_or_banner(vm: Trad
     vm.call("reset_objects_asm")
     vm.call("setup_store_room_asm")
 
-    scratch = 0x9000
+    scratch = 0x9600
     # Overlaps store counter bar at (30, 74)
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_entity(scratch, x=30, w=4, y=68, h=12)

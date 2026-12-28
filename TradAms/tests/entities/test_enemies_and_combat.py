@@ -984,7 +984,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
         vm.write_u8(vm.addr("enemy_ai_timer"), 30)
 
         if hazard == "mine":
-            src = 0x9000
+            src = 0x9600
             vm.write_entity(src, x=28, w=4, y=84, h=16)
             vm.call("spawn_enemy_mine_asm", iy=src)
         elif hazard == "spike":
@@ -1013,7 +1013,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
         vm.write_u8(vm.addr("enemy_attack_timer"), 50)
 
         if hazard == "mine":
-            src = 0x9000
+            src = 0x9600
             vm.write_entity(src, x=28, w=4, y=84, h=12)
             vm.call("spawn_enemy_mine_asm", iy=src)
         elif hazard == "spike":
