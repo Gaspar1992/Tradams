@@ -106,8 +106,7 @@ SAFE_SPIKE_SLOTS:
 .globl player_life
 .globl player_bag
 .globl actual_room
-.globl Sentences_values
-.globl draw_sentence
+.globl draw_text_at_asm
 .globl draw_sprite_masked_at_asm
 .globl actual_level
 .globl player_damage_cooldown
@@ -623,7 +622,7 @@ _draw_bet:
     ld c  , #36
     ld b  , #82
     ld hl , #SR_LBL_BET
-    call _sr_draw_label
+    call draw_text_at_asm
 ret
 _draw_store:
     ld c  , #20
@@ -643,7 +642,7 @@ _draw_temple:
     ld c  , #36
     ld b  , #82
     ld hl , #SR_LBL_HP
-    call _sr_draw_label
+    call draw_text_at_asm
 ret
 _draw_puzzle:
     call count_active_enemies_asm
@@ -736,17 +735,6 @@ _sr_draw_box:
     pop bc                      ;; B = h, C = w
     pop af
     call cpct_drawSolidBox_asm
-ret
-
-;; Input: C = x, B = y, HL = string ptr
-_sr_draw_label:
-    push hl
-    ld ix , #Sentences_values
-    ld 0(ix) , c
-    ld 1(ix) , b
-    ld 2(ix) , #0
-    pop hl
-    call draw_sentence
 ret
 
 _sr_erase_center_pad:

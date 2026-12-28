@@ -247,9 +247,8 @@ object_room_variant:: .db #0
 .globl room_combat_locked
 .globl draw_sprite_at_asm
 .globl actual_room
-.globl Sentences_values
 .globl int_to_string_asm
-.globl draw_sentence
+.globl draw_text_at_asm
 .globl _ovl_ent_lx2
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSolidBox_asm
@@ -865,18 +864,13 @@ draw_single_object:
     ld a  , (hl)
     or a
     jr z  , _draw_obj_no_price
-    push hl
-    ld ix , #Sentences_values
-    ld a  , 0(iy)
-    ld 0(ix) , a
+    call int_to_string_asm
+    ld c  , 0(iy)
     ld a  , 3(iy)
     add 4(iy)
     add #2
-    ld 1(ix) , a
-    ld 2(ix) , #0
-    pop hl
-    call int_to_string_asm
-    call draw_sentence
+    ld b  , a
+    call draw_text_at_asm
 _draw_obj_no_price:
     pop  bc
     pop  hl                                     ;; Recover HL Values

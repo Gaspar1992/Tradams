@@ -183,6 +183,7 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 
 .globl int_to_string_asm
 .globl draw_sentence
+.globl draw_text_at_asm
 .globl Sentences_values
 .globl audio_mute_hud_pending
 .globl sr_mode
@@ -282,12 +283,10 @@ draw_player_stats_hud::
 	ld c  , #69
 	call _hud_draw_2dig
 	;; LV: "LV" at (74,0), val at (76,0)
-	ld ix , #Sentences_values
-	ld 0(ix) , #74
-	ld 1(ix) , #0
-	ld 2(ix) , #0
+	ld c  , #74
+	ld b  , #0
 	ld hl , #HUD_LBL_LV
-	call draw_sentence
+	call draw_text_at_asm
 	ld hl , #actual_level
 	ld a  , (hl)
 	ld c  , #76
@@ -308,13 +307,11 @@ ret
 _hud_draw_2dig:
 	ld hl , #hud_tmp_val
 	ld (hl) , a
-	ld ix , #Sentences_values
-	ld 0(ix) , c
-	ld 1(ix) , #0
-	ld 2(ix) , #0
+	ld b  , #0
+	push bc
 	call int_to_string_asm
-	call draw_sentence
-ret
+	pop bc
+	jp draw_text_at_asm
 
 ;;===============================================================================
 ;; _HUD_CLEAR_BOX / _HUD_DRAW_BOX
@@ -446,11 +443,8 @@ _hd_mute_val:
 	ld c  , #48
 	ld hl , #HUD_LBL_M
 _hd_draw_cue_char:
-	ld ix , #Sentences_values
-	ld 0(ix) , c
-	ld 1(ix) , #1
-	ld 2(ix) , #0
-	jp draw_sentence
+	ld b  , #1
+	jp draw_text_at_asm
 
 ;;===============================================================================
 ;; ROW 2 EVENT MESSAGE BANNER (centered at Y=12)
@@ -481,12 +475,10 @@ _hsm_len_done:
 	ld a  , #80
 	sub c
 	srl a
-	ld ix , #Sentences_values
-	ld 0(ix) , a
-	ld 1(ix) , #12
-	ld 2(ix) , #0
+	ld c  , a
+	ld b  , #12
 	pop hl
-	call draw_sentence
+	call draw_text_at_asm
 	ld hl , #hud_msg_timer
 	ld (hl) , #50
 ret
@@ -733,17 +725,15 @@ _hdb_redraw:
 	ld (boss_bar_last_enrage) , a
 	push de                         ;; D = fill, E = enrage
 	;; Draw label ("BOSS" or "RAGE") at (18, 12)
-	ld ix , #Sentences_values
-	ld 0(ix) , #18
-	ld 1(ix) , #12
-	ld 2(ix) , #0
+	ld c  , #18
+	ld b  , #12
 	ld hl , #HUD_LBL_BOSS
 	ld a  , e
 	or a
 	jr z  , _hdb_lbl_ok
 	ld hl , #HUD_LBL_RAGE
 _hdb_lbl_ok:
-	call draw_sentence
+	call draw_text_at_asm
 	pop de
 	ld a  , d
 	or a
