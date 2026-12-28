@@ -931,8 +931,9 @@ def test_special_room_success_sfx_cues(vm: TradAmsVM) -> None:
     seen_win_bits = False
     seen_win_item = False
     seen_lose = False
-    for _ in range(64):
+    for seed in range(64):
         vm.call("reset_objects_asm")
+        vm.call("cpct_setSeed_lcg_u8_asm", l=seed)
         vm.write_u8(vm.addr("sr_bet_uses_rem"), 3)
         vm.call("setup_bet_room_asm")
         vm.write_u8(vm.addr("player_bag"), 10)

@@ -849,4 +849,31 @@ def test_parabolic_shot_dirties_overlapped_obstacles_on_draw_and_disable(vm: Tra
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
 
 
+def test_scan_enemy_aabb_overlap_has_zero_ix_and_zero_stack_traffic() -> None:
+    """Verify _scan_enemy_aabb_overlap_asm uses HL-only scanning without IX derefs or push/pop."""
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "src" / "entities" / "enemy_render.s"
+    lines = src.read_text(encoding="utf-8").splitlines()
+    in_fn = False
+    body: list[str] = []
+    for line in lines:
+        stripped = line.split(";", 1)[0].strip()
+        if stripped.startswith("_scan_enemy_aabb_overlap_asm:"):
+            in_fn = True
+            continue
+        if in_fn:
+            if stripped.startswith("_commit_enemy_dirty_mask_asm:"):
+                break
+            if stripped:
+                body.append(stripped.lower())
+    assert body, "_scan_enemy_aabb_overlap_asm not found in enemy_render.s"
+    for insn in body:
+        assert "ix" not in insn, f"Unexpected IX usage in _scan_enemy_aabb_overlap_asm: {insn}"
+        assert not insn.startswith(("push ", "pop ")), (
+            f"Unexpected stack instruction in _scan_enemy_aabb_overlap_asm: {insn}"
+        )
+
+
+
 

@@ -121,6 +121,7 @@ defineEnemy h
 
 active_enemy_count:: .db #0
 active_enemy_list::  .ds 8
+active_enemy_mask::  .db #0
 active_enemies_dirty:: .db #1
 
 enemy_ai_tick::       .db #0
@@ -864,6 +865,7 @@ _loop_reset_ai_mod:
 	ld (enemy_dirty_mask) , a
 	ld (enemy_clean_mask) , a
 	ld (active_enemy_count) , a
+	ld (active_enemy_mask) , a
 	ld a  , #1
 	ld (active_enemies_dirty) , a
 ret
@@ -883,8 +885,9 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION REBUILD_ACTIVE_ENEMIES_ASM
-;; Scans all_defined_enemies once and populates active_enemy_list & active_enemy_count.
-;; Output: A = active_enemy_count (Z flag set if 0). Preserves IX, IY.
+;; Scans all_defined_enemies once and populates active_enemy_list,
+;; active_enemy_count, and active_enemy_mask.
+;; Output: A = active_enemy_count (Z flag set if 0). Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 rebuild_active_enemies_asm::
 	xor a
@@ -895,28 +898,57 @@ rebuild_active_enemies_asm::
 	ld hl , #all_defined_enemies
 	ld de , #active_enemy_list
 	ld b  , #max_enemies_by_room
-	ld c  , #0							;; C = active count
+	ld c  , #0							;; C = active bitmask (shifted right each slot)
 _loop_rae:
 	ld a  , (hl)
-	or a
+	or a								;; clears Carry
 	jr z  , _next_rae
 	ld a  , #max_enemies_by_room
 	sub b								;; A = slot index (0..7)
 	ld (de) , a
 	inc de
-	inc c
+	scf									;; Carry = 1 for active slot
 _next_rae:
-	push de
-	ld de , #defined_enemy_params
-	add hl , de
-	pop de
+	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	inc hl
 	djnz _loop_rae
 	ld a  , c
+	ld (active_enemy_mask) , a
+	ld a  , e
+	sub #<active_enemy_list
 	ld (active_enemy_count) , a
 	or a
 	pop hl
 	pop de
 	pop bc
+ret
+
+;;===============================================================================
+;; FUNCTION REFRESH_ACTIVE_ENEMY_MASK_ASM
+;; Recomputes active_enemy_mask from all_defined_enemies without mutating
+;; active_enemy_list, active_enemy_count, or active_enemies_dirty.
+;; Safe to call mid-iteration while enemies_update_asm walks active_enemy_list.
+;; Output: A = active_enemy_mask. Clobbers: AF, BC, HL (preserves DE, IX, IY).
+;;===============================================================================
+refresh_active_enemy_mask_asm::
+	push de
+	ld hl , #all_defined_enemies
+	ld de , #defined_enemy_params
+	ld b  , #max_enemies_by_room
+_loop_raem:
+	ld a  , (hl)
+	cp #1								;; Carry = 1 iff active == 0
+	ccf									;; Carry = 1 iff active != 0
+	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
+	add hl , de
+	djnz _loop_raem
+	ld a  , c
+	ld (active_enemy_mask) , a
+	pop de
 ret
 
 ;;===============================================================================
