@@ -12,6 +12,7 @@ const latest = allReleases[0];
 <BaseLayout
   title="TradAms — Amstrad CPC 6128 Roguelike"
   description="Juega a TradAms directamente en tu navegador con el emulador Amstrad CPC 6128 (RVMPlayer): roguelike en ensamblador Z80 con 40 objetos, 4 jefes 3×1, ZX7B y audio AY-3-8912."
+  supportedLocales={['es', 'en']}
 >
   <link slot="head" rel="preconnect" href="https://cdn.rvmplayer.org" crossorigin />
   <script
@@ -180,6 +181,7 @@ const latest = allReleases[0];
       id="virtual-gamepad"
       class="virtual-gamepad"
       aria-label="Controles táctiles virtuales"
+      data-i18n-aria="vpad.sectionAria"
       hidden
     >
       <div class="virtual-gamepad-layout">
@@ -188,6 +190,7 @@ const latest = allReleases[0];
           data-virtual-dpad
           role="group"
           aria-label="Cruceta direccional deslizante de 8 direcciones WASD"
+          data-i18n-aria="vpad.slidingDpadAria"
         >
           <div class="dpad-ring" aria-hidden="true"></div>
 
@@ -227,14 +230,14 @@ const latest = allReleases[0];
           <div class="dpad-thumb" data-dpad-thumb aria-hidden="true"></div>
         </div>
 
-        <div class="action-pad" role="group" aria-label="Botones de acción">
+        <div class="action-pad" role="group" aria-label="Botones de acción" data-i18n-aria="vpad.actionsAria">
           <button
             type="button"
             class="gamepad-btn action-btn primary"
             data-virtual-key="space"
           >
             <span class="gamepad-key">SPACE</span>
-            <span class="gamepad-sub">Disparar</span>
+            <span class="gamepad-sub" data-i18n="vpad.shootSub">Disparar</span>
           </button>
           <button
             type="button"
@@ -243,7 +246,7 @@ const latest = allReleases[0];
             aria-describedby="vgp-desc-e"
           >
             <span class="gamepad-key">E</span>
-            <span class="gamepad-sub">Mina</span>
+            <span class="gamepad-sub" data-i18n="vpad.mineSub">Mina</span>
           </button>
           <button
             type="button"
@@ -252,7 +255,7 @@ const latest = allReleases[0];
             aria-describedby="vgp-desc-q"
           >
             <span class="gamepad-key">Q</span>
-            <span class="gamepad-sub">Dash</span>
+            <span class="gamepad-sub" data-i18n="vpad.dashSub">Dash</span>
           </button>
           <button
             type="button"
@@ -261,7 +264,7 @@ const latest = allReleases[0];
             aria-describedby="vgp-desc-escape"
           >
             <span class="gamepad-key">ESC</span>
-            <span class="gamepad-sub">Pausa</span>
+            <span class="gamepad-sub" data-i18n="vpad.pauseSub">Pausa</span>
           </button>
           <button
             type="button"
@@ -270,7 +273,7 @@ const latest = allReleases[0];
             aria-describedby="vgp-desc-c"
           >
             <span class="gamepad-key">C</span>
-            <span class="gamepad-sub">Código</span>
+            <span class="gamepad-sub" data-i18n="vpad.codeSub">Código</span>
           </button>
           <button
             type="button"
@@ -279,15 +282,15 @@ const latest = allReleases[0];
             aria-describedby="vgp-desc-m"
           >
             <span class="gamepad-key">M</span>
-            <span class="gamepad-sub">Audio</span>
+            <span class="gamepad-sub" data-i18n="vpad.audioSub">Audio</span>
           </button>
         </div>
       </div>
-      <span id="vgp-desc-e" class="sr-only">Colocar mina</span>
-      <span id="vgp-desc-q" class="sr-only">Dash defensivo</span>
-      <span id="vgp-desc-escape" class="sr-only">Pausa y minimapa</span>
-      <span id="vgp-desc-c" class="sr-only">Introducir código en menú</span>
-      <span id="vgp-desc-m" class="sr-only">Silenciar audio</span>
+      <span id="vgp-desc-e" class="sr-only" data-i18n="vpad.mineDesc">Colocar mina</span>
+      <span id="vgp-desc-q" class="sr-only" data-i18n="vpad.dashDesc">Dash defensivo</span>
+      <span id="vgp-desc-escape" class="sr-only" data-i18n="vpad.pauseDesc">Pausa y minimapa</span>
+      <span id="vgp-desc-c" class="sr-only" data-i18n="vpad.codeDesc">Introducir código en menú</span>
+      <span id="vgp-desc-m" class="sr-only" data-i18n="vpad.audioDesc">Silenciar audio</span>
     </section>
   </div>
   <p id="emu-status" class="sr-only" aria-live="polite"></p>
@@ -313,7 +316,7 @@ const latest = allReleases[0];
       </svg>
       <span data-i18n="toolbar.pause">Pausar / Minimapa (P)</span>
     </button>
-    <div class="audio-control-group" role="group" aria-label="Controles de audio">
+    <div class="audio-control-group" role="group" aria-label="Controles de audio" data-i18n-aria="audio.groupAria">
       <button
         type="button"
         class="audio-mute-btn"
@@ -331,7 +334,7 @@ const latest = allReleases[0];
           <line x1="23" y1="9" x2="17" y2="15"></line>
           <line x1="17" y1="9" x2="23" y2="15"></line>
         </svg>
-        <span class="mute-label"><span class="mute-action-text">Silenciar</span> (<span data-control-display="mute">M</span>)</span>
+        <span class="mute-label"><span class="mute-action-text" data-i18n="audio.muteAction">Silenciar</span> (<span data-control-display="mute">M</span>)</span>
       </button>
       <span class="audio-divider" aria-hidden="true"></span>
       <div class="volume-slider-wrap">
@@ -344,6 +347,7 @@ const latest = allReleases[0];
           step="1"
           value="100"
           aria-label="Volumen de audio"
+          data-i18n-aria="audio.volumeAria"
           aria-valuetext="100%"
         />
         <span id="volume-readout" class="volume-readout" aria-hidden="true">100%</span>
@@ -2140,13 +2144,11 @@ const latest = allReleases[0];
         setAttrIfChanged(
           btnMute,
           'aria-label',
-          audioConfig.muted
-            ? `Activar audio (${muteKeyLabel})`
-            : `Silenciar audio (${muteKeyLabel})`,
+          tr(audioConfig.muted ? 'audio.unmuteAria' : 'audio.muteAria', { key: muteKeyLabel }),
         );
         const actionText = btnMute.querySelector<HTMLElement>('.mute-action-text');
         if (actionText) {
-          actionText.textContent = audioConfig.muted ? 'Activar' : 'Silenciar';
+          actionText.textContent = tr(audioConfig.muted ? 'audio.unmuteAction' : 'audio.muteAction');
         }
         const unmutedIcon = btnMute.querySelector<SVGElement>('[data-icon="unmuted"]');
         const mutedIcon = btnMute.querySelector<SVGElement>('[data-icon="muted"]');
@@ -2158,7 +2160,7 @@ const latest = allReleases[0];
         volumeSlider.disabled = fallbackActive;
         setAttrIfChanged(volumeSlider, 'aria-disabled', fallbackActive ? 'true' : null);
         if (fallbackActive) {
-          volumeSlider.title = 'Control de volumen no disponible en modo de respaldo; usa el botón Silenciar.';
+          volumeSlider.title = tr('audio.fallbackTitle');
         } else {
           volumeSlider.removeAttribute('title');
         }
@@ -2166,7 +2168,7 @@ const latest = allReleases[0];
         setAttrIfChanged(
           volumeSlider,
           'aria-valuetext',
-          audioConfig.muted ? 'Silenciado (0%)' : `${displayPct}%`,
+          audioConfig.muted ? tr('audio.mutedValueText') : `${displayPct}%`,
         );
         const fillPct = fallbackActive ? 0 : displayPct;
         volumeSlider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${fillPct}%, var(--border) ${fillPct}%, var(--border) 100%)`;
@@ -4518,6 +4520,7 @@ const latest = allReleases[0];
       if (nextLocale !== 'es' && nextLocale !== 'en') return;
       currentLocale = nextLocale;
       syncFullscreenState();
+      syncAudioUI();
       patchEmulatorA11y(screenEl);
       updateGamepadStatusUI();
       renderModalState();
