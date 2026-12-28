@@ -22,7 +22,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
   </section>
 
   <section class="reference-strip" aria-label="Referencia rápida de HUD e indicadores">
-    <div class="hud-preview" aria-label="Vista previa del banner de recogida en el HUD Mode 1">
+    <figure class="hud-preview" aria-label="Vista previa del banner de recogida en el HUD Mode 1">
       <div class="hud-preview-top">
         <div class="hud-hp-group">
           <span class="hud-heart" aria-hidden="true">♥</span>
@@ -36,10 +36,10 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       <div class="hud-banner-box">
         <span class="hud-banner-text">RAILGUN PIERCE</span>
       </div>
-      <p class="hud-preview-caption">
+      <figcaption class="hud-preview-caption">
         Banner centrado en fila 2 durante 1 s al recoger objetos, comprar en tienda o reclamar reliquias.
-      </p>
-    </div>
+      </figcaption>
+    </figure>
 
     <div class="cues-panel">
       <h2 class="cues-heading">Indicadores de combate en pantalla</h2>
@@ -212,6 +212,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     }
 
     .hud-preview {
+      margin: 0;
       position: relative;
       display: flex;
       flex-direction: column;
@@ -366,7 +367,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       min-height: 44px;
       padding: 10px 14px;
       border-radius: 8px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--btn-border);
       background: var(--panel);
       color: var(--text);
       font: inherit;
@@ -377,8 +378,6 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     }
     .search-input:focus {
       border-color: var(--accent);
-      outline: 2px solid rgba(56, 229, 77, 0.25);
-      outline-offset: 0;
     }
     .chip-group {
       display: flex;
@@ -389,7 +388,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       min-height: 40px;
       padding: 8px 13px;
       border-radius: 8px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--btn-border);
       background: var(--panel);
       color: var(--text);
       font: inherit;

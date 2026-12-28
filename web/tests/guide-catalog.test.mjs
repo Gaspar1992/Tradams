@@ -127,4 +127,61 @@ describe('guideCatalog.ts sync with TradAms/src/entities/item_pools.s', () => {
     assert.ok(layoutSrc.includes('href={`${base}/guide`}'), 'BaseLayout.astro missing /guide link');
     assert.ok(indexSrc.includes('href={`${base}/guide`}'), 'index.astro toolbar missing /guide link');
   });
+
+  it('uses accessible control borders, global focus ring, and semantic figure markup on guide.astro', () => {
+    const guidePageSrc = readFileSync(guidePagePath, 'utf8');
+
+    const searchInputRule = guidePageSrc.match(/\.search-input\s*\{([^}]*)\}/);
+    assert.ok(searchInputRule, 'guide.astro missing .search-input CSS rule');
+    assert.match(
+      searchInputRule[1],
+      /border:\s*1px\s+solid\s+var\(--btn-border\)\s*;/,
+      '.search-input must use var(--btn-border) for >=3:1 non-text contrast',
+    );
+
+    const filterChipRule = guidePageSrc.match(/\.filter-chip\s*\{([^}]*)\}/);
+    assert.ok(filterChipRule, 'guide.astro missing .filter-chip CSS rule');
+    assert.match(
+      filterChipRule[1],
+      /border:\s*1px\s+solid\s+var\(--btn-border\)\s*;/,
+      '.filter-chip must use var(--btn-border) for >=3:1 non-text contrast',
+    );
+
+    const searchFocusRule = guidePageSrc.match(/\.search-input:focus\s*\{([^}]*)\}/);
+    assert.ok(searchFocusRule, 'guide.astro missing .search-input:focus CSS rule');
+    assert.match(
+      searchFocusRule[1],
+      /border-color:\s*var\(--accent\)\s*;/,
+      '.search-input:focus should keep border-color: var(--accent) for pointer focus feedback',
+    );
+    assert.doesNotMatch(
+      searchFocusRule[1],
+      /\boutline(?:-offset)?\s*:/,
+      '.search-input:focus must not override the global :focus-visible outline',
+    );
+
+    assert.match(
+      guidePageSrc,
+      /<figure\s+class="hud-preview"\s+aria-label="[^"]+"/,
+      '.hud-preview must use a semantic <figure> element for aria-label',
+    );
+    assert.match(
+      guidePageSrc,
+      /<figcaption\s+class="hud-preview-caption">/,
+      '.hud-preview-caption must use a semantic <figcaption> element',
+    );
+    assert.doesNotMatch(
+      guidePageSrc,
+      /<div\s+class="hud-preview"/,
+      '.hud-preview must not use a generic <div>',
+    );
+
+    const hudPreviewRule = guidePageSrc.match(/\.hud-preview\s*\{([^}]*)\}/);
+    assert.ok(hudPreviewRule, 'guide.astro missing .hud-preview CSS rule');
+    assert.match(
+      hudPreviewRule[1],
+      /margin:\s*0\s*;/,
+      '.hud-preview must reset default <figure> margin to 0',
+    );
+  });
 });
