@@ -13,6 +13,7 @@ const ES_TRANSLATIONS = {
   'skip.main': 'Saltar al contenido principal',
   'nav.aria': 'Navegación principal',
   'nav.play': 'Jugar CPC 6128',
+  'nav.guide': 'Guía',
   'nav.releases': 'Evolutivo & Devlog',
   'nav.testing': 'Testing & Benchmarks',
   'nav.engineering': 'Ingeniería Z80',
@@ -49,6 +50,16 @@ const ES_TRANSLATIONS = {
   // Virtual gamepad
   'vpad.shownAnnounce': 'Controles táctiles mostrados.',
   'vpad.hiddenAnnounce': 'Controles táctiles ocultos.',
+
+  // Audio controls
+  'audio.groupAria': 'Controles de audio',
+  'audio.muteAction': 'Silenciar',
+  'audio.unmuteAction': 'Activar',
+  'audio.muteAria': 'Silenciar audio ({key})',
+  'audio.unmuteAria': 'Activar audio ({key})',
+  'audio.volumeAria': 'Volumen de audio',
+  'audio.mutedValueText': 'Silenciado (0%)',
+  'audio.fallbackTitle': 'Control de volumen no disponible en modo de respaldo; usa el botón Silenciar.',
 
   // Toolbar
   'toolbar.aria': 'Controles del emulador y descargas',
@@ -229,6 +240,7 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'skip.main': 'Skip to main content',
   'nav.aria': 'Main navigation',
   'nav.play': 'Play CPC 6128',
+  'nav.guide': 'Guide',
   'nav.releases': 'Changelog & Devlog',
   'nav.testing': 'Testing & Benchmarks',
   'nav.engineering': 'Z80 Engineering',
@@ -265,6 +277,16 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   // Virtual gamepad
   'vpad.shownAnnounce': 'Touch controls shown.',
   'vpad.hiddenAnnounce': 'Touch controls hidden.',
+
+  // Audio controls
+  'audio.groupAria': 'Audio controls',
+  'audio.muteAction': 'Mute',
+  'audio.unmuteAction': 'Unmute',
+  'audio.muteAria': 'Mute audio ({key})',
+  'audio.unmuteAria': 'Unmute audio ({key})',
+  'audio.volumeAria': 'Audio volume',
+  'audio.mutedValueText': 'Muted (0%)',
+  'audio.fallbackTitle': 'Volume control unavailable in fallback mode; use the Mute button.',
 
   // Toolbar
   'toolbar.aria': 'Emulator controls and downloads',
@@ -519,6 +541,47 @@ export function t(
     }
   }
   return value;
+}
+
+export const CHROME_LANG_SELECTOR = '.skip-link, .site-header, .site-footer';
+
+export function parseSupportedLocales(raw: string | null | undefined): Locale[] {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return ['es'];
+  }
+  const seen = new Set<Locale>();
+  for (const token of raw.split(',')) {
+    const normalized = normalizeLocale(token);
+    if (normalized) {
+      seen.add(normalized);
+    }
+  }
+  return seen.size > 0 ? Array.from(seen) : ['es'];
+}
+
+export function resolvePageLang(
+  requestedLocale: Locale,
+  supportedLocales: readonly Locale[],
+): Locale {
+  if (supportedLocales.includes(requestedLocale)) {
+    return requestedLocale;
+  }
+  return supportedLocales[0] ?? 'es';
+}
+
+export function syncChromeLangAttributes(
+  root: ParentNode,
+  chromeLocale: Locale,
+  pageLang: Locale,
+): void {
+  const needsOverride = chromeLocale !== pageLang;
+  root.querySelectorAll<HTMLElement>(CHROME_LANG_SELECTOR).forEach((el) => {
+    if (needsOverride) {
+      el.setAttribute('lang', chromeLocale);
+    } else {
+      el.removeAttribute('lang');
+    }
+  });
 }
 
 export function applyDocumentTranslations(root: ParentNode, locale: Locale): void {

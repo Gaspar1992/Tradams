@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
+  CHROME_LANG_SELECTOR,
   LOCALE_STORAGE_KEY,
   TRANSLATIONS,
   detectBrowserLocale,
   normalizeLocale,
+  parseSupportedLocales,
   readStoredLocale,
   resolveInitialLocale,
+  resolvePageLang,
+  syncChromeLangAttributes,
   t,
   writeStoredLocale,
 } from '../src/utils/i18n.ts';
@@ -186,5 +191,139 @@ describe('i18n dictionary parity and interpolation', () => {
     toggleHandler();
     assert.deepEqual(announcements, ['Touch controls shown.', 'Touch controls hidden.']);
     controller.destroy();
+  });
+
+  it('provides Spanish and English translations for nav.guide, virtual gamepad, and audio controls', () => {
+    assert.equal(t('nav.guide', 'es'), 'Guía');
+    assert.equal(t('nav.guide', 'en'), 'Guide');
+
+    assert.equal(t('vpad.slidingDpadAria', 'es'), 'Cruceta direccional deslizante de 8 direcciones WASD');
+    assert.equal(t('vpad.slidingDpadAria', 'en'), '8-way sliding WASD directional pad');
+    assert.equal(t('vpad.audioSub', 'es'), 'Audio');
+    assert.equal(t('vpad.audioSub', 'en'), 'Audio');
+    assert.equal(t('vpad.mineDesc', 'en'), 'Place mine');
+    assert.equal(t('vpad.dashDesc', 'en'), 'Defensive dash');
+    assert.equal(t('vpad.pauseDesc', 'en'), 'Pause and minimap');
+    assert.equal(t('vpad.codeDesc', 'en'), 'Enter code in menu');
+    assert.equal(t('vpad.audioDesc', 'en'), 'Mute audio');
+
+    assert.equal(t('audio.groupAria', 'en'), 'Audio controls');
+    assert.equal(t('audio.muteAction', 'en'), 'Mute');
+    assert.equal(t('audio.unmuteAction', 'en'), 'Unmute');
+    assert.equal(t('audio.muteAria', 'es', { key: 'M' }), 'Silenciar audio (M)');
+    assert.equal(t('audio.muteAria', 'en', { key: 'M' }), 'Mute audio (M)');
+    assert.equal(t('audio.unmuteAria', 'es', { key: 'M' }), 'Activar audio (M)');
+    assert.equal(t('audio.unmuteAria', 'en', { key: 'M' }), 'Unmute audio (M)');
+    assert.equal(t('audio.volumeAria', 'en'), 'Audio volume');
+    assert.equal(t('audio.mutedValueText', 'es'), 'Silenciado (0%)');
+    assert.equal(t('audio.mutedValueText', 'en'), 'Muted (0%)');
+    assert.match(t('audio.fallbackTitle', 'en'), /Mute button/);
+  });
+});
+
+describe('page-level html lang scoping and shared chrome lang overrides', () => {
+  function createMockChromeRoot() {
+    const createEl = () => {
+      const attrs = new Map();
+      return {
+        attrs,
+        setAttribute(name, value) {
+          attrs.set(name, String(value));
+        },
+        removeAttribute(name) {
+          attrs.delete(name);
+        },
+        getAttribute(name) {
+          return attrs.has(name) ? attrs.get(name) : null;
+        },
+      };
+    };
+
+    const skipLink = createEl();
+    const header = createEl();
+    const footer = createEl();
+    const elements = [skipLink, header, footer];
+    const queriedSelectors = [];
+
+    return {
+      skipLink,
+      header,
+      footer,
+      queriedSelectors,
+      root: {
+        querySelectorAll(selector) {
+          queriedSelectors.push(selector);
+          return selector === CHROME_LANG_SELECTOR ? elements : [];
+        },
+      },
+    };
+  }
+
+  it('parses data-i18n-supported values with deduplication and Spanish fallback', () => {
+    assert.deepEqual(parseSupportedLocales('es,en'), ['es', 'en']);
+    assert.deepEqual(parseSupportedLocales(' es , EN , es , fr '), ['es', 'en']);
+    assert.deepEqual(parseSupportedLocales('es'), ['es']);
+    assert.deepEqual(parseSupportedLocales(''), ['es']);
+    assert.deepEqual(parseSupportedLocales('fr,de'), ['es']);
+    assert.deepEqual(parseSupportedLocales(null), ['es']);
+    assert.deepEqual(parseSupportedLocales(undefined), ['es']);
+  });
+
+  it('keeps page lang as es on Spanish-only routes and switches on bilingual routes', () => {
+    assert.equal(resolvePageLang('en', ['es']), 'es');
+    assert.equal(resolvePageLang('es', ['es']), 'es');
+    assert.equal(resolvePageLang('en', ['es', 'en']), 'en');
+    assert.equal(resolvePageLang('es', ['es', 'en']), 'es');
+    assert.equal(resolvePageLang('en', []), 'es');
+  });
+
+  it('applies lang override on chrome landmarks only when chrome locale differs from page lang', () => {
+    const mock = createMockChromeRoot();
+
+    // Spanish-only sub-page in EN mode: <html lang="es">, chrome gets lang="en"
+    syncChromeLangAttributes(mock.root, 'en', 'es');
+    assert.equal(mock.queriedSelectors[0], '.skip-link, .site-header, .site-footer');
+    assert.equal(mock.skipLink.getAttribute('lang'), 'en');
+    assert.equal(mock.header.getAttribute('lang'), 'en');
+    assert.equal(mock.footer.getAttribute('lang'), 'en');
+
+    // Switching back to ES mode removes overrides
+    syncChromeLangAttributes(mock.root, 'es', 'es');
+    assert.equal(mock.skipLink.getAttribute('lang'), null);
+    assert.equal(mock.header.getAttribute('lang'), null);
+    assert.equal(mock.footer.getAttribute('lang'), null);
+
+    // Bilingual home page in EN mode: <html lang="en">, chrome matches page lang so no override
+    syncChromeLangAttributes(mock.root, 'en', 'en');
+    assert.equal(mock.skipLink.getAttribute('lang'), null);
+    assert.equal(mock.header.getAttribute('lang'), null);
+    assert.equal(mock.footer.getAttribute('lang'), null);
+  });
+
+  it('wires BaseLayout.astro and index.astro for scoped html lang and complete home i18n', () => {
+    const baseLayoutSource = readFileSync(
+      new URL('../src/layouts/BaseLayout.astro', import.meta.url).pathname,
+      'utf8',
+    );
+    const indexSource = readFileSync(
+      new URL('../src/pages/index.astro', import.meta.url).pathname,
+      'utf8',
+    );
+
+    assert.match(baseLayoutSource, /supportedLocales\?:\s*readonly Locale\[\]/);
+    assert.match(baseLayoutSource, /supportedLocales\s*=\s*\['es'\]/);
+    assert.match(baseLayoutSource, /<html lang="es" data-i18n-supported=\{supportedLocales\.join\(','\)\}>/);
+    assert.match(baseLayoutSource, /data-i18n="nav\.guide">Guía<\/a>/);
+    assert.match(baseLayoutSource, /resolvePageLang\(locale,\s*supportedLocales\)/);
+    assert.match(baseLayoutSource, /syncChromeLangAttributes\(document,\s*locale,\s*pageLang\)/);
+
+    assert.match(indexSource, /supportedLocales=\{\['es',\s*'en'\]\}/);
+    assert.match(indexSource, /id="virtual-gamepad"[\s\S]*?data-i18n-aria="vpad\.sectionAria"/);
+    assert.match(indexSource, /data-virtual-dpad[\s\S]*?data-i18n-aria="vpad\.slidingDpadAria"/);
+    assert.match(indexSource, /class="action-pad"[\s\S]*?data-i18n-aria="vpad\.actionsAria"/);
+    assert.match(indexSource, /id="vgp-desc-m" class="sr-only" data-i18n="vpad\.audioDesc"/);
+    assert.match(indexSource, /class="audio-control-group"[\s\S]*?data-i18n-aria="audio\.groupAria"/);
+    assert.match(indexSource, /id="volume-slider"[\s\S]*?data-i18n-aria="audio\.volumeAria"/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncAudioUI\(\)/);
   });
 });
