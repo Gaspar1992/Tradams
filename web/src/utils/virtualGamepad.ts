@@ -4,6 +4,7 @@ import {
   type CpcKeyId,
 } from './cpcKeyboard.ts';
 import {
+  getSessionStorage,
   readStorageItem,
   writeStorageItem,
   type StorageLike,
@@ -451,7 +452,7 @@ export function createVirtualGamepadController(
     },
     win = window,
     doc = document,
-    storage = typeof window !== 'undefined' ? window.sessionStorage : null,
+    storage = getSessionStorage(),
     EventCtor = KeyboardEvent,
     clickReleaseDelayMs = DEFAULT_CLICK_RELEASE_DELAY_MS,
   } = options;

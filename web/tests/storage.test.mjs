@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 
 import {
   getLocalStorage,
+  getSessionStorage,
   readStorageItem,
   writeStorageItem,
 } from '../src/utils/storage.ts';
@@ -108,6 +109,57 @@ describe('shared storage helper', () => {
         delete globalThis.window;
       }
     }
+  });
+
+  it('resolves window.sessionStorage safely via getSessionStorage and catches restricted getters', () => {
+    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+    try {
+      delete globalThis.window;
+      assert.equal(getSessionStorage(), null);
+
+      const memoryStorage = createMemoryStorage();
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: { sessionStorage: memoryStorage },
+      });
+      assert.strictEqual(getSessionStorage(), memoryStorage);
+
+      const restrictedWindow = {};
+      Object.defineProperty(restrictedWindow, 'sessionStorage', {
+        configurable: true,
+        get() {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        },
+      });
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: restrictedWindow,
+      });
+      assert.equal(getSessionStorage(), null);
+    } finally {
+      if (hadWindow && originalDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalDescriptor);
+      } else {
+        delete globalThis.window;
+      }
+    }
+  });
+
+  it('forbids raw window.localStorage or window.sessionStorage accesses outside web/src/utils/storage.ts', () => {
+    const srcDir = new URL('../src', import.meta.url).pathname;
+    const rawAccessFiles = collectFiles(srcDir).filter((filePath) =>
+      /\bwindow\.(?:localStorage|sessionStorage)\b/.test(readFileSync(filePath, 'utf8')),
+    );
+
+    assert.equal(rawAccessFiles.length, 1);
+    assert.ok(
+      rawAccessFiles[0].endsWith('/utils/storage.ts'),
+      `Expected raw window storage access only in utils/storage.ts, found: ${rawAccessFiles.join(', ')}`,
+    );
   });
 
   it('keeps StorageLike declared only once across web/src/', () => {

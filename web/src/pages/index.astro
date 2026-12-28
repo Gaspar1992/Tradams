@@ -2383,6 +2383,7 @@ const latest = allReleases[0];
       shouldInterceptGuideNavClick,
       type GuideFilterCategory,
     } from '../utils/guideDrawer';
+    import { getLocalStorage } from '../utils/storage';
 
     let currentLocale: Locale = resolveInitialLocale();
 
@@ -2480,7 +2481,7 @@ const latest = allReleases[0];
     const btnMute = document.getElementById('btn-mute') as HTMLButtonElement | null;
     const volumeSlider = document.getElementById('volume-slider') as HTMLInputElement | null;
     const volumeReadout = document.getElementById('volume-readout') as HTMLElement | null;
-    let audioConfig: AudioConfig = readAudioConfig(typeof window !== 'undefined' ? window.localStorage : null);
+    let audioConfig: AudioConfig = readAudioConfig(getLocalStorage());
     let syncingInternalMute = false;
     let isSliderPointerActive = false;
     const btnScreenshot = document.getElementById('btn-screenshot') as HTMLButtonElement | null;
@@ -2735,7 +2736,7 @@ const latest = allReleases[0];
 
     function persistAndApplyAudio(next: AudioConfig, options: { announceText?: string; smooth?: boolean } = {}) {
       audioConfig = next;
-      writeAudioConfig(audioConfig, window.localStorage);
+      writeAudioConfig(audioConfig, getLocalStorage());
       syncAudioUI();
       applyAudioToSession(activeSession, options.smooth ?? true);
       if (options.announceText) {
@@ -3019,7 +3020,7 @@ const latest = allReleases[0];
                 const muted = link.getAttribute('aria-pressed') === 'true';
                 if (!syncingInternalMute && activeSession?.audioMode === 'fallback') {
                   audioConfig = { ...audioConfig, muted };
-                  writeAudioConfig(audioConfig, window.localStorage);
+                  writeAudioConfig(audioConfig, getLocalStorage());
                   syncAudioUI();
                 }
                 announce(muted ? tr('emu.mutedAnnounce') : tr('emu.unmutedAnnounce'));
@@ -4345,9 +4346,7 @@ const latest = allReleases[0];
     }
 
     let config: ControlsConfig = readControlsConfig();
-    let touchLayout: TouchLayoutConfig = readTouchLayoutConfig(
-      typeof window !== 'undefined' ? window.localStorage : null,
-    );
+    let touchLayout: TouchLayoutConfig = readTouchLayoutConfig(getLocalStorage());
     let isModalOpen = false;
     let pendingAnnounceClose = false;
     let suppressNextDialogCancel = false;
@@ -4500,7 +4499,7 @@ const latest = allReleases[0];
       }
       syncTouchLayoutUI();
       if (persist) {
-        writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
+        writeTouchLayoutConfig(touchLayout, getLocalStorage());
       }
     }
 
@@ -4637,7 +4636,7 @@ const latest = allReleases[0];
         };
       }
       saveControlsConfig(config);
-      writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
+      writeTouchLayoutConfig(touchLayout, getLocalStorage());
       updateControlsCard();
       closeControlsModal(true);
     });
@@ -4865,7 +4864,7 @@ const latest = allReleases[0];
       stopGamepadLoop();
       virtualGamepadController?.releaseAllKeys();
       saveControlsConfig(config);
-      writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
+      writeTouchLayoutConfig(touchLayout, getLocalStorage());
       updateControlsCard();
       renderModalState();
       setFeedback(tr('modal.resetFeedback'));
@@ -5335,9 +5334,7 @@ const latest = allReleases[0];
     const victoryCodeInput = document.getElementById('victory-code-input') as HTMLInputElement | null;
     const tierRowEls = Array.from(document.querySelectorAll<HTMLLIElement>('#tier-progression-list .tier-row'));
 
-    let tierProgression: TierProgressionState = readTierProgression(
-      typeof window !== 'undefined' ? window.localStorage : null,
-    );
+    let tierProgression: TierProgressionState = readTierProgression(getLocalStorage());
     let isInjectingTierCode = false;
     let tierRestoreAbortController: AbortController | null = null;
     let tierStatusOverride: {
@@ -5436,7 +5433,7 @@ const latest = allReleases[0];
       }
 
       tierProgression = result.nextState;
-      writeTierProgression(tierProgression, typeof window !== 'undefined' ? window.localStorage : null);
+      writeTierProgression(tierProgression, getLocalStorage());
       victoryCodeInput.value = '';
 
       if (result.upgraded) {

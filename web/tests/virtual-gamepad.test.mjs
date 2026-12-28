@@ -658,6 +658,78 @@ describe('createVirtualGamepadController', () => {
     btnEsc.dispatchEvent({ type: 'click' });
     assert.equal(harness.dispatchedEvents.length, 4);
   });
+
+  it('initializes and toggles safely when window.sessionStorage throws SecurityError', () => {
+    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+    try {
+      const restrictedWindow = {};
+      Object.defineProperty(restrictedWindow, 'sessionStorage', {
+        configurable: true,
+        get() {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        },
+      });
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: restrictedWindow,
+      });
+
+      const panelTarget = new MockEventTarget();
+      const panel = {
+        hidden: true,
+        querySelectorAll() {
+          return [];
+        },
+        addEventListener: panelTarget.addEventListener.bind(panelTarget),
+        removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
+        dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
+      };
+      const toggleButton = createMockToggleButton();
+      const winTarget = new MockEventTarget();
+      const win = {
+        matchMedia: () => ({ matches: false }),
+        navigator: { maxTouchPoints: 0 },
+        addEventListener: winTarget.addEventListener.bind(winTarget),
+        removeEventListener: winTarget.removeEventListener.bind(winTarget),
+        dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
+      };
+      const docTarget = new MockEventTarget();
+      const doc = {
+        hidden: false,
+        addEventListener: docTarget.addEventListener.bind(docTarget),
+        removeEventListener: docTarget.removeEventListener.bind(docTarget),
+        dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
+      };
+
+      const controller = createVirtualGamepadController({
+        panel,
+        toggleButton,
+        getEventTarget: () => null,
+        win,
+        doc,
+        EventCtor: MockKeyboardEvent,
+      });
+
+      assert.equal(controller.isVisible(), false);
+      assert.doesNotThrow(() => {
+        toggleButton.dispatchEvent({ type: 'click' });
+      });
+      assert.equal(controller.isVisible(), true);
+      assert.equal(panel.hidden, false);
+      assert.equal(toggleButton.attrs.get('aria-pressed'), 'true');
+
+      controller.destroy();
+    } finally {
+      if (hadWindow && originalDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalDescriptor);
+      } else {
+        delete globalThis.window;
+      }
+    }
+  });
 });
 
 function createMockDpad(rect = { left: 0, top: 0, width: 120, height: 120 }) {
