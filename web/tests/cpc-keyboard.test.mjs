@@ -42,9 +42,13 @@ class ZeroLegacyCodeKeyboardEvent {
 }
 
 describe('CPC_KEYS canonical registry', () => {
-  it('defines all 11 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
+  it('defines all 15 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
     assert.deepEqual(Object.keys(CPC_KEYS).sort(), [
       'a',
+      'arrowdown',
+      'arrowleft',
+      'arrowright',
+      'arrowup',
       'c',
       'd',
       'e',
@@ -77,6 +81,30 @@ describe('CPC_KEYS canonical registry', () => {
       keyCode: CPC_KEYS.space.keyCode,
       normalizedKey: CPC_KEYS.space.normalizedKey,
     });
+    assert.deepEqual(ACTION_BY_ID.shootUp.target, {
+      key: CPC_KEYS.arrowup.key,
+      code: CPC_KEYS.arrowup.code,
+      keyCode: CPC_KEYS.arrowup.keyCode,
+      normalizedKey: CPC_KEYS.arrowup.normalizedKey,
+    });
+    assert.deepEqual(ACTION_BY_ID.shootDown.target, {
+      key: CPC_KEYS.arrowdown.key,
+      code: CPC_KEYS.arrowdown.code,
+      keyCode: CPC_KEYS.arrowdown.keyCode,
+      normalizedKey: CPC_KEYS.arrowdown.normalizedKey,
+    });
+    assert.deepEqual(ACTION_BY_ID.shootLeft.target, {
+      key: CPC_KEYS.arrowleft.key,
+      code: CPC_KEYS.arrowleft.code,
+      keyCode: CPC_KEYS.arrowleft.keyCode,
+      normalizedKey: CPC_KEYS.arrowleft.normalizedKey,
+    });
+    assert.deepEqual(ACTION_BY_ID.shootRight.target, {
+      key: CPC_KEYS.arrowright.key,
+      code: CPC_KEYS.arrowright.code,
+      keyCode: CPC_KEYS.arrowright.keyCode,
+      normalizedKey: CPC_KEYS.arrowright.normalizedKey,
+    });
     assert.deepEqual(ACTION_BY_ID.pause.target, {
       key: CPC_KEYS.escape.key,
       code: CPC_KEYS.escape.code,
@@ -84,7 +112,7 @@ describe('CPC_KEYS canonical registry', () => {
       normalizedKey: CPC_KEYS.escape.normalizedKey,
     });
 
-    assert.equal(Object.keys(VIRTUAL_KEYS).length, 10);
+    assert.equal(Object.keys(VIRTUAL_KEYS).length, 14);
     assert.equal(VIRTUAL_KEYS.p, undefined);
     for (const [id, vKey] of Object.entries(VIRTUAL_KEYS)) {
       const canonical = CPC_KEYS[id];

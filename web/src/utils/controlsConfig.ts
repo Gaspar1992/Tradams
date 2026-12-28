@@ -111,22 +111,22 @@ export const ACTIONS: readonly ActionDefinition[] = [
   {
     id: 'shootUp',
     label: 'Disparar arriba',
-    target: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38, normalizedKey: 'ArrowUp' },
+    target: toEmulatorKeySpec(CPC_KEYS.arrowup),
   },
   {
     id: 'shootDown',
     label: 'Disparar abajo',
-    target: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, normalizedKey: 'ArrowDown' },
+    target: toEmulatorKeySpec(CPC_KEYS.arrowdown),
   },
   {
     id: 'shootLeft',
     label: 'Disparar izquierda',
-    target: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37, normalizedKey: 'ArrowLeft' },
+    target: toEmulatorKeySpec(CPC_KEYS.arrowleft),
   },
   {
     id: 'shootRight',
     label: 'Disparar derecha',
-    target: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, normalizedKey: 'ArrowRight' },
+    target: toEmulatorKeySpec(CPC_KEYS.arrowright),
   },
   {
     id: 'mine',

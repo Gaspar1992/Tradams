@@ -4,6 +4,10 @@ export type CpcKeyId =
   | 's'
   | 'd'
   | 'space'
+  | 'arrowup'
+  | 'arrowdown'
+  | 'arrowleft'
+  | 'arrowright'
   | 'e'
   | 'q'
   | 'escape'
@@ -41,6 +45,10 @@ export const CPC_KEYS: Readonly<Record<CpcKeyId, CpcKeySpec>> = {
   s: { id: 's', key: 's', code: 'KeyS', keyCode: 83, normalizedKey: 'S' },
   d: { id: 'd', key: 'd', code: 'KeyD', keyCode: 68, normalizedKey: 'D' },
   space: { id: 'space', key: ' ', code: 'Space', keyCode: 32, normalizedKey: 'Space' },
+  arrowup: { id: 'arrowup', key: 'ArrowUp', code: 'ArrowUp', keyCode: 38, normalizedKey: 'ArrowUp' },
+  arrowdown: { id: 'arrowdown', key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, normalizedKey: 'ArrowDown' },
+  arrowleft: { id: 'arrowleft', key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37, normalizedKey: 'ArrowLeft' },
+  arrowright: { id: 'arrowright', key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, normalizedKey: 'ArrowRight' },
   e: { id: 'e', key: 'e', code: 'KeyE', keyCode: 69, normalizedKey: 'E' },
   q: { id: 'q', key: 'q', code: 'KeyQ', keyCode: 81, normalizedKey: 'Q' },
   escape: { id: 'escape', key: 'Escape', code: 'Escape', keyCode: 27, normalizedKey: 'Escape' },
