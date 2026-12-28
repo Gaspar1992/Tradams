@@ -879,15 +879,14 @@ ret
 ;; Preserves: BC, DE, HL, IX, IY
 ;;===============================================================================
 check_spike_collision_asm::
+    ld a  , (room_spikes_count)
+    or a
+    ret z
     push bc
     push de
     push hl
     push ix
     push iy
-    ld hl , #room_spikes_count
-    ld a  , (hl)
-    or a
-    jr z  , _spk_no_col
     ld b  , a
     ld ix , #room_spikes
 _loop_chk_spk:

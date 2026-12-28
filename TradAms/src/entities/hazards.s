@@ -1195,6 +1195,19 @@ ret
 ;; Preserves: BC, DE, HL, IX, IY
 ;;===============================================================================
 check_mine_collision_asm::
+    ld a  , (enemy_mines_active)
+    or a
+    jr nz , _cmc_has_eh
+    ld a  , (player_mines_active)
+    or a
+    ret z
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    jr _chk_pm_mines_body
+_cmc_has_eh:
     push bc
     push de
     push hl
@@ -1226,7 +1239,12 @@ _next_chk_eh_mine:
     ld de , #HAZARD_STRIDE
     add ix , de
     djnz _loop_chk_eh_mine
+_chk_pm_mines:
     ;; Check player mines (player_mines where active == 1)
+    ld a  , (player_mines_active)
+    or a
+    jr z  , _mine_no_col
+_chk_pm_mines_body:
     ld b  , #MAX_PLAYER_MINES
     ld ix , #player_mines
 _loop_chk_pm_mine:
@@ -1252,6 +1270,7 @@ _next_chk_pm_mine:
     ld de , #MINE_STRIDE
     add ix , de
     djnz _loop_chk_pm_mine
+_mine_no_col:
     xor a
     jr _mine_chk_done
 _mine_collided:
