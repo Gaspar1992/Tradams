@@ -2640,10 +2640,7 @@ const latest = allReleases[0];
 
     function isAudioFallbackActive(): boolean {
       if (activeSession?.audioMode === 'fallback') return true;
-      if (
-        typeof AudioContext === 'undefined' &&
-        typeof (window as Window & { webkitAudioContext?: unknown }).webkitAudioContext === 'undefined'
-      ) {
+      if (typeof AudioContext === 'undefined') {
         return true;
       }
       return false;
@@ -2761,8 +2758,7 @@ const latest = allReleases[0];
         const c = document.createElement('canvas');
         const gl =
           (c.getContext('webgl2') as WebGL2RenderingContext | null) ||
-          (c.getContext('webgl') as WebGLRenderingContext | null) ||
-          (c.getContext('experimental-webgl') as WebGLRenderingContext | null);
+          (c.getContext('webgl') as WebGLRenderingContext | null);
         if (gl) {
           gl.getExtension('WEBGL_lose_context')?.loseContext();
           cachedWebGLSupport = true;
@@ -2978,7 +2974,7 @@ const latest = allReleases[0];
             announce(tr('emu.logoActivated'));
           });
           logo.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               logo.click();
             }
@@ -3045,7 +3041,7 @@ const latest = allReleases[0];
             }
           });
           link.addEventListener('keydown', (e) => {
-            if (e.key === ' ' || e.key === 'Spacebar') {
+            if (e.key === ' ') {
               e.preventDefault();
               link.click();
             }

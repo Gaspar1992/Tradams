@@ -197,7 +197,7 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.equal(blockedGpu.getCounts().fallbackCalls, 0);
     assert.equal(blockedGpu.hasWebGL(), false);
     const probesAfterFirstPlay = blockedGpu.getCounts().getContextCalls;
-    assert.equal(probesAfterFirstPlay, 3);
+    assert.equal(probesAfterFirstPlay, 2);
     assert.equal(blockedGpu.hasWebGL(), false);
     assert.equal(blockedGpu.getCounts().getContextCalls, probesAfterFirstPlay);
   });
