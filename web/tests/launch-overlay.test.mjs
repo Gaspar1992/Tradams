@@ -210,7 +210,7 @@ describe('click-to-play launch overlay and focus cue', () => {
 
   it('routes missing-WebGL paths through renderRecoveryPanel without legacy showWebGLFallback', () => {
     assert.doesNotMatch(source, /\bshowWebGLFallback\b/);
-    assert.match(source, /const WEBGL_RECOVERY_CONFIG:\s*RecoveryConfig\s*=\s*\{[\s\S]*?stage:\s*'webgl'[\s\S]*?canRetry:\s*false[\s\S]*?\};/);
+    assert.match(source, /const WEBGL_RECOVERY_CONFIG:\s*RecoveryState\s*=\s*\{[\s\S]*?stage:\s*'webgl'[\s\S]*?canRetry:\s*false[\s\S]*?\};/);
     assert.match(
       source,
       /function renderRecoveryPanel\([\s\S]*?clearBootTimers\(\);[\s\S]*?emulatorState = 'error';[\s\S]*?setLaunchOverlayVisible\(false\);[\s\S]*?panel\.setAttribute\('role',\s*'alert'\);/,
