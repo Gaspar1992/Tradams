@@ -125,4 +125,100 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
       'Expected renderModalState() to set aria-current="true" on customPresetBadge when custom preset is active',
     );
   });
+
+  it('captures pendingAnnounceClose in handleControlsModalClosed() without referencing undeclared announceClose', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+    const handlerMatch = indexSource.match(
+      /function handleControlsModalClosed\(\)\s*\{[\s\S]*?\n    \}\n\n    function openControlsModal\(\)/,
+    );
+    assert.ok(handlerMatch, 'Expected handleControlsModalClosed() definition in index.astro');
+    const handlerSource = handlerMatch[0].replace(/\n\n    function openControlsModal\(\)$/, '');
+
+    assert.doesNotMatch(
+      handlerSource,
+      /\bannounceClose\b/,
+      'Expected handleControlsModalClosed() not to reference out-of-scope announceClose',
+    );
+    assert.match(
+      handlerSource,
+      /const\s+(\w+)\s*=\s*pendingAnnounceClose;[\s\S]*?pendingAnnounceClose\s*=\s*false;[\s\S]*?resumeFromAutoPause\(\{\s*focusCanvas:\s*true,\s*announceResume:\s*!\1\s*\}\)/,
+      'Expected handleControlsModalClosed() to capture pendingAnnounceClose in a local boolean and pass !localBoolean to resumeFromAutoPause()',
+    );
+
+    const runHandler = (initialPendingAnnounceClose) => {
+      const announcements = [];
+      const resumeCalls = [];
+      const harness = new Function(
+        'state',
+        'callbacks',
+        `'use strict';
+        let {
+          isModalOpen,
+          suppressNextDialogCancel,
+          capturingKbAction,
+          capturingGpAction,
+          pendingAnnounceClose,
+          autoPausedByPortal,
+          lastFocusedBeforeModal,
+          controlsBtn,
+        } = state;
+        const {
+          setFeedback,
+          announce,
+          tr,
+          resumeFromAutoPause,
+          canPollGamepad,
+          ensureGamepadLoop,
+          stopGamepadLoop,
+        } = callbacks;
+        ${handlerSource}
+        handleControlsModalClosed();
+        return { isModalOpen, pendingAnnounceClose };`,
+      );
+
+      const finalState = harness(
+        {
+          isModalOpen: true,
+          suppressNextDialogCancel: true,
+          capturingKbAction: 'left',
+          capturingGpAction: 'fire',
+          pendingAnnounceClose: initialPendingAnnounceClose,
+          autoPausedByPortal: 'modal',
+          lastFocusedBeforeModal: null,
+          controlsBtn: { focus() {} },
+        },
+        {
+          setFeedback() {},
+          announce(msg) {
+            announcements.push(msg);
+          },
+          tr(key) {
+            return key;
+          },
+          resumeFromAutoPause(opts) {
+            resumeCalls.push(opts);
+          },
+          canPollGamepad() {
+            return false;
+          },
+          ensureGamepadLoop() {},
+          stopGamepadLoop() {},
+        },
+      );
+
+      return { finalState, announcements, resumeCalls };
+    };
+
+    const saveResult = runHandler(true);
+    assert.equal(saveResult.finalState.isModalOpen, false);
+    assert.equal(saveResult.finalState.pendingAnnounceClose, false);
+    assert.deepEqual(saveResult.announcements, ['modal.savedAnnounce']);
+    assert.deepEqual(saveResult.resumeCalls, [{ focusCanvas: true, announceResume: false }]);
+
+    const cancelResult = runHandler(false);
+    assert.equal(cancelResult.finalState.isModalOpen, false);
+    assert.equal(cancelResult.finalState.pendingAnnounceClose, false);
+    assert.deepEqual(cancelResult.announcements, []);
+    assert.deepEqual(cancelResult.resumeCalls, [{ focusCanvas: true, announceResume: true }]);
+  });
 });
