@@ -466,6 +466,7 @@ export function createVirtualGamepadController(
     { timer: ReturnType<typeof setTimeout>; keyDef: VirtualKeyDefinition }
   >();
   const suppressNextClick = new Map<VirtualButtonElement, number>();
+  const dpadButtons: VirtualButtonElement[] = [];
   const keyPressCounts = new Map<string, number>();
   const buttonPressCounts = new Map<VirtualButtonElement, number>();
   const cleanupFns: Array<() => void> = [];
@@ -484,8 +485,10 @@ export function createVirtualGamepadController(
 
   let activeDpadPointerId: number | null = null;
   let activeDpadKeys = new Set<DpadKeyId>();
+  let cachedDpadRect: ReturnType<VirtualDpadElement['getBoundingClientRect']> | null = null;
   let activeAimPointerId: number | null = null;
   let activeAimKey: AimPadKeyId | null = null;
+  let cachedAimRect: ReturnType<VirtualDpadElement['getBoundingClientRect']> | null = null;
   let visible = false;
 
   function dispatchKey(type: 'keydown' | 'keyup', keyDef: VirtualKeyDefinition): void {
@@ -582,7 +585,7 @@ export function createVirtualGamepadController(
     if (!dpadEl || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') {
       return { keys: [], direction: 'neutral', thumbX: 0, thumbY: 0, active: false };
     }
-    const rect = dpadEl.getBoundingClientRect();
+    const rect = cachedDpadRect ?? (cachedDpadRect = dpadEl.getBoundingClientRect());
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const radius = Math.min(rect.width, rect.height) / 2;
@@ -590,6 +593,7 @@ export function createVirtualGamepadController(
   }
 
   function releaseDpadPointer(): void {
+    cachedDpadRect = null;
     if (activeDpadPointerId === null && activeDpadKeys.size === 0) return;
     activeDpadPointerId = null;
     applyDpadResolution(
@@ -650,7 +654,7 @@ export function createVirtualGamepadController(
     if (!aimPadEl || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') {
       return { key: null, direction: 'neutral', thumbX: 0, thumbY: 0, active: false };
     }
-    const rect = aimPadEl.getBoundingClientRect();
+    const rect = cachedAimRect ?? (cachedAimRect = aimPadEl.getBoundingClientRect());
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const radius = Math.min(rect.width, rect.height) / 2;
@@ -658,6 +662,7 @@ export function createVirtualGamepadController(
   }
 
   function releaseAimPointer(): void {
+    cachedAimRect = null;
     if (activeAimPointerId === null && activeAimKey === null) return;
     activeAimPointerId = null;
     applyAimResolution(
@@ -797,6 +802,8 @@ export function createVirtualGamepadController(
   }
 
   function releaseAllKeys(): void {
+    cachedDpadRect = null;
+    cachedAimRect = null;
     for (const { timer } of activeClickReleases.values()) {
       clearTimeout(timer);
     }
@@ -900,6 +907,7 @@ export function createVirtualGamepadController(
         // Synthetic events or unsupported environments may reject capture.
       }
       activeDpadPointerId = e.pointerId;
+      cachedDpadRect = dpadEl.getBoundingClientRect();
       onPressStart?.('pointer');
       applyDpadResolution(resolveDpadFromEvent(e), true);
     };
@@ -913,6 +921,15 @@ export function createVirtualGamepadController(
     const onDpadPointerEnd = (e: PointerLikeEvent) => {
       if (e.pointerId !== activeDpadPointerId) return;
       e.preventDefault();
+      if (e.type === 'pointerup') {
+        for (const button of dpadButtons) {
+          armClickSuppression(button);
+        }
+      } else if (e.type === 'pointercancel') {
+        for (const button of dpadButtons) {
+          suppressNextClick.delete(button);
+        }
+      }
       releaseDpadPointer();
     };
 
@@ -946,6 +963,7 @@ export function createVirtualGamepadController(
         // Synthetic events or unsupported environments may reject capture.
       }
       activeAimPointerId = e.pointerId;
+      cachedAimRect = aimPadEl.getBoundingClientRect();
       onPressStart?.('pointer');
       applyAimResolution(resolveAimFromEvent(e), true);
     };
@@ -983,6 +1001,9 @@ export function createVirtualGamepadController(
     if (!keyDef) continue;
 
     const isDpadButton = Boolean(button.dataset.dpadKey);
+    if (isDpadButton) {
+      dpadButtons.push(button);
+    }
 
     const onPointerDown = (e: PointerLikeEvent) => {
       if (e.pointerType === 'mouse' && typeof e.button === 'number' && e.button !== 0) {
@@ -1086,11 +1107,17 @@ export function createVirtualGamepadController(
     }
   };
   const onFullscreenChange = () => releaseAllKeys();
+  const onViewportGeometryChange = () => {
+    cachedDpadRect = null;
+    cachedAimRect = null;
+  };
 
   win.addEventListener('pointerup', onWindowPointerEnd);
   win.addEventListener('pointercancel', onWindowPointerEnd);
   win.addEventListener('blur', onWindowBlur);
   win.addEventListener('pagehide', onPageHide);
+  win.addEventListener('resize', onViewportGeometryChange);
+  win.addEventListener('orientationchange', onViewportGeometryChange);
   doc.addEventListener('visibilitychange', onVisibilityChange);
   doc.addEventListener('fullscreenchange', onFullscreenChange);
 
@@ -1099,6 +1126,8 @@ export function createVirtualGamepadController(
     win.removeEventListener('pointercancel', onWindowPointerEnd);
     win.removeEventListener('blur', onWindowBlur);
     win.removeEventListener('pagehide', onPageHide);
+    win.removeEventListener('resize', onViewportGeometryChange);
+    win.removeEventListener('orientationchange', onViewportGeometryChange);
     doc.removeEventListener('visibilitychange', onVisibilityChange);
     doc.removeEventListener('fullscreenchange', onFullscreenChange);
   });

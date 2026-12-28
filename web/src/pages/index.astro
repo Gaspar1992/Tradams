@@ -1870,9 +1870,7 @@ const latest = allReleases[0];
       pointer-events: auto;
     }
     #emulator-stage:fullscreen .dpad {
-      background: rgba(7, 16, 11, 0.64);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      background: rgba(7, 16, 11, 0.78);
     }
     #emulator-stage:fullscreen .utility-row {
       position: absolute;
@@ -1884,10 +1882,8 @@ const latest = allReleases[0];
       gap: 6px;
       padding: 6px;
       border-radius: 12px;
-      background: rgba(5, 10, 7, 0.56);
+      background: rgba(5, 10, 7, 0.74);
       border: 1px solid rgba(56, 229, 77, 0.25);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
     }
     #emulator-stage:fullscreen .utility-btn {
       min-width: 46px;
@@ -1952,9 +1948,7 @@ const latest = allReleases[0];
         pointer-events: auto;
       }
       .dpad {
-        background: rgba(7, 16, 11, 0.66);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
+        background: rgba(7, 16, 11, 0.80);
       }
       .utility-row {
         position: absolute;
@@ -1966,10 +1960,8 @@ const latest = allReleases[0];
         gap: 6px;
         padding: 5px 6px;
         border-radius: 12px;
-        background: rgba(5, 10, 7, 0.58);
+        background: rgba(5, 10, 7, 0.76);
         border: 1px solid rgba(56, 229, 77, 0.25);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
       }
       .utility-btn {
         min-width: 44px;
@@ -4770,6 +4762,7 @@ const latest = allReleases[0];
         triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
       isGuideDrawerOpen = true;
       releaseAllSyntheticKeys();
+      virtualGamepadController?.releaseAllKeys();
       stopGamepadLoop();
       requestAutoPause('modal');
       syncGuidePauseIndicator();
