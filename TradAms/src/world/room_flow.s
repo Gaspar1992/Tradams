@@ -447,8 +447,15 @@ _sssr_no_breach:
 	ret
 _chk_fin_store:
 	cp #STORE_ROOM
-	jr nz , _chk_fin_breach
+	jr nz , _chk_fin_hidden
 	call enter_store_banner_asm
+	jr _chk_fin_breach
+_chk_fin_hidden:
+	cp #HIDDEN_ROOM
+	jr nz , _chk_fin_breach
+	ld a  , (glitch_room_active)
+	or a
+	jp nz , hidden_room_settings
 _chk_fin_breach:
 	ld hl , #breached_room_hard
 	ld a  , (hl)
