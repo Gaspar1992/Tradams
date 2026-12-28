@@ -916,6 +916,39 @@ _mm_pm_next:
 ret
 
 ;;===============================================================================
+;; MARK_ALL_MINES_DIRTY_ASM
+;; Marks all active enemy mines and player mines dirty so pause resume repaints
+;; them immediately. Early-exits when both active counters are zero.
+;; Input:  None
+;; Output: None
+;; Clobbers: AF, BC, DE, HL
+;;===============================================================================
+mark_all_mines_dirty_asm::
+    ld a  , (enemy_mines_active)
+    or a
+    jr z  , _mam_chk_pm
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld hl , #enemy_hazards
+    ld de , #HAZARD_STRIDE
+_mam_eh_loop:
+    ld a  , (hl)
+    cp #2
+    jr nz , _mam_eh_next
+    inc hl
+    ld (hl) , #1
+    dec hl
+_mam_eh_next:
+    add hl , de
+    djnz _mam_eh_loop
+_mam_chk_pm:
+    ld a  , (player_mines_active)
+    or a
+    ret z
+    ld a  , #0x07
+    ld (player_mine_dirty_mask) , a
+ret
+
+;;===============================================================================
 ;; DETONATE MINE AT ASM (BLAST FX + DAMAGE ALL ENEMIES & PLAYER IN RADIUS)
 ;; Input: IY = mine TEntity (preserves IY)
 ;;===============================================================================
