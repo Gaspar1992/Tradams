@@ -43,11 +43,12 @@ class CPCKeyboardMatrix:
         self.matrix: list[int] = [0xFF] * 10
         self.selected_row: int = 0
 
-    def press(self, keycode: int) -> None:
-        """Press a CPCtelera keycode (low byte = row 0..9, high byte = bitmask)."""
-        row = keycode & 0xFF
-        mask = (keycode >> 8) & 0xFF
-        self.matrix[row] &= (~mask) & 0xFF
+    def press(self, *keycodes: int) -> None:
+        """Press one or more CPCtelera keycodes (low byte = row 0..9, high byte = bitmask)."""
+        for keycode in keycodes:
+            row = keycode & 0xFF
+            mask = (keycode >> 8) & 0xFF
+            self.matrix[row] &= (~mask) & 0xFF
 
     def release(self, keycode: int) -> None:
         """Release a CPCtelera keycode (low byte = row 0..9, high byte = bitmask)."""
@@ -134,6 +135,13 @@ class TradAmsVM:
         lx = x if lx is None else lx
         ly = y if ly is None else ly
         self.write_bytes(addr, [x & 0xFF, w & 0xFF, lx & 0xFF, y & 0xFF, h & 0xFF, ly & 0xFF])
+
+    def set_overlap_aabb(self, lx: int, w: int, ly: int, h: int) -> None:
+        """Populate shared AABB scratch bytes _ovl_ent_lx2.._ovl_ent_ly2 for *_aabb_asm routines."""
+        self.write_bytes(
+            self.addr("_ovl_ent_lx2"),
+            [(lx + w) & 0xFF, lx & 0xFF, ly & 0xFF, (ly + h) & 0xFF],
+        )
 
     def call(self, symbol: str, max_ticks: int = 2_000_000, **regs: int) -> int:
         """Call a Z80 routine by symbol name, verify clean stack return, return T-states used."""

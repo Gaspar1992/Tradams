@@ -1008,3 +1008,199 @@ def test_shot_bounce_parabolic_resets_arc_and_recovers_over_multiple_ticks(vm: T
     assert vm.read_u8(vm.addr("attack_arc_step")) == 2
 
 
+def test_player_dash_cursor_aim_kiting_and_mid_dash_aim_change(vm: TradAmsVM) -> None:
+    """Verify cursor-aim kiting dashes along held movement and ignores mid-dash aim changes."""
+    vm.write_u8(vm.addr("player_dash_dir"), 3)
+    vm.call("initialize_player_asm")
+    assert vm.read_u8(vm.addr("player_dash_dir")) == 0
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    aim = vm.addr("aim_action")
+    atk = vm.addr("all_attacks")
+    dash_dir = vm.addr("player_dash_dir")
+    dash_timer = vm.addr("player_dash_timer")
+
+    # Facing RIGHT (2), aim RIGHT (0x04), press LEFT + Q (0x88):
+    # must latch LEFT (3), dash left, keep vision RIGHT (2), and fire RIGHT
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 2)
+    vm.write_u8(aim, 0x04)
+    vm.write_u8(action, 0x80 | 0x08)
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(dash_dir) == 3
+    assert vm.read_u8(dash_timer) == 3
+    assert vm.read_u8(ppos + 0) == 38
+    assert vm.read_u8(ppos + 3) == 90
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2
+
+    # Tick 2: switch cursor aim to UP (0x02) and release WASD -> vision/shot turn UP, dash keeps going LEFT
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(aim, 0x02)
+    vm.write_u8(action, 0x00)
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(dash_dir) == 3
+    assert vm.read_u8(dash_timer) == 2
+    assert vm.read_u8(ppos + 0) == 36
+    assert vm.read_u8(ppos + 3) == 90
+    assert vm.read_u8(vision) == 1
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 1
+
+    # Ticks 3 & 4: switch cursor aim to DOWN (0x01) -> dash finishes remaining 2 ticks LEFT
+    vm.write_u8(aim, 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos + 0) == 34
+    assert vm.read_u8(ppos + 3) == 90
+    assert vm.read_u8(vision) == 0
+
+    vm.call("player_update_asm")
+    assert vm.read_u8(dash_timer) == 0
+    assert vm.read_u8(ppos + 0) == 32
+    assert vm.read_u8(ppos + 3) == 90
+    assert vm.read_u8(vision) == 0
+
+
+def test_player_dash_strafe_lock_kiting_keeps_facing_and_dashes_held_dir(vm: TradAmsVM) -> None:
+    """Verify SPACE strafe-lock kiting dashes along held movement for all 4 ticks while firing along locked facing."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    atk = vm.addr("all_attacks")
+
+    # Facing RIGHT (2), hold SPACE (0x10) + LEFT (0x08) + Q (0x80)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 2)
+    vm.write_u8(vm.addr("aim_action"), 0)
+    vm.write_u8(action, 0x80 | 0x10 | 0x08)
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(vm.addr("player_dash_dir")) == 3
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 3
+    assert vm.read_u8(ppos + 0) == 38
+    assert vm.read_u8(ppos + 3) == 90
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(atk + 3) == 2
+
+    # Remaining 3 ticks: hold SPACE + DOWN (0x11) -> dash continues LEFT, facing stays RIGHT
+    vm.write_u8(action, 0x10 | 0x01)
+    for expected_x in (36, 34, 32):
+        vm.call("player_update_asm")
+        assert vm.read_u8(ppos + 0) == expected_x
+        assert vm.read_u8(ppos + 3) == 90
+        assert vm.read_u8(vision) == 2
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 0
+
+
+def test_player_dash_mid_flight_wasd_change_does_not_veer(vm: TradAmsVM) -> None:
+    """Verify changing WASD keys mid-dash updates player_vision without veering remaining dash ticks."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+
+    # Start LEFT dash (0x88) while initially facing RIGHT (2)
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 2)
+    vm.write_u8(vm.addr("aim_action"), 0)
+    vm.write_u8(action, 0x80 | 0x08)
+    vm.call("player_update_asm")
+
+    assert vm.read_u8(vm.addr("player_dash_dir")) == 3
+    assert vm.read_u8(vision) == 3
+    assert vm.read_u8(ppos + 0) == 38
+    assert vm.read_u8(ppos + 3) == 90
+
+    # Tick 2: hold RIGHT (0x04) -> vision flips RIGHT (2), dash still moves LEFT
+    vm.write_u8(action, 0x04)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 2
+    assert vm.read_u8(ppos + 0) == 36
+    assert vm.read_u8(ppos + 3) == 90
+
+    # Ticks 3 & 4: hold DOWN (0x01) -> vision flips DOWN (0), dash still completes LEFT
+    vm.write_u8(action, 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(vision) == 0
+    assert vm.read_u8(ppos + 0) == 34
+    assert vm.read_u8(ppos + 3) == 90
+
+    vm.call("player_update_asm")
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 0
+    assert vm.read_u8(ppos + 0) == 32
+    assert vm.read_u8(ppos + 3) == 90
+
+
+def test_player_dash_standing_fallback_and_sticky_diagonal_preservation(vm: TradAmsVM) -> None:
+    """Verify standing dash falls back to player_vision and sticky diagonal dash preserves matching axis."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    aim = vm.addr("aim_action")
+    dash_dir = vm.addr("player_dash_dir")
+    step_y = min(vm.read_u8(vm.addr("player_skills") + 1) * 2, 12)
+
+    # 1. Standing dash (no movement bits): falls back to player_vision (UP = 1) for all 4 ticks
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 1)
+    vm.write_u8(aim, 0)
+    vm.write_u8(action, 0x80)
+    vm.call("player_update_asm")
+    assert vm.read_u8(dash_dir) == 1
+    assert vm.read_u8(ppos + 0) == 40
+    assert vm.read_u8(ppos + 3) == 90 - step_y
+
+    vm.write_u8(action, 0x04)  # Mid-dash RIGHT input must not redirect standing UP dash
+    for tick in range(2, 5):
+        vm.call("player_update_asm")
+        assert vm.read_u8(ppos + 0) == 40
+        assert vm.read_u8(ppos + 3) == 90 - tick * step_y
+    assert vm.read_u8(vm.addr("player_dash_timer")) == 0
+
+    # 2. Sticky diagonal dash with cursor-aim held: facing RIGHT (2), RIGHT+DOWN+Q -> latches RIGHT (2)
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 2)
+    vm.write_u8(aim, 0x04)
+    vm.write_u8(action, 0x80 | 0x04 | 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(dash_dir) == 2
+    assert vm.read_u8(ppos + 0) == 42
+    assert vm.read_u8(ppos + 3) == 90
+
+    # 3. Sticky diagonal dash with strafe-lock held: facing DOWN (0), SPACE+RIGHT+DOWN+Q -> latches DOWN (0)
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(ppos, x=40, w=4, y=90, h=16, lx=40, ly=90)
+    vm.write_u8(vision, 0)
+    vm.write_u8(aim, 0)
+    vm.write_u8(action, 0x80 | 0x10 | 0x04 | 0x01)
+    vm.call("player_update_asm")
+    assert vm.read_u8(dash_dir) == 0
+    assert vm.read_u8(ppos + 0) == 40
+    assert vm.read_u8(ppos + 3) == 90 + step_y
