@@ -1,12 +1,16 @@
+import {
+  getLocalStorage,
+  readStorageItem,
+  writeStorageItem,
+  type StorageLike,
+} from './storage.ts';
+
+export type { StorageLike };
+
 export type Locale = 'es' | 'en';
 
 export const LOCALE_STORAGE_KEY = 'tradams.locale.v1';
 export const LOCALE_CHANGE_EVENT = 'tradams:localechange';
-
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
 
 const ES_TRANSLATIONS = {
   // Layout & Navigation
@@ -485,31 +489,13 @@ export function detectBrowserLocale(browserLang?: string | null): Locale {
 }
 
 export function readStoredLocale(storage?: StorageLike | null): Locale | null {
-  const target = storage === undefined ? getDefaultStorage() : storage;
-  if (!target) return null;
-  try {
-    return normalizeLocale(target.getItem(LOCALE_STORAGE_KEY));
-  } catch {
-    return null;
-  }
+  const target = storage === undefined ? getLocalStorage() : storage;
+  return normalizeLocale(readStorageItem(LOCALE_STORAGE_KEY, target));
 }
 
 export function writeStoredLocale(locale: Locale, storage?: StorageLike | null): void {
-  const target = storage === undefined ? getDefaultStorage() : storage;
-  if (!target) return;
-  try {
-    target.setItem(LOCALE_STORAGE_KEY, locale);
-  } catch {
-    // Ignore storage access errors in private browsing or restricted contexts.
-  }
-}
-
-function getDefaultStorage(): StorageLike | null {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage : null;
-  } catch {
-    return null;
-  }
+  const target = storage === undefined ? getLocalStorage() : storage;
+  writeStorageItem(LOCALE_STORAGE_KEY, locale, target);
 }
 
 export function resolveInitialLocale(options: {

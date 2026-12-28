@@ -2064,7 +2064,6 @@ const latest = allReleases[0];
     import {
       ACTION_BY_ID,
       ACTIONS,
-      STORAGE_KEY,
       applyKeyboardPreset,
       assignGamepadBinding,
       assignKeyboardBinding,
@@ -2076,10 +2075,10 @@ const latest = allReleases[0];
       formatKeyLabel,
       getActionLabel,
       normalizeKeyboardKey,
-      parseControlsConfig,
+      readControlsConfig,
       resolveKeyboardTranslation,
-      serializeControlsConfig,
       shouldPollGamepad,
+      writeControlsConfig,
       type ActionId,
       type BuiltinPresetName,
       type ControlsConfig,
@@ -2092,10 +2091,8 @@ const latest = allReleases[0];
       resolveOfflineBadgeState,
     } from '../utils/serviceWorker';
     import {
-      DISPLAY_STORAGE_KEY,
-      createDefaultDisplayConfig,
-      parseDisplayConfig,
-      serializeDisplayConfig,
+      readDisplayConfig,
+      writeDisplayConfig,
       type DisplayConfig,
     } from '../utils/displayConfig';
 
@@ -2206,23 +2203,11 @@ const latest = allReleases[0];
     let pauseReleaseTimer: number | undefined;
     let lastFullscreenState = Boolean(document.fullscreenElement);
 
-    function loadDisplayConfig(): DisplayConfig {
-      try {
-        return parseDisplayConfig(window.localStorage.getItem(DISPLAY_STORAGE_KEY));
-      } catch {
-        return createDefaultDisplayConfig();
-      }
-    }
-
     function saveDisplayConfig(next: DisplayConfig) {
-      try {
-        window.localStorage.setItem(DISPLAY_STORAGE_KEY, serializeDisplayConfig(next));
-      } catch {
-        // Ignore storage quota or private-mode errors
-      }
+      writeDisplayConfig(next);
     }
 
-    let displayConfig: DisplayConfig = loadDisplayConfig();
+    let displayConfig: DisplayConfig = readDisplayConfig();
     let isSyncingCrt = false;
     let displayPreferenceAppliedForSession = false;
 
@@ -4055,23 +4040,11 @@ const latest = allReleases[0];
     const kbButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-kb-action]'));
     const gpButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-gp-action]'));
 
-    function loadControlsConfig(): ControlsConfig {
-      try {
-        return parseControlsConfig(window.localStorage.getItem(STORAGE_KEY));
-      } catch {
-        return createDefaultControlsConfig();
-      }
-    }
-
     function saveControlsConfig(next: ControlsConfig) {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, serializeControlsConfig(next));
-      } catch {
-        // Ignore storage quota or private-mode errors
-      }
+      writeControlsConfig(next);
     }
 
-    let config: ControlsConfig = loadControlsConfig();
+    let config: ControlsConfig = readControlsConfig();
     let isModalOpen = false;
     let pendingAnnounceClose = false;
     let suppressNextDialogCancel = false;

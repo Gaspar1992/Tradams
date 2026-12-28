@@ -1,4 +1,10 @@
 import { CPC_KEYS, type CpcKeySpec } from './cpcKeyboard.ts';
+import {
+  getLocalStorage,
+  readStorageItem,
+  writeStorageItem,
+  type StorageLike,
+} from './storage.ts';
 
 export type ActionId =
   | 'up'
@@ -464,7 +470,7 @@ export function evaluateGamepadActions(
   return out;
 }
 
-export function serializeControlsConfig(config: ControlsConfig): string {
+export function serializeControlsConfig(config: Readonly<ControlsConfig>): string {
   return JSON.stringify({
     preset: config.preset,
     keyboard: config.keyboard,
@@ -674,4 +680,17 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
   } catch {
     return fallback;
   }
+}
+
+export function readControlsConfig(storage?: StorageLike | null): ControlsConfig {
+  const target = storage === undefined ? getLocalStorage() : storage;
+  return parseControlsConfig(readStorageItem(STORAGE_KEY, target));
+}
+
+export function writeControlsConfig(
+  config: Readonly<ControlsConfig>,
+  storage?: StorageLike | null,
+): void {
+  const target = storage === undefined ? getLocalStorage() : storage;
+  writeStorageItem(STORAGE_KEY, serializeControlsConfig(config), target);
 }

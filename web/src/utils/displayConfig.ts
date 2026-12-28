@@ -1,3 +1,10 @@
+import {
+  getLocalStorage,
+  readStorageItem,
+  writeStorageItem,
+  type StorageLike,
+} from './storage.ts';
+
 export interface DisplayConfig {
   crtEnabled: boolean;
 }
@@ -10,7 +17,7 @@ export function createDefaultDisplayConfig(): DisplayConfig {
   };
 }
 
-export function serializeDisplayConfig(config: DisplayConfig): string {
+export function serializeDisplayConfig(config: Readonly<DisplayConfig>): string {
   return JSON.stringify({
     crtEnabled: Boolean(config.crtEnabled),
   });
@@ -37,4 +44,17 @@ export function parseDisplayConfig(raw: string | null | undefined): DisplayConfi
   } catch {
     return fallback;
   }
+}
+
+export function readDisplayConfig(storage?: StorageLike | null): DisplayConfig {
+  const target = storage === undefined ? getLocalStorage() : storage;
+  return parseDisplayConfig(readStorageItem(DISPLAY_STORAGE_KEY, target));
+}
+
+export function writeDisplayConfig(
+  config: Readonly<DisplayConfig>,
+  storage?: StorageLike | null,
+): void {
+  const target = storage === undefined ? getLocalStorage() : storage;
+  writeStorageItem(DISPLAY_STORAGE_KEY, serializeDisplayConfig(config), target);
 }
