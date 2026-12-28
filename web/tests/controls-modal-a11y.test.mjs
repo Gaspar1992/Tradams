@@ -46,6 +46,16 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
     );
     assert.match(
       modalSource,
+      /<button[\s\S]*?id="tab-tactil"[\s\S]*?role="tab"[\s\S]*?aria-selected="false"[\s\S]*?tabindex="-1"[\s\S]*?>/,
+      'Expected #tab-tactil to initialize with aria-selected="false" and tabindex="-1"',
+    );
+    assert.match(
+      modalSource,
+      /<div[\s\S]*?id="panel-tactil"[\s\S]*?role="tabpanel"[\s\S]*?aria-labelledby="tab-tactil"[\s\S]*?hidden[\s\S]*?>/,
+      'Expected #panel-tactil to render as a hidden tabpanel labelled by #tab-tactil',
+    );
+    assert.match(
+      modalSource,
       /<span[^>]*class="preset-badge"[^>]*data-preset="personalizado"[^>]*>/,
       'Expected Personalizado to render as a non-interactive <span class="preset-badge">',
     );

@@ -71,6 +71,19 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
           >
             Mando (Gamepad)
           </button>
+          <button
+            type="button"
+            class="input-tab-btn"
+            id="tab-tactil"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-tactil"
+            tabindex="-1"
+            data-tab="tactil"
+            data-i18n="modal.tabTouch"
+          >
+            Táctil
+          </button>
         </div>
       </div>
 
@@ -196,6 +209,73 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
         <p class="gamepad-note" data-i18n="modal.gamepadNote">
           El stick izquierdo y la cruceta (D-Pad) controlan el movimiento automáticamente.
         </p>
+      </div>
+
+      <div
+        id="panel-tactil"
+        class="bindings-panel touch-settings-panel"
+        role="tabpanel"
+        aria-labelledby="tab-tactil"
+        hidden
+      >
+        <div class="touch-setting-row">
+          <div class="touch-setting-header">
+            <span class="touch-setting-label" data-i18n="modal.touchAimModeLabel">Modo de disparo táctil</span>
+            <div class="touch-aim-mode-group" role="group" aria-label="Modo de disparo táctil" data-i18n-aria="modal.touchAimModeLabel">
+              <button
+                type="button"
+                class="preset-btn touch-aim-mode-btn active"
+                data-touch-aim-mode="twin-stick"
+                aria-pressed="true"
+                data-i18n="modal.touchAimTwinStick"
+              >
+                Doble stick
+              </button>
+              <button
+                type="button"
+                class="preset-btn touch-aim-mode-btn"
+                data-touch-aim-mode="classic"
+                aria-pressed="false"
+                data-i18n="modal.touchAimClassic"
+              >
+                Clásico
+              </button>
+            </div>
+          </div>
+          <p class="gamepad-note" data-i18n="modal.touchAimNote">
+            Doble stick permite moverte y disparar en 4 direcciones a la vez. Clásico restaura el botón único SPACE.
+          </p>
+        </div>
+
+        <div class="deadzone-row">
+          <label for="touch-opacity-slider" data-i18n="modal.touchOpacityLabel">Opacidad de controles táctiles</label>
+          <div class="deadzone-control">
+            <input
+              type="range"
+              id="touch-opacity-slider"
+              min="35"
+              max="100"
+              step="5"
+              value="85"
+            />
+            <span id="touch-opacity-value" class="deadzone-value">85%</span>
+          </div>
+        </div>
+
+        <div class="deadzone-row">
+          <label for="touch-scale-slider" data-i18n="modal.touchScaleLabel">Escala de controles táctiles</label>
+          <div class="deadzone-control">
+            <input
+              type="range"
+              id="touch-scale-slider"
+              min="80"
+              max="125"
+              step="5"
+              value="100"
+            />
+            <span id="touch-scale-value" class="deadzone-value">100%</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -550,6 +630,36 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
     margin: 8px 0 0;
     font-size: 0.74rem;
     color: var(--muted);
+  }
+  .touch-settings-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .touch-settings-panel .deadzone-row {
+    margin-bottom: 0;
+  }
+  .touch-setting-row {
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid #334155;
+    background: rgba(7, 11, 15, 0.45);
+    font-size: 0.78rem;
+    color: var(--text);
+  }
+  .touch-setting-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .touch-setting-label {
+    font-weight: 600;
+  }
+  .touch-aim-mode-group {
+    display: inline-flex;
+    gap: 6px;
   }
   .controls-modal-footer {
     display: flex;
