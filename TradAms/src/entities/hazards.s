@@ -58,6 +58,9 @@ oct_base_x:     .db #0
 oct_base_y:     .db #0
 oct_color:      .db #0
 _blast_dirty_rect: .ds 6
+_pm_blast_pending: .db #0
+_pm_blast_x:       .db #0
+_pm_blast_y:       .db #0
 
 MINE_OCT_COUNT = #12
 ;; 12 segments x 4 bytes: dx (signed), dy (signed), w, h
@@ -566,6 +569,8 @@ update_player_mines_asm::
     ld a  , (player_mines_active)
     or a
     ret z
+    xor a
+    ld (_pm_blast_pending) , a
     ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _loop_pm_update:
@@ -609,7 +614,13 @@ _det_pm_cnt_ok:
     push hl
     call clean_last_position_entity
     pop iy
-    call detonate_mine_at_asm
+    ld a  , 0(iy)
+    ld (_pm_blast_x) , a
+    ld a  , 3(iy)
+    ld (_pm_blast_y) , a
+    ld a  , #1
+    ld (_pm_blast_pending) , a
+    call _detonate_mine_no_fx
     push iy
     call try_blast_locked_doors_asm
     pop iy
@@ -622,7 +633,14 @@ _next_pm_update:
     sla c
     dec b
     jp nz , _loop_pm_update
-ret
+    ld a  , (_pm_blast_pending)
+    or a
+    ret z
+    ld a  , (_pm_blast_x)
+    ld c  , a
+    ld a  , (_pm_blast_y)
+    ld b  , a
+    jp start_blast_fx_at
 
 ;;===============================================================================
 ;; DRAW_PLAYER_MINES_ASM
@@ -923,10 +941,11 @@ ret
 ;;===============================================================================
 detonate_mine_at_asm:
     push iy
-    call sfx_play_explosion_asm
-    pop iy
-    push iy
     call start_blast_fx
+    pop iy
+_detonate_mine_no_fx:
+    push iy
+    call sfx_play_explosion_asm
     pop iy
     push iy
     call mine_explode_damage_asm
@@ -1003,23 +1022,37 @@ update_blast_fx_asm::
 ret
 
 start_blast_fx:
+    ld c  , 0(iy)
+    ld b  , 3(iy)
+;; Input: C = new blast x, B = new blast y
+start_blast_fx_at:
     ld hl , #blast_fx_timer
     ld a  , (hl)
     or a
     jr z , _sbf_new
+    ;; Skip erase+redraw when active blast is already at the exact same (x, y)
+    ld a  , (blast_fx_x)
+    cp c
+    jr nz , _sbf_replace
+    ld a  , (blast_fx_y)
+    cp b
+    jr nz , _sbf_replace
+    ld (hl) , #10
+    ret
+_sbf_replace:
+    push bc
     ld a  , #0x00
     call render_blast_fx_boxes
     call mark_obstacles_in_blast_dirty_asm
     call _mark_blast_overlap_dirty
+    pop bc
 _sbf_new:
-    ld hl , #blast_fx_x
-    ld a  , 0(iy)
-    ld (hl) , a
-    ld hl , #blast_fx_y
-    ld a  , 3(iy)
-    ld (hl) , a
-    ld hl , #blast_fx_timer
-    ld (hl) , #10
+    ld a  , c
+    ld (blast_fx_x) , a
+    ld a  , b
+    ld (blast_fx_y) , a
+    ld a  , #10
+    ld (blast_fx_timer) , a
     ld a  , #0xF2
     call render_blast_fx_boxes
 ret
