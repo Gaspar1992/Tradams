@@ -6,12 +6,6 @@ export interface OfflineBadgeState {
   label: string;
 }
 
-export interface OfflineRecoveryMessage {
-  title: string;
-  message: string;
-  statusMessage: string;
-}
-
 export function normalizeSwBasePath(baseUrl = '/Tradams/'): string {
   let normalized = String(baseUrl || '/').trim();
   if (!normalized.startsWith('/')) {
@@ -45,46 +39,6 @@ export function resolveOfflineBadgeState(input: {
     visible: false,
     mode: 'hidden',
     label: '',
-  };
-}
-
-export function getOfflineRecoveryConfig(
-  stage: 'cdn' | 'disk',
-  options: { online: boolean; status?: number },
-): OfflineRecoveryMessage {
-  if (stage === 'cdn') {
-    if (!options.online) {
-      return {
-        title: 'Sin conexión: el emulador aún no está en caché',
-        message:
-          'TradAms necesita una primera visita con conexión a internet para guardar en caché el emulador RVMPlayer y el disco TradAms.dsk. Cuando recuperes la conexión, pulsa Reintentar carga para descargarlo y habilitar el juego sin conexión.',
-        statusMessage:
-          'Sin conexión y sin copia en caché del emulador RVMPlayer. Conéctate una vez y pulsa Reintentar carga.',
-      };
-    }
-    return {
-      title: 'No se pudo cargar el emulador RVMPlayer',
-      message:
-        'No se pudo conectar con cdn.rvmplayer.org. Comprueba tu conexión o bloqueador de contenido, reintenta la carga o descarga el juego para emulador local.',
-      statusMessage: 'No se pudo cargar el emulador RVMPlayer desde cdn.rvmplayer.org.',
-    };
-  }
-
-  if (!options.online) {
-    return {
-      title: 'Sin conexión: TradAms.dsk aún no está en caché',
-      message:
-        'TradAms requiere una visita previa con conexión a internet para almacenar la imagen de disco TradAms.dsk en caché. Recupera la conexión y pulsa Reintentar carga para jugar sin conexión.',
-      statusMessage:
-        'Sin conexión y sin copia en caché de TradAms.dsk. Conéctate una vez y pulsa Reintentar carga.',
-    };
-  }
-
-  const detail = options.status ? `HTTP ${options.status}` : 'error de red';
-  return {
-    title: 'No se pudo descargar la imagen de disco (.DSK)',
-    message: `No se pudo obtener TradAms.dsk (${detail}). Comprueba tu conexión, reintenta la carga o descarga el juego para emulador local.`,
-    statusMessage: `No se pudo descargar TradAms.dsk (${detail}).`,
   };
 }
 

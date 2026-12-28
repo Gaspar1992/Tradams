@@ -11,7 +11,6 @@ import {
   generateServiceWorker,
 } from '../scripts/generate-sw.mjs';
 import {
-  getOfflineRecoveryConfig,
   normalizeSwBasePath,
   resolveOfflineBadgeState,
 } from '../src/utils/serviceWorker.ts';
@@ -350,21 +349,6 @@ describe('client Service Worker helpers and BaseLayout wiring', () => {
       mode: 'offline',
       label: 'Modo sin conexión',
     });
-  });
-
-  it('returns clear offline-specific recovery copy when offline with empty cache', () => {
-    const offlineCdn = getOfflineRecoveryConfig('cdn', { online: false });
-    assert.match(offlineCdn.title, /Sin conexión/i);
-    assert.match(offlineCdn.message, /primera visita con conexión/i);
-    assert.match(offlineCdn.message, /Reintentar carga/i);
-
-    const offlineDisk = getOfflineRecoveryConfig('disk', { online: false });
-    assert.match(offlineDisk.title, /Sin conexión/i);
-    assert.match(offlineDisk.message, /TradAms\.dsk/);
-    assert.match(offlineDisk.message, /Reintentar carga/i);
-
-    const onlineDisk = getOfflineRecoveryConfig('disk', { online: true, status: 404 });
-    assert.match(onlineDisk.message, /HTTP 404/);
   });
 
   it('registers SW via bundled Astro module script in BaseLayout.astro while preserving CSP', () => {

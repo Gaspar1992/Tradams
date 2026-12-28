@@ -1835,7 +1835,6 @@ const latest = allReleases[0];
     import { buildEmulatorLaunchLabel, buildKeycapAccessibleName } from '../utils/controlsA11y';
     import {
       SW_READY_EVENT,
-      getOfflineRecoveryConfig,
       resolveOfflineBadgeState,
     } from '../utils/serviceWorker';
     import {
@@ -1913,12 +1912,8 @@ const latest = allReleases[0];
       canRetry: boolean;
     }
 
-    const WEBGL_RECOVERY_CONFIG: RecoveryConfig = {
+    const WEBGL_RECOVERY_CONFIG: RecoveryState = {
       stage: 'webgl',
-      title: 'WebGL no disponible en este navegador',
-      message:
-        'RVMPlayer requiere WebGL para renderizar el Amstrad CPC 6128. Habilita WebGL en tu navegador o descarga el juego para emulador local.',
-      statusMessage: 'WebGL no está disponible; usa los enlaces de descarga DSK o CDT.',
       canRetry: false,
     };
 
@@ -3329,12 +3324,8 @@ const latest = allReleases[0];
 
         const rvmPlayer = getRvmPlayer();
         if (typeof rvmPlayer !== 'function') {
-          const cdnRecovery = getOfflineRecoveryConfig('cdn', { online: navigator.onLine });
           renderRecoveryPanel({
             stage: 'cdn',
-            title: cdnRecovery.title,
-            message: cdnRecovery.message,
-            statusMessage: cdnRecovery.statusMessage,
             canRetry: true,
           });
           return false;
@@ -3343,15 +3334,8 @@ const latest = allReleases[0];
         onMilestone?.('disk');
         const diskCheck = await validateDiskImage(dskUrl);
         if (!diskCheck.ok) {
-          const diskRecovery = getOfflineRecoveryConfig('disk', {
-            online: navigator.onLine && !diskCheck.offline,
-            status: diskCheck.status,
-          });
           renderRecoveryPanel({
             stage: 'disk',
-            title: diskRecovery.title,
-            message: diskRecovery.message,
-            statusMessage: diskRecovery.statusMessage,
             diskStatus: diskCheck.status,
             canRetry: true,
           });
