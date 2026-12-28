@@ -17,6 +17,7 @@
 
 player_dash_timer:: .db #0
 player_dash_cd::    .db #0
+player_dash_dir::   .db #0
 
 ;;===============================================================================
 ;; DEFINED CONSTANTS
@@ -195,6 +196,8 @@ _third_init_loop:
 	ld hl , #player_dash_timer
 	ld (hl) , a
 	ld hl , #player_dash_cd
+	ld (hl) , a
+	ld hl , #player_dash_dir
 	ld (hl) , a
 	ld hl , #actual_action
 	ld (hl) , a
@@ -434,7 +437,8 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION PLAYER_TRY_DASH_ASM
-;; Initiates a 4-tick dash with 35-tick cooldown and at least 8 i-frames if
+;; Latches player_dash_dir from held movement bits (falling back to player_vision)
+;; and initiates a 4-tick dash with 35-tick cooldown and at least 8 i-frames if
 ;; player_dash_cd == 0.
 ;; Input:  None
 ;; Output: None
@@ -443,6 +447,9 @@ player_try_dash_asm::
 	ld a  , (player_dash_cd)
 	or a
 	ret nz
+	ld a  , (actual_action)
+	call resolve_move_direction
+	ld (player_dash_dir) , a
 	ld a  , #4
 	ld (player_dash_timer) , a
 	ld a  , #35
@@ -460,7 +467,7 @@ _ptd_ifr_ok:
 
 ;;===============================================================================
 ;; FUNCTION DASH_CONTROL_ASM
-;; While player_dash_timer > 0, moves the player along player_vision at boosted
+;; While player_dash_timer > 0, moves the player along player_dash_dir at boosted
 ;; dash velocity (2x walking speed, X capped at 6 bytes and Y capped at 12 pixels
 ;; to prevent obstacle tunneling) while preserving obstacle and solid-enemy
 ;; collision reversion in _do_move_axes.
@@ -476,7 +483,7 @@ dash_control_asm::
 	ld b  , #0
 	ld c  , #0
 	ld hl , #player_skills
-	ld a  , (player_vision)
+	ld a  , (player_dash_dir)
 	or a
 	jr z  , _dc_down
 	cp #1
@@ -661,6 +668,55 @@ _draw_player_force:
 ret
 
 ;;===============================================================================
+;; FUNCTION RESOLVE_MOVE_DIRECTION
+;; Decodes directional bits (0..3: Down/Up/Right/Left) in A into a 0..3 facing
+;; value with sticky diagonal preference against player_vision. Falls back to
+;; player_vision when bits 0..3 are all zero.
+;; Input:  A = action bitmask
+;; Output: A = resolved direction (0=Down, 1=Up, 2=Right, 3=Left)
+;;===============================================================================
+resolve_move_direction:
+	and #0x0F					;; Keep only directional bits (S,W,D,A)
+	jr z , _rmd_fallback		;; No directional input -> fallback to player_vision
+	ld d , a					;; D = directional bits
+	ld e , #0xFF				;; E = active horizontal dir (2/3) or 0xFF if none
+	bit 2 , d					;; D (Right)
+	jr z , _rmd_chk_left
+	ld e , #2
+	jr _rmd_chk_vert
+_rmd_chk_left:
+	bit 3 , d					;; A (Left)
+	jr z , _rmd_chk_vert
+	ld e , #3
+_rmd_chk_vert:
+	bit 0 , d					;; S (Down)
+	jr z , _rmd_chk_up
+	ld d , #0					;; D = active vertical dir (0=Down)
+	jr _rmd_apply_vert
+_rmd_chk_up:
+	bit 1 , d					;; W (Up)
+	jr z , _rmd_horiz_only
+	ld d , #1					;; D = active vertical dir (1=Up)
+_rmd_apply_vert:
+	ld a , e
+	cp #0xFF
+	jr z , _rmd_ret_vert		;; Vertical only -> return D
+	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
+	cp e
+	ret z
+	cp d
+	ret z
+_rmd_ret_vert:
+	ld a , d
+	ret
+_rmd_horiz_only:
+	ld a , e
+	ret
+_rmd_fallback:
+	ld a , (player_vision)
+	ret
+
+;;===============================================================================
 ;; FUNCTION UPDATE_PLAYER_VISION
 ;; Updates player_vision from directional bits (0..3) in A while preserving
 ;; sticky diagonal facing when both axes are held and current vision matches
@@ -676,45 +732,8 @@ update_player_vision:
 	or a						;; Any cursor aim key held?
 	ret nz						;; Aim override: keep player_vision
 	ld a , b
-	and #0x0F					;; Keep only directional bits (S,W,D,A)
-	ret z						;; No directional input -> keep vision
-	ld d , a					;; D = directional bits
-	ld e , #0xFF				;; E = active horizontal dir (2/3) or 0xFF if none
-	bit 2 , d					;; D (Right)
-	jr z , _uv_chk_left
-	ld e , #2
-	jr _uv_chk_vert
-_uv_chk_left:
-	bit 3 , d					;; A (Left)
-	jr z , _uv_chk_vert
-	ld e , #3
-_uv_chk_vert:
-	bit 0 , d					;; S (Down)
-	jr z , _uv_chk_up
-	ld d , #0					;; D = active vertical dir (0=Down)
-	jr _uv_apply_vert
-_uv_chk_up:
-	bit 1 , d					;; W (Up)
-	jr z , _uv_horiz_only
-	ld d , #1					;; D = active vertical dir (1=Up)
-_uv_apply_vert:
-	ld a , e
-	cp #0xFF
-	jr z , _uv_set_vert			;; Vertical only -> update vision immediately
-	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
-	cp e
-	ret z
-	cp d
-	ret z
-_uv_set_vert:
-	ld a , d
+	call resolve_move_direction
 	ld (player_vision) , a
-	ret
-_uv_horiz_only:
-	ld a , e
-	cp #0xFF
-	ret z						;; Neither axis active -> keep vision
-	ld (player_vision) , a		;; Horizontal only -> update vision immediately
 	ret
 
 ;;===============================================================================

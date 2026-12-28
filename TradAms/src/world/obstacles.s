@@ -294,15 +294,15 @@ ret
 ;;===============================================================================
 ;; _DRAW_ONE_OBSTACLE_IX (internal helper)
 ;; Draws the 4x16 obstacle at IX via draw_sprite_at_asm, preserving the exact
-;; Tradams_Obstacle_Tile / Tradams_Obstacle_Chip selection by bit 0 of IXH.
+;; Tradams_Obstacle_Tile / Tradams_Obstacle_Chip selection by bit 1 of IXL.
 ;; Input: IX = obstacle TEntity pointer | Preserves: IX, IY
 ;;===============================================================================
 _draw_one_obstacle_ix:
 	ld c  , 0(ix)
 	ld b  , 3(ix)
 	push ix
-	pop af
-	bit 0 , a
+	pop hl
+	bit 1 , l
 	ld hl , #Tradams_Obstacle_Tile
 	jr z  , _doix_spr
 	ld hl , #Tradams_Obstacle_Chip
@@ -313,7 +313,7 @@ _doix_spr:
 ;;===============================================================================
 ;; DRAW_ROOM_OBSTACLES_ASM
 ;; Draws all active room_obstacles via draw_sprite_at_asm, alternating between
-;; Tradams_Obstacle_Tile and Tradams_Obstacle_Chip by IXH bit 0, and clears
+;; Tradams_Obstacle_Tile and Tradams_Obstacle_Chip by IXL bit 1, and clears
 ;; obstacle_dirty_mask. Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 draw_room_obstacles_asm::
