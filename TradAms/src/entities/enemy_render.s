@@ -29,6 +29,7 @@
 _ovl_ly:      .db #0
 _ovl_ly2:     .db #0
 _ovl_exclude: .db #0
+_cme_cleaned_mask: .db #0
 enemy_draw_y_cache: .ds 8
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
@@ -121,6 +122,8 @@ _rpo_do_draw:
 ;; Output: None
 ;;===============================================================================
 clean_moved_enemies_asm::
+	xor a
+	ld (_cme_cleaned_mask) , a
 	call ensure_active_enemies_asm
 	ret z
 	ld  b , a
@@ -149,6 +152,12 @@ _cme_do_clean:
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	push bc
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (_cme_cleaned_mask)
+	or (hl)
+	ld (_cme_cleaned_mask) , a
 	push iy
 	pop hl
 	call clean_last_position_entity
@@ -167,14 +176,14 @@ _cme_do_clean:
 	jr nz , _cme_chk_flash
 	ld  a , (burrower_hidden)
 	or a
-	jr nz , _next_clean_moved_e
+	jp nz , _next_clean_moved_e
 _cme_chk_flash:
 	ld  a , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld  a , (hl)
-	or a
-	jr nz , _cme_defer_dirty
+	and #2
+	jp nz , _cme_flash_hide
 	ld  a , 3(ix)
 	cp #ENEMY_OVERLORD
 	jr z  , _cme_chk_player
@@ -231,6 +240,18 @@ _cme_fast_draw:
 	jr _next_clean_moved_e
 _cme_defer_dirty:
 	call _mark_enemy_c_dirty
+	jr _next_clean_moved_e
+_cme_flash_hide:
+	;; Odd hit-flash tick: already erased by clean_last_position_entity above.
+	;; Clear enemy_dirty_mask bit so draw_all_enemies_asm skips this slot.
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+	cpl
+	ld hl , #enemy_dirty_mask
+	and (hl)
+	ld (hl) , a
 _next_clean_moved_e:
 	pop hl
 	inc hl
@@ -250,8 +271,10 @@ draw_all_enemies_asm::
 	ld hl , #dirty_groups
 	bit 2 , (hl)
 	jr nz , _dae_has_dirty
+_dae_zero_ret:
 	xor a
 	ld (_dae_draw_count) , a
+	ld (_cme_cleaned_mask) , a
 	ret
 _dae_has_dirty:
 	res 2 , (hl)
@@ -260,15 +283,14 @@ _dae_has_dirty:
 	ld (hl) , #0
 	or a
 	jr nz , _dae_has_mask
-	ld (_dae_draw_count) , a
-	ret
+	jr _dae_zero_ret
 _dae_has_mask:
 	ld (_dae_draw_mask) , a
 _dae_do_draw:
 	xor a
 	ld (_dae_draw_count) , a
 	call ensure_active_enemies_asm
-	ret z
+	jr z  , _dae_zero_ret
 	ld b  , a
 	ld hl , #active_enemy_list
 	ld de , #enemy_draw_order
@@ -323,7 +345,7 @@ _dae_col_next:
 	djnz _dae_collect
 	ld a  , (_dae_draw_count)
 	or a
-	ret z
+	jr z  , _dae_zero_ret
 	cp #2
 	jr c  , _dae_sort_done
 	dec a
@@ -377,10 +399,14 @@ _draw_sorted_enemies:
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld a  , (hl)
-	or a
-	jr z , _draw_sorted_sprite_e
 	and #2
 	jr z , _draw_sorted_sprite_e
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (_cme_cleaned_mask)
+	and (hl)
+	jr nz , _next_sorted_draw_e
 	call get_enemy_position
 	call clean_last_position_entity
 	jr _next_sorted_draw_e
@@ -432,6 +458,8 @@ _next_sorted_draw_e:
 	pop bc
 	dec b
 	jp nz , _draw_sorted_enemies
+	xor a
+	ld (_cme_cleaned_mask) , a
 ret
 
 ;;===============================================================================

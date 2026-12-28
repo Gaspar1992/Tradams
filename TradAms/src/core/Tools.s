@@ -1127,6 +1127,8 @@ draw_sprite_masked_at_asm::
     jp z  , _dsm_row_exact3
     cp #2
     jp z  , _dsm_row_exact2
+    cp #12
+    jp z  , _dsm_row_exact12
     and #3
     jp nz , _dsm_row_generic
     jp _dsm_row_4
@@ -1377,6 +1379,155 @@ _dsme2_1:
     add hl , de
     pop de
     jr _dsme2_loop
+
+_dsm_row_exact12:
+    ld a  , b
+    ld (_dsm_rows) , a
+    ld b  , #MODE1_MASK_LUT_HI
+_dsme12_loop:
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_0
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_0:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_1
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_1:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_2
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_2:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_3
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_3:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_4
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_4:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_5
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_5:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_6
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_6:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_7
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_7:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_8
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_8:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_9
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_9:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_10
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_10:
+    inc hl
+    ld a  , (de)
+    inc de
+    or a
+    jr z  , _dsme12_11
+    ld c  , a
+    ld a  , (bc)
+    and (hl)
+    or c
+    ld (hl) , a
+_dsme12_11:
+    ld a  , (_dsm_rows)
+    dec a
+    ret z
+    ld (_dsm_rows) , a
+    ld bc , #0x07F5
+    add hl , bc
+    ld b  , #MODE1_MASK_LUT_HI
+    jp nc , _dsme12_loop
+    ld bc , #0xC050
+    add hl , bc
+    ld b  , #MODE1_MASK_LUT_HI
+    jp _dsme12_loop
 
 _dsm_row_4:
     push bc
