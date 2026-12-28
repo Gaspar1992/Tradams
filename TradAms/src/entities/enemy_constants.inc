@@ -13,7 +13,6 @@ ROBOT_DOWN_STATE     = #0
 ROBOT_LEFT_STATE     = #1
 ROBOT_UP_STATE       = #2
 ROBOT_RIGHT_STATE    = #3
-ROBOT_STATES         = #4
 
 defined_enemy_params = #5
 max_enemies_by_room  = #8
