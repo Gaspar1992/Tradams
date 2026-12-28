@@ -71,6 +71,7 @@
 .globl update_player_mines_asm
 .globl draw_player_mines_asm
 .globl draw_front_mines_asm
+.globl mark_all_mines_dirty_asm
 .globl reset_player_mines_asm
 .globl reset_attacks_asm
 .globl reset_blast_fx_asm
@@ -809,8 +810,13 @@ pause_restore_room_asm::
     ld (enemy_dirty_mask) , a
     call draw_room_obstacles_asm
     call draw_stairs_asm
+    call draw_special_room_asm
     call draw_objects_asm
+    call mark_all_mines_dirty_asm
+    call draw_enemy_hazards_asm
+    call draw_player_mines_asm
     call draw_all_enemies_asm
+    call draw_front_mines_asm
     call draw_player_asm
 ret
 

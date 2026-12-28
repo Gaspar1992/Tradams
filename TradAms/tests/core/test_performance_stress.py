@@ -583,7 +583,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.write_entity(vm.addr("exit_position"), x=38, w=4, y=150, h=16)
     vm.write_u8(vm.addr("sr_mode"), 1)
 
-    probe = 0x7000
+    probe = 0xB400
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Full register preservation on mark_overlap_dirty_entity_asm
@@ -626,7 +626,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.call("check_floor_decor_overlap_asm", hl=probe)
     assert (vm.cpu.af >> 8) == 0x40
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x7F
-    miss_ent = 0x7010
+    miss_ent = 0xB410
     vm.write_entity(miss_ent, x=20, w=4, y=60, h=8, lx=20, ly=60)
     vm.call("check_floor_decor_overlap_asm", hl=miss_ent)
     assert (vm.cpu.af >> 8) == 0
@@ -678,7 +678,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
 def test_perf_mark_overlap_dirty_entity_tstate_ceilings(vm: TradAmsVM) -> None:
     """Enforce T-state ceilings for mark_overlap_dirty_entity_asm across cold and already-dirty scenarios."""
     init_playfield(vm, level=8, room_type=1)
-    probe = 0x7000
+    probe = 0xB400
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Empty room: cold vs already-dirty

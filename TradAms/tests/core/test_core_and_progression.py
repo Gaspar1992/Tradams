@@ -713,12 +713,173 @@ def test_pause_restore_heals_floor_art_under_pause_overlay(vm: TradAmsVM) -> Non
     assert vm.read_box_nonzero_count(37, 100, 6, 12) == 0
 
     # Full unpause restore heals floor art via floor_heal_needed = 0x7F + redraw_room_floor_art_asm
+    # and runs draw_special_room_asm immediately (clearing dirty_groups bit 0)
     vm.call("draw_pause_screen")
     vm.call("pause_restore_room_asm")
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
-    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0
     assert vm.read_box_nonzero_count(39, 46, 1, 14) > 0
     assert vm.read_box_nonzero_count(37, 100, 6, 12) > 0
+
+
+def test_mark_all_mines_dirty_early_exit_and_selective_marking(vm: TradAmsVM) -> None:
+    """Verify mark_all_mines_dirty_asm early-exits when idle and marks only active mine slots."""
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+
+    # Idle early-exit: zero active mines -> fast return and dirty mask stays 0
+    t_idle = vm.call("mark_all_mines_dirty_asm")
+    assert t_idle < 100, f"mark_all_mines_dirty_asm idle early-exit too slow: {t_idle}T"
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
+
+    # Mix of an enemy bullet (slot 0, type=1, vx=2) and an enemy mine (slot 1, type=2, dirty=0)
+    shooter = 0xB400
+    vm.write_entity(shooter, x=30, w=4, y=80, h=16, lx=30, ly=80)
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=2)  # direction RIGHT -> 1(ix) = vx = 2
+    miner = 0xB410
+    vm.write_entity(miner, x=40, w=4, y=100, h=16, lx=40, ly=100)
+    vm.call("spawn_enemy_mine_asm", iy=miner)
+
+    hz = vm.addr("enemy_hazards")
+    assert vm.read_u8(hz + 0) == 1
+    assert vm.read_u8(hz + 1) == 2
+    assert vm.read_u8(hz + 10) == 2
+    vm.write_u8(hz + 11, 0)  # simulate already-drawn enemy mine
+
+    # Also spawn one player mine and clear its dirty mask
+    vm.write_entity(vm.addr("player_position"), x=32, w=4, y=110, h=16, lx=32, ly=110)
+    vm.call("spawn_player_mine_asm")
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+
+    vm.call("mark_all_mines_dirty_asm")
+
+    # Enemy bullet vx must remain untouched; enemy mine dirty byte set to 1; inactive slot untouched
+    assert vm.read_u8(hz + 1) == 2
+    assert vm.read_u8(hz + 11) == 1
+    assert vm.read_u8(hz + 21) == 0
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0x07
+
+
+def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> None:
+    """Verify active player and enemy mines inside pause overlay bounds survive pause/resume."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.call("clear_screen_asm")
+
+    # Spawn a player mine inside X=24..55, Y=58..171 (mine at X=31, Y=114)
+    vm.write_entity(vm.addr("player_position"), x=30, w=4, y=110, h=16, lx=30, ly=110)
+    vm.call("spawn_player_mine_asm")
+    pm = vm.addr("player_mines")
+    pm_x, pm_y = vm.read_u8(pm + 2), vm.read_u8(pm + 5)
+    assert 24 <= pm_x <= 53 and 58 <= pm_y <= 163
+
+    # Move player away so player sprite does not cover the mine
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=140, h=16, lx=12, ly=140)
+
+    # Spawn an enemy mine inside X=24..55, Y=58..171 (mine at X=44, Y=120)
+    miner = 0xB400
+    vm.write_entity(miner, x=44, w=4, y=120, h=16, lx=44, ly=120)
+    vm.call("spawn_enemy_mine_asm", iy=miner)
+    hz = vm.addr("enemy_hazards")
+    em_x, em_y = vm.read_u8(hz + 4), vm.read_u8(hz + 7)
+    assert 24 <= em_x <= 53 and 58 <= em_y <= 163
+
+    # Initial draw clears both dirty flags (simulating steady-state gameplay before pausing)
+    vm.call("draw_player_mines_asm")
+    vm.call("draw_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
+    assert vm.read_u8(hz + 1) == 0
+    assert vm.read_box_nonzero_count(pm_x, pm_y, 2, 8) > 0
+    assert vm.read_box_nonzero_count(em_x, em_y, 2, 8) > 0
+
+    # Pause and resume: clear_pause_screen blanks X=24..55, Y=58..171; restore must repaint both mines
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    assert vm.read_box_nonzero_count(pm_x, pm_y, 2, 8) > 0, "Player mine missing after pause restore"
+    assert vm.read_box_nonzero_count(em_x, em_y, 2, 8) > 0, "Enemy mine missing after pause restore"
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
+    assert vm.read_u8(hz + 1) == 0
+
+    # Also verify an overlapping enemy does not obscure the mine (draw_front_mines_asm runs after draw_all_enemies_asm)
+    vm.call("init_mask_lut_asm")
+    mask_lut = vm.read_bytes(0x9700, 256)
+    solid_enemy_spr = 0xB420
+    vm.write_bytes(solid_enemy_spr, b"\xFF" * (4 * 16))
+    vm.call("set_enemy_skills", bc=0)
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, (solid_enemy_spr >> 8) & 0xFF, solid_enemy_spr & 0xFF, 1, 0],
+    )
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=30, w=4, y=104, h=16, lx=30, ly=104)  # overlaps mine at (31, 114)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    mine_sprite = vm.read_bytes(vm.addr("TradamsMina_0"), 16)
+    for row in range(6):  # rows 0..5 (Y=114..119) overlap the enemy (Y=104..119)
+        vram_row = vm.read_bytes(vm.cpc_vram_addr(pm_x, pm_y + row), 2)
+        for col in range(2):
+            sb = mine_sprite[row * 2 + col]
+            expected = (0xFF & mask_lut[sb]) | sb
+            assert vram_row[col] == expected, (
+                f"Mine pixel at row={row}, col={col} not painted in front of enemy "
+                f"(got 0x{vram_row[col]:02X}, expected 0x{expected:02X})"
+            )
+
+
+def test_pause_restore_repaints_special_room_props_and_spikes(vm: TradAmsVM) -> None:
+    """Verify pause_restore_room_asm immediately restores special room props and floor spikes."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=140, h=16, lx=12, ly=140)
+
+    # 1. Temple room (sr_mode = 2): altar sprite at (38, 92, 4, 12) + label at (36, 82)
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_room") + 2, 1)
+    vm.write_u8(vm.addr("sr_mode"), 2)
+    vm.call("clear_screen_asm")
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0
+    assert vm.read_box_nonzero_count(38, 92, 4, 12) > 0, "Temple altar missing after pause restore"
+    assert vm.read_box_nonzero_count(36, 82, 8, 6) > 0, "Temple label missing after pause restore"
+
+    # 2. Bet room (sr_mode = 3): framed pad at (38, 92, 4, 12) + label at (36, 82)
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("sr_mode"), 3)
+    vm.call("clear_screen_asm")
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0
+    assert vm.read_box_nonzero_count(38, 92, 4, 12) > 0, "Bet pad missing after pause restore"
+
+    # 3. Level 3+ floor spikes in CONNECTOR_ROOM (sr_mode = 0)
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.call("setup_room_spikes_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    vm.call("clear_screen_asm")
+    vm.call("draw_pause_screen")
+    vm.call("pause_restore_room_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0
+    # Verify at least one of the SAFE_SPIKE_SLOTS drew non-zero pixels
+    spike_slots = [(16, 68), (60, 68), (16, 136), (60, 136), (28, 84), (48, 84), (28, 124), (48, 124)]
+    assert any(vm.read_box_nonzero_count(sx, sy, 4, 12) > 0 for sx, sy in spike_slots), (
+        "Floor spikes missing after pause restore"
+    )
 
 
 def test_fast_masked_sprite_blit_exact_vram_all_widths(vm: TradAmsVM) -> None:
