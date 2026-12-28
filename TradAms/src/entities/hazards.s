@@ -130,13 +130,15 @@ ret
 ;; enemy and sets cardinal velocity from direction A.
 ;; Input:  IY = enemy position pointer, A = direction (0=D, 1=U, 2=R, 3=L)
 ;; Output: None
+;; Preserves: IX
 ;;===============================================================================
 spawn_enemy_bullet_asm::
+    push ix
     push af
     call find_free_enemy_hazard
     jr z , _eh_slot_ok
     pop af
-    ret
+    jr _eb_done
 _eh_slot_ok:
     push hl
     pop ix
@@ -168,18 +170,20 @@ _eh_slot_ok:
 _eb_down:
     ld 1(ix) , #0
     ld 2(ix) , #4
-    ret
+    jr _eb_done
 _eb_up:
     ld 1(ix) , #0
     ld 2(ix) , #-4
-    ret
+    jr _eb_done
 _eb_right:
     ld 1(ix) , #2
     ld 2(ix) , #0
-    ret
+    jr _eb_done
 _eb_left:
     ld 1(ix) , #-2
     ld 2(ix) , #0
+_eb_done:
+    pop ix
 ret
 
 ;; Input: IY = enemy position
