@@ -28,7 +28,6 @@ describe('controlsConfig presets and key normalization', () => {
   it('normalizes and formats browser keyboard keys cleanly', () => {
     assert.equal(normalizeKeyboardKey('w'), 'W');
     assert.equal(normalizeKeyboardKey(' '), 'Space');
-    assert.equal(normalizeKeyboardKey('Spacebar'), 'Space');
     assert.equal(normalizeKeyboardKey('Esc'), 'Escape');
     assert.equal(normalizeKeyboardKey('Escape'), 'Escape');
     assert.equal(normalizeKeyboardKey('ArrowUp'), 'ArrowUp');

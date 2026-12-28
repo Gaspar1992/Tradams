@@ -428,7 +428,7 @@ export interface VirtualGamepadController {
 
 function normalizeActivationKey(key: string): 'Enter' | 'Space' | null {
   if (key === 'Enter') return 'Enter';
-  if (key === ' ' || key === 'Spacebar') return 'Space';
+  if (key === ' ') return 'Space';
   return null;
 }
 
