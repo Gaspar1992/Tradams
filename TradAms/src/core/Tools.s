@@ -24,6 +24,7 @@
 ;;===============================================================================
 
 .include "src/constants.inc"
+.include "macros/cpct_undocumentedOpcodes.h.s"
 
 frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
@@ -32,7 +33,6 @@ dirty_groups:: .db #0xFF        ;; Bit 0: special rooms, Bit 1: objects, Bit 2: 
 MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 mask_lut_ready:: .db #0
-_dmb_fill:       .db #0
 _dsm_rows:       .db #0
 ;; Shared precomputed AABB scratch for mark_overlap_dirty_entity_asm fast-paths.
 ;; Kept separate from enemy_render.s (_ovl_ly/_ovl_ly2) so non-erase enemy
@@ -983,36 +983,110 @@ ret
 ;; ============================================================================
 draw_merged_box_asm::
     ex de , hl              ;; HL = screen ptr
-    ld (_dmb_fill) , a      ;; save fill_byte
+    ld e  , a               ;; E = fill_byte (preserved by init_mask_lut_asm)
     ld a  , (mask_lut_ready)
     or a
     call z , init_mask_lut_asm
     ld d  , #MODE1_MASK_LUT_HI
+    ld a  , c               ;; A = width
+    ld c  , e               ;; C = fill_byte
+    dec a
+    jr z  , _dmb_w1_loop    ;; 1-byte width fast path (56/96 mine blast rows)
+    inc a
+    push ix
+    ld__ixl_a               ;; IXL = width
+    ld__ixh_b               ;; IXH = remaining height
 _dmb_row_loop:
-    push bc                 ;; Save B = height, C = width
-    push hl                 ;; Save start-of-row video ptr
-    ld b  , c               ;; B = width counter
-    ld a  , (_dmb_fill)
-    ld c  , a               ;; C = fill_byte
+    ld__b_ixl               ;; B = width counter
 _dmb_col_loop:
-    ld e  , (hl)            ;; E = screen byte S
+    ld a  , (hl)            ;; A = screen byte S
+    or a
+    jr nz , _dmb_merge      ;; Non-black: run Mode 1 LUT merge
+    ld (hl) , c             ;; Black byte: write fill_byte directly
+_dmb_col_next:
+    inc hl
+    djnz _dmb_col_loop
+    dec__ixh
+    jr z  , _dmb_done
+    ld a  , l
+    sub__ixl                ;; Rewind L by width (CY = borrow)
+    ld l  , a
+    ld a  , h
+    sbc a , #0xF8           ;; H = H + 8 - borrow; CY=1 if no 8-line wrap
+    ld h  , a
+    jr c  , _dmb_row_loop
+    ld de , #0xC050
+    add hl , de
+    ld d  , #MODE1_MASK_LUT_HI
+    jr _dmb_row_loop
+_dmb_merge:
+    ld e  , a               ;; E = screen byte S
     ld a  , (de)            ;; A = ~mask(S) from 0x9700 LUT
     and c                   ;; A = (~mask) & fill_byte
     or e                    ;; A = S | ((~mask) & fill_byte)
     ld (hl) , a
-    inc hl
-    djnz _dmb_col_loop
-    pop hl                  ;; Restore start-of-row video ptr
+    jr _dmb_col_next
+_dmb_done:
+    pop ix
+ret
+_dmb_w1_loop:
+    ld a  , (hl)            ;; A = screen byte S
+    or a
+    jr nz , _dmb_w1_merge
+    ld (hl) , c             ;; Black byte: write fill_byte directly
+_dmb_w1_next:
+    dec b
+    ret z
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dmb_next_row
+    jr nc , _dmb_w1_loop
     ld de , #0xC050
     add hl , de
     ld d  , #MODE1_MASK_LUT_HI
-_dmb_next_row:
-    pop bc                  ;; Restore B = remaining height, C = width
-    djnz _dmb_row_loop
+    jr _dmb_w1_loop
+_dmb_w1_merge:
+    ld e  , a
+    ld a  , (de)
+    and c
+    or e
+    ld (hl) , a
+    jr _dmb_w1_next
+
+;; ============================================================================
+;; fast_erase_box_asm
+;;   Zeroes an arbitrary-width Mode 1 VRAM rectangle directly using CPC
+;;   scanline stepping (+0x0800 / +0xC050) with zero per-row stack traffic.
+;; Inputs: DE = VRAM ptr, C = width (bytes, 1..80), B = height (lines, 1..200).
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
+fast_erase_box_asm::
+    ex de , hl              ;; HL = screen ptr
+    xor a
+    sub c                   ;; A = -width (low byte of 0x0800 - width)
+    ld e  , a
+    ld d  , #0x07           ;; DE = 0x0800 - width
+    push ix
+    ld__ixl_b               ;; IXL = remaining height
+    xor a                   ;; A = 0x00 (black fill byte)
+_febg_row:
+    ld b  , c               ;; B = width counter
+_febg_col:
+    ld (hl) , a
+    inc hl
+    djnz _febg_col
+    dec__ixl
+    jr z  , _febg_done
+    add hl , de             ;; Advance to next scanline (row_start + 0x0800)
+    jr nc , _febg_row
+    push de
+    ld de , #0xC050
+    add hl , de
+    pop de
+    jr _febg_row
+_febg_done:
+    pop ix
 ret
 
 ;; ============================================================================

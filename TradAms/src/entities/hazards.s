@@ -17,7 +17,7 @@
 .globl mark_obstacle_dirty_asm
 .globl mark_obstacles_in_blast_dirty_asm
 .globl mark_overlap_dirty_entity_asm
-.globl cpct_drawSolidBox_asm
+.globl fast_erase_box_asm
 .globl fast_get_screen_ptr_asm
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm
@@ -1187,7 +1187,7 @@ _oct_y_ok:
     call draw_merged_box_asm
     jr _oct_skip_seg
 _oct_erase_seg:
-    call cpct_drawSolidBox_asm
+    call fast_erase_box_asm
 _oct_skip_seg:
     pop hl
     pop bc

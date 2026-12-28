@@ -763,3 +763,113 @@ def test_check_spike_collision_early_exit_and_preserves_registers(vm: TradAmsVM)
     )
 
 
+def test_draw_merged_box_widths_1_to_10_page_borrow_and_char_wrap(vm: TradAmsVM) -> None:
+    """Verify draw_merged_box_asm across widths 1..10 (including W=1 fast path),
+    256-byte page-crossing L<W borrows, 8-scanline character wraps, and IX/IY preservation."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    def expected_merge(screen_byte: int, fill_byte: int) -> int:
+        ror4 = ((screen_byte >> 4) | (screen_byte << 4)) & 0xFF
+        inv_mask = (~(screen_byte | ror4)) & 0xFF
+        return screen_byte | (inv_mask & fill_byte)
+
+    vm.call("init_mask_lut_asm")
+    fill_byte = 0xF2
+    # y=29..34 spans y=30 (0xF0FE, L<W borrow without wrap) and y=31->32 (0xF8FE, L<W borrow WITH +0xC050 wrap)
+    x0, y0, height = 14, 29, 6
+    pattern = [0x00, 0x80, 0x00, 0x5A, 0x08, 0x00, 0xFF, 0x40, 0x00, 0x11]
+
+    for width in range(1, 11):
+        row_seed = pattern[:width]
+        expected_row = bytes(expected_merge(b, fill_byte) for b in row_seed)
+        for dy in range(height):
+            addr = cpc_vram_addr(x0, y0 + dy)
+            vm.write_u8(addr - 1, 0xA5)
+            vm.write_bytes(addr, row_seed)
+            vm.write_u8(addr + width, 0x5A)
+
+        vm.call(
+            "draw_merged_box_asm",
+            de=cpc_vram_addr(x0, y0),
+            a=fill_byte,
+            bc=(height << 8) | width,
+            ix=0x1357,
+            iy=0x2468,
+        )
+        assert vm.cpu.ix == 0x1357
+        assert vm.cpu.iy == 0x2468
+        for dy in range(height):
+            addr = cpc_vram_addr(x0, y0 + dy)
+            assert vm.read_u8(addr - 1) == 0xA5
+            assert vm.read_bytes(addr, width) == expected_row
+            assert vm.read_u8(addr + width) == 0x5A
+
+
+def test_fast_erase_box_widths_1_to_10_char_wrap_and_preserves_ix_iy(vm: TradAmsVM) -> None:
+    """Verify fast_erase_box_asm zeroes arbitrary widths 1..10 across 8-scanline wraps
+    without clobbering adjacent bytes or IX/IY."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    x0, y0, height = 14, 29, 10  # spans both 256-byte page crossing and 0xC050 wrap
+    for width in range(1, 11):
+        for dy in range(height):
+            addr = cpc_vram_addr(x0, y0 + dy)
+            vm.write_u8(addr - 1, 0xCC)
+            vm.write_bytes(addr, bytes([0xF2] * width))
+            vm.write_u8(addr + width, 0x33)
+
+        vm.call(
+            "fast_erase_box_asm",
+            de=cpc_vram_addr(x0, y0),
+            bc=(height << 8) | width,
+            ix=0xCAFE,
+            iy=0xBEEF,
+        )
+        assert vm.cpu.ix == 0xCAFE
+        assert vm.cpu.iy == 0xBEEF
+        for dy in range(height):
+            addr = cpc_vram_addr(x0, y0 + dy)
+            assert vm.read_u8(addr - 1) == 0xCC
+            assert vm.read_bytes(addr, width) == bytes(width)
+            assert vm.read_u8(addr + width) == 0x33
+
+
+def test_mine_blast_border_clipped_and_back_to_back_overwrite_erases_cleanly(vm: TradAmsVM) -> None:
+    """Verify border-clipped blast segments and back-to-back start_blast_fx overwrite
+    draw and erase cleanly without leaving stale blast pixels."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_blast_fx_asm")
+    vm.call("clear_screen_asm")
+
+    pm = vm.addr("player_mines")
+    # 1. Detonate near top-left border so left/top octagon segments clip to narrower widths/heights
+    vm.write_bytes(pm, [1, 1, 6, 2, 6, 44, 8, 44])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.call("update_player_mines_asm")
+    assert vm.read_u8(vm.addr("blast_fx_x")) == 6
+    assert vm.read_u8(vm.addr("blast_fx_y")) == 44
+    assert vm.read_box_nonzero_count(4, 32, 16, 44) > 0
+
+    # 2. Immediately trigger a second blast elsewhere -> old clipped blast must be fully erased first
+    vm.write_bytes(pm, [1, 1, 68, 2, 68, 160, 8, 160])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.call("update_player_mines_asm")
+    assert vm.read_u8(vm.addr("blast_fx_x")) == 68
+    assert vm.read_u8(vm.addr("blast_fx_y")) == 160
+    assert vm.read_box_nonzero_count(4, 32, 16, 44) == 0
+    assert vm.read_box_nonzero_count(58, 136, 18, 52) > 0
+
+    # 3. Expire the second (bottom-right border-clipped) blast over 10 frames -> VRAM fully cleared
+    for _ in range(10):
+        vm.call("update_blast_fx_asm")
+    assert vm.read_box_nonzero_count(58, 136, 18, 52) == 0
+
+
+
