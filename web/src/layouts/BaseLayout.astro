@@ -412,7 +412,22 @@ const jsonLd = {
         type Locale,
       } from '../utils/i18n';
 
-      void registerTradamsServiceWorker(import.meta.env.BASE_URL);
+      const scheduleServiceWorkerRegistration = () => {
+        const register = () => {
+          void registerTradamsServiceWorker(import.meta.env.BASE_URL);
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(register, { timeout: 2000 });
+        } else {
+          window.setTimeout(register, 0);
+        }
+      };
+
+      if (document.readyState === 'complete') {
+        scheduleServiceWorkerRegistration();
+      } else {
+        window.addEventListener('load', scheduleServiceWorkerRegistration, { once: true });
+      }
 
       const langButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-locale-btn]'));
       const supportedLocales = parseSupportedLocales(document.documentElement.dataset.i18nSupported);
