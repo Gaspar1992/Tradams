@@ -102,27 +102,27 @@ def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
-    """Verify Lv 16 Mainframe Overlord Enraged stays within 25Hz steady-state budget."""
+    """Verify Lv 16 Mainframe Overlord Enraged stays within 50Hz steady-state budget."""
     frames = run_overlord_enraged_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv16 Mainframe Overlord Enraged (3x1 + RAGE HP bar)", frames
     )
-    assert steady_mean < CPC_25HZ_FRAME_T
-    assert steady_peak < 175_000  # 6-segment simultaneous step spike (~165k T)
+    assert steady_mean < CPC_50HZ_FRAME_T
+    assert steady_peak < CPC_50HZ_FRAME_T
     assert mean_t < CPC_25HZ_FRAME_T
     assert peak_t < 320_000
 
 
 def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
-    """Verify Lv 14 Burrower boss (3x1 + shots + mine + HP bar) stays within 25Hz steady-state budget."""
+    """Verify Lv 14 Burrower boss (3x1 + shots + mine + HP bar) stays within 50Hz steady-state budget."""
     frames = run_burrower_boss_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv14 Burrower Boss (3x1 + shots + mine + HP bar)", frames
     )
-    assert steady_mean < CPC_25HZ_FRAME_T
-    assert steady_peak < 175_000  # 6-segment simultaneous step spike (~165k T)
+    assert steady_mean < CPC_50HZ_FRAME_T
+    assert steady_peak < CPC_50HZ_FRAME_T
     assert mean_t < CPC_25HZ_FRAME_T
     assert peak_t < 320_000
 

@@ -39,6 +39,7 @@
 .globl set_stairs
 .globl actual_room
 .globl all_defined_enemies
+.globl burrower_hidden
 
 ;;===============================================================================
 ;; MOTHERBOARD 2.5D FLOOR ART (DROP-SHADOWS, PCB TRACES & ROOM EMBLEMS)
@@ -162,20 +163,30 @@ redraw_room_floor_art_asm::
 	or a
 	ret z
 	ld (hl) , #0
-	;; Suppress center-emblem (bit 6) heals while Overlord patrols over it
+	;; Suppress center-emblem (bit 6) heals while a 12x48 boss is active and visible
 	bit 6 , a
 	jr z  , _rrfa_mask_ok
 	ld c  , a
 	ld a  , (all_defined_enemies)
 	or a
-	ld a  , c
-	jr z  , _rrfa_mask_ok
+	jr z  , _rrfa_restore_c
 	ld a  , (all_defined_enemies + 3)
 	cp #ENEMY_OVERLORD
+	jr z  , _rrfa_suppress_emblem
+	cp #ENEMY_JUMPER
+	jr z  , _rrfa_suppress_emblem
+	cp #ENEMY_BURROWER
+	jr nz , _rrfa_restore_c
+	ld a  , (burrower_hidden)
+	or a
+	jr nz , _rrfa_restore_c
+_rrfa_suppress_emblem:
 	ld a  , c
-	jr nz , _rrfa_mask_ok
 	and #0xBF
 	ret z
+	jr _rrfa_mask_ok
+_rrfa_restore_c:
+	ld a  , c
 _rrfa_mask_ok:
 	ld (floor_heal_cur) , a
 	ld hl , #dirty_groups
