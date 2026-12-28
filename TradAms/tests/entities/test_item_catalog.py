@@ -151,15 +151,14 @@ def test_all_new_items_33_to_40_apply_expected_effects(vm: TradAmsVM) -> None:
 
 
 def test_hide_room_objects_and_overlap_dirty_marking(vm: TradAmsVM) -> None:
-    """Verify mark_objects_dirty_if_overlap_asm sets dirty_groups bit 1 and hide_room_objects_asm finishes cleanly."""
+    """Verify mark_objects_dirty_if_overlap_aabb_asm sets dirty_groups bit 1 and hide_room_objects_asm finishes cleanly."""
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
     vm.call("reset_objects_asm")
     vm.call("set_object_screen_asm", de=(6 << 8), bc=0x5028)
     vm.write_u8(vm.addr("dirty_groups"), 0)
 
-    ent = 0x7000
-    vm.write_entity(ent, x=40, w=4, y=80, h=16)
-    vm.call("mark_objects_dirty_if_overlap_asm", iy=ent)
+    vm.set_overlap_aabb(40, 4, 80, 16)
+    vm.call("mark_objects_dirty_if_overlap_aabb_asm")
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
 
     ticks = vm.call("hide_room_objects_asm")

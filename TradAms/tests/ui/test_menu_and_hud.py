@@ -921,19 +921,8 @@ def test_audio_mute_toggle_dispatches_row2_hud_banner_outside_isr(vm: TradAmsVM)
     vm.call("initialize_player_hud_asm")
     assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 0
 
-    kbd_state = {"line": 0, "m_pressed": True}
-
-    def on_out(port: int, val: int) -> None:
-        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
-            kbd_state["line"] = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
-            return 0xFF ^ 0x40  # Key_M = 0x4004
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
+    kbd = vm.attach_keyboard()
+    kbd.press(0x4004)  # Key_M
 
     # Toggle mute ON via keyboard_function (ISR path): sets pending flag without drawing yet
     vm.call("keyboard_function")
@@ -948,9 +937,9 @@ def test_audio_mute_toggle_dispatches_row2_hud_banner_outside_isr(vm: TradAmsVM)
     assert vm.read_box_nonzero_count(30, 12, 20, 6) > 0
 
     # Release and press Key_M again -> toggles mute OFF and dispatches "AUDIO ON"
-    kbd_state["m_pressed"] = False
+    kbd.release(0x4004)
     vm.call("keyboard_function")
-    kbd_state["m_pressed"] = True
+    kbd.press(0x4004)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 0
     assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 1

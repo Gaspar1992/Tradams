@@ -377,49 +377,12 @@ _feb6_loop:
     pop de
     jr _feb6_loop
 
-;;===============================================================================
-;; MARK_PLAYER_DIRTY_IF_OVERLAP_ASM
-;; Input: HL => cleaned TEntity (x,w,lx,y,h,ly). Sets player_dirty_after=1 if
-;; the cleaned rect overlaps player_position (ignoring self-clean of player).
-;; Exits immediately when player_dirty_after is already non-zero.
-;; Preserves: AF, BC, DE, HL, IX, IY.
-;;===============================================================================
-mark_player_dirty_if_overlap_asm:
-    push af
-    ld a  , (player_dirty_after)
-    or a
-    jr nz , _mpd_ret_af
-    push bc
-    push de
-    push hl
-    inc hl
-    ld a  , (hl)                    ;; w
-    inc hl
-    ld d  , (hl)                    ;; D = lx
-    add d
-    ld e  , a                       ;; E = lx + w
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; h
-    inc hl
-    ld c  , (hl)                    ;; C = ly
-    add c
-    ld b  , a                       ;; B = ly + h
-    call _mark_player_dirty_aabb_chk
-    pop hl
-    pop de
-    pop bc
-_mpd_ret_af:
-    pop af
-ret
-
 ;; Fast-path: HL = cleaned TEntity + 5, D = lx, E = lx + w, C = ly, B = ly + h.
 ;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
 _mark_player_dirty_aabb:
     ld a  , (player_dirty_after)
     or a
     ret nz
-_mark_player_dirty_aabb_chk:
     ld a  , h
     cp #>(player_position + 5)
     jr nz , _mpd_aabb_test
