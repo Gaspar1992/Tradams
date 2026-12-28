@@ -182,23 +182,26 @@ const latest = allReleases[0];
       class="virtual-gamepad"
       aria-label="Controles táctiles virtuales"
       data-i18n-aria="vpad.sectionAria"
+      data-aim-mode="twin-stick"
       hidden
     >
-      <div class="virtual-gamepad-layout">
-        <div
-          class="dpad"
-          data-virtual-dpad
-          role="group"
-          aria-label="Cruceta direccional deslizante de 8 direcciones WASD"
-          data-i18n-aria="vpad.slidingDpadAria"
-        >
-          <div class="dpad-ring" aria-hidden="true"></div>
+      <div class="virtual-gamepad-controls">
+        <div class="virtual-gamepad-layout">
+          <div
+            class="dpad"
+            data-virtual-dpad
+            role="group"
+            aria-label="Cruceta direccional deslizante de 8 direcciones WASD"
+            data-i18n-aria="vpad.slidingDpadAria"
+          >
+            <div class="dpad-ring" aria-hidden="true"></div>
 
-          <span class="dpad-diag dpad-diag-nw" data-dpad-dir="nw" aria-hidden="true"></span>
-          <span class="dpad-diag dpad-diag-ne" data-dpad-dir="ne" aria-hidden="true"></span>
-          <span class="dpad-diag dpad-diag-sw" data-dpad-dir="sw" aria-hidden="true"></span>
-          <span class="dpad-diag dpad-diag-se" data-dpad-dir="se" aria-hidden="true"></span>
+            <span class="dpad-diag dpad-diag-nw" data-dpad-dir="nw" aria-hidden="true"></span>
+            <span class="dpad-diag dpad-diag-ne" data-dpad-dir="ne" aria-hidden="true"></span>
+            <span class="dpad-diag dpad-diag-sw" data-dpad-dir="sw" aria-hidden="true"></span>
+            <span class="dpad-diag dpad-diag-se" data-dpad-dir="se" aria-hidden="true"></span>
 
+<<<<<<< HEAD
           <button
             type="button"
             class="dpad-dir dpad-dir-w"
@@ -254,22 +257,65 @@ const latest = allReleases[0];
               <path d="M13 8l-6 5V3l6 5z" />
             </svg>
           </button>
+            <div class="dpad-thumb" data-dpad-thumb aria-hidden="true"></div>
+          </div>
 
-          <div class="dpad-thumb" data-dpad-thumb aria-hidden="true"></div>
+          <div class="action-pad">
+            <div
+              class="dpad aim-pad"
+              data-virtual-aim-pad
+              role="group"
+              aria-label="Pad de apuntado y disparo en 4 direcciones"
+              data-i18n-aria="vpad.aimPadAria"
+            >
+              <div class="dpad-ring" aria-hidden="true"></div>
+
+              <div class="dpad-dir aim-dir aim-dir-n" data-aim-key="arrowup" data-aim-dir="n" aria-hidden="true">
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M8 3l5 6H3l5-6z" />
+                </svg>
+              </div>
+
+              <div class="dpad-dir aim-dir aim-dir-s" data-aim-key="arrowdown" data-aim-dir="s" aria-hidden="true">
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M8 13L3 7h10l-5 6z" />
+                </svg>
+              </div>
+
+              <div class="dpad-dir aim-dir aim-dir-w" data-aim-key="arrowleft" data-aim-dir="w" aria-hidden="true">
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M3 8l6-5v10L3 8z" />
+                </svg>
+              </div>
+
+              <div class="dpad-dir aim-dir aim-dir-e" data-aim-key="arrowright" data-aim-dir="e" aria-hidden="true">
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M13 8l-6 5V3l6 5z" />
+                </svg>
+              </div>
+
+              <div class="dpad-thumb aim-thumb" data-aim-thumb aria-hidden="true">
+                <span class="aim-thumb-label" data-i18n="vpad.aimLabel">AIM</span>
+              </div>
+            </div>
+
+            <div class="classic-fire-wrap" data-classic-fire-wrap hidden>
+              <button
+                type="button"
+                class="gamepad-btn action-btn primary classic-fire-btn"
+                data-virtual-key="space"
+              >
+                <span class="gamepad-key">SPACE</span>
+                <span class="gamepad-sub" data-i18n="vpad.shootSub">Disparar</span>
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div class="action-pad" role="group" aria-label="Botones de acción" data-i18n-aria="vpad.actionsAria">
+        <div class="utility-row" role="group" aria-label="Botones de acción" data-i18n-aria="vpad.actionsAria">
           <button
             type="button"
-            class="gamepad-btn action-btn primary"
-            data-virtual-key="space"
-          >
-            <span class="gamepad-key">SPACE</span>
-            <span class="gamepad-sub" data-i18n="vpad.shootSub">Disparar</span>
-          </button>
-          <button
-            type="button"
-            class="gamepad-btn action-btn"
+            class="gamepad-btn utility-btn"
             data-virtual-key="e"
             aria-describedby="vgp-desc-e"
           >
@@ -278,7 +324,7 @@ const latest = allReleases[0];
           </button>
           <button
             type="button"
-            class="gamepad-btn action-btn"
+            class="gamepad-btn utility-btn"
             data-virtual-key="q"
             aria-describedby="vgp-desc-q"
           >
@@ -287,7 +333,7 @@ const latest = allReleases[0];
           </button>
           <button
             type="button"
-            class="gamepad-btn action-btn utility"
+            class="gamepad-btn utility-btn"
             data-virtual-key="escape"
             aria-describedby="vgp-desc-escape"
           >
@@ -296,7 +342,7 @@ const latest = allReleases[0];
           </button>
           <button
             type="button"
-            class="gamepad-btn action-btn utility"
+            class="gamepad-btn utility-btn"
             data-virtual-key="c"
             aria-describedby="vgp-desc-c"
           >
@@ -305,7 +351,7 @@ const latest = allReleases[0];
           </button>
           <button
             type="button"
-            class="gamepad-btn action-btn utility"
+            class="gamepad-btn utility-btn"
             data-virtual-key="m"
             aria-describedby="vgp-desc-m"
           >
@@ -314,6 +360,35 @@ const latest = allReleases[0];
           </button>
         </div>
       </div>
+      <div class="touch-quick-bar" data-purpose="touch-customization-bar">
+        <div class="touch-quick-field">
+          <label for="vgp-opacity-slider" data-i18n="vpad.opacityLabel">Opacidad</label>
+          <input
+            type="range"
+            id="vgp-opacity-slider"
+            class="touch-quick-slider"
+            min="35"
+            max="100"
+            step="5"
+            value="85"
+          />
+          <span id="vgp-opacity-value" class="touch-quick-value">85%</span>
+        </div>
+        <div class="touch-quick-field">
+          <label for="vgp-scale-slider" data-i18n="vpad.scaleLabel">Escala</label>
+          <input
+            type="range"
+            id="vgp-scale-slider"
+            class="touch-quick-slider"
+            min="80"
+            max="125"
+            step="5"
+            value="100"
+          />
+          <span id="vgp-scale-value" class="touch-quick-value">100%</span>
+        </div>
+      </div>
+
       <span id="vgp-desc-e" class="sr-only" data-i18n="vpad.mineDesc">Colocar mina</span>
       <span id="vgp-desc-q" class="sr-only" data-i18n="vpad.dashDesc">Dash defensivo</span>
       <span id="vgp-desc-escape" class="sr-only" data-i18n="vpad.pauseDesc">Pausa y minimapa</span>
@@ -563,6 +638,7 @@ const latest = allReleases[0];
     .stage {
       position: relative;
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       width: 100%;
       max-width: 820px;
       margin: 0 auto;
@@ -1391,7 +1467,12 @@ const latest = allReleases[0];
       box-shadow: 0 0 6px rgba(56, 229, 77, 0.8);
     }
     .virtual-gamepad {
+      --vgp-opacity: 0.85;
+      --vgp-scale: 1;
+      --pad-size: clamp(96px, calc(132px * var(--vgp-scale, 1)), min(165px, 38vw));
       width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
       padding: 12px;
       border-top: 1px solid rgba(56, 229, 77, 0.28);
       background: rgba(5, 10, 7, 0.92);
@@ -1404,18 +1485,33 @@ const latest = allReleases[0];
     .virtual-gamepad[hidden] {
       display: none !important;
     }
+    .virtual-gamepad-controls {
+      opacity: var(--vgp-opacity, 0.85);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+      min-width: 0;
+      max-width: 520px;
+      margin: 0 auto;
+    }
     .virtual-gamepad-layout {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      max-width: 520px;
-      margin: 0 auto;
+      padding: 0 6px;
+    }
+    .action-pad {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
     }
     .dpad {
       position: relative;
-      width: 132px;
-      height: 132px;
+      width: var(--pad-size);
+      height: var(--pad-size);
       border-radius: 50%;
       background: rgba(7, 16, 11, 0.88);
       border: 2px solid rgba(56, 229, 77, 0.72);
@@ -1432,6 +1528,10 @@ const latest = allReleases[0];
       -webkit-tap-highlight-color: transparent;
       cursor: pointer;
       transition: border-color 0.08s ease, box-shadow 0.08s ease;
+    }
+    .dpad[hidden],
+    .classic-fire-wrap[hidden] {
+      display: none !important;
     }
     .dpad.is-active {
       border-color: var(--accent);
@@ -1455,10 +1555,10 @@ const latest = allReleases[0];
       pointer-events: none;
       transition: background-color 0.08s ease, box-shadow 0.08s ease, transform 0.08s ease;
     }
-    .dpad-diag-nw { top: 18px; left: 18px; }
-    .dpad-diag-ne { top: 18px; right: 18px; }
-    .dpad-diag-sw { bottom: 18px; left: 18px; }
-    .dpad-diag-se { bottom: 18px; right: 18px; }
+    .dpad-diag-nw { top: 15%; left: 15%; }
+    .dpad-diag-ne { top: 15%; right: 15%; }
+    .dpad-diag-sw { bottom: 15%; left: 15%; }
+    .dpad-diag-se { bottom: 15%; right: 15%; }
     .dpad-diag.is-active {
       background: var(--accent);
       box-shadow: 0 0 8px rgba(56, 229, 77, 0.9);
@@ -1488,25 +1588,29 @@ const latest = allReleases[0];
       outline-offset: 2px;
       color: #ffffff;
     }
-    .dpad-dir-w {
+    .dpad-dir-w,
+    .aim-dir-n {
       top: 7px;
       left: 50%;
       transform: translateX(-50%);
       flex-direction: column;
     }
-    .dpad-dir-s {
+    .dpad-dir-s,
+    .aim-dir-s {
       bottom: 7px;
       left: 50%;
       transform: translateX(-50%);
       flex-direction: column;
     }
-    .dpad-dir-a {
+    .dpad-dir-a,
+    .aim-dir-w {
       left: 7px;
       top: 50%;
       transform: translateY(-50%);
       flex-direction: row;
     }
-    .dpad-dir-d {
+    .dpad-dir-d,
+    .aim-dir-e {
       right: 7px;
       top: 50%;
       transform: translateY(-50%);
@@ -1534,8 +1638,8 @@ const latest = allReleases[0];
     }
     .dpad-thumb {
       position: absolute;
-      width: 38px;
-      height: 38px;
+      width: calc(var(--pad-size) * 0.3);
+      height: calc(var(--pad-size) * 0.3);
       border-radius: 50%;
       background: rgba(56, 229, 77, 0.28);
       border: 2px solid rgba(134, 239, 172, 0.7);
@@ -1546,6 +1650,18 @@ const latest = allReleases[0];
       transform: translate(0px, 0px);
       transition: transform 0.06s ease-out, background-color 0.08s ease, box-shadow 0.08s ease;
     }
+    .aim-thumb {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .aim-thumb-label {
+      font-size: 0.54rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #dcfce7;
+      text-shadow: 0 0 6px rgba(56, 229, 77, 0.8);
+    }
     .dpad.is-active .dpad-thumb {
       background: rgba(74, 222, 128, 0.85);
       border-color: #dcfce7;
@@ -1554,13 +1670,30 @@ const latest = allReleases[0];
         0 0 4px rgba(255, 255, 255, 0.7);
       transition: background-color 0.08s ease, box-shadow 0.08s ease;
     }
-    .action-pad {
+    .dpad.is-active .aim-thumb-label {
+      color: #051008;
+      text-shadow: none;
+    }
+    .classic-fire-wrap {
+      width: var(--pad-size);
+      height: var(--pad-size);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .gamepad-btn.classic-fire-btn {
+      width: 84%;
+      height: 84%;
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 50%;
+    }
+    .utility-row {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      flex: 1;
-      max-width: 210px;
-      min-width: 0;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+      width: 100%;
     }
     .gamepad-btn {
       display: flex;
@@ -1583,6 +1716,11 @@ const latest = allReleases[0];
       -webkit-tap-highlight-color: transparent;
       transition: transform 0.06s ease, background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease;
     }
+    .utility-btn {
+      min-height: max(44px, calc(46px * var(--vgp-scale, 1)));
+      background: #111922;
+      border-color: #253543;
+    }
     .action-btn {
       min-height: 52px;
     }
@@ -1594,24 +1732,15 @@ const latest = allReleases[0];
     .action-btn.primary .gamepad-key {
       color: var(--accent);
     }
-    .action-btn.utility {
-      background: var(--bg);
-    }
-    .action-btn.action-wide {
-      grid-column: 1 / -1;
-      flex-direction: row;
-      gap: 8px;
-      min-height: 44px;
-    }
     .gamepad-key {
-      font-size: 0.78rem;
+      font-size: 0.74rem;
       font-weight: 700;
       line-height: 1.1;
       letter-spacing: 0.04em;
       color: var(--text);
     }
     .gamepad-sub {
-      font-size: 0.68rem;
+      font-size: 0.64rem;
       line-height: 1.1;
       color: var(--muted);
     }
@@ -1624,6 +1753,49 @@ const latest = allReleases[0];
       background: rgba(56, 229, 77, 0.22);
       border-color: var(--accent);
       box-shadow: 0 0 12px rgba(56, 229, 77, 0.38);
+    }
+    .touch-quick-bar {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      max-width: 520px;
+      margin: 10px auto 0;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid #14331d;
+      background: #07110b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      touch-action: auto;
+    }
+    .touch-quick-field {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.68rem;
+      color: var(--muted);
+    }
+    .touch-quick-field label {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .touch-quick-slider {
+      flex: 1 1 0;
+      width: 100%;
+      min-width: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .touch-quick-value {
+      min-width: 30px;
+      flex-shrink: 0;
+      text-align: right;
+      color: var(--accent);
+      font-weight: 700;
     }
     #emulator-stage:fullscreen {
       width: 100vw;
@@ -1652,6 +1824,7 @@ const latest = allReleases[0];
       aspect-ratio: 4 / 3;
     }
     #emulator-stage:fullscreen .virtual-gamepad {
+      --pad-size: clamp(96px, calc(128px * var(--vgp-scale, 1)), min(160px, 34dvh));
       position: absolute;
       inset: 0;
       z-index: 15;
@@ -1663,14 +1836,22 @@ const latest = allReleases[0];
       display: flex;
       align-items: flex-end;
     }
+    #emulator-stage:fullscreen .virtual-gamepad-controls {
+      width: 100%;
+      max-width: none;
+      position: relative;
+      gap: 0;
+    }
     #emulator-stage:fullscreen .virtual-gamepad-layout {
       width: 100%;
       max-width: none;
+      padding: 0;
       align-items: flex-end;
       justify-content: space-between;
     }
     #emulator-stage:fullscreen .dpad,
-    #emulator-stage:fullscreen .action-pad {
+    #emulator-stage:fullscreen .classic-fire-wrap,
+    #emulator-stage:fullscreen .utility-row {
       pointer-events: auto;
     }
     #emulator-stage:fullscreen .dpad {
@@ -1678,19 +1859,32 @@ const latest = allReleases[0];
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
     }
-    #emulator-stage:fullscreen .action-pad {
-      padding: 8px;
+    #emulator-stage:fullscreen .utility-row {
+      position: absolute;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      width: auto;
+      display: flex;
+      gap: 6px;
+      padding: 6px;
       border-radius: 12px;
       background: rgba(5, 10, 7, 0.56);
       border: 1px solid rgba(56, 229, 77, 0.25);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
     }
-    #emulator-stage:fullscreen .gamepad-btn {
+    #emulator-stage:fullscreen .utility-btn {
+      min-width: 46px;
+      min-height: 44px;
+      padding: 4px 8px;
       background: rgba(13, 23, 18, 0.72);
     }
     #emulator-stage:fullscreen .action-btn.primary {
       background: rgba(18, 53, 36, 0.76);
+    }
+    #emulator-stage:fullscreen .touch-quick-bar {
+      display: none;
     }
     @media (orientation: landscape) and (max-height: 540px) {
       .stage {
@@ -1712,6 +1906,7 @@ const latest = allReleases[0];
         margin: 0 auto;
       }
       .virtual-gamepad {
+        --pad-size: clamp(92px, calc(120px * var(--vgp-scale, 1)), min(150px, 34dvh));
         position: absolute;
         inset: 0;
         z-index: 15;
@@ -1723,34 +1918,48 @@ const latest = allReleases[0];
         display: flex;
         align-items: flex-end;
       }
+      .virtual-gamepad-controls {
+        width: 100%;
+        max-width: none;
+        position: relative;
+        gap: 0;
+      }
       .virtual-gamepad-layout {
         width: 100%;
         max-width: none;
+        padding: 0;
         align-items: flex-end;
         justify-content: space-between;
       }
       .dpad,
-      .action-pad {
+      .classic-fire-wrap,
+      .utility-row {
         pointer-events: auto;
       }
       .dpad {
-        width: 124px;
-        height: 124px;
         background: rgba(7, 16, 11, 0.66);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
       }
-      .action-pad {
-        max-width: 196px;
-        padding: 6px;
+      .utility-row {
+        position: absolute;
+        left: 50%;
+        bottom: 0;
+        transform: translateX(-50%);
+        width: auto;
+        display: flex;
         gap: 6px;
+        padding: 5px 6px;
         border-radius: 12px;
         background: rgba(5, 10, 7, 0.58);
         border: 1px solid rgba(56, 229, 77, 0.25);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
       }
-      .gamepad-btn {
+      .utility-btn {
+        min-width: 44px;
+        min-height: 44px;
+        padding: 4px 6px;
         background: rgba(13, 23, 18, 0.74);
       }
       .action-btn {
@@ -1759,17 +1968,23 @@ const latest = allReleases[0];
       .action-btn.primary {
         background: rgba(18, 53, 36, 0.78);
       }
+      .touch-quick-bar {
+        display: none;
+      }
     }
     @media (max-width: 359px) {
       .virtual-gamepad {
+        --pad-size: clamp(90px, calc(114px * var(--vgp-scale, 1)), 42vw);
         padding: 8px;
       }
       .virtual-gamepad-layout {
         gap: 8px;
+        padding: 0;
       }
-      .dpad {
-        width: 118px;
-        height: 118px;
+      .touch-quick-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
       }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -2050,7 +2265,19 @@ const latest = allReleases[0];
   </style>
 
   <script>
-    import { createVirtualGamepadController } from '../utils/virtualGamepad';
+    import {
+      applyTouchLayoutToPanel,
+      clampTouchOpacity,
+      clampTouchScale,
+      createDefaultTouchLayoutConfig,
+      createVirtualGamepadController,
+      normalizeTouchAimMode,
+      readTouchLayoutConfig,
+      writeTouchLayoutConfig,
+      type TouchAimMode,
+      type TouchLayoutConfig,
+      type VirtualGamepadController,
+    } from '../utils/virtualGamepad';
     import {
       getDisplayVolume,
       getEffectiveGain,
@@ -4039,8 +4266,9 @@ const latest = allReleases[0];
 
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
     const touchToggleBtn = document.getElementById('btn-touch-controls');
+    let virtualGamepadController: VirtualGamepadController | null = null;
     if (virtualGamepadEl) {
-      createVirtualGamepadController({
+      virtualGamepadController = createVirtualGamepadController({
         panel: virtualGamepadEl,
         toggleButton: touchToggleBtn,
         getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
@@ -4074,7 +4302,17 @@ const latest = allReleases[0];
     const autoPauseCheckbox = document.getElementById('controls-auto-pause') as HTMLInputElement | null;
     const panelTeclado = document.getElementById('panel-teclado') as HTMLElement | null;
     const panelMando = document.getElementById('panel-mando') as HTMLElement | null;
-    const presetButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.preset-btn'));
+    const panelTactil = document.getElementById('panel-tactil') as HTMLElement | null;
+    const touchOpacitySlider = document.getElementById('touch-opacity-slider') as HTMLInputElement | null;
+    const touchOpacityValue = document.getElementById('touch-opacity-value') as HTMLElement | null;
+    const touchScaleSlider = document.getElementById('touch-scale-slider') as HTMLInputElement | null;
+    const touchScaleValue = document.getElementById('touch-scale-value') as HTMLElement | null;
+    const touchAimModeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-touch-aim-mode]'));
+    const vgpOpacitySlider = document.getElementById('vgp-opacity-slider') as HTMLInputElement | null;
+    const vgpOpacityValue = document.getElementById('vgp-opacity-value') as HTMLElement | null;
+    const vgpScaleSlider = document.getElementById('vgp-scale-slider') as HTMLInputElement | null;
+    const vgpScaleValue = document.getElementById('vgp-scale-value') as HTMLElement | null;
+    const presetButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.preset-btn:not(.touch-aim-mode-btn)'));
     const customPresetBadge = document.querySelector<HTMLElement>('.preset-badge[data-preset="personalizado"]');
     const inputTablist = modalOverlay?.querySelector<HTMLElement>('[role="tablist"]') ?? null;
     const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.input-tab-btn'));
@@ -4086,10 +4324,13 @@ const latest = allReleases[0];
     }
 
     let config: ControlsConfig = readControlsConfig();
+    let touchLayout: TouchLayoutConfig = readTouchLayoutConfig(
+      typeof window !== 'undefined' ? window.localStorage : null,
+    );
     let isModalOpen = false;
     let pendingAnnounceClose = false;
     let suppressNextDialogCancel = false;
-    let activeTab: 'teclado' | 'mando' = 'teclado';
+    let activeTab: 'teclado' | 'mando' | 'tactil' = 'teclado';
     let capturingKbAction: ActionId | null = null;
     let capturingGpAction: ActionId | null = null;
     let highlightedAction: ActionId | null = null;
@@ -4201,9 +4442,56 @@ const latest = allReleases[0];
       if (autoPauseCheckbox) {
         autoPauseCheckbox.checked = config.autoPauseOnBlur;
       }
+
+      syncTouchLayoutUI();
     }
 
-    function switchTab(nextTab: 'teclado' | 'mando', options: { focusTab?: boolean } = {}) {
+    function syncTouchLayoutUI() {
+      applyTouchLayoutToPanel(virtualGamepadEl, touchLayout);
+
+      const opacityStr = String(touchLayout.opacity);
+      const scaleStr = String(touchLayout.scale);
+      if (touchOpacitySlider) touchOpacitySlider.value = opacityStr;
+      if (touchOpacityValue) touchOpacityValue.textContent = `${touchLayout.opacity}%`;
+      if (touchScaleSlider) touchScaleSlider.value = scaleStr;
+      if (touchScaleValue) touchScaleValue.textContent = `${touchLayout.scale}%`;
+      if (vgpOpacitySlider) vgpOpacitySlider.value = opacityStr;
+      if (vgpOpacityValue) vgpOpacityValue.textContent = `${touchLayout.opacity}%`;
+      if (vgpScaleSlider) vgpScaleSlider.value = scaleStr;
+      if (vgpScaleValue) vgpScaleValue.textContent = `${touchLayout.scale}%`;
+
+      touchAimModeButtons.forEach((btn) => {
+        const isActive = btn.dataset.touchAimMode === touchLayout.aimMode;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+    }
+
+    function updateTouchLayout(patch: Partial<TouchLayoutConfig>, persist = true) {
+      const prevAimMode = touchLayout.aimMode;
+      touchLayout = {
+        opacity: patch.opacity !== undefined ? clampTouchOpacity(patch.opacity) : touchLayout.opacity,
+        scale: patch.scale !== undefined ? clampTouchScale(patch.scale) : touchLayout.scale,
+        aimMode: patch.aimMode !== undefined ? normalizeTouchAimMode(patch.aimMode) : touchLayout.aimMode,
+      };
+      if (touchLayout.aimMode !== prevAimMode) {
+        virtualGamepadController?.releaseAllKeys();
+      }
+      syncTouchLayoutUI();
+      if (persist) {
+        writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
+      }
+    }
+
+    syncTouchLayoutUI();
+
+    function resolveTabName(raw: string | undefined): 'teclado' | 'mando' | 'tactil' {
+      if (raw === 'mando') return 'mando';
+      if (raw === 'tactil') return 'tactil';
+      return 'teclado';
+    }
+
+    function switchTab(nextTab: 'teclado' | 'mando' | 'tactil', options: { focusTab?: boolean } = {}) {
       activeTab = nextTab;
       capturingKbAction = null;
       capturingGpAction = null;
@@ -4221,6 +4509,7 @@ const latest = allReleases[0];
 
       if (panelTeclado) panelTeclado.hidden = nextTab !== 'teclado';
       if (panelMando) panelMando.hidden = nextTab !== 'mando';
+      if (panelTactil) panelTactil.hidden = nextTab !== 'tactil';
       renderModalState();
       if (options.focusTab) {
         (selectedBtn as HTMLButtonElement | null)?.focus();
@@ -4289,6 +4578,7 @@ const latest = allReleases[0];
       capturingGpAction = null;
       highlightedAction = null;
       releaseAllSyntheticKeys();
+      virtualGamepadController?.releaseAllKeys();
       stopGamepadLoop();
       requestAutoPause('modal');
       setFeedback(null);
@@ -4326,6 +4616,7 @@ const latest = allReleases[0];
         };
       }
       saveControlsConfig(config);
+      writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
       updateControlsCard();
       closeControlsModal(true);
     });
@@ -4347,11 +4638,14 @@ const latest = allReleases[0];
 
     resetModalBtn?.addEventListener('click', () => {
       config = createDefaultControlsConfig();
+      touchLayout = createDefaultTouchLayoutConfig();
       capturingKbAction = null;
       capturingGpAction = null;
       highlightedAction = null;
       stopGamepadLoop();
+      virtualGamepadController?.releaseAllKeys();
       saveControlsConfig(config);
+      writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
       updateControlsCard();
       renderModalState();
       setFeedback(tr('modal.resetFeedback'));
@@ -4377,8 +4671,36 @@ const latest = allReleases[0];
 
     tabButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab === 'mando' ? 'mando' : 'teclado';
-        switchTab(tab);
+        switchTab(resolveTabName(btn.dataset.tab));
+      });
+    });
+
+    touchOpacitySlider?.addEventListener('input', () => {
+      const nextOpacity = clampTouchOpacity(Number(touchOpacitySlider.value));
+      updateTouchLayout({ opacity: nextOpacity });
+      announce(tr('modal.touchOpacityAnnounce', { pct: nextOpacity }));
+    });
+
+    touchScaleSlider?.addEventListener('input', () => {
+      const nextScale = clampTouchScale(Number(touchScaleSlider.value));
+      updateTouchLayout({ scale: nextScale });
+      announce(tr('modal.touchScaleAnnounce', { pct: nextScale }));
+    });
+
+    vgpOpacitySlider?.addEventListener('input', () => {
+      updateTouchLayout({ opacity: clampTouchOpacity(Number(vgpOpacitySlider.value)) });
+    });
+
+    vgpScaleSlider?.addEventListener('input', () => {
+      updateTouchLayout({ scale: clampTouchScale(Number(vgpScaleSlider.value)) });
+    });
+
+    touchAimModeButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode: TouchAimMode = normalizeTouchAimMode(btn.dataset.touchAimMode);
+        updateTouchLayout({ aimMode: nextMode });
+        const modeLabel = tr(nextMode === 'classic' ? 'modal.touchAimClassic' : 'modal.touchAimTwinStick');
+        announce(tr('modal.touchAimModeAnnounce', { mode: modeLabel }));
       });
     });
 
@@ -4404,8 +4726,7 @@ const latest = allReleases[0];
       }
       if (nextIndex === null) return;
       e.preventDefault();
-      const targetTab = tabButtons[nextIndex]?.dataset.tab === 'mando' ? 'mando' : 'teclado';
-      switchTab(targetTab, { focusTab: true });
+      switchTab(resolveTabName(tabButtons[nextIndex]?.dataset.tab), { focusTab: true });
     });
 
     kbButtons.forEach((btn) => {
