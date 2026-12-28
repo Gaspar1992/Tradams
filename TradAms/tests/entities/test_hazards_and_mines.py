@@ -183,11 +183,11 @@ def test_static_mines_skip_redundant_redraws_and_repaint_on_overlap(vm: TradAmsV
     assert t_eh_idle < 650, f"draw_enemy_hazards_asm not skipped when clean: {t_eh_idle}T"
     assert vm.read_box_nonzero_count(25, 94, 2, 8) > 0 and vm.read_box_nonzero_count(40, 100, 2, 8) > 0
 
-    # Verify mark_mines_dirty_if_overlap_asm preserves AF, BC, DE, HL, IX, IY, SP
+    # Verify mark_overlap_dirty_entity_asm preserves AF, BC, DE, HL, IX, IY, SP
     probe = 0x7020
     vm.write_entity(probe, x=24, w=4, y=92, h=16, lx=24, ly=92)
     vm.call(
-        "mark_mines_dirty_if_overlap_asm",
+        "mark_overlap_dirty_entity_asm",
         af=0x3C55,
         bc=0x1122,
         de=0x3344,
@@ -336,7 +336,7 @@ def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: T
     vm.call("reset_player_mines_asm")
 
     obs_addr = vm.addr("room_obstacles")
-    mine_ent = 0x7000
+    mine_ent = 0x9600
 
     # 1. Zero obstacles destroyed -> must skip deferred overlap scan
     vm.write_u8(vm.addr("room_obstacles_count"), 1)
@@ -540,4 +540,226 @@ def test_moving_enemy_bullet_erasure_marks_overlapping_layers_dirty(vm: TradAmsV
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
     assert (vm.read_u8(vm.addr("player_mine_dirty_mask")) & 0x01) != 0
+
+
+def test_mine_contact_ignores_intangible_burrower_and_mole_but_hits_other_slots(vm: TradAmsVM) -> None:
+    """Verify hidden/telegraphing Burrowers and Moles do not trigger mines while tangible slots still detonate them."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # 1. Burrower boss at (34, 60) with overlapping player mine at (39, 80)
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)
+    vm.call("spawn_player_mine_asm")
+    pm = vm.addr("player_mines")
+    assert vm.read_u8(pm) == 1
+
+    # Diving (phase 1), Underground/Hidden (phase 2, hidden=1), and Telegraph (phase 3) must return A = 0
+    for phase, hidden in ((1, 0), (2, 1), (3, 0)):
+        vm.write_u8(vm.addr("burrower_phase"), phase)
+        vm.write_u8(vm.addr("burrower_hidden"), hidden)
+        vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+        assert vm.cpu.a == 0, f"intangible Burrower (phase={phase}, hidden={hidden}) triggered mine"
+        assert vm.cpu.iy == pm + 2
+
+    # update_player_mines_asm must not detonate the mine while Burrower is underground
+    vm.write_u8(vm.addr("burrower_phase"), 2)
+    vm.write_u8(vm.addr("burrower_hidden"), 1)
+    vm.write_u8(pm + 1, 50)
+    vm.call("update_player_mines_asm")
+    assert vm.read_u8(pm) == 1
+
+    # Visible emerged (phase 4) and stunned (phase 5) Burrower must trigger contact
+    for phase in (4, 5):
+        vm.write_u8(vm.addr("burrower_phase"), phase)
+        vm.write_u8(vm.addr("burrower_hidden"), 0)
+        vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+        assert vm.cpu.a == 1, f"tangible Burrower (phase={phase}) failed to trigger mine"
+
+    # 2. Mole (type 11) in slot 0 hidden or telegraphing (phase 2) must return A = 0
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16)
+    vm.call("spawn_player_mine_asm")
+
+    # Hidden Mole (enemy_hidden_mask bit 0 set)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x01)
+    vm.write_u8(vm.addr("enemy_phase"), 1)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 0
+    assert vm.cpu.iy == pm + 2
+
+    # Telegraphing Mole (visible bit, enemy_phase[0] == 2)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x00)
+    vm.write_u8(vm.addr("enemy_phase"), 2)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 0
+    assert vm.cpu.iy == pm + 2
+
+    # Emerged Mole (enemy_phase[0] == 3) triggers mine
+    vm.write_u8(vm.addr("enemy_phase"), 3)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 1
+
+    # 3. Intangible Mole in slot 0 must not block a tangible Robot in slot 1 from detonating the mine
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0, 1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x01)
+    vm.write_u8(vm.addr("enemy_phase"), 2)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 1
+    assert vm.cpu.iy == pm + 2
+def test_check_mine_collision_early_exits_and_guards_pools(vm: TradAmsVM) -> None:
+    """Verify check_mine_collision_asm early-exits when mine pools are empty (even with bullets),
+    preserves BC/DE/HL/IX/IY, and detects hits in each single-mine pool independently."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+
+    ent = 0x9000
+    vm.write_entity(ent, x=36, w=4, y=96, h=16)
+
+    # 1. Both mine pools empty -> fast early exit (< 80T), A == 0 (Z), preserves BC/DE/HL/IX/IY
+    t_empty = vm.call(
+        "check_mine_collision_asm",
+        bc=0x1122,
+        de=0x3344,
+        hl=0x5566,
+        ix=0x7788,
+        iy=ent,
+    )
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0  # Z flag set
+    assert t_empty < 80, f"expected early exit <80T when empty, got {t_empty}T"
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1122, 0x3344, 0x5566, 0x7788, ent
+    )
+
+    # 2. Enemy bullets only (active == 1, enemy_mines_active == 0) -> still early exits
+    for d in range(4):
+        vm.call("spawn_enemy_bullet_asm", iy=ent, a=d)
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 0
+    t_bullets = vm.call(
+        "check_mine_collision_asm",
+        bc=0x1234,
+        de=0x5678,
+        hl=0x9ABC,
+        ix=0xDEF0,
+        iy=ent,
+    )
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0
+    assert t_bullets < 80, f"expected early exit <80T with bullets only, got {t_bullets}T"
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1234, 0x5678, 0x9ABC, 0xDEF0, ent
+    )
+
+    # 3. Enemy-mine-only pool (player_mines_active == 0): hit & miss + register preservation
+    vm.call("reset_enemy_hazards_asm")
+    miner = 0x9020
+    vm.write_entity(miner, x=40, w=4, y=100, h=16)
+    vm.call("spawn_enemy_mine_asm", iy=miner)
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 1
+    assert vm.read_u8(vm.addr("player_mines_active")) == 0
+    hz = vm.addr("enemy_hazards")
+    emx, emy = vm.read_u8(hz + 4), vm.read_u8(hz + 7)
+
+    vm.write_entity(ent, x=emx, w=4, y=emy, h=16)
+    vm.call("check_mine_collision_asm", bc=0x1111, de=0x2222, hl=0x3333, ix=0x4444, iy=ent)
+    assert vm.cpu.a == 1
+    assert (vm.cpu.f & 0x40) == 0  # NZ
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1111, 0x2222, 0x3333, 0x4444, ent
+    )
+
+    vm.write_entity(ent, x=8, w=4, y=48, h=16)
+    vm.call("check_mine_collision_asm", bc=0x1111, de=0x2222, hl=0x3333, ix=0x4444, iy=ent)
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0  # Z
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1111, 0x2222, 0x3333, 0x4444, ent
+    )
+
+    # 4. Player-mine-only pool (enemy_mines_active == 0): hit & miss + register preservation
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_entity(vm.addr("player_position"), x=24, w=4, y=90, h=16)
+    vm.call("spawn_player_mine_asm")
+    assert vm.read_u8(vm.addr("enemy_mines_active")) == 0
+    assert vm.read_u8(vm.addr("player_mines_active")) == 1
+    pm = vm.addr("player_mines")
+    pmx, pmy = vm.read_u8(pm + 2), vm.read_u8(pm + 5)
+
+    vm.write_entity(ent, x=pmx, w=4, y=pmy, h=16)
+    vm.call("check_mine_collision_asm", bc=0xAAAA, de=0xBBBB, hl=0xCCCC, ix=0xDDDD, iy=ent)
+    assert vm.cpu.a == 1
+    assert (vm.cpu.f & 0x40) == 0  # NZ
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0xAAAA, 0xBBBB, 0xCCCC, 0xDDDD, ent
+    )
+
+    vm.write_entity(ent, x=64, w=4, y=150, h=16)
+    vm.call("check_mine_collision_asm", bc=0xAAAA, de=0xBBBB, hl=0xCCCC, ix=0xDDDD, iy=ent)
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0  # Z
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0xAAAA, 0xBBBB, 0xCCCC, 0xDDDD, ent
+    )
+
+
+def test_check_spike_collision_early_exit_and_preserves_registers(vm: TradAmsVM) -> None:
+    """Verify check_spike_collision_asm early-exits before stack saves when room_spikes_count == 0
+    and preserves BC/DE/HL/IX/IY on both empty and populated spike rooms."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_special_room_asm")
+
+    ent = 0x9000
+    vm.write_entity(ent, x=28, w=4, y=84, h=16)
+
+    # Empty spike room -> fast early exit (< 50T), A == 0 (Z), preserves BC/DE/HL/IX/IY
+    t_empty = vm.call(
+        "check_spike_collision_asm",
+        bc=0x1357,
+        de=0x2468,
+        hl=0x3579,
+        ix=0x468A,
+        iy=ent,
+    )
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0  # Z
+    assert t_empty < 50, f"expected early exit <50T with 0 spikes, got {t_empty}T"
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1357, 0x2468, 0x3579, 0x468A, ent
+    )
+
+    # Populated spike room (Lv 3, room_id 1 -> spike at (28, 84)): hit & miss + register preservation
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("setup_room_spikes_asm")
+
+    vm.call("check_spike_collision_asm", bc=0x1357, de=0x2468, hl=0x3579, ix=0x468A, iy=ent)
+    assert vm.cpu.a == 1
+    assert (vm.cpu.f & 0x40) == 0  # NZ
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1357, 0x2468, 0x3579, 0x468A, ent
+    )
+
+    vm.write_entity(ent, x=4, w=4, y=44, h=16)
+    vm.call("check_spike_collision_asm", bc=0x1357, de=0x2468, hl=0x3579, ix=0x468A, iy=ent)
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0  # Z
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1357, 0x2468, 0x3579, 0x468A, ent
+    )
+
 

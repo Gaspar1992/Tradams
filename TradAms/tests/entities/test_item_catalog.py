@@ -151,15 +151,14 @@ def test_all_new_items_33_to_40_apply_expected_effects(vm: TradAmsVM) -> None:
 
 
 def test_hide_room_objects_and_overlap_dirty_marking(vm: TradAmsVM) -> None:
-    """Verify mark_objects_dirty_if_overlap_asm sets dirty_groups bit 1 and hide_room_objects_asm finishes cleanly."""
+    """Verify mark_objects_dirty_if_overlap_aabb_asm sets dirty_groups bit 1 and hide_room_objects_asm finishes cleanly."""
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
     vm.call("reset_objects_asm")
     vm.call("set_object_screen_asm", de=(6 << 8), bc=0x5028)
     vm.write_u8(vm.addr("dirty_groups"), 0)
 
-    ent = 0x7000
-    vm.write_entity(ent, x=40, w=4, y=80, h=16)
-    vm.call("mark_objects_dirty_if_overlap_asm", iy=ent)
+    vm.set_overlap_aabb(40, 4, 80, 16)
+    vm.call("mark_objects_dirty_if_overlap_aabb_asm")
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
 
     ticks = vm.call("hide_room_objects_asm")
@@ -267,6 +266,7 @@ def test_priced_object_price_tag_vram_erase_exact_4x8_box(vm: TradAmsVM) -> None
     vm.write_u8(vm.addr("player_bag"), 5)
     vm.write_entity(vm.addr("player_position"), x=ox, w=ow, y=oy, h=oh)
     fill_enclosing_box(ox, tag_y, 0x55)
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("all_objects")) == 0
     assert vm.read_u8(vm.addr("player_bag")) == 2
@@ -539,6 +539,15 @@ def test_shop_purchase_triggers_pickup_banner(vm: TradAmsVM) -> None:
     py = vm.read_u8(vm.addr("player_position") + 3)
     vm.call("set_priced_object_screen_asm", d=18, bc=(py << 8) | px, a=5)
 
+    # Hovering previews the item on row 2 without spending bits
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 10
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0
+
+    # Confirm press (bit 4) buys the item and triggers timed pickup banner
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("player_bag")) == 5
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50

@@ -448,7 +448,66 @@ def test_victory_screen_centering_and_tier_unlocked_gating(vm: TradAmsVM) -> Non
     assert vm.read_box_nonzero_count(44, 78, 1, 6) > 0
     assert vm.read_box_nonzero_count(45, 78, 4, 6) == 0
     assert vm.read_box_nonzero_count(0, 92, 80, 6) == 0
+    assert vm.read_box_nonzero_count(0, 100, 80, 6) == 0
     assert vm.read_box_nonzero_count(33, 122, 1, 6) > 0
+
+
+def test_victory_screen_reveals_tier_code_for_all_tiers(vm: TradAmsVM) -> None:
+    """Verify Victory screen renders CODE XXXX below TIER UNLOCKED for tiers 1..4 and guards invalid/zero states."""
+    charset_addr = vm.addr("CharSet")
+
+    def expected_glyph(char_idx: int) -> list[int]:
+        if char_idx == 0:
+            return [0] * 6
+        return [vm.read_u8(charset_addr + (char_idx - 1) * 6 + row) for row in range(6)]
+
+    def read_vram_col(x: int, y: int) -> list[int]:
+        return [vm.read_u8(vm.cpc_vram_addr(x, y + row)) for row in range(6)]
+
+    # CharSet indices: C=3, O=15, D=4, E=5, space=0; T=20, R=18, 1=28, 2=29, 3=30, 4=31, 6=33, 8=35
+    expected_codes = [
+        (1, 2, [20, 28, 18, 31]),   # T1R4
+        (2, 4, [20, 29, 18, 35]),   # T2R8
+        (3, 8, [20, 30, 28, 29]),   # T312
+        (4, 12, [20, 31, 28, 33]),  # T416
+    ]
+
+    for tier, level, code_chars in expected_codes:
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("actual_level"), level)
+        vm.write_u8(vm.addr("max_unlocked_tier"), tier)
+        vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+        assert vm.call("draw_victory_screen") < 450_000
+
+        # TIER UNLOCKED at Y=92, CODE XXXX at X=35..43, Y=100, stats at Y=110, PRESS ANY KEY at Y=122
+        assert vm.read_box_nonzero_count(33, 92, 13, 6) > 0
+        assert vm.read_box_nonzero_count(30, 100, 5, 6) == 0
+        assert vm.read_box_nonzero_count(44, 100, 5, 6) == 0
+
+        full_sentence = [3, 15, 4, 5, 0] + code_chars  # "CODE XXXX"
+        for offset, char_idx in enumerate(full_sentence):
+            assert read_vram_col(35 + offset, 100) == expected_glyph(char_idx), (
+                f"Tier {tier} char offset {offset} (idx={char_idx}) mismatch at X={35 + offset}, Y=100"
+            )
+
+    # When tier_just_unlocked == 0, neither TIER UNLOCKED nor CODE XXXX is drawn even if max_unlocked_tier > 0
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("actual_level"), 4)
+    vm.write_u8(vm.addr("max_unlocked_tier"), 2)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 0)
+    vm.call("draw_victory_screen")
+    assert vm.read_box_nonzero_count(0, 92, 80, 6) == 0
+    assert vm.read_box_nonzero_count(0, 100, 80, 6) == 0
+
+    # Guard against out-of-range max_unlocked_tier (0 or 5) when tier_just_unlocked != 0
+    for invalid_tier in (0, 5):
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("actual_level"), 2)
+        vm.write_u8(vm.addr("max_unlocked_tier"), invalid_tier)
+        vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+        vm.call("draw_victory_screen")
+        assert vm.read_box_nonzero_count(33, 92, 13, 6) > 0
+        assert vm.read_box_nonzero_count(0, 100, 80, 6) == 0
 
 
 def test_secret_codes_screen_centered_and_input_box_framed(vm: TradAmsVM) -> None:
@@ -862,19 +921,8 @@ def test_audio_mute_toggle_dispatches_row2_hud_banner_outside_isr(vm: TradAmsVM)
     vm.call("initialize_player_hud_asm")
     assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 0
 
-    kbd_state = {"line": 0, "m_pressed": True}
-
-    def on_out(port: int, val: int) -> None:
-        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
-            kbd_state["line"] = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
-            return 0xFF ^ 0x40  # Key_M = 0x4004
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
+    kbd = vm.attach_keyboard()
+    kbd.press(0x4004)  # Key_M
 
     # Toggle mute ON via keyboard_function (ISR path): sets pending flag without drawing yet
     vm.call("keyboard_function")
@@ -889,9 +937,9 @@ def test_audio_mute_toggle_dispatches_row2_hud_banner_outside_isr(vm: TradAmsVM)
     assert vm.read_box_nonzero_count(30, 12, 20, 6) > 0
 
     # Release and press Key_M again -> toggles mute OFF and dispatches "AUDIO ON"
-    kbd_state["m_pressed"] = False
+    kbd.release(0x4004)
     vm.call("keyboard_function")
-    kbd_state["m_pressed"] = True
+    kbd.press(0x4004)
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 0
     assert vm.read_u8(vm.addr("audio_mute_hud_pending")) == 1
@@ -1092,3 +1140,111 @@ def test_pause_minimap_full_8x8_grid_fits_without_clipping_within_budget(vm: Tra
     t_clear = vm.call("clear_pause_screen")
     assert t_clear < 200_000, f"8x8 clear_pause_screen exceeded 200kT budget: {t_clear}"
     assert vm.read_box_nonzero_count(12, 46, 56, 126) == 0
+
+
+def test_boss_hp_bar_renders_zero_fill_on_overkill_frame(vm: TradAmsVM) -> None:
+    """Regression: overkill bullet on a single-slot boss clamps HP to 0 so boss bar renders 0 fill, not 100%."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+    vm.write_u8(vm.addr("overlord_vulnerable"), 1)
+
+    # Set Overlord HP to 2 and draw initial low-HP bar (1-byte sliver)
+    vm.call("get_enemy_skills", c=0)
+    skills_ptr = vm.cpu.hl
+    vm.write_u8(skills_ptr + 2, 2)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 1
+
+    # Hit Overlord with an overkill bullet (damage 5 > 2 HP) at boss position
+    vm.call("get_enemy_position", bc=0)
+    bx = vm.read_u8(vm.cpu.hl)
+    by = vm.read_u8(vm.cpu.hl + 3)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6, lx=bx, ly=by)
+
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(skills_ptr + 2) == 0
+
+    # Same-frame boss bar draw must render 0 fill (not wrap to 0xFD and clamp to 32)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0
+def test_seed_xx_renders_on_pause_game_over_and_victory_and_clears_cleanly(vm: TradAmsVM) -> None:
+    """Verify SEED XX renders exact CharSet glyphs on Pause (35,62), Game Over (36,106), and Victory (36,114)."""
+    charset_addr = vm.addr("CharSet")
+
+    def assert_seed_glyphs(m: TradAmsVM, x_start: int, y_start: int, seed_val: int) -> None:
+        hi = (seed_val >> 4) & 0x0F
+        lo = seed_val & 0x0F
+        hex_to_code = lambda n: (27 + n) if n < 10 else (n - 9)
+        expected_codes = [19, 5, 5, 4, 0, hex_to_code(hi), hex_to_code(lo)]
+        for offset, code in enumerate(expected_codes):
+            x = x_start + offset
+            for row in range(6):
+                actual = m.read_u8(m.cpc_vram_addr(x, y_start + row))
+                expected = 0x00 if code == 0 else m.read_u8(charset_addr + (code - 1) * 6 + row)
+                assert actual == expected, (
+                    f"SEED 0x{seed_val:02X} mismatch at ({x}, {y_start + row}) code={code}: "
+                    f"got 0x{actual:02X}, expected 0x{expected:02X}"
+                )
+
+    for seed_val in (0x00, 0x7A, 0xFF):
+        # 1. Pause screen (X=35, Y=62) + clean erase by clear_pause_screen
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("run_seed"), seed_val)
+        assert vm.call("draw_pause_screen") < 200_000
+        assert_seed_glyphs(vm, 35, 62, seed_val)
+        assert vm.call("clear_pause_screen") < 200_000
+        assert vm.read_box_nonzero_count(35, 62, 7, 6) == 0
+
+        # 2. Game Over screen (X=36, Y=106)
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("run_seed"), seed_val)
+        assert vm.call("draw_game_over_screen") < 350_000
+        assert_seed_glyphs(vm, 36, 106, seed_val)
+
+        # 3. Victory screen (X=36, Y=114)
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("actual_level"), 4)
+        vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+        vm.write_u8(vm.addr("run_seed"), seed_val)
+        assert vm.call("draw_victory_screen") < 450_000
+        assert_seed_glyphs(vm, 36, 114, seed_val)
+def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm: TradAmsVM) -> None:
+    """Verify draw_game_over_screen renders killer attribution under 200kT and skips invalid source IDs."""
+    vm.write_u8(vm.addr("actual_level"), 6)
+    vm.write_u8(vm.addr("run_rooms_cleared"), 14)
+    vm.write_u8(vm.addr("run_items_collected"), 4)
+
+    # Valid killer ID (8 = OVERLORD): draws title, BY OVERLORD (Y=84..89), stats (Y=98..103), prompt (Y=114..119)
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("last_damage_source"), 8)
+    t_overlord = vm.call("draw_game_over_screen")
+    assert t_overlord < 200_000, f"draw_game_over_screen with killer exceeded 200kT: {t_overlord}"
+    assert vm.read_box_nonzero_count(35, 72, 9, 6) > 0
+    assert vm.read_box_nonzero_count(34, 84, 11, 6) > 0
+    assert vm.read_box_nonzero_count(22, 98, 35, 6) > 0
+    assert vm.read_box_nonzero_count(33, 114, 13, 6) > 0
+
+    # Zero and out-of-range IDs skip the killer row cleanly without reading past _SMS_KILLER_TABLE
+    for invalid_src in (0, 16, 255):
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("last_damage_source"), invalid_src)
+        t_inv = vm.call("draw_game_over_screen")
+        assert t_inv < 200_000, f"draw_game_over_screen (src={invalid_src}) exceeded 200kT: {t_inv}"
+        assert vm.read_box_nonzero_count(0, 84, 80, 6) == 0, (
+            f"Expected blank killer row for last_damage_source={invalid_src}"
+        )
+        assert vm.read_box_nonzero_count(33, 114, 13, 6) > 0
+
+    # Victory screen renders retry prompt on Y=122..127 within budget
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+    assert vm.call("draw_victory_screen") < 350_000
+    assert vm.read_box_nonzero_count(33, 122, 13, 6) > 0
+

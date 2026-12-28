@@ -29,6 +29,7 @@ sr_mode::       .db #0          ;; 0 = none, 1 = puzzle, 2 = temple, 3 = bet
 sr_plates:      .db #0          ;; 4-bit mask of pressed puzzle plates
 sr_uses:        .db #0          ;; remaining uses for bet room
 sr_cooldown::   .db #0          ;; interaction cooldown in frames
+sr_bet_uses_rem:: .db #3        ;; floor-scoped remaining bet room uses
 
 ;; Scratch TEntity (x, w, lx, y, h, ly)
 sr_box_ent:     .db #0, #4, #0, #0, #8, #0
@@ -47,7 +48,7 @@ PUZZLE_OPPOSITE_SPAWN:
 
 SR_LBL_HP:      .db #16, #1, #25, #0, #28, #8, #16, #99 ;; "PAY 1HP"
 SR_LBL_BET:     .db #2, #5, #20, #0, #29, #2, #9, #20, #99 ;; "BET 2BIT"
-SR_LBL_SHOP:      .db #19, #8, #15, #16, #0, #2, #9, #20, #19, #99 ;; "SHOP BITS"
+SR_LBL_SHOP::     .db #19, #8, #15, #16, #0, #2, #9, #20, #19, #99 ;; "SHOP BITS"
 SR_LBL_SHOP_SALE:: .db #19, #8, #15, #16, #0, #19, #1, #12, #5, #99 ;; "SHOP SALE"
 SR_MSG_WIN4:    .db #23, #9, #14, #0, #31, #0, #2, #9, #20, #19, #99 ;; "WIN 4 BITS"
 SR_MSG_WINI:    .db #23, #9, #14, #0, #9, #20, #5, #13, #99 ;; "WIN ITEM"
@@ -97,6 +98,7 @@ SAFE_SPIKE_SLOTS:
 .globl set_object_screen_asm
 .globl set_priced_object_screen_asm
 .globl player_add_skills_values_asm
+.globl last_damage_source
 .globl player_add_consumables_values_asm
 .globl set_damage_cooldown
 .globl player_position
@@ -243,14 +245,14 @@ enter_store_banner_asm::
     ld (hl) , #4
     ld hl , #dirty_groups
     set 0 , (hl)
+show_store_banner_msg_asm::
     ld hl , #object_room_variant
     bit 1 , (hl)
     ld hl , #SR_LBL_SHOP
     jr z  , _esb_show
     ld hl , #SR_LBL_SHOP_SALE
 _esb_show:
-    call hud_show_sticky_msg_asm
-ret
+    jp hud_show_sticky_msg_asm
 
 ;;===============================================================================
 ;; SETUP_STORE_ROOM_ASM
@@ -313,13 +315,16 @@ ret
 
 ;;===============================================================================
 ;; SETUP_BET_ROOM_ASM
-;; Initializes bet room (sr_mode = 3, sr_uses = 3, sr_cooldown = 15)
-;; and marks dirty_groups bit 0.
+;; Initializes bet room (sr_mode = 3, sr_uses = sr_bet_uses_rem,
+;; sr_cooldown = 15) and marks dirty_groups bit 0.
 ;;===============================================================================
 setup_bet_room_asm::
-    ld hl , #sr_mode
-    ld (hl) , #3
+    ld a  , (sr_bet_uses_rem)
+    or a
+    ret z
     ld hl , #sr_uses
+    ld (hl) , a
+    ld hl , #sr_mode
     ld (hl) , #3
     ld hl , #sr_cooldown
     ld (hl) , #15
@@ -405,6 +410,8 @@ _puz_rnd_cons:
 _puz_spawn_r2:
     ld bc , #0x602C             ;; B=96, C=44
     call set_object_screen_asm
+    ld a  , #8                  ;; SFX_ROOM_CLEAR
+    call sfx_play_id_asm
     ld hl , #SR_MSG_PUZ
     call hud_show_msg_asm
 ret
@@ -442,6 +449,10 @@ _loop_upd_puz:
     ld a  , (hl)
     or e
     ld (hl) , a
+    ld hl , #dirty_groups
+    set 0 , (hl)
+    ld a  , #7                  ;; SFX_DOOR_UNLOCK
+    call sfx_play_id_asm
     ld a  , #4
     sub b
     add a
@@ -490,6 +501,8 @@ _upd_temple_ok:
     ld e  , #-1
     call player_add_skills_values_asm
     call set_damage_cooldown
+    ld a  , #3                  ;; SFX_HURT
+    call sfx_play_id_asm
     ;; Spawn tier-unlocked item at (38, 114)
     call pick_unlocked_item_id_asm
     ld bc , #0x7226             ;; B=114, C=38
@@ -533,7 +546,8 @@ _upd_bet_ok:
     ld (hl) , #35
     ld hl , #sr_uses
     dec (hl)
-    call _sr_mark_finished
+    ld hl , #sr_bet_uses_rem
+    dec (hl)
     call cpct_getRandom_lcg_u8_asm
     bit 0 , a
     jr nz , _bet_lose           ;; 50% lose
@@ -543,10 +557,14 @@ _upd_bet_ok:
     xor a
     ld e  , #4
     call player_add_consumables_values_asm
+    ld a  , #6                  ;; SFX_PICKUP
+    call sfx_play_id_asm
     ld hl , #SR_MSG_WIN4
     call hud_show_msg_asm
     jr _bet_check_done
 _bet_lose:
+    ld a  , #10                 ;; SFX_DENY
+    call sfx_play_id_asm
     ld hl , #SR_MSG_LOSE
     call hud_show_msg_asm
     jr _bet_check_done
@@ -557,6 +575,8 @@ _bet_win_item:
     ld d  , a
     ld bc , #0x7226             ;; B=114, C=38
     call set_object_screen_asm
+    ld a  , #6                  ;; SFX_PICKUP
+    call sfx_play_id_asm
     ld hl , #SR_MSG_WINI
     call hud_show_msg_asm
 _bet_check_done:
@@ -844,6 +864,8 @@ _loop_upd_spk:
     djnz _loop_upd_spk
 ret
 _spk_hit_player:
+    ld a  , #15                     ;; DMG_SRC_SPIKES
+    ld (last_damage_source) , a
     ld a  , #2
     ld e  , #-1
     call player_add_skills_values_asm
@@ -879,15 +901,14 @@ ret
 ;; Preserves: BC, DE, HL, IX, IY
 ;;===============================================================================
 check_spike_collision_asm::
+    ld a  , (room_spikes_count)
+    or a
+    ret z
     push bc
     push de
     push hl
     push ix
     push iy
-    ld hl , #room_spikes_count
-    ld a  , (hl)
-    or a
-    jr z  , _spk_no_col
     ld b  , a
     ld ix , #room_spikes
 _loop_chk_spk:
@@ -915,47 +936,6 @@ _spk_chk_done:
     pop hl
     pop de
     pop bc
-ret
-
-;;===============================================================================
-;; MARK_SPECIAL_DIRTY_IF_OVERLAP_ASM
-;; Input: HL = TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
-;;===============================================================================
-mark_special_dirty_if_overlap_asm::
-    push af
-    ld a  , (dirty_groups)
-    bit 0 , a
-    jr nz , _msd_ret
-    ld a  , (sr_mode)
-    or a
-    jr nz , _msd_chk
-    ld a  , (room_spikes_count)
-    or a
-    jr z  , _msd_ret
-_msd_chk:
-    push hl
-    push bc
-    inc hl
-    inc hl
-    inc hl
-    inc hl                  ;; HL = &h
-    ld b  , (hl)            ;; B = h
-    inc hl                  ;; HL = &ly
-    ld a  , (hl)            ;; A = ly
-    cp #156
-    jr nc , _msd_done       ;; ly >= 156 -> below special room & lower spike/plate zone
-    add b                   ;; A = ly + h
-    jr c  , _msd_hit
-    cp #53
-    jr c  , _msd_done       ;; ly + h <= 52 -> above special room zone
-_msd_hit:
-    ld hl , #dirty_groups
-    set 0 , (hl)
-_msd_done:
-    pop bc
-    pop hl
-_msd_ret:
-    pop af
 ret
 
 ;;===============================================================================

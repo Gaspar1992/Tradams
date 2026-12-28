@@ -195,7 +195,7 @@ def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
 
 
 def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
-    """Verify check_other_enemy_collision_asm, mark_enemies_dirty_if_overlap_asm, and clean_moved_enemies_asm."""
+    """Verify check_other_enemy_collision_asm, mark_enemies_dirty_if_overlap_aabb_asm, and clean_moved_enemies_asm."""
     vm.call("reset_enemies_room_asm")
     vm.call("reset_player_mines_asm")
 
@@ -213,10 +213,11 @@ def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
     vm.call("check_other_enemy_collision_asm", iy=p0, c=0)
     assert vm.cpu.a != 0
 
-    # mark_enemies_dirty_if_overlap_asm sets dirty_groups bit 2 and enemy_dirty_mask
+    # mark_enemies_dirty_if_overlap_aabb_asm sets dirty_groups bit 2 and enemy_dirty_mask
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-    vm.call("mark_enemies_dirty_if_overlap_asm", hl=p0)
+    vm.set_overlap_aabb(28, 4, 90, 16)
+    vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x03) == 0x03
 
@@ -488,7 +489,9 @@ def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
     vm.call("reset_attacks_asm")
 
     spr0 = vm.addr("Tradams_Sentinel_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 9, 0])
+    spr1 = vm.addr("Tradams_Sentinel_1")
+    def0 = vm.addr("all_defined_enemies")
+    vm.write_bytes(def0, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 9, 0])
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=12, lx=40, ly=100)
     vm.call("get_enemy_skills", bc=0)
@@ -497,14 +500,69 @@ def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
     vm.call("rebuild_active_enemies_asm")
 
     # Tick up to 520 frames until Sentinel fires an enemy hazard bullet
-    fired = False
+    fired_slot = None
     haz_addr = vm.addr("enemy_hazards")
     for _ in range(520):
         vm.call("enemies_update_asm")
-        if any(vm.read_u8(haz_addr + i * 10) == 1 for i in range(6)):
-            fired = True
+        for i in range(6):
+            if vm.read_u8(haz_addr + i * 10) == 1:
+                fired_slot = haz_addr + i * 10
+                break
+        if fired_slot is not None:
             break
-    assert fired
+    assert fired_slot is not None
+
+    # Bullet velocity must remain a valid cardinal velocity (not clobbered by Sentinel sprite bytes)
+    vx_u8 = vm.read_u8(fired_slot + 1)
+    vy_u8 = vm.read_u8(fired_slot + 2)
+    valid_velocities = {(0, 4), (0, 0xFC), (2, 0), (0xFE, 0)}
+    assert (vx_u8, vy_u8) in valid_velocities, f"corrupted bullet velocity: {(vx_u8, vy_u8)}"
+
+    # Sentinel sprite pointer in all_defined_enemies[0] must remain a valid Sentinel sprite
+    sentinel_spr = (vm.read_u8(def0 + 1) << 8) | vm.read_u8(def0 + 2)
+    assert sentinel_spr in (spr0, spr1), f"unexpected Sentinel sprite pointer: {sentinel_spr:#06x}"
+
+    # Bullet must survive and move by (vx, vy) on update_enemy_hazards_asm
+    bx_before = vm.read_u8(fired_slot + 4)
+    by_before = vm.read_u8(fired_slot + 7)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(fired_slot) == 1, "bullet expired immediately on first hazard update"
+    vx = vx_u8 - 256 if vx_u8 >= 128 else vx_u8
+    vy = vy_u8 - 256 if vy_u8 >= 128 else vy_u8
+    assert (vm.read_u8(fired_slot + 4), vm.read_u8(fired_slot + 7)) == (bx_before + vx, by_before + vy)
+
+
+def test_sentinel_unstucks_when_obstacle_blocks_path_toward_player(vm: TradAmsVM) -> None:
+    """Verify Sentinel changes direction when an interior obstacle blocks its direct path to the player."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("setup_room_spikes_asm")
+
+    def0 = vm.addr("all_defined_enemies")
+    sspr = vm.addr("Tradams_Sentinel_0")
+    vm.call("get_enemy_position", bc=0)
+    pos0 = vm.cpu.hl
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+
+    # Sentinel at (24, 84) moving RIGHT (state 3), player directly to the right at (60, 84),
+    # and an interior obstacle directly blocking RIGHT movement at (28, 84).
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=84, h=16, lx=60, ly=84)
+    vm.write_bytes(def0, [1, (sspr >> 8) & 0xFF, sspr & 0xFF, 9, 3])  # SENTINEL, RIGHT
+    vm.write_entity(pos0, x=24, w=4, y=84, h=12, lx=24, ly=84)
+    vm.write_u8(vm.addr("enemy_stun_timer"), 0)
+    vm.write_u8(vm.addr("enemy_attack_timer"), 50)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=28, w=4, y=84, h=12)
+
+    vm.call("sentinel_state_machine", ix=def0, bc=0)
+    assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (24, 84)
+    new_dir = vm.read_u8(def0 + 4)
+    assert new_dir != 3, "Sentinel stayed on blocked RIGHT direction toward player"
+    assert new_dir in (0, 1, 2), f"Sentinel picked invalid state: {new_dir}"
 
 
 def test_set_enemies_room_spawns_new_common_archetypes(vm: TradAmsVM) -> None:
@@ -809,8 +867,14 @@ def test_shop_purchase_clears_price_tag_vram_at_item_position(vm: TradAmsVM) -> 
         vm.write_bytes(vm.cpc_vram_addr(shifted_x, shifted_y + dy), b"\x55\x55\x55\x55")
         vm.write_bytes(vm.cpc_vram_addr(unrelated_x, unrelated_y + dy), b"\x55\x55\x55\x55")
 
-    # Overlap player with shop item and purchase
+    # Overlap player with shop item: hover does not buy, then Space/Fire1 rising edge purchases
     vm.write_entity(vm.addr("player_position"), x=obj_x, w=4, y=obj_y, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 10
+    assert vm.read_u8(vm.addr("all_objects_price")) == 3
+
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
 
     assert vm.read_u8(vm.addr("player_bag")) == 7
@@ -926,7 +990,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
         vm.write_u8(vm.addr("enemy_ai_timer"), 30)
 
         if hazard == "mine":
-            src = 0x9000
+            src = 0x9600
             vm.write_entity(src, x=28, w=4, y=84, h=16)
             vm.call("spawn_enemy_mine_asm", iy=src)
         elif hazard == "spike":
@@ -955,7 +1019,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
         vm.write_u8(vm.addr("enemy_attack_timer"), 50)
 
         if hazard == "mine":
-            src = 0x9000
+            src = 0x9600
             vm.write_entity(src, x=28, w=4, y=84, h=12)
             vm.call("spawn_enemy_mine_asm", iy=src)
         elif hazard == "spike":
@@ -1131,5 +1195,270 @@ def test_set_enemy_skills_scales_common_by_tier_and_preserves_bosses_and_clamps(
     vm.call("apply_enemy_variant_asm", c=0, a=0x01)
     sk_stat = vm.read_bytes(skills_addr, 8)
     assert (sk_stat[0], sk_stat[1]) == (0, 0)
+
+
+def test_bullet_overkill_clamps_hp_to_zero_and_skips_same_frame_contact(vm: TradAmsVM) -> None:
+    """Regression: overkill bullet clamps HP to 0 and dead enemy deals no same-frame contact damage/knockback."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Active Robot (type 1, contact dmg + knockback) at (40, 80, 4x16) with 2 HP and 2 contact dmg
+    spr0 = vm.addr("Tradams_Robot_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.call("get_enemy_skills", bc=0)
+    eskills = vm.cpu.hl
+    vm.write_bytes(eskills, [1, 2, 2, 10, 2, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_spawn_grace"), 0)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Overkill bullet (damage 5 > 2 HP) overlaps enemy
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6, lx=40, ly=82)
+
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(eskills + 2) == 0
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 10
+
+    # Same frame: player overlaps the just-killed enemy -> no damage, no cooldown, no knockback
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 0
+    assert vm.read_u8(epos) == 40 and vm.read_u8(epos + 3) == 80
+    assert vm.read_u8(vm.addr("enemy_stun_timer")) == 0
+
+    # Next frame: enemies_update_asm still deactivates the zero-HP enemy normally
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies")) == 0
+
+
+def test_mine_overkill_clamps_hp_to_zero_and_skips_same_frame_contact(vm: TradAmsVM) -> None:
+    """Regression: mine explosion overkill clamps HP to 0 and skips same-frame contact damage/knockback."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Active Robot at (40, 80, 4x16) with 3 HP (mine deals 8)
+    spr0 = vm.addr("Tradams_Robot_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.call("get_enemy_skills", bc=0)
+    eskills = vm.cpu.hl
+    vm.write_bytes(eskills, [1, 2, 3, 10, 2, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_spawn_grace"), 0)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Detonate mine at (40, 80)
+    mine_pos = 0x9000
+    vm.write_entity(mine_pos, x=40, w=4, y=80, h=8, lx=40, ly=80)
+    vm.call("mine_explode_damage_asm", iy=mine_pos)
+    assert vm.read_u8(eskills + 2) == 0
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 10
+
+    # Same-frame contact check must skip zero-HP enemy
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 0
+    assert vm.read_u8(epos) == 40 and vm.read_u8(epos + 3) == 80
+
+    # Defensive check: negative signed HP (0xFE) is also skipped by contact collision
+    vm.write_u8(eskills + 2, 0xFE)
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 0
+def test_for_each_active_enemy_sparse_slots_empty_and_dirty_rebuild(vm: TradAmsVM) -> None:
+    """Verify _for_each_active_enemy callers early-exit when empty, handle sparse high slots in
+    active_enemy_list, preserve IY, and rebuild automatically when active_enemies_dirty is set."""
+    vm.call("reset_enemies_room_asm")
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+
+    probe = 0x9000
+    vm.write_entity(probe, x=24, w=4, y=80, h=16)
+
+    # 1. Empty clean active_enemy_list -> fast early exit (< 150T), A == 0 (Z), preserves IY
+    for fn in ("mine_check_enemy_contact_asm", "check_solid_enemy_collision_asm", "mine_explode_damage_asm"):
+        t = vm.call(fn, iy=probe)
+        assert vm.cpu.a == 0
+        assert (vm.cpu.f & 0x40) != 0  # Z
+        assert vm.cpu.iy == probe
+        assert t < 150, f"{fn} did not early-exit when active_enemy_count == 0: {t}T"
+
+    # 2. Sparse high slots: slot 3 = Robot (type 1, non-solid) at (24, 80),
+    #    slot 7 = Bomber (type 0, EFLAG_SOLID) at (52, 120)
+    def_base = vm.addr("all_defined_enemies")
+    vm.write_bytes(def_base + 3 * 5, [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", c=3)
+    vm.write_entity(vm.cpu.hl, x=24, w=4, y=80, h=16)
+    vm.call("get_enemy_skills", c=3)
+    vm.write_bytes(vm.cpu.hl, [1, 1, 20, 20, 1, 0, 0, 0])
+
+    vm.write_bytes(def_base + 7 * 5, [1, 0, 0, 0, 0])
+    vm.call("get_enemy_position", c=7)
+    vm.write_entity(vm.cpu.hl, x=52, w=2, y=120, h=8)
+    vm.call("get_enemy_skills", c=7)
+    vm.write_bytes(vm.cpu.hl, [1, 1, 20, 20, 1, 0, 0, 0])
+
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 2
+    assert list(vm.read_bytes(vm.addr("active_enemy_list"), 2)) == [3, 7]
+
+    # mine_check_enemy_contact_asm hits both sparse slots and misses elsewhere, preserving IY
+    vm.write_entity(probe, x=52, w=2, y=120, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+
+    vm.write_entity(probe, x=24, w=2, y=80, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+
+    vm.write_entity(probe, x=10, w=2, y=50, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+
+    # check_solid_enemy_collision_asm hits solid slot 7 (Bomber) and misses non-solid slot 3 (Robot)
+    vm.write_entity(probe, x=52, w=4, y=120, h=16)
+    vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+
+    vm.write_entity(probe, x=24, w=4, y=80, h=16)
+    vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+
+    # mine_explode_damage_asm damages slot 3 (-8 HP, hit flash = 10) and leaves distant slot 7 intact
+    vm.write_u8(vm.addr("enemy_hit_flash") + 3, 0)
+    vm.write_u8(vm.addr("enemy_hit_flash") + 7, 0)
+    vm.write_entity(probe, x=24, w=2, y=80, h=8)
+    vm.call("mine_explode_damage_asm", iy=probe)
+    assert vm.cpu.iy == probe
+    vm.call("get_enemy_skills", c=3)
+    assert vm.read_u8(vm.cpu.hl + 2) == 12
+    assert vm.read_u8(vm.addr("enemy_hit_flash") + 3) == 10
+    vm.call("get_enemy_skills", c=7)
+    assert vm.read_u8(vm.cpu.hl + 2) == 20
+    assert vm.read_u8(vm.addr("enemy_hit_flash") + 7) == 0
+
+    # 3. Dirty rebuild: add slot 5 and mark active_enemies_dirty = 1 without manual rebuild
+    vm.write_bytes(def_base + 5 * 5, [1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", c=5)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+
+    vm.write_entity(probe, x=40, w=2, y=100, h=8)
+    vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+    assert list(vm.read_bytes(vm.addr("active_enemy_list"), 3)) == [3, 5, 7]
+def test_active_enemy_mask_sparse_slots_self_exclude_midframe_death_and_knockback_revert(
+    vm: TradAmsVM,
+) -> None:
+    """Verify active_enemy_mask & HL-only scan across sparse slots, self-exclude, mid-frame death, and knockback."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+
+    def_base = vm.addr("all_defined_enemies")
+    pos_base = vm.addr("all_enemy_position")
+    spr = vm.addr("Tradams_Robot_0")
+    hi, lo = (spr >> 8) & 0xFF, spr & 0xFF
+
+    # 1. Sparse active slots {1, 5, 7} -> mask == 0b10100010 (0xA2)
+    sparse_coords = {1: (16, 60), 5: (40, 100), 7: (62, 140)}
+    for slot, (ex, ey) in sparse_coords.items():
+        vm.write_bytes(def_base + slot * 5, [1, hi, lo, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=ex, w=4, y=ey, h=16, lx=ex, ly=ey)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0xA2
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+
+    # Touching edges around slot 5 (40..44, 100..116) must NOT overlap; 1-unit overlap MUST hit
+    probe = 0x9000
+    for px, py in ((36, 100), (44, 100), (40, 84), (40, 116)):
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
+        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0, f"touching edge ({px},{py}) should not hit"
+
+    # Both ey > _ovl_ly (probe above) and ey <= _ovl_ly (probe below) must hit slot 5 only
+    for px, py in ((40, 92), (40, 108)):
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
+        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == (1 << 5)
+
+    # 2. Single active enemy excluded via _ovl_exclude exits immediately without entering slot loop
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(def_base, [1, hi, lo, 1, 0])
+    vm.write_entity(pos_base, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0x01
+    t_self = vm.call("check_other_enemy_collision_asm", c=0, iy=pos_base)
+    assert vm.cpu.a == 0
+    assert t_self < 400, f"single-enemy self-excluded scan took {t_self}T (expected <400T)"
+
+    # 3. Mid-frame death in enemies_update_asm: slot 0 dies while overlapping slot 1; slot 2 stays intact
+    vm.call("reset_enemies_room_asm")
+    for slot, (ex, ey, hp) in ((0, (30, 90, 0)), (1, (32, 94, 10)), (2, (56, 130, 10))):
+        vm.write_bytes(def_base + slot * 5, [1, hi, lo, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=ex, w=4, y=ey, h=16, lx=ex, ly=ey)
+        vm.call("get_enemy_skills", c=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 1, hp, 10, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0x07
+
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(def_base) == 0
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0x06
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 2
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    # Cleaning dead slot 0 must dirty overlapping live slot 1, and must NOT dirty dead slot 0
+    dirty = vm.read_u8(vm.addr("enemy_dirty_mask"))
+    assert (dirty & 0x01) == 0
+    assert (dirty & 0x02) != 0
+
+    # 4. Knockback revert reads live coordinates from all_enemy_position
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=32, w=4, y=90, h=16, lx=32, ly=90)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    # Slot 0 overlaps player at (34, 90); knockback (+6, +16) targets (40, 106) where slot 1 sits
+    for slot, (ex, ey) in ((0, (34, 90)), (1, (40, 106))):
+        vm.write_bytes(def_base + slot * 5, [1, hi, lo, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=ex, w=4, y=ey, h=16, lx=ex, ly=ey)
+        vm.call("get_enemy_skills", c=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 1, 10, 10, 1, 0, 0, 0])
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.call("player_enemies_collision_asm")
+    assert (vm.read_u8(pos_base), vm.read_u8(pos_base + 3)) == (34, 90), (
+        "knockback into occupied slot 1 must revert slot 0 position"
+    )
+
+    # Move slot 1 out of the way -> knockback now succeeds to (40, 106)
+    vm.write_entity(pos_base + 6, x=60, w=4, y=150, h=16, lx=60, ly=150)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("player_enemies_collision_asm")
+    assert (vm.read_u8(pos_base), vm.read_u8(pos_base + 3)) == (40, 106)
+
 
 

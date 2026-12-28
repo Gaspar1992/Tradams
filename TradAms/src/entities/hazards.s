@@ -8,6 +8,7 @@
 .globl TradamsMina_0
 .globl player_position
 .globl player_damage_cooldown
+.globl last_damage_source
 .globl player_add_skills_values_asm
 .globl set_damage_cooldown
 .globl mine_check_enemy_contact_asm
@@ -27,7 +28,6 @@
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
 .globl destroy_obstacles_near_asm
-.globl extract_entity_last_aabb_asm
 .globl _ovl_ent_lx2
 .globl _ovl_ent_ly
 
@@ -130,13 +130,15 @@ ret
 ;; enemy and sets cardinal velocity from direction A.
 ;; Input:  IY = enemy position pointer, A = direction (0=D, 1=U, 2=R, 3=L)
 ;; Output: None
+;; Preserves: IX
 ;;===============================================================================
 spawn_enemy_bullet_asm::
+    push ix
     push af
     call find_free_enemy_hazard
     jr z , _eh_slot_ok
     pop af
-    ret
+    jr _eb_done
 _eh_slot_ok:
     push hl
     pop ix
@@ -168,18 +170,20 @@ _eh_slot_ok:
 _eb_down:
     ld 1(ix) , #0
     ld 2(ix) , #4
-    ret
+    jr _eb_done
 _eb_up:
     ld 1(ix) , #0
     ld 2(ix) , #-4
-    ret
+    jr _eb_done
 _eb_right:
     ld 1(ix) , #2
     ld 2(ix) , #0
-    ret
+    jr _eb_done
 _eb_left:
     ld 1(ix) , #-2
     ld 2(ix) , #0
+_eb_done:
+    pop ix
 ret
 
 ;; Input: IY = enemy position
@@ -315,6 +319,8 @@ _eh_check_player:
     jr z  , _eh_expire
     push bc
     push ix
+    ld a  , #13                     ;; DMG_SRC_BULLET
+    ld (last_damage_source) , a
     ld a  , #2
     ld e  , #-1
     call player_add_skills_values_asm
@@ -788,42 +794,6 @@ _imn_next:
 ret
 
 ;;===============================================================================
-;; MARK_MINES_DIRTY_IF_OVERLAP_ASM
-;; Marks any active enemy or player mine dirty when a cleaned TEntity's last
-;; position overlaps its 2x8 footprint, so stationary mines repaint same-frame.
-;; Input:  HL = cleaned TEntity [x, w, lx, y, h, ly]
-;; Output: None
-;; Preserves: AF, BC, DE, HL, IX, IY
-;;===============================================================================
-mark_mines_dirty_if_overlap_asm::
-    push af
-    ld a  , (enemy_mines_active)
-    push hl
-    ld hl , #player_mines_active
-    or (hl)
-    pop hl
-    jr nz , _mm_active
-    pop af
-    ret
-_mm_active:
-    push bc
-    push de
-    push hl
-    push ix
-    push iy
-    ;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _mh_ly=ly, _mh_ly2=ly+h]
-    call extract_entity_last_aabb_asm
-    ld (_mh_ly) , hl
-    call _mm_scan_body
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    pop af
-ret
-
-;;===============================================================================
 ;; MARK_MINES_DIRTY_IF_OVERLAP_AABB_ASM
 ;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2.
 ;; Clobbers: AF, BC, DE, HL, IX (preserves IY).
@@ -916,6 +886,39 @@ _mm_pm_next:
 ret
 
 ;;===============================================================================
+;; MARK_ALL_MINES_DIRTY_ASM
+;; Marks all active enemy mines and player mines dirty so pause resume repaints
+;; them immediately. Early-exits when both active counters are zero.
+;; Input:  None
+;; Output: None
+;; Clobbers: AF, BC, DE, HL
+;;===============================================================================
+mark_all_mines_dirty_asm::
+    ld a  , (enemy_mines_active)
+    or a
+    jr z  , _mam_chk_pm
+    ld b  , #MAX_ENEMY_HAZARDS
+    ld hl , #enemy_hazards
+    ld de , #HAZARD_STRIDE
+_mam_eh_loop:
+    ld a  , (hl)
+    cp #2
+    jr nz , _mam_eh_next
+    inc hl
+    ld (hl) , #1
+    dec hl
+_mam_eh_next:
+    add hl , de
+    djnz _mam_eh_loop
+_mam_chk_pm:
+    ld a  , (player_mines_active)
+    or a
+    ret z
+    ld a  , #0x07
+    ld (player_mine_dirty_mask) , a
+ret
+
+;;===============================================================================
 ;; DETONATE MINE AT ASM (BLAST FX + DAMAGE ALL ENEMIES & PLAYER IN RADIUS)
 ;; Input: IY = mine TEntity (preserves IY)
 ;;===============================================================================
@@ -952,6 +955,8 @@ _pm_pdy_ok:
     cp #29
     ret nc
     push iy
+    ld a  , #14                     ;; DMG_SRC_MINE
+    ld (last_damage_source) , a
     ld a  , #2
     ld e  , #-2
     call player_add_skills_values_asm
@@ -1195,6 +1200,19 @@ ret
 ;; Preserves: BC, DE, HL, IX, IY
 ;;===============================================================================
 check_mine_collision_asm::
+    ld a  , (enemy_mines_active)
+    or a
+    jr nz , _cmc_has_eh
+    ld a  , (player_mines_active)
+    or a
+    ret z
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    jr _chk_pm_mines_body
+_cmc_has_eh:
     push bc
     push de
     push hl
@@ -1226,7 +1244,12 @@ _next_chk_eh_mine:
     ld de , #HAZARD_STRIDE
     add ix , de
     djnz _loop_chk_eh_mine
+_chk_pm_mines:
     ;; Check player mines (player_mines where active == 1)
+    ld a  , (player_mines_active)
+    or a
+    jr z  , _mine_no_col
+_chk_pm_mines_body:
     ld b  , #MAX_PLAYER_MINES
     ld ix , #player_mines
 _loop_chk_pm_mine:
@@ -1252,6 +1275,7 @@ _next_chk_pm_mine:
     ld de , #MINE_STRIDE
     add ix , de
     djnz _loop_chk_pm_mine
+_mine_no_col:
     xor a
     jr _mine_chk_done
 _mine_collided:

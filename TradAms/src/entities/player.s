@@ -15,8 +15,10 @@
 
 .area _DATA
 
-player_dash_timer:: .db #0
-player_dash_cd::    .db #0
+player_dash_timer::  .db #0
+player_dash_cd::     .db #0
+player_dash_dir::    .db #0
+player_clean_dirty:: .db #0
 
 ;;===============================================================================
 ;; DEFINED CONSTANTS
@@ -106,6 +108,8 @@ player_cooldown:: .db #0
 player_mine_cooldown:: .db #0
 player_damage_cooldown:: .db #0
 player_shot_flags:: .db #0
+;; Last fatal/non-fatal damage source ID (0=none, 1..12=enemy_type+1, 13=BULLET, 14=MINE, 15=SPIKES)
+last_damage_source:: .db #0
 
 SHOT_PIERCE    = #0x01
 SHOT_PARABOLIC = #0x02
@@ -145,6 +149,7 @@ SHOT_BOUNCE    = #0x04
 .globl check_solid_enemy_collision_asm
 .globl actual_action
 .globl aim_action
+.globl shop_hover_slot
 .globl trigger_border_flash_asm
 
 .globl number_of_bag_parameters
@@ -192,14 +197,19 @@ _third_init_loop:
 	ld (hl) , a
 	ld hl , #player_shot_flags
 	ld (hl) , a
+	ld hl , #last_damage_source
+	ld (hl) , a
 	ld hl , #player_dash_timer
 	ld (hl) , a
 	ld hl , #player_dash_cd
+	ld (hl) , a
+	ld hl , #player_dash_dir
 	ld (hl) , a
 	ld hl , #actual_action
 	ld (hl) , a
 	ld hl , #aim_action
 	ld (hl) , a
+	ld (player_clean_dirty) , a
 	jp init_run_boss_pool_asm
 
 ;;===============================================================================
@@ -393,6 +403,9 @@ _pu_chk_attack:
 	call player_attack
 	jr _pu_chk_mine
 _pu_chk_fire:
+	ld a  , (shop_hover_slot)
+	inc a
+	jr nz , _pu_chk_mine
 	ld a  , (actual_action)
 	bit 4 , a
 	call nz , player_attack
@@ -405,7 +418,7 @@ ret
 ;;===============================================================================
 ;; FUNCTION APPLY_AIM_DIRECTION
 ;; Resolves non-zero aim_action (bit0=Down, bit1=Up, bit2=Right, bit3=Left) into
-;; player_vision and refreshes select_player_sprite + frame_redraw_dirty on change.
+;; player_vision and refreshes select_player_sprite (and dirty flags) on change.
 ;; Input:  A = aim_action (non-zero)
 ;; Output: None
 ;;===============================================================================
@@ -423,18 +436,12 @@ apply_aim_direction:
 _aad_apply:
 	ld hl , #player_vision
 	ld (hl) , b
-	inc hl
-	ld a  , (hl)				;; A = last_vision
-	cp b
-	ret z						;; Facing unchanged -> skip redraw
-	call select_player_sprite
-	ld a  , #1
-	ld (frame_redraw_dirty) , a
-ret
+	jp select_player_sprite
 
 ;;===============================================================================
 ;; FUNCTION PLAYER_TRY_DASH_ASM
-;; Initiates a 4-tick dash with 35-tick cooldown and at least 8 i-frames if
+;; Latches player_dash_dir from held movement bits (falling back to player_vision)
+;; and initiates a 4-tick dash with 35-tick cooldown and at least 8 i-frames if
 ;; player_dash_cd == 0.
 ;; Input:  None
 ;; Output: None
@@ -443,6 +450,9 @@ player_try_dash_asm::
 	ld a  , (player_dash_cd)
 	or a
 	ret nz
+	ld a  , (actual_action)
+	call resolve_move_direction
+	ld (player_dash_dir) , a
 	ld a  , #4
 	ld (player_dash_timer) , a
 	ld a  , #35
@@ -460,7 +470,7 @@ _ptd_ifr_ok:
 
 ;;===============================================================================
 ;; FUNCTION DASH_CONTROL_ASM
-;; While player_dash_timer > 0, moves the player along player_vision at boosted
+;; While player_dash_timer > 0, moves the player along player_dash_dir at boosted
 ;; dash velocity (2x walking speed, X capped at 6 bytes and Y capped at 12 pixels
 ;; to prevent obstacle tunneling) while preserving obstacle and solid-enemy
 ;; collision reversion in _do_move_axes.
@@ -476,7 +486,7 @@ dash_control_asm::
 	ld b  , #0
 	ld c  , #0
 	ld hl , #player_skills
-	ld a  , (player_vision)
+	ld a  , (player_dash_dir)
 	or a
 	jr z  , _dc_down
 	cp #1
@@ -581,17 +591,27 @@ select_player_sprite:
 	ld  (hl) , c 			;; First Part of Pointer
 	inc hl 					;; Next Position
 	ld  (hl) , b 			;; Second Part of Pointer 
+	ld   a , #1
+	ld  (player_clean_dirty) , a
+	ld  (frame_redraw_dirty) , a
 ret
 ;;===============================================================================
 ;; FUNCTION CLEAN_MOVED_PLAYER_ASM
-;; Erases the player's previous VRAM position if moved and updates last coords.
+;; Erases the player's previous VRAM position if moved or facing changed, and
+;; updates last coords.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 clean_moved_player_asm::
 	ld hl , #player_position
 	call check_sprite_draw
+	jr nz , _cmp_do_clean
+	ld a  , (player_clean_dirty)
+	or a
 	ret z
+_cmp_do_clean:
+	xor a
+	ld (player_clean_dirty) , a
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	ld hl , #player_position
@@ -602,8 +622,9 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_EARLY_ASM
-;; Draws the player early in the frame (preserving frame_redraw_dirty and
-;; recording player_dirty_after) to minimize beam-chase flicker.
+;; Draws the player early in the frame (OR-preserving frame_redraw_dirty so
+;; PASS 2 heals blink-off erasures, and clearing player_dirty_after) to minimize
+;; beam-chase flicker.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
@@ -611,10 +632,12 @@ draw_player_early_asm::
 	ld  a , (frame_redraw_dirty)
 	push af
 	call draw_player_asm
-	ld  a , (frame_redraw_dirty)
-	ld  (player_dirty_after) , a
+	ld  hl , #frame_redraw_dirty
 	pop af
-	ld  (frame_redraw_dirty) , a
+	or  (hl)
+	ld  (hl) , a
+	xor a
+	ld  (player_dirty_after) , a
 ret
 
 ;;===============================================================================
@@ -661,6 +684,55 @@ _draw_player_force:
 ret
 
 ;;===============================================================================
+;; FUNCTION RESOLVE_MOVE_DIRECTION
+;; Decodes directional bits (0..3: Down/Up/Right/Left) in A into a 0..3 facing
+;; value with sticky diagonal preference against player_vision. Falls back to
+;; player_vision when bits 0..3 are all zero.
+;; Input:  A = action bitmask
+;; Output: A = resolved direction (0=Down, 1=Up, 2=Right, 3=Left)
+;;===============================================================================
+resolve_move_direction:
+	and #0x0F					;; Keep only directional bits (S,W,D,A)
+	jr z , _rmd_fallback		;; No directional input -> fallback to player_vision
+	ld d , a					;; D = directional bits
+	ld e , #0xFF				;; E = active horizontal dir (2/3) or 0xFF if none
+	bit 2 , d					;; D (Right)
+	jr z , _rmd_chk_left
+	ld e , #2
+	jr _rmd_chk_vert
+_rmd_chk_left:
+	bit 3 , d					;; A (Left)
+	jr z , _rmd_chk_vert
+	ld e , #3
+_rmd_chk_vert:
+	bit 0 , d					;; S (Down)
+	jr z , _rmd_chk_up
+	ld d , #0					;; D = active vertical dir (0=Down)
+	jr _rmd_apply_vert
+_rmd_chk_up:
+	bit 1 , d					;; W (Up)
+	jr z , _rmd_horiz_only
+	ld d , #1					;; D = active vertical dir (1=Up)
+_rmd_apply_vert:
+	ld a , e
+	cp #0xFF
+	jr z , _rmd_ret_vert		;; Vertical only -> return D
+	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
+	cp e
+	ret z
+	cp d
+	ret z
+_rmd_ret_vert:
+	ld a , d
+	ret
+_rmd_horiz_only:
+	ld a , e
+	ret
+_rmd_fallback:
+	ld a , (player_vision)
+	ret
+
+;;===============================================================================
 ;; FUNCTION UPDATE_PLAYER_VISION
 ;; Updates player_vision from directional bits (0..3) in A while preserving
 ;; sticky diagonal facing when both axes are held and current vision matches
@@ -676,45 +748,8 @@ update_player_vision:
 	or a						;; Any cursor aim key held?
 	ret nz						;; Aim override: keep player_vision
 	ld a , b
-	and #0x0F					;; Keep only directional bits (S,W,D,A)
-	ret z						;; No directional input -> keep vision
-	ld d , a					;; D = directional bits
-	ld e , #0xFF				;; E = active horizontal dir (2/3) or 0xFF if none
-	bit 2 , d					;; D (Right)
-	jr z , _uv_chk_left
-	ld e , #2
-	jr _uv_chk_vert
-_uv_chk_left:
-	bit 3 , d					;; A (Left)
-	jr z , _uv_chk_vert
-	ld e , #3
-_uv_chk_vert:
-	bit 0 , d					;; S (Down)
-	jr z , _uv_chk_up
-	ld d , #0					;; D = active vertical dir (0=Down)
-	jr _uv_apply_vert
-_uv_chk_up:
-	bit 1 , d					;; W (Up)
-	jr z , _uv_horiz_only
-	ld d , #1					;; D = active vertical dir (1=Up)
-_uv_apply_vert:
-	ld a , e
-	cp #0xFF
-	jr z , _uv_set_vert			;; Vertical only -> update vision immediately
-	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
-	cp e
-	ret z
-	cp d
-	ret z
-_uv_set_vert:
-	ld a , d
+	call resolve_move_direction
 	ld (player_vision) , a
-	ret
-_uv_horiz_only:
-	ld a , e
-	cp #0xFF
-	ret z						;; Neither axis active -> keep vision
-	ld (player_vision) , a		;; Horizontal only -> update vision immediately
 	ret
 
 ;;===============================================================================

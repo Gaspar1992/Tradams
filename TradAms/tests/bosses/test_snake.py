@@ -381,3 +381,111 @@ def test_snake_head_zero_vram_corruption_over_400_frames(vm: TradAmsVM) -> None:
                     if (b & pm) != 0:
                         assert (a & pm) == (b & pm)
 
+
+def test_snake_self_eat_in_enemies_update_skips_dead_slots(vm: TradAmsVM) -> None:
+    """Verify Snake self-eat inside enemies_update_asm deactivates slots 0..5, skips dead body slots, and compacts list."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    # Arrange trail so slot 3 sits at (38, 92) and head steps right into it
+    trail_head = vm.read_u8(vm.addr("snake_trail_head"))
+    target_idx = (trail_head - 9) & 0x1F
+    vm.write_u8(vm.addr("snake_trail_x") + target_idx, 38)
+    vm.write_u8(vm.addr("snake_trail_y") + target_idx, 92)
+    vm.write_u8(vm.addr("snake_dir"), 2)  # RIGHT
+    vm.write_u8(vm.addr("snake_turn_timer"), 10)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+
+    # Ensure slot 0 runs on this enemies_update_asm tick ((3+1 + 0) & 3 == 0)
+    vm.write_u8(vm.addr("enemy_ai_tick"), 3)
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+
+    # Sentinel timers on body slots 1..5: must stay untouched if dead slots are skipped
+    for slot in range(1, 6):
+        vm.write_u8(vm.addr("enemy_hit_flash") + slot, 7)
+        vm.write_u8(vm.addr("enemy_spawn_grace") + slot, 7)
+
+    vm.call("enemies_update_asm")
+
+    assert vm.read_u8(vm.addr("snake_self_eat_triggered")) == 1
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 0
+    base = vm.addr("all_defined_enemies")
+    for slot in range(6):
+        assert vm.read_u8(base + slot * 5) == 0
+    for slot in range(1, 6):
+        assert vm.read_u8(vm.addr("enemy_hit_flash") + slot) == 7
+        assert vm.read_u8(vm.addr("enemy_spawn_grace") + slot) == 7
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+
+
+def test_snake_body_bullet_hits_play_sfx_and_compact_active_list(vm: TradAmsVM) -> None:
+    """Verify ENEMY_SNAKE_BODY bullet hits play SFX 5 on hit, SFX 2 on kill, and compact active_enemy_list on exit."""
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    vm.write_u8(vm.addr("audio_muted"), 0)
+
+    # Non-lethal hit -> SFX ID 5, list unchanged (6 active)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    _spawn_player_bullet_at(vm, x=30, y=92, dmg=3)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(vm.addr("sfx_active")) == 5
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 6
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+
+    # Segment kills (5 -> 4 -> 3 -> 2) and final segment + head kill (1 -> 0) -> SFX ID 2 + compacted list
+    for expected_tail in (5, 4, 3, 2, 1):
+        vm.write_u8(vm.addr("sfx_active"), 0)
+        vm.write_u8(vm.addr("sfx_prio"), 0)
+        _spawn_player_bullet_at(vm, x=30, y=92, dmg=50)
+        vm.call("enemies_bullet_collision_asm")
+        assert vm.read_u8(vm.addr("sfx_active")) == 2
+        assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+        expected_count = expected_tail if expected_tail > 1 else 0
+        assert vm.read_u8(vm.addr("active_enemy_count")) == expected_count
+        if expected_count > 0:
+            assert list(vm.read_bytes(vm.addr("active_enemy_list"), expected_count)) == list(
+                range(expected_count)
+            )
+
+
+def test_snake_body_mine_hits_play_hit_and_kill_sfx(vm: TradAmsVM) -> None:
+    """Verify mine hits on ENEMY_SNAKE_BODY play SFX 5 on non-lethal damage and SFX 2 on kill."""
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+    vm.write_u8(vm.addr("audio_muted"), 0)
+
+    # Leave only head (slot 0) and slot 1 (at X=30, Y=92, HP=12) so a single mine blast hits once
+    base = vm.addr("all_defined_enemies")
+    for slot in range(2, 6):
+        vm.write_u8(base + slot * 5, 0)
+    vm.write_u8(vm.addr("snake_tail_slot"), 1)
+    vm.call("rebuild_active_enemies_asm")
+
+    mine_ent = 0x9600
+    vm.write_entity(mine_ent, x=30, w=4, y=92, h=12)
+
+    # First blast: 12 - 8 = 4 HP (non-lethal) -> SFX ID 5
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.call("mine_explode_damage_asm", iy=mine_ent)
+    assert vm.read_u8(vm.addr("sfx_active")) == 5
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 1
+
+    # Second blast: 4 - 8 <= 0 (lethal, kills head too) -> SFX ID 2
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.call("mine_explode_damage_asm", iy=mine_ent)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 0
+    assert vm.read_u8(base) == 0
+
+

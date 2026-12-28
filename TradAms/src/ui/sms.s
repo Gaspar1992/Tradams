@@ -128,6 +128,41 @@ CharSet::
         .db 5 , 24 , 9 , 20 , 0 , 18 , 21 , 14 , 39 , 0 , 25 , 0 , 15 , 18 , 0 , 14 , 99
                 ;;   P    R    E    S   S    _   A   N    Y    _   K    E   Y    FN
     Press_any:   .db 16 , 18 , 5 , 19 , 19 , 0 , 1 , 14 , 25 , 0 , 11 , 5 , 25 , 99
+                ;;   R    _   R    E   T    R    Y    _   _   M    E   N    U    FN
+    Game_Over_Prompt:
+        .db 18 , 0 , 18 , 5 , 20 , 18 , 25 , 0 , 0 , 13 , 5 , 14 , 21 , 99
+    _SMS_BY_PREFIX:    .db 2  , 25 , 0  , 99                                     ;; "BY "
+    _SMS_KILL_BOMBER:  .db 2  , 15 , 13 , 2  , 5  , 18 , 99                      ;; "BOMBER"
+    _SMS_KILL_ROBOT:   .db 18 , 15 , 2  , 15 , 20 , 99                           ;; "ROBOT"
+    _SMS_KILL_TURRET:  .db 20 , 21 , 18 , 18 , 5  , 20 , 99                      ;; "TURRET"
+    _SMS_KILL_JUMPER:  .db 10 , 21 , 13 , 16 , 5  , 18 , 99                      ;; "JUMPER"
+    _SMS_KILL_BURROWER:.db 2  , 21 , 18 , 18 , 15 , 23 , 5  , 18 , 99            ;; "BURROWER"
+    _SMS_KILL_SNAKE:   .db 19 , 14 , 1  , 11 , 5  , 99                           ;; "SNAKE"
+    _SMS_KILL_OVERLORD:.db 15 , 22 , 5  , 18 , 12 , 15 , 18 , 4  , 99            ;; "OVERLORD"
+    _SMS_KILL_CHARGER: .db 3  , 8  , 1  , 18 , 7  , 5  , 18 , 99                 ;; "CHARGER"
+    _SMS_KILL_SENTINEL:.db 19 , 5  , 14 , 20 , 9  , 14 , 5  , 12 , 99            ;; "SENTINEL"
+    _SMS_KILL_HOPPER:  .db 8  , 15 , 16 , 16 , 5  , 18 , 99                      ;; "HOPPER"
+    _SMS_KILL_MOLE:    .db 13 , 15 , 12 , 5  , 99                                ;; "MOLE"
+    _SMS_KILL_BULLET:  .db 2  , 21 , 12 , 12 , 5  , 20 , 99                      ;; "BULLET"
+    _SMS_KILL_MINE:    .db 13 , 9  , 14 , 5  , 99                                ;; "MINE"
+    _SMS_KILL_SPIKES:  .db 19 , 16 , 9  , 11 , 5  , 19 , 99                      ;; "SPIKES"
+    _SMS_KILLER_COUNT = #15
+    _SMS_KILLER_TABLE:
+        .dw _SMS_KILL_BOMBER
+        .dw _SMS_KILL_ROBOT
+        .dw _SMS_KILL_TURRET
+        .dw _SMS_KILL_JUMPER
+        .dw _SMS_KILL_BURROWER
+        .dw _SMS_KILL_SNAKE
+        .dw _SMS_KILL_SNAKE
+        .dw _SMS_KILL_OVERLORD
+        .dw _SMS_KILL_CHARGER
+        .dw _SMS_KILL_SENTINEL
+        .dw _SMS_KILL_HOPPER
+        .dw _SMS_KILL_MOLE
+        .dw _SMS_KILL_BULLET
+        .dw _SMS_KILL_MINE
+        .dw _SMS_KILL_SPIKES
     KEY_W:       .db 23 , 99
     KEY_A:       .db 1  , 99
     KEY_S:       .db 19 , 99
@@ -160,12 +195,16 @@ CharSet::
     System_Free:  .db 19 , 25 , 19 , 20 , 5 , 13 , 0 , 6 , 18 , 5 , 5 , 99
                 ;;   T   I   E   R   _   U   N   L   O   C   K   E   D   FN
     Tier_Unlocked: .db 20 , 9 , 5 , 18 , 0 , 21 , 14 , 12 , 15 , 3 , 11 , 5 , 4 , 99
+                ;;   C   O   D   E   _   X   X   X   X   FN (4-byte code filled dynamically)
+    _dvs_code_buf: .db 3 , 15 , 4 , 5 , 0 , 0 , 0 , 0 , 0 , 99
                 ;;   L    E   V    E   L    _   FN
     Level_Text:  .db 12 , 5 , 22 , 5 , 12 , 0 , 99
 
     ;; BUFFER TO FUNCTION INT TO STRING
                         ;;   0    0    FN
     StringBuffer::      .db 27 , 27  , 99
+                        ;;   S    E   E   D   _   0    0    FN
+    _SMS_SEED_BUF:      .db 19 , 5 , 5 , 4 , 0 , 27 , 27 , 99
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -180,8 +219,12 @@ CharSet::
 .globl secret_wall_opened
 .globl run_rooms_cleared
 .globl run_items_collected
+.globl max_unlocked_tier
 .globl tier_just_unlocked
+.globl last_damage_source
+.globl SECRET_CODES_TABLE
 .globl code_input_len
+.globl run_seed
 
 ;;===============================================================================
 ;; CODE SECTION
@@ -369,17 +412,12 @@ draw_keycap_asm::
     dec c
     dec b
     dec b
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop bc                      ;; C = inner_w
-    push bc
-    ld a  , c
+    ld a  , e
     add #2
-    ld c  , a
-    ld b  , #10
+    ld e  , a
+    ld d  , #10
     ld a  , #0xFF
-    call cpct_drawSolidBox_asm
+    call _dpm_draw_box
     ;; Bottom 3D shadow edge (pen 1 = 0xF0): (C-1, B+8, E+2, 2)
     pop de
     pop bc
@@ -389,41 +427,24 @@ draw_keycap_asm::
     ld a  , b
     add #8
     ld b  , a
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop bc
-    push bc
-    ld a  , c
+    ld a  , e
     add #2
-    ld c  , a
-    ld b  , #2
+    ld e  , a
+    ld d  , #2
     ld a  , #0xF0
-    call cpct_drawSolidBox_asm
+    call _dpm_draw_box
     ;; Inner dark key face (pen 0 = 0x00): (C, B-1, E, 8)
     pop de
     pop bc
     push bc
-    push de
     dec b
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop bc                      ;; C = inner_w
-    ld b  , #8
+    ld d  , #8
     xor a
-    call cpct_drawSolidBox_asm
+    call _dpm_draw_box
     ;; Key label centered at (C, B)
     pop bc
-    ld hl , #Sentences_values
-    ld (hl) , c
-    inc hl
-    ld (hl) , b
-    inc hl
-    ld (hl) , #0
     pop hl
-    call draw_sentence
-ret
+    jp _sms_draw_text_at
 
 ;;======================================================
 ;;  DRAW_MAIN_SENTECES_MENU
@@ -433,14 +454,10 @@ ret
 ;;  Output: None
 ;;======================================================
 draw_main_senteces_menu::
-    ld hl , #Sentences_values
-    ld (hl) , #initial_main_text_pos_x
-    inc hl 
-    ld (hl) , #initial_main_text_pos_y
-    inc hl 
-    ld (hl) , #0
+    ld c  , #initial_main_text_pos_x
+    ld b  , #initial_main_text_pos_y
     ld hl , #Press_any
-    call draw_sentence          ;; Draw Sentences
+    call _sms_draw_text_at      ;; Draw Sentences
     ;; WASD inverted-T cluster + MOVE (centered X=13..68)
     ld c  , #17
     ld b  , #114
@@ -462,36 +479,30 @@ draw_main_senteces_menu::
     ld e  , #1
     ld hl , #KEY_D
     call draw_keycap_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #16
-    ld 1(ix) , #142
-    ld 2(ix) , #0
+    ld c  , #16
+    ld b  , #142
     ld hl , #LBL_MOVE
-    call draw_sentence
+    call _sms_draw_text_at
     ;; SPACE + SHOOT
     ld c  , #34
     ld b  , #128
     ld e  , #5
     ld hl , #KEY_SPACE
     call draw_keycap_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #34
-    ld 1(ix) , #142
-    ld 2(ix) , #0
+    ld c  , #34
+    ld b  , #142
     ld hl , #LBL_SHOOT
-    call draw_sentence
+    call _sms_draw_text_at
     ;; E + MINE, P / ESC + PAUSE
     ld c  , #53
     ld b  , #116
     ld e  , #1
     ld hl , #KEY_E
     call draw_keycap_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #57
-    ld 1(ix) , #116
-    ld 2(ix) , #0
+    ld c  , #57
+    ld b  , #116
     ld hl , #LBL_MINE
-    call draw_sentence
+    call _sms_draw_text_at
     ld c  , #53
     ld b  , #132
     ld e  , #1
@@ -502,56 +513,45 @@ draw_main_senteces_menu::
     ld e  , #3
     ld hl , #KEY_ESC
     call draw_keycap_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #63
-    ld 1(ix) , #132
-    ld 2(ix) , #0
+    ld c  , #63
+    ld b  , #132
     ld hl , #LBL_PAUSE
-    call draw_sentence
+    call _sms_draw_text_at
     ;; Q + DASH (right column below ESC)
     ld c  , #53
     ld b  , #148
     ld e  , #1
     ld hl , #KEY_Q
     call draw_keycap_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #57
-    ld 1(ix) , #148
-    ld 2(ix) , #0
+    ld c  , #57
+    ld b  , #148
     ld hl , #LBL_DASH
-    call draw_sentence
+    call _sms_draw_text_at
     ;; C + CODES (centered below)
     ld c  , #34
     ld b  , #156
     ld e  , #1
     ld hl , #KEY_C
     call draw_keycap_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #38
-    ld 1(ix) , #156
-    ld 2(ix) , #0
+    ld c  , #38
+    ld b  , #156
     ld hl , #LBL_CODES
-    call draw_sentence
+    call _sms_draw_text_at
     ;; M + MUTE (left column aligned with C + CODES)
     ld c  , #13
     ld b  , #156
     ld e  , #1
     ld hl , #KEY_M
     call draw_keycap_asm
-    ld ix , #Sentences_values
-    ld 0(ix) , #17
-    ld 1(ix) , #156
-    ld 2(ix) , #0
+    ld c  , #17
+    ld b  , #156
     ld hl , #LBL_MUTE
-    call draw_sentence
+    call _sms_draw_text_at
     ;; Joystick 0 chord hint (centered below C + CODES)
-    ld ix , #Sentences_values
-    ld 0(ix) , #27
-    ld 1(ix) , #170
-    ld 2(ix) , #0
+    ld c  , #27
+    ld b  , #170
     ld hl , #LBL_JOY_HINT
-    call draw_sentence
-ret
+    jp _sms_draw_text_at
 
 ;;======================================================
 ;;  DRAW_CODES_SCREEN_ASM
@@ -560,20 +560,15 @@ ret
 ;;  Output: None
 ;;======================================================
 draw_codes_screen_asm::
-    ld ix , #Sentences_values
-    ld 0(ix) , #35
-    ld 1(ix) , #76
-    ld 2(ix) , #0
+    ld c  , #35
+    ld b  , #76
     ld hl , #Enter_Code
-    call draw_sentence
-    ld ix , #Sentences_values
-    ld 0(ix) , #32
-    ld 1(ix) , #124
-    ld 2(ix) , #0
+    call _sms_draw_text_at
+    ld c  , #32
+    ld b  , #124
     ld hl , #Code_Help
-    call draw_sentence
-    call reset_values
-ret
+    call _sms_draw_text_at
+    jp reset_values
 
 ;;======================================================
 ;;  DRAW_CODES_INPUT_ASM
@@ -672,15 +667,12 @@ draw_codes_status_asm::
     jr z  , _dcs_draw
     ld hl , #Code_Valid
 _dcs_draw:
-    ld ix , #Sentences_values
-    ld 0(ix) , #36
-    ld 1(ix) , #110
-    ld 2(ix) , #0
-    call draw_sentence
-    call reset_values
-ret
+    ld c  , #36
+    ld b  , #110
+    call _sms_draw_text_at
+    jp reset_values
 
-_pause_draw_line:
+_sms_draw_text_at:
     ;; Entry: C = X, B = Y, HL = 99-terminated string ptr
     push hl
     ld hl , #Sentences_values
@@ -690,8 +682,33 @@ _pause_draw_line:
     inc hl
     ld (hl) , #0
     pop hl
-    call draw_sentence
+    jp draw_sentence
+
+_pause_draw_line:
+    ;; Entry: C = X, B = Y, HL = 99-terminated string ptr
+    call _sms_draw_text_at
     jp reset_values
+
+_sms_draw_box_table:
+    ;; Entry: HL = table of 5-byte (X, Y, W, H, Color) entries, B = count
+_sms_dbt_loop:
+    push bc
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    inc hl
+    ld a  , (hl)
+    inc hl
+    push hl
+    call _dpm_draw_box
+    pop hl
+    pop bc
+    djnz _sms_dbt_loop
+ret
 
 _pause_confirm_frame:
     ;; 4 box specs: X, Y, W, H, Color
@@ -699,6 +716,13 @@ _pause_confirm_frame:
     .db #30 , #171 , #20 , #1  , #0x0F  ;; Bottom border
     .db #30 , #161 , #1  , #10 , #0x08  ;; Left border
     .db #49 , #161 , #1  , #10 , #0x01  ;; Right border
+
+_pause_minimap_frame:
+    ;; 4 box specs: X, Y, W, H, Color (X=24..55, Y=58..141)
+    .db #24 , #58  , #32 , #2  , #0xF0  ;; Top border
+    .db #24 , #140 , #32 , #2  , #0xF0  ;; Bottom border
+    .db #24 , #58  , #1  , #84 , #0xC0  ;; Left border
+    .db #55 , #58  , #1  , #84 , #0x30  ;; Right border
 
 ;;======================================================
 ;;  DRAW_PAUSE_SCREEN
@@ -737,23 +761,7 @@ draw_pause_confirm_asm::
     call clear_pause_confirm_asm
     ld hl , #_pause_confirm_frame
     ld b  , #4
-_dpc_border_loop:
-    push bc
-    ld c  , (hl)
-    inc hl
-    ld b  , (hl)
-    inc hl
-    ld e  , (hl)
-    inc hl
-    ld d  , (hl)
-    inc hl
-    ld a  , (hl)
-    inc hl
-    push hl
-    call _dpm_draw_box
-    pop hl
-    pop bc
-    djnz _dpc_border_loop
+    call _sms_draw_box_table
     pop af
     cp #2
     ld hl , #Pause_Confirm_Restart
@@ -811,13 +819,10 @@ _dpm_orig_y:  .db #74
 _clear_pause_minimap_box:
     ld c  , #24
     ld b  , #58
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
+    ld e  , #32
+    ld d  , #84
     xor a
-    ld c  , #32
-    ld b  , #84
-    jp cpct_drawSolidBox_asm
+    jp _dpm_draw_box
 
 _dpm_draw_box:
     ;; Entry: C = X, B = Y, E = W, D = H, A = color
@@ -840,43 +845,21 @@ _dpm_draw_box:
 draw_pause_minimap_asm::
     call _clear_pause_minimap_box
     ;; Draw outer frame (X=24..55, Y=58..141)
-    ld c  , #24
-    ld b  , #58
-    ld e  , #32
-    ld d  , #2
-    ld a  , #0xF0
-    call _dpm_draw_box              ;; Top border
-    ld c  , #24
-    ld b  , #140
-    ld e  , #32
-    ld d  , #2
-    ld a  , #0xF0
-    call _dpm_draw_box              ;; Bottom border
-    ld c  , #24
-    ld b  , #58
-    ld e  , #1
-    ld d  , #84
-    ld a  , #0xC0
-    call _dpm_draw_box              ;; Left border
-    ld c  , #55
-    ld b  , #58
-    ld e  , #1
-    ld d  , #84
-    ld a  , #0x30
-    call _dpm_draw_box              ;; Right border
-    ;; Header "MAP" + resume hint "P ESC" + divider
-    ld ix , #Sentences_values
-    ld 0(ix) , #27
-    ld 1(ix) , #62
-    ld 2(ix) , #0
+    ld hl , #_pause_minimap_frame
+    ld b  , #4
+    call _sms_draw_box_table
+    ;; Header "MAP" + "SEED XX" + resume hint "P ESC" + divider
+    ld c  , #27
+    ld b  , #62
     ld hl , #Pause_Map_Label
-    call draw_sentence
-    ld ix , #Sentences_values
-    ld 0(ix) , #48
-    ld 1(ix) , #62
-    ld 2(ix) , #0
+    call _sms_draw_text_at
+    ld c  , #35
+    ld b  , #62
+    call _draw_seed_row
+    ld c  , #48
+    ld b  , #62
     ld hl , #Pause_Resume_Hint
-    call draw_sentence
+    call _sms_draw_text_at
     ld c  , #25
     ld b  , #70
     ld e  , #30
@@ -1175,14 +1158,12 @@ _dpm_leg_loop:
     pop bc                          ;; restore C = swatch X
     ld a  , e
     ld (_dpm_leg_buf) , a
-    ld ix , #Sentences_values
     ld a  , c
     add #2
-    ld 0(ix) , a
-    ld 1(ix) , d
-    ld 2(ix) , #0
+    ld c  , a
+    ld b  , d
     ld hl , #_dpm_leg_buf
-    call draw_sentence
+    call _sms_draw_text_at
     pop hl
     pop de                          ;; restore D = label Y
     pop bc
@@ -1191,68 +1172,120 @@ ret
 
 ;;======================================================
 ;;  DRAW_GAME_OVER_SCREEN
-;;  Renders "GAME OVER", the run stats row (LV/RM/IT), and "PRESS ANY KEY".
+;;  Renders "GAME OVER", optional killer attribution ("BY <NAME>" when
+;;  1 <= last_damage_source <= _SMS_KILLER_COUNT), the run stats row
+;;  (LV/RM/IT), and "R RETRY  MENU".
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
 draw_game_over_screen::
-    ld ix , #Sentences_values
-    ld 0(ix) , #gameover_text_pos_x
-    ld 1(ix) , #gameover_text_pos_y
-    ld 2(ix) , #0
+    ld c  , #gameover_text_pos_x
+    ld b  , #gameover_text_pos_y
     ld hl , #Game_Over
-    call draw_sentence
-    ld a  , #90
-    call _draw_run_stats_row
+    call _sms_draw_text_at
+    ld a  , (last_damage_source)
+    or a
+    jr z  , _dgo_stats
+    cp #_SMS_KILLER_COUNT + 1
+    jr nc , _dgo_stats
+    dec a
+    add a
+    ld e  , a
+    ld d  , #0
+    ld hl , #_SMS_KILLER_TABLE
+    add hl , de
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    ex de , hl                      ;; HL = killer name string ptr
+    push hl
+    ld c  , #3                      ;; prefix "BY " length
+_dgo_len_loop:
+    ld a  , (hl)
+    cp #99
+    jr z  , _dgo_len_done
+    inc hl
+    inc c
+    jr _dgo_len_loop
+_dgo_len_done:
+    ld a  , #80
+    sub c
+    srl a
     ld ix , #Sentences_values
-    ld 0(ix) , #gameover_sub_pos_x
-    ld 1(ix) , #gameover_sub_pos_y
+    ld 0(ix) , a
+    ld 1(ix) , #84
     ld 2(ix) , #0
-    ld hl , #Press_any
+    ld hl , #_SMS_BY_PREFIX
     call draw_sentence
-    call reset_values
-ret
+    pop hl
+    call draw_sentence
+_dgo_stats:
+    ld a  , #98
+    call _draw_run_stats_row
+    ld c  , #36
+    ld b  , #106
+    call _draw_seed_row
+    ld c  , #gameover_sub_pos_x
+    ld b  , #114
+    ld hl , #Game_Over_Prompt
+    call _sms_draw_text_at
+    jp reset_values
 
 ;;======================================================
 ;;  DRAW_VICTORY_SCREEN
 ;;  Renders "RUN COMPLETE" (or "SYSTEM FREE" for level >= 16), optional
 ;;  "TIER UNLOCKED" (when tier_just_unlocked != 0), run stats row (LV/RM/IT),
-;;  and "PRESS ANY KEY".
+;;  and "R RETRY  MENU".
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
 draw_victory_screen::
-    ld ix , #Sentences_values
-    ld 0(ix) , #34
-    ld 1(ix) , #78
-    ld 2(ix) , #0
     ld a  , (actual_level)
     cp #16
     ld hl , #Run_Complete
     jr c  , _dvs_title
     ld hl , #System_Free
 _dvs_title:
-    call draw_sentence
+    ld c  , #34
+    ld b  , #78
+    call _sms_draw_text_at
     ld a  , (tier_just_unlocked)
     or a
     jr z  , _dvs_stats
-    ld ix , #Sentences_values
-    ld 0(ix) , #gameover_sub_pos_x
-    ld 1(ix) , #92
-    ld 2(ix) , #0
+    ld c  , #gameover_sub_pos_x
+    ld b  , #92
     ld hl , #Tier_Unlocked
-    call draw_sentence
+    call _sms_draw_text_at
+    ld a  , (max_unlocked_tier)
+    dec a
+    cp #4
+    jr nc , _dvs_stats
+    ld e  , a
+    add a , a
+    add a , a
+    add a , e
+    ld e  , a
+    ld d  , #0
+    ld hl , #SECRET_CODES_TABLE
+    add hl , de
+    ld de , #_dvs_code_buf + 5
+    ld bc , #4
+    ldir
+    ld c  , #35
+    ld b  , #100
+    ld hl , #_dvs_code_buf
+    call _sms_draw_text_at
 _dvs_stats:
     ld a  , #106
     call _draw_run_stats_row
-    ld ix , #Sentences_values
-    ld 0(ix) , #gameover_sub_pos_x
-    ld 1(ix) , #122
-    ld 2(ix) , #0
-    ld hl , #Press_any
-    call draw_sentence
-    call reset_values
-ret
+    ld c  , #36
+    ld b  , #114
+    call _draw_seed_row
+    ld c  , #gameover_sub_pos_x
+    ld b  , #122
+    ld hl , #Game_Over_Prompt
+    call _sms_draw_text_at
+    jp reset_values
 
 _SMS_LBL_LV: .db #12, #22, #99       ;; "LV"
 _SMS_LBL_RM: .db #18, #13, #99       ;; "RM"
@@ -1284,24 +1317,45 @@ _draw_run_stats_row:
     ld hl , #run_items_collected
 _drs_num:
     push bc
-    push hl
-    pop hl
     call int_to_string_asm
     pop bc
-    ld ix , #Sentences_values
-    ld 0(ix) , c
-    ld 1(ix) , b
-    ld 2(ix) , #0
-    jp draw_sentence
+    jp _sms_draw_text_at
 _drs_lbl:
     push bc
+    call _sms_draw_text_at
+    pop bc
+ret
+
+;; Input: C = X coordinate, B = Y coordinate | Draws "SEED XX" from run_seed
+_draw_seed_row:
     ld ix , #Sentences_values
     ld 0(ix) , c
     ld 1(ix) , b
     ld 2(ix) , #0
-    call draw_sentence
-    pop bc
-ret
+    ld a  , (run_seed)
+    ld c  , a
+    rrca
+    rrca
+    rrca
+    rrca
+    call _nibble_to_charset
+    ld (_SMS_SEED_BUF + 5) , a
+    ld a  , c
+    call _nibble_to_charset
+    ld (_SMS_SEED_BUF + 6) , a
+    ld hl , #_SMS_SEED_BUF
+    jp draw_sentence
+
+;; Input: A = byte (low 4 bits used) | Output: A = CharSet index ('0'..'9'=27..36, 'A'..'F'=1..6)
+_nibble_to_charset:
+    and #0x0F
+    cp #10
+    jr nc , _ntc_alpha
+    add a , #27
+    ret
+_ntc_alpha:
+    sub #9
+    ret
 
 ;;======================================================
 ;;  DRAW_LEVEL_SCREEN
@@ -1310,15 +1364,12 @@ ret
 ;;  Output: None
 ;;======================================================
 draw_level_screen::
-    ld ix , #Sentences_values
-    ld 0(ix) , #level_text_pos_x
-    ld 1(ix) , #level_text_pos_y
-    ld 2(ix) , #0
+    ld c  , #level_text_pos_x
+    ld b  , #level_text_pos_y
     ld hl , #Level_Text
-    call draw_sentence
+    call _sms_draw_text_at
     ld hl , #actual_level
     call int_to_string_asm
     call draw_sentence
-    call reset_values
-ret
+    jp reset_values
 

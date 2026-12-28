@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 
 import {
   CPC_KEYS,
+  buildTierCodeKeySequence,
   createSyntheticKeyboardEvent,
+  injectCpcKeySequence,
   resolveEmulatorDispatchTarget,
 } from '../src/utils/cpcKeyboard.ts';
 import { ACTION_BY_ID } from '../src/utils/controlsConfig.ts';
@@ -42,8 +44,14 @@ class ZeroLegacyCodeKeyboardEvent {
 }
 
 describe('CPC_KEYS canonical registry', () => {
-  it('defines all 15 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
+  it('defines all 24 canonical CPC keys and stays aligned with controlsConfig and virtualGamepad', () => {
     assert.deepEqual(Object.keys(CPC_KEYS).sort(), [
+      '1',
+      '2',
+      '3',
+      '4',
+      '6',
+      '8',
       'a',
       'arrowdown',
       'arrowleft',
@@ -52,14 +60,32 @@ describe('CPC_KEYS canonical registry', () => {
       'c',
       'd',
       'e',
+      'enter',
       'escape',
       'm',
       'p',
       'q',
+      'r',
       's',
       'space',
+      't',
       'w',
     ]);
+
+    assert.deepEqual(CPC_KEYS.enter, {
+      id: 'enter',
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+      normalizedKey: 'Enter',
+    });
+    assert.deepEqual(CPC_KEYS['4'], {
+      id: '4',
+      key: '4',
+      code: 'Digit4',
+      keyCode: 52,
+      normalizedKey: '4',
+    });
 
     assert.deepEqual(CPC_KEYS.p, {
       id: 'p',
@@ -195,5 +221,126 @@ describe('resolveEmulatorDispatchTarget', () => {
     assert.equal(resolveEmulatorDispatchTarget(undefined, fallback), fallback);
     assert.equal(resolveEmulatorDispatchTarget(null, null), null);
     assert.equal(resolveEmulatorDispatchTarget(null), null);
+  });
+});
+
+describe('buildTierCodeKeySequence & injectCpcKeySequence', () => {
+  it('builds [C, c0, c1, c2, c3, Enter] sequences for all 4 tier codes and rejects invalid input', () => {
+    assert.deepEqual(
+      buildTierCodeKeySequence('T1R4')?.map((k) => k.id),
+      ['c', 't', '1', 'r', '4', 'enter'],
+    );
+    assert.deepEqual(
+      buildTierCodeKeySequence(' t2r8 ')?.map((k) => k.id),
+      ['c', 't', '2', 'r', '8', 'enter'],
+    );
+    assert.deepEqual(
+      buildTierCodeKeySequence('T312')?.map((k) => k.id),
+      ['c', 't', '3', '1', '2', 'enter'],
+    );
+    assert.deepEqual(
+      buildTierCodeKeySequence('T416')?.map((k) => k.id),
+      ['c', 't', '4', '1', '6', 'enter'],
+    );
+    assert.equal(buildTierCodeKeySequence('T1R'), null);
+    assert.equal(buildTierCodeKeySequence('T9Z0'), null);
+  });
+
+  it('dispatches keydown/keyup pairs in order with press and release pauses and invokes onBeforeDispatch', async () => {
+    const events = [];
+    const registered = new WeakSet();
+    const scheduledDelays = [];
+    const queue = [];
+
+    const target = {
+      dispatchEvent(ev) {
+        events.push(`${ev.type}:${ev.code}`);
+        return true;
+      },
+    };
+
+    const sequence = buildTierCodeKeySequence('T1R4');
+    assert.ok(sequence);
+
+    const promise = injectCpcKeySequence({
+      target,
+      keys: sequence,
+      pressDurationMs: 80,
+      releaseDelayMs: 100,
+      firstKeyReleaseDelayMs: 180,
+      EventCtor: StandardMockKeyboardEvent,
+      onBeforeDispatch: (ev) => registered.add(ev),
+      schedule: (fn, ms) => {
+        scheduledDelays.push(ms);
+        const token = { fn, cancelled: false };
+        queue.push(token);
+        return token;
+      },
+      cancel: (token) => {
+        token.cancelled = true;
+      },
+    });
+
+    while (queue.length > 0) {
+      const next = queue.shift();
+      if (!next.cancelled) next.fn();
+    }
+
+    const result = await promise;
+    assert.deepEqual(result, { completed: true, dispatchedCount: 6 });
+    assert.deepEqual(events, [
+      'keydown:KeyC',
+      'keyup:KeyC',
+      'keydown:KeyT',
+      'keyup:KeyT',
+      'keydown:Digit1',
+      'keyup:Digit1',
+      'keydown:KeyR',
+      'keyup:KeyR',
+      'keydown:Digit4',
+      'keyup:Digit4',
+      'keydown:Enter',
+      'keyup:Enter',
+    ]);
+    assert.deepEqual(scheduledDelays, [80, 180, 80, 100, 80, 100, 80, 100, 80, 100, 80]);
+  });
+
+  it('releases the currently held key cleanly when aborted mid-sequence', async () => {
+    const events = [];
+    const queue = [];
+    const abortController = new AbortController();
+
+    const target = {
+      dispatchEvent(ev) {
+        events.push(`${ev.type}:${ev.code}`);
+        return true;
+      },
+    };
+
+    const sequence = buildTierCodeKeySequence('T2R8');
+    assert.ok(sequence);
+
+    const promise = injectCpcKeySequence({
+      target,
+      keys: sequence,
+      EventCtor: StandardMockKeyboardEvent,
+      signal: abortController.signal,
+      schedule: (fn) => {
+        const token = { fn, cancelled: false };
+        queue.push(token);
+        return token;
+      },
+      cancel: (token) => {
+        token.cancelled = true;
+      },
+    });
+
+    // First key ('c') is currently pressed; abort before its keyup timer fires.
+    assert.deepEqual(events, ['keydown:KeyC']);
+    abortController.abort();
+
+    const result = await promise;
+    assert.deepEqual(result, { completed: false, dispatchedCount: 0 });
+    assert.deepEqual(events, ['keydown:KeyC', 'keyup:KeyC']);
   });
 });

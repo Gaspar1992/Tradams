@@ -583,7 +583,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.write_entity(vm.addr("exit_position"), x=38, w=4, y=150, h=16)
     vm.write_u8(vm.addr("sr_mode"), 1)
 
-    probe = 0x7000
+    probe = 0xB400
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Full register preservation on mark_overlap_dirty_entity_asm
@@ -626,80 +626,59 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.call("check_floor_decor_overlap_asm", hl=probe)
     assert (vm.cpu.af >> 8) == 0x40
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x7F
-    miss_ent = 0x7010
+    miss_ent = 0xB410
     vm.write_entity(miss_ent, x=20, w=4, y=60, h=8, lx=20, ly=60)
     vm.call("check_floor_decor_overlap_asm", hl=miss_ent)
     assert (vm.cpu.af >> 8) == 0
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x7F
 
-    # 5. Exact parity for special rooms including 8-bit wrap boundary cases
+    # 5. Special room bounds including 8-bit wrap boundary cases
     special_cases = (
-        (0, 0),
-        (50, 2),
-        (50, 3),
-        (123, 1),
-        (124, 16),
-        (120, 140),  # 8-bit wrap: 120 + 140 = 260 -> 4 (must hit!)
-        (1, 255),    # 8-bit wrap: 1 + 255 = 256 -> 0 (must hit!)
-        (0, 255),
+        (0, 0, 0),
+        (50, 2, 0),
+        (50, 3, 1),
+        (123, 1, 1),
+        (124, 16, 1),
+        (120, 140, 1),  # 8-bit wrap: 120 + 140 = 260 -> 4 (must hit!)
+        (1, 255, 1),    # 8-bit wrap: 1 + 255 = 256 -> 0 (must hit!)
+        (0, 255, 1),
     )
-    for ly, h in special_cases:
+    for ly, h, expected_bit0 in special_cases:
         vm.write_entity(probe, x=20, w=4, y=ly, h=h, lx=20, ly=ly)
-        vm.write_u8(vm.addr("dirty_groups"), 0)
-        vm.call("mark_special_dirty_if_overlap_asm", hl=probe)
-        expected_bit0 = vm.read_u8(vm.addr("dirty_groups")) & 0x01
-
         vm.write_u8(vm.addr("dirty_groups"), 0)
         vm.call("mark_overlap_dirty_entity_asm", hl=probe)
         actual_bit0 = vm.read_u8(vm.addr("dirty_groups")) & 0x01
-        assert actual_bit0 == expected_bit0, f"special parity mismatch for ly={ly}, h={h}"
+        assert actual_bit0 == expected_bit0, f"special mismatch for ly={ly}, h={h}"
 
-    # 6. Parity across objects (including priced +12px tag), enemies, stairs, and mines
-    rects = (
-        (20, 4, 80, 16),    # free object
-        (52, 4, 100, 8),    # priced object +12px tag zone
-        (14, 4, 64, 16),    # enemy slot 0
-        (60, 4, 128, 16),   # enemy slot 1
-        (38, 4, 150, 16),   # stairs
-        (26, 2, 130, 8),    # enemy mine
-        (46, 2, 130, 8),    # player mine
-        (22, 4, 150, 8),    # empty miss
+    # 6. Exact dirty-marking outcomes across objects (including priced +12px tag), enemies, stairs, and mines
+    rect_expectations = (
+        # (lx, w, ly, h, exp_dirty_groups_0f, exp_enemy_mask, exp_player_mine_mask, exp_enemy_hazard_dirty)
+        (20, 4, 80, 16, 0x03, 0x00, 0x00, 0),   # free object (+ special room)
+        (52, 4, 100, 8, 0x01, 0x00, 0x00, 0),   # below priced object sprite (special room only)
+        (14, 4, 64, 16, 0x05, 0x01, 0x00, 0),   # enemy slot 0 (+ special room)
+        (60, 4, 128, 16, 0x05, 0x02, 0x00, 0),  # enemy slot 1 (+ special room)
+        (38, 4, 150, 16, 0x09, 0x00, 0x00, 0),  # stairs (+ special room)
+        (26, 2, 130, 8, 0x01, 0x00, 0x00, 1),   # enemy mine (+ special room)
+        (46, 2, 130, 8, 0x01, 0x00, 0x01, 0),   # player mine (+ special room)
+        (22, 4, 150, 8, 0x01, 0x00, 0x00, 0),   # empty miss (special room Y-zone only)
     )
-    for lx, w, ly, h in rects:
+    for lx, w, ly, h, exp_dg, exp_edm, exp_pm, exp_eh in rect_expectations:
         vm.write_entity(probe, x=lx, w=w, y=ly, h=h, lx=lx, ly=ly)
-
-        # Reference via public individual callees (plus stairs check)
-        vm.write_u8(vm.addr("dirty_groups"), 0)
-        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-        vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
-        vm.write_u8(vm.addr("enemy_hazards") + 1, 0)
-        vm.call("mark_special_dirty_if_overlap_asm", hl=probe)
-        vm.call("mark_objects_dirty_if_overlap_asm", hl=probe)
-        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
-        vm.call("mark_mines_dirty_if_overlap_asm", hl=probe)
-        exp_dg = vm.read_u8(vm.addr("dirty_groups")) & 0x07
-        exp_edm = vm.read_u8(vm.addr("enemy_dirty_mask"))
-        exp_pm = vm.read_u8(vm.addr("player_mine_dirty_mask"))
-        exp_eh = vm.read_u8(vm.addr("enemy_hazards") + 1)
-
-        # Actual via mark_overlap_dirty_entity_asm
         vm.write_u8(vm.addr("dirty_groups"), 0)
         vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
         vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
         vm.write_u8(vm.addr("enemy_hazards") + 1, 0)
         vm.call("mark_overlap_dirty_entity_asm", hl=probe)
-        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x07) == exp_dg, f"dirty_groups mismatch at {(lx, w, ly, h)}"
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x0F) == exp_dg, f"dirty_groups mismatch at {(lx, w, ly, h)}"
         assert vm.read_u8(vm.addr("enemy_dirty_mask")) == exp_edm, f"enemy_dirty_mask mismatch at {(lx, w, ly, h)}"
         assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == exp_pm, f"player_mine mismatch at {(lx, w, ly, h)}"
         assert vm.read_u8(vm.addr("enemy_hazards") + 1) == exp_eh, f"enemy_hazard mismatch at {(lx, w, ly, h)}"
-        stairs_hit = (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0
-        assert stairs_hit == (lx == 38 and ly == 150)
 
 
 def test_perf_mark_overlap_dirty_entity_tstate_ceilings(vm: TradAmsVM) -> None:
     """Enforce T-state ceilings for mark_overlap_dirty_entity_asm across cold and already-dirty scenarios."""
     init_playfield(vm, level=8, room_type=1)
-    probe = 0x7000
+    probe = 0xB400
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Empty room: cold vs already-dirty
@@ -791,5 +770,45 @@ def test_perf_hud_dirty_mask_and_fast_text_renderer(vm: TradAmsVM) -> None:
     assert f0["hud"] < 36_000, f"Full HUD redraw hudT={f0['hud']:,}T (expected << 44,112T baseline)"
     assert t_text12 < 7_000, f"12-char text draw_sentence took {t_text12:,}T"
     assert t_digits12 < 7_000, f"12-digit draw_sentence took {t_digits12:,}T"
+
+
+def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> None:
+    """Verify hoisted enemy/bullet AABB collision stays fast in 8-enemy combat and preserves exact semantics."""
+    init_playfield(vm, level=16, room_type=1)
+    spawn_n_active_enemies(vm, 8)
+    atk = vm.addr("all_attacks")
+
+    # 1. 8 active enemies x 4 non-colliding bullets: hoisted AABB must stay well under baseline (~20,155T)
+    for slot in range(4):
+        vm.write_bytes(atk + slot * 5, [1, 2, 20, 2, 5])
+        vm.call("get_attack_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=4 + slot * 2, w=2, y=40, h=6, lx=4 + slot * 2, ly=40)
+    vm.write_u8(vm.addr("active_attack_count"), 4)
+
+    t_8e4b = vm.call("enemies_bullet_collision_asm")
+    print(f"\n[PERF] enemies_bullet_collision_asm (8 enemies x 4 bullets miss): {t_8e4b:,}T")
+    assert t_8e4b < 11_000, f"enemies_bullet_collision_asm 8e x 4b too slow: {t_8e4b:,}T (baseline ~20,155T)"
+    assert vm.read_u8(vm.addr("active_attack_count")) == 4
+
+    # 2. Strict touching-edge inequality: bullets touching all 4 sides of enemy 0 (12..16, 54..70) must NOT hit
+    vm.call("reset_attacks_asm")
+    touching = (
+        (10, 54),  # bx2 == ex1 (12)
+        (16, 54),  # bx1 == ex2 (16)
+        (12, 48),  # by2 == ey1 (54)
+        (12, 70),  # by1 == ey2 (70)
+    )
+    for slot, (bx, by) in enumerate(touching):
+        vm.write_bytes(atk + slot * 5, [1, 2, 20, 2, 5])
+        vm.call("get_attack_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6, lx=bx, ly=by)
+    vm.write_u8(vm.addr("active_attack_count"), 4)
+
+    vm.call("get_enemy_skills", c=0)
+    hp_before = vm.read_u8(vm.cpu.hl + 2)
+    vm.call("enemies_bullet_collision_asm")
+    vm.call("get_enemy_skills", c=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == hp_before, "Touching edges must not register as a bullet hit"
+    assert vm.read_u8(vm.addr("active_attack_count")) == 4
 
 

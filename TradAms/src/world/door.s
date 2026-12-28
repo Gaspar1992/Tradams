@@ -187,7 +187,7 @@ glitch_return_dir::   .db #0
 .globl actual_action
 .globl get_indexed_ptr_asm
 .globl hud_show_msg_asm
-.globl breached_room_hard
+.globl breached_room_id
 .globl generated_rooms
 .globl NUMBER_OF_GENERATED_ROOMS
 
@@ -613,8 +613,16 @@ _bd_dy_ok:
 	dec b
 	ld c  , #1
 	call draw_door_room
-	ld hl , #breached_room_hard
-	ld (hl) , #1
+	pop bc
+	push bc
+	ld a  , b
+	dec a
+	ld hl , #CONNECTS_COMPARATOR
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld hl , #actual_room
+	add (hl)
+	ld (breached_room_id) , a
 	ld hl , #DOOR_MSG_BREACH
 	call hud_show_msg_asm
 	ld a  , #8

@@ -9,7 +9,7 @@
 ;;   - Preserves player/enemy overlap integrity via
 ;;     redraw_player_if_enemy_overlap_asm and check_other_enemy_collision_asm.
 ;;   - Coordinates floor-art healing and Bloque C+ masked draws via
-;;     mark_enemy_c_dirty_asm, mark_enemies_dirty_if_overlap_asm, and
+;;     mark_enemy_c_dirty_asm, mark_enemies_dirty_if_overlap_aabb_asm, and
 ;;     mark_enemies_dirty_for_floor_mask_asm.
 ;; ============================================================================
 
@@ -17,7 +17,6 @@
 
 .include "src/entities/enemy_constants.inc"
 
-.globl all_defined_enemies
 .globl all_enemy_position
 .globl enemy_draw_order
 .globl _dae_draw_count
@@ -39,6 +38,8 @@ enemy_draw_y_cache: .ds 8
 .globl frame_redraw_dirty
 .globl player_position
 .globl player_dirty_after
+.globl player_dash_timer
+.globl player_damage_cooldown
 .globl draw_player_asm
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
@@ -53,7 +54,10 @@ enemy_draw_y_cache: .ds 8
 .globl draw_sprite_masked_at_asm
 .globl active_enemy_count
 .globl active_enemy_list
+.globl active_enemy_mask
+.globl active_enemies_dirty
 .globl ensure_active_enemies_asm
+.globl refresh_active_enemy_mask_asm
 .globl _ovl_ent_lx2
 .globl _ovl_ent_ly
 
@@ -90,12 +94,20 @@ _rpo_chk_player:
 	ld  a , (player_dirty_after)
 	or  a
 	jr  nz , _rpo_force_draw
+_rpo_clear_dirty:
 	xor a
 	ld  (frame_redraw_dirty) , a
 ret
 _rpo_force_draw:
 	xor a
 	ld  (player_dirty_after) , a
+	ld  a , (player_dash_timer)
+	or  a
+	jr  nz , _rpo_do_draw
+	ld  a , (player_damage_cooldown)
+	and #2
+	jr  nz , _rpo_clear_dirty
+_rpo_do_draw:
 	ld  a , #1
 	ld  (frame_redraw_dirty) , a
 	jp  draw_player_asm
@@ -430,7 +442,6 @@ ret
 ;; Output: None
 ;;===============================================================================
 set_enemy_sprite_cleanly_asm::
-_set_enemy_sprite_cleanly:
 	ld a  , 1(ix)
 	cp h
 	jr nz , _sesc_changed
@@ -457,20 +468,30 @@ _sesc_moved:
 	jp _mark_enemy_c_dirty
 ;;===============================================================================
 ;; _SCAN_ENEMY_AABB_OVERLAP_ASM (module-private helper)
-;; Scans all 8 enemy slots against AABB [D=x, E=x+w, _ovl_ly=y, _ovl_ly2=y+h],
-;; skipping inactive slots (0(ix) == 0) and any slot bit set in _ovl_exclude.
+;; Scans active, non-excluded enemy slots against AABB [D=x, E=x+w, _ovl_ly=y,
+;; _ovl_ly2=y+h] using active_enemy_mask & ~_ovl_exclude and an HL-only loop
+;; over all_enemy_position (zero IX dereferences, zero per-slot stack traffic).
 ;; Input:  D = x, E = x+w, (_ovl_ly) = y, (_ovl_ly2) = y+h, (_ovl_exclude) = skip mask
 ;; Output: A = hit bitmask (Z set if 0, NZ if non-zero)
-;; Clobbers: AF, BC, HL, IX (preserves DE, IY)
+;; Clobbers: AF, BC, HL (preserves DE, IX, IY)
 ;;===============================================================================
 _scan_enemy_aabb_overlap_asm:
-	ld ix , #all_defined_enemies
-	ld hl , #all_enemy_position
-	ld bc , #0x0100             ;; B = slot mask (0x01..0x80), C = hit accumulator
-_ovl_scan_loop:
-	ld a  , 0(ix)
+	ld a  , (active_enemies_dirty)
 	or a
-	jr z  , _ovl_skip_0
+	call nz , refresh_active_enemy_mask_asm
+	ld a  , (_ovl_exclude)
+	cpl
+	ld hl , #active_enemy_mask
+	and (hl)
+	ret z                       ;; Early exit: no active non-excluded candidate
+	ld b  , a                   ;; B = remaining candidate bitmask (non-zero)
+	xor a
+	ld (_ovl_exclude) , a       ;; Reuse dead _ovl_exclude scratch as hit bitmask
+	ld c  , #0x01               ;; C = current slot bitmask (0x01..0x80)
+	ld hl , #all_enemy_position
+	srl b                       ;; Carry = slot 0 candidate, B = higher slots
+	jr nc , _ovl_skip_0
+_ovl_check:
 	;; X overlap: ex < E && ex+ew > D
 	ld a  , (hl)
 	cp e
@@ -487,45 +508,33 @@ _ovl_scan_loop:
 	cp (hl)
 	jr c  , _ovl_skip_3
 	jr z  , _ovl_skip_3
-	ld a  , (hl)
-	inc hl
-	add (hl)
-	push hl
-	ld hl , #_ovl_ly
-	cp (hl)
-	pop hl
-	jr c  , _ovl_skip_4
-	jr z  , _ovl_skip_4
-	ld a  , c
-	or b
-	ld c  , a
-_ovl_skip_4:
-	inc hl
-	inc hl
-	jr _ovl_next
+	ld a  , (_ovl_ly)
+	sub (hl)                    ;; Carry iff _ovl_ly < ey => ey + eh > _ovl_ly
+	inc hl                      ;; HL -> eh (preserves Carry)
+	jr c  , _ovl_hit
+	cp (hl)                     ;; Carry iff (_ovl_ly - ey) < eh => ey + eh > _ovl_ly
+	jr nc , _ovl_skip_4
+_ovl_hit:
+	ld a  , (_ovl_exclude)
+	or c
+	ld (_ovl_exclude) , a
+	jr _ovl_skip_4
 _ovl_skip_0:
 	inc hl
 _ovl_skip_1:
-	;; Remaining HL stride (5) equals defined_enemy_params (5): advance both HL and IX
-	push bc
-	ld bc , #defined_enemy_params
-	add hl , bc
-	jr _ovl_next_ix
+	inc hl
+	inc hl
 _ovl_skip_3:
 	inc hl
+_ovl_skip_4:
 	inc hl
 	inc hl
-_ovl_next:
-	push bc
-	ld bc , #defined_enemy_params
-_ovl_next_ix:
-	add ix , bc
-	pop bc
-	sla b
-	jr nz , _ovl_scan_loop
+	sla c
+	srl b                       ;; Carry = next slot active, Z = (remaining B == 0)
+	jr c  , _ovl_check
+	jr nz , _ovl_skip_0
 	ld a  , (_ovl_exclude)
-	cpl
-	and c
+	or a
 	ret
 
 ;;===============================================================================
@@ -610,16 +619,12 @@ check_other_enemy_collision_asm::
 	push bc
 	push de
 	push hl
-	push ix
-	push iy
 	call _setup_enemy_iy_overlap_asm
 	call _scan_enemy_aabb_overlap_asm
 	jr z  , _other_enemy_done
 	ld a  , #1
 	or a
 _other_enemy_done:
-	pop iy
-	pop ix
 	pop hl
 	pop de
 	pop bc
@@ -633,13 +638,9 @@ _check_and_dirty_other_enemies_asm:
 	push bc
 	push de
 	push hl
-	push ix
-	push iy
 	call _setup_enemy_iy_overlap_asm
 	call _scan_enemy_aabb_overlap_asm
 	call _commit_enemy_dirty_mask_asm
-	pop iy
-	pop ix
 	pop hl
 	pop de
 	pop bc
@@ -681,8 +682,6 @@ mark_enemies_dirty_if_overlap_asm::
 	push bc
 	push de
 	push hl
-	push ix
-	push iy
 	;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _ovl_ly=ly, _ovl_ly2=ly+h]
 	call extract_entity_last_aabb_asm
 	ld (_ovl_ly) , hl
@@ -690,8 +689,6 @@ mark_enemies_dirty_if_overlap_asm::
 	ld (_ovl_exclude) , a
 	call _scan_enemy_aabb_overlap_asm
 	call _commit_enemy_dirty_mask_asm
-	pop iy
-	pop ix
 	pop hl
 	pop de
 	pop bc
@@ -765,10 +762,6 @@ _medf_next:
 	pop bc
 _medf_ret_af:
 	pop af
-ret
-
-_call_de:
-	push de
 ret
 
 ;;===============================================================================

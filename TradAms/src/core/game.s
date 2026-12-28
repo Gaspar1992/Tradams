@@ -33,6 +33,7 @@
 .globl cpct_scanKeyboard_asm
 .globl cpct_setPALColour_asm
 .globl cpct_setPalette_asm
+.globl cpct_setSeed_xsp40_u8_asm
 .globl palette_GREEN
 ;; GENERAL
 .globl interruption_function
@@ -71,6 +72,7 @@
 .globl update_player_mines_asm
 .globl draw_player_mines_asm
 .globl draw_front_mines_asm
+.globl mark_all_mines_dirty_asm
 .globl reset_player_mines_asm
 .globl reset_attacks_asm
 .globl reset_blast_fx_asm
@@ -90,6 +92,7 @@
 .globl hud_clear_msg_asm
 .globl room_walls_drawn
 .globl breached_room_hard
+.globl breached_room_id
 .globl redraw_room_floor_art_asm
 .globl update_wall_hardware_asm
 .globl draw_player_early_asm
@@ -140,6 +143,8 @@ tier_just_unlocked:: .db #0          ;; 1 only when max_unlocked_tier incremente
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
 victory_flag:       .db #0
 menu_entropy_tick:: .db #0
+run_seed::          .db #0           ;; Initial Level 1 seed for current run
+seed_locked::       .db #0           ;; 1 when player entered SDXX custom seed
 
 BORDER_HW_BLACK    = #0x14
 BORDER_FLASH_TICKS = #6
@@ -151,7 +156,7 @@ code_input_buf::    .db #0 , #0 , #0 , #0 , #99
 code_input_len::    .db #0
 
 ;; 4 secret tier codes (CharSet indices: A=1..Z=26, 0=27..9=36)
-SECRET_CODES_TABLE:
+SECRET_CODES_TABLE::
     .db #20 , #28 , #18 , #31 , #1      ;; T1R4 -> Tier 1
     .db #20 , #29 , #18 , #35 , #2      ;; T2R8 -> Tier 2
     .db #20 , #30 , #28 , #29 , #3      ;; T312 -> Tier 3
@@ -320,6 +325,21 @@ is_any_key_or_joy0_fire_asm:
     jp cpct_isAnyKeyPressed_asm
 
 ;; ============================================================================
+;; _wait_input_release
+;;   Polls VSYNC and keyboard/Joy0 fire state until all keys and Joystick 0
+;;   fire buttons are released.
+;; Inputs: None.
+;; Outputs: A = 0 (Z set); raster_zone = 0.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+_wait_input_release:
+    call wait_vsync_reset_raster
+    call cpct_scanKeyboard_asm
+    call is_any_key_or_joy0_fire_asm
+    jr nz , _wait_input_release
+ret
+
+;; ============================================================================
 ;; main_menu
 ;;   Stops music, draws the main menu (plus dev tier banner in DEBUG_BUILD),
 ;;   handles 'C' to open the secret codes screen, and starts a run on any key
@@ -336,11 +356,7 @@ main_menu::
 .ifne DEBUG_BUILD
     call debug_menu_draw_asm
 .endif
-_mm_wait_release1:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _mm_wait_release1
+    call _wait_input_release
 menu_bucle:
     call wait_vsync_reset_raster
     ld hl , #menu_entropy_tick
@@ -349,6 +365,9 @@ menu_bucle:
     ld hl , #0x4007                 ;; Key_C -> enter secret codes screen
     call cpct_isKeyPressed_asm
     jr nz , _mm_open_codes
+    ld hl , #0x4004                 ;; Key_M -> let 50Hz ISR toggle audio mute without starting
+    call cpct_isKeyPressed_asm
+    jr nz , menu_bucle
 .ifne DEBUG_BUILD
     call debug_menu_input_asm
     or a
@@ -356,6 +375,9 @@ menu_bucle:
 .endif
     call is_any_key_or_joy0_fire_asm
     jp z , menu_bucle
+    ld a  , (seed_locked)
+    or a
+    jr nz , _mm_seed_ready
     ld a  , r
     rlca
     ld hl , #menu_entropy_tick
@@ -363,11 +385,11 @@ menu_bucle:
     ld hl , #SEED
     xor (hl)
     ld (hl) , a
-_mm_wait_release2:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _mm_wait_release2
+_mm_seed_ready:
+    xor a
+    ld (seed_locked) , a
+    call seed_run_rng_from_seed_asm
+    call _wait_input_release
     call wait_vsync_reset_raster
     call clear_main_menu
     call initialize_player_asm
@@ -377,9 +399,62 @@ _mm_open_codes:
     jp main_menu
 
 ;; ============================================================================
+;; seed_run_rng_from_seed_asm
+;;   Snapshots SEED into run_seed and expands the 8-bit seed into a guaranteed-
+;;   nonzero 32-bit state (DE:HL) + odd 8-bit Weyl seed (A) for xsp40.
+;; Inputs: None (reads SEED).
+;; Outputs: run_seed = SEED; xsp40 state initialized deterministically.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+seed_run_rng_from_seed_asm::
+    ld a  , (SEED)
+    ld (run_seed) , a
+    ld c  , a
+    xor #0xA5
+    ld l  , a
+    ld a  , c
+    add a , #0x5A
+    ld h  , a
+    ld a  , c
+    xor #0x3C
+    ld e  , a
+    ld a  , c
+    add a , #0xC3
+    ld d  , a
+    ld a  , c
+    xor #0x55
+    or #0x01
+    jp cpct_setSeed_xsp40_u8_asm
+
+;; ============================================================================
+;; _parse_hex_nibble
+;;   Converts a CharSet index into a 4-bit hex nibble (0..15).
+;; Inputs: A = CharSet index ('A'..'F' = 1..6, '0'..'9' = 27..36).
+;; Outputs: Carry clear and A = 0..15 if valid; Carry set if invalid.
+;; Preserves: BC, DE, HL, IX, IY.
+;; ============================================================================
+_parse_hex_nibble:
+    or a
+    jr z  , _phn_bad
+    cp #7
+    jr c  , _phn_alpha
+    cp #27
+    jr c  , _phn_bad
+    cp #37
+    jr nc , _phn_bad
+    sub #27
+    ret
+_phn_alpha:
+    add a , #9
+    ret
+_phn_bad:
+    scf
+    ret
+
+;; ============================================================================
 ;; apply_secret_code_asm
-;;   Validates the 4-byte code_input_buf against SECRET_CODES_TABLE and
-;;   upgrades max_unlocked_tier if the matched tier exceeds the current one.
+;;   Validates the 4-byte code_input_buf against SECRET_CODES_TABLE (tier codes)
+;;   or SDXX hex seed codes (locking SEED/run_seed and setting seed_locked = 1).
 ;; Inputs: None (reads code_input_buf).
 ;; Outputs: A = 1 (NZ) if valid code matched, 0 (Z) if invalid.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
@@ -416,6 +491,36 @@ _asc_next:
     add hl , de
     pop bc
     djnz _asc_outer
+    ;; Check for SDXX hex seed code ('S' = 19, 'D' = 4)
+    ld hl , #code_input_buf
+    ld a  , (hl)
+    cp #19
+    jr nz , _asc_invalid
+    inc hl
+    ld a  , (hl)
+    cp #4
+    jr nz , _asc_invalid
+    inc hl
+    ld a  , (hl)
+    call _parse_hex_nibble
+    jr c  , _asc_invalid
+    add a
+    add a
+    add a
+    add a
+    ld b  , a
+    inc hl
+    ld a  , (hl)
+    call _parse_hex_nibble
+    jr c  , _asc_invalid
+    or b
+    ld (SEED) , a
+    ld (run_seed) , a
+    ld a  , #1
+    ld (seed_locked) , a
+    or a
+ret
+_asc_invalid:
     xor a
 ret
 
@@ -437,11 +542,7 @@ codes_menu_bucle::
     call draw_codes_screen_asm
     ld hl , #code_input_buf
     call draw_codes_input_asm
-_cmb_wait_rel0:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _cmb_wait_rel0
+    call _wait_input_release
 _cmb_loop:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
@@ -510,26 +611,15 @@ _cmb_del:
     ld hl , #code_input_buf
     call draw_codes_input_asm
 _cmb_wait_rel:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _cmb_wait_rel
+    call _wait_input_release
     jp _cmb_loop
 _cmb_submit:
     call apply_secret_code_asm
     call draw_codes_status_asm
     ld b  , #45
-_cmb_wait_status:
-    push bc
-    call wait_vsync_reset_raster
-    pop bc
-    djnz _cmb_wait_status
+    call _wait_vsync_frames
 _cmb_exit:
-_cmb_exit_wait_rel:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _cmb_exit_wait_rel
+    call _wait_input_release
     call wait_vsync_reset_raster
     call clear_screen_asm
     xor a
@@ -668,6 +758,11 @@ _erc_play_stinger:
     call reset_room_state
     call clear_screen_asm
     call game_over_bucle
+    or a
+    jr z  , _erc_to_menu
+    call pause_restart_prepare_asm
+    jp game_bucle
+_erc_to_menu:
     ld hl , #actual_level
     ld (hl) , #0
 ret
@@ -684,12 +779,8 @@ level_transition_screen::
     call wait_vsync_reset_raster
     call _set_default_palette
     call draw_level_screen
-    ld b , #60
-_level_wait_loop:
-    push bc
-    call wait_vsync_reset_raster
-    pop bc
-    djnz _level_wait_loop
+    ld b  , #60
+    call _wait_vsync_frames
     call wait_vsync_reset_raster
     call clear_screen_asm
 ret
@@ -709,6 +800,10 @@ _pause_poll_frame:
     di
     call keyboard_function
     ei
+    push af
+    call hud_update_msg_asm
+    call draw_player_hud_asm
+    pop af
 ret
 
 _pause_wait_all_rel:
@@ -813,8 +908,13 @@ pause_restore_room_asm::
     ld (enemy_dirty_mask) , a
     call draw_room_obstacles_asm
     call draw_stairs_asm
+    call draw_special_room_asm
     call draw_objects_asm
+    call mark_all_mines_dirty_asm
+    call draw_enemy_hazards_asm
+    call draw_player_mines_asm
     call draw_all_enemies_asm
+    call draw_front_mines_asm
     call draw_player_asm
 ret
 
@@ -833,9 +933,7 @@ _pause_teardown_common:
     call wait_vsync_reset_raster
     call reset_room_state
     call unset_stairs_asm
-    ld hl , #palette_GREEN
-    ld de , #4
-    jp cpct_setPalette_asm
+    jp _set_default_palette
 
 ;; ============================================================================
 ;; pause_restart_prepare_asm
@@ -849,6 +947,7 @@ pause_restart_prepare_asm::
     ld hl , #SEED
     xor (hl)
     ld (hl) , a
+    call seed_run_rng_from_seed_asm
     jp initialize_player_asm
 
 ;; ============================================================================
@@ -871,22 +970,30 @@ game_over_bucle::
 _gob_victory:
     call draw_victory_screen
 _go_wait_release1:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _go_wait_release1
+    call _wait_input_release
 _go_wait_press:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
+    ld hl , #0x0406                 ;; Key_R -> quick restart
+    call cpct_isKeyPressed_asm
+    or a
+    jr nz , _go_retry_pressed
     call is_any_key_or_joy0_fire_asm
-    jr z , _go_wait_press
+    jr z  , _go_wait_press
+    ld c  , #0                      ;; Return 0 -> main_menu
+    jr _go_wait_release2
+_go_retry_pressed:
+    ld c  , #1                      ;; Return 1 -> quick restart
 _go_wait_release2:
-    call wait_vsync_reset_raster
-    call cpct_scanKeyboard_asm
-    call is_any_key_or_joy0_fire_asm
-    jr nz , _go_wait_release2
+    push bc
+    call _wait_input_release
+    pop bc
+    push bc
     call wait_vsync_reset_raster
     call clear_screen_asm
+    pop bc
+    ld a  , c
+    or a
 ret
 
 ;; ============================================================================
@@ -910,6 +1017,8 @@ reset_room_state::
     call hud_reset_boss_bar_asm
     call hud_clear_msg_asm
     call reset_border_flash_asm
+    ld hl , #breached_room_id
+    ld (hl) , #0xFF
     xor a
     ld hl , #room_walls_drawn
     ld (hl) , a
@@ -929,6 +1038,20 @@ wait_vsync_reset_raster:
     call cpct_waitVSYNC_asm
     xor a
     ld (raster_zone) , a
+ret
+
+;; ============================================================================
+;; _wait_vsync_frames
+;;   Waits for B hardware VSYNC frames (1..255), resetting raster_zone each frame.
+;; Inputs: B = number of VSYNC frames to wait (1..255).
+;; Outputs: A = 0 (Z set); B = 0; raster_zone = 0.
+;; Preserves: C, DE, HL, IX, IY (clobbers AF, B).
+;; ============================================================================
+_wait_vsync_frames:
+    push bc
+    call wait_vsync_reset_raster
+    pop bc
+    djnz _wait_vsync_frames
 ret
 
 ;; ============================================================================

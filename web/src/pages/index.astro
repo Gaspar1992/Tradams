@@ -479,7 +479,7 @@ const latest = allReleases[0];
   >
     <h2 id="restart-dialog-title" data-i18n="restart.title">¿Reiniciar el Amstrad CPC?</h2>
     <p id="restart-dialog-desc" class="restart-dialog-body" data-i18n="restart.body">
-      Se perderá la partida actual y el progreso de tiers desbloqueados en memoria RAM.
+      Se perderá la partida actual y el progreso en memoria RAM, pero podrás restaurar tus tiers guardados en el portal tras el reinicio.
     </p>
     <p id="restart-dialog-hint" class="restart-dialog-hint" data-i18n="restart.hint">
       Pulsa Escape o Cancelar para volver al teclado del emulador.
@@ -526,13 +526,70 @@ const latest = allReleases[0];
         <li><kbd>F12</kbd> — Capturar pantalla (PNG)</li>
       </ul>
     </div>
-    <div class="card">
-      <h2 data-i18n="tiers.heading">CÓDIGOS DE TIER</h2>
-      <ul>
-        <li data-i18n-suffix="tiers.t1"><code>T1R4</code> — Tier 1 (hasta Nivel 4)</li>
-        <li data-i18n-suffix="tiers.t2"><code>T2R8</code> — Tier 2 (hasta Nivel 8)</li>
-        <li data-i18n-suffix="tiers.t3"><code>T312</code> — Tier 3 (hasta Nivel 12)</li>
-        <li data-i18n-suffix="tiers.t4"><code>T416</code> — Tier 4 (hasta Nivel 16)</li>
+    <div class="card tier-progression-card" id="tier-progression-card">
+      <h2 data-i18n="tiers.heading">PROGRESO DE TIERS</h2>
+
+      <div class="tier-saved-box" id="tier-saved-box">
+        <div class="tier-saved-row">
+          <span class="tier-saved-text" id="saved-progress-text">
+            <span data-i18n="tiers.savedLabel">Progreso guardado:</span>
+            <strong class="tier-saved-value" id="saved-progress-value" data-i18n="tiers.savedNone">Sin tiers guardados</strong>
+          </span>
+          <button
+            class="tier-restore-btn"
+            id="restore-cpc-btn"
+            type="button"
+            disabled
+            data-i18n="tiers.restoreBtn"
+          >
+            Restaurar en CPC
+          </button>
+        </div>
+        <p class="tier-status-text" id="restore-status-text" role="status" aria-live="polite">
+          Guarda un código de Victoria para restaurarlo tras recargar.
+        </p>
+      </div>
+
+      <form class="tier-record-form" id="victory-code-form" novalidate>
+        <label class="tier-record-label" for="victory-code-input" data-i18n="tiers.recordLabel">
+          Registrar código de Victoria
+        </label>
+        <div class="tier-record-controls">
+          <input
+            class="tier-code-input"
+            id="victory-code-input"
+            type="text"
+            maxlength="4"
+            autocomplete="off"
+            spellcheck="false"
+            autocapitalize="characters"
+            placeholder="T1R4"
+            aria-label="Código de tier de 4 caracteres"
+            data-i18n-aria="tiers.recordInputAria"
+          />
+          <button class="tier-save-btn" id="victory-code-save-btn" type="submit" data-i18n="tiers.saveBtn">
+            Guardar
+          </button>
+        </div>
+      </form>
+
+      <ul class="tier-list" id="tier-progression-list">
+        <li class="tier-row" data-tier-level="1" data-tier-code="T1R4" data-unlocked="false">
+          <span class="tier-row-label"><code class="tier-row-code">T1R4</code> — <span class="tier-row-level">Nivel 4</span></span>
+          <span class="tier-row-badge">Bloqueado</span>
+        </li>
+        <li class="tier-row" data-tier-level="2" data-tier-code="T2R8" data-unlocked="false">
+          <span class="tier-row-label"><code class="tier-row-code">T2R8</code> — <span class="tier-row-level">Nivel 8</span></span>
+          <span class="tier-row-badge">Bloqueado</span>
+        </li>
+        <li class="tier-row" data-tier-level="3" data-tier-code="T312" data-unlocked="false">
+          <span class="tier-row-label"><code class="tier-row-code">T312</code> — <span class="tier-row-level">Nivel 12</span></span>
+          <span class="tier-row-badge">Bloqueado</span>
+        </li>
+        <li class="tier-row" data-tier-level="4" data-tier-code="T416" data-unlocked="false">
+          <span class="tier-row-label"><code class="tier-row-code">T416</code> — <span class="tier-row-level">Nivel 16</span></span>
+          <span class="tier-row-badge">Bloqueado</span>
+        </li>
       </ul>
     </div>
   </section>
@@ -1980,6 +2037,172 @@ const latest = allReleases[0];
       outline: 2px solid var(--amber);
       outline-offset: 2px;
     }
+    .tier-progression-card {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .tier-progression-card h2 {
+      margin: 0;
+    }
+    .tier-saved-box {
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      border-radius: 6px;
+      background: rgba(16, 46, 31, 0.38);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .tier-saved-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .tier-saved-text {
+      font-size: 0.78rem;
+      line-height: 1.45;
+      color: var(--text);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .tier-saved-value {
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .tier-saved-box[data-has-progress='true'] .tier-saved-value {
+      color: var(--accent);
+    }
+    .tier-restore-btn {
+      flex-shrink: 0;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 5px;
+      border: 1px solid #34d399;
+      background: #22c55e;
+      color: #04130a;
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.25);
+      transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    .tier-restore-btn:hover:not(:disabled) {
+      background: #4ade80;
+      border-color: #86efac;
+    }
+    .tier-restore-btn:disabled {
+      cursor: not-allowed;
+      opacity: 0.48;
+      box-shadow: none;
+    }
+    .tier-restore-btn:focus-visible,
+    .tier-code-input:focus-visible,
+    .tier-save-btn:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 2px;
+    }
+    .tier-status-text {
+      margin: 0;
+      font-size: 0.72rem;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .tier-status-text[data-tone='error'] {
+      color: #f87171;
+    }
+    .tier-status-text[data-tone='success'] {
+      color: #4ade80;
+    }
+    .tier-record-form {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .tier-record-label {
+      font-size: 0.78rem;
+      color: var(--text);
+    }
+    .tier-record-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .tier-code-input {
+      width: 4.7rem;
+      min-height: 34px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      border: 1px solid #334155;
+      background: #080d12;
+      color: var(--accent);
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      text-align: center;
+    }
+    .tier-code-input::placeholder {
+      color: #64748b;
+    }
+    .tier-save-btn {
+      min-height: 34px;
+      padding: 4px 12px;
+      border-radius: 5px;
+      border: 1px solid #334155;
+      background: #080d12;
+      color: var(--text);
+      font: inherit;
+      font-size: 0.78rem;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .tier-save-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .tier-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      font-size: 0.78rem;
+      line-height: 1.4;
+    }
+    .tier-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      color: #64748b;
+    }
+    .tier-row:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+    .tier-row-code {
+      font-weight: 700;
+      color: inherit;
+    }
+    .tier-row-badge {
+      font-weight: 500;
+    }
+    .tier-row[data-unlocked='true'] {
+      color: var(--text);
+    }
+    .tier-row[data-unlocked='true'] .tier-row-code,
+    .tier-row[data-unlocked='true'] .tier-row-badge {
+      color: var(--accent);
+      font-weight: 700;
+    }
   </style>
 
   <script>
@@ -2007,9 +2230,20 @@ const latest = allReleases[0];
     } from '../utils/audioConfig';
     import {
       CPC_KEYS,
+      buildTierCodeKeySequence,
       createSyntheticKeyboardEvent,
+      injectCpcKeySequence,
       resolveEmulatorDispatchTarget,
     } from '../utils/cpcKeyboard';
+    import {
+      TIER_DEFINITIONS,
+      applyUnlockedTierCode,
+      getNextLockedTier,
+      getTierDefinition,
+      readTierProgression,
+      writeTierProgression,
+      type TierProgressionState,
+    } from '../utils/tierProgression';
     import {
       createDiskBlobCache,
       waitForEmulatorReady,
@@ -2723,6 +2957,10 @@ const latest = allReleases[0];
                   resumeEmulatorAudio();
                 }
                 announce(nextPressed === 'true' ? tr('emu.pausedAnnounce') : tr('emu.resumedAnnounce'));
+                if (nextPressed === 'true') {
+                  cancelTierRestore();
+                }
+                syncTierProgressionUi();
               }
             } else if (kind === 'mute') {
               setTimeout(() => {
@@ -3186,6 +3424,8 @@ const latest = allReleases[0];
         showAutoPauseOverlay();
         announce(tr('autoPause.announced'));
       }
+      cancelTierRestore();
+      syncTierProgressionUi();
     }
 
     function resumeFromAutoPause(options: { focusCanvas?: boolean; announceResume?: boolean } = {}) {
@@ -3214,6 +3454,7 @@ const latest = allReleases[0];
           announce(tr('emu.resumedAnnounce'));
         }
       }
+      syncTierProgressionUi();
     }
 
     btnResumeAutoPause?.addEventListener('click', () => {
@@ -3364,6 +3605,8 @@ const latest = allReleases[0];
       if (!screenEl) return;
       clearBootTimers();
       emulatorState = 'error';
+      cancelTierRestore();
+      syncTierProgressionUi();
       setLaunchOverlayVisible(false);
       activeRecovery = state;
       const { stage, canRetry } = state;
@@ -3635,6 +3878,8 @@ const latest = allReleases[0];
       const bootGeneration = ++activeBootGeneration;
       activeRecovery = null;
       emulatorState = 'booting';
+      cancelTierRestore();
+      syncTierProgressionUi();
       stopGamepadLoop();
 
       setLaunchOverlayVisible(true);
@@ -3666,6 +3911,8 @@ const latest = allReleases[0];
         pendingCanvasFocus = false;
         activeBootPhaseKey = null;
         emulatorState = 'error';
+        cancelTierRestore();
+        syncTierProgressionUi();
         stopGamepadLoop();
         setLaunchOverlayVisible(false);
         focusRecoveryAction();
@@ -3701,6 +3948,7 @@ const latest = allReleases[0];
       updateBootProgress(100);
       emulatorState = 'running';
       setLaunchOverlayVisible(false);
+      syncTierProgressionUi();
       if (focusEmulatorCanvas()) {
         pendingCanvasFocus = false;
       }
@@ -4836,6 +5084,200 @@ const latest = allReleases[0];
       announce(tr('modal.gamepadDisconnectedAnnounce'));
     });
 
+    // =========================================================================
+    // Tier Progression Persistence & One-Click CPC Restore
+    // =========================================================================
+    const tierSavedBoxEl = document.getElementById('tier-saved-box') as HTMLElement | null;
+    const savedProgressValueEl = document.getElementById('saved-progress-value') as HTMLElement | null;
+    const restoreCpcBtn = document.getElementById('restore-cpc-btn') as HTMLButtonElement | null;
+    const restoreStatusTextEl = document.getElementById('restore-status-text') as HTMLElement | null;
+    const victoryCodeForm = document.getElementById('victory-code-form') as HTMLFormElement | null;
+    const victoryCodeInput = document.getElementById('victory-code-input') as HTMLInputElement | null;
+    const tierRowEls = Array.from(document.querySelectorAll<HTMLLIElement>('#tier-progression-list .tier-row'));
+
+    let tierProgression: TierProgressionState = readTierProgression(
+      typeof window !== 'undefined' ? window.localStorage : null,
+    );
+    let isInjectingTierCode = false;
+    let tierRestoreAbortController: AbortController | null = null;
+    let tierStatusOverride: {
+      key: TranslationKey;
+      params?: Record<string, string | number>;
+      tone?: 'neutral' | 'success' | 'error';
+    } | null = null;
+
+    function isEmulatorReadyForTierRestore(): boolean {
+      if (emulatorState !== 'running') return false;
+      if (autoPausedByPortal !== 'none') return false;
+      if (!screenEl?.querySelector('canvas')) return false;
+      if (isEmulatorPaused()) return false;
+      return true;
+    }
+
+    function cancelTierRestore() {
+      if (tierRestoreAbortController) {
+        tierRestoreAbortController.abort();
+        tierRestoreAbortController = null;
+      }
+      isInjectingTierCode = false;
+    }
+
+    function syncTierProgressionUi() {
+      const savedTierDef = getTierDefinition(tierProgression.maxUnlockedTier);
+      const nextLockedTier = getNextLockedTier(tierProgression);
+      const canRestore = Boolean(savedTierDef) && isEmulatorReadyForTierRestore() && !isInjectingTierCode;
+
+      if (tierSavedBoxEl) {
+        tierSavedBoxEl.dataset.hasProgress = savedTierDef ? 'true' : 'false';
+      }
+
+      if (savedProgressValueEl) {
+        savedProgressValueEl.textContent = savedTierDef
+          ? tr('tiers.savedValue', { level: savedTierDef.maxLevel, code: savedTierDef.code })
+          : tr('tiers.savedNone');
+      }
+
+      if (restoreCpcBtn) {
+        restoreCpcBtn.disabled = !canRestore;
+        restoreCpcBtn.textContent = isInjectingTierCode ? tr('tiers.restoreBtnBusy') : tr('tiers.restoreBtn');
+      }
+
+      if (victoryCodeInput) {
+        victoryCodeInput.placeholder = nextLockedTier?.code ?? TIER_DEFINITIONS[TIER_DEFINITIONS.length - 1].code;
+      }
+
+      for (const row of tierRowEls) {
+        const tierNum = Number(row.dataset.tierLevel ?? '0');
+        const def = getTierDefinition(tierNum);
+        if (!def) continue;
+        const unlocked = tierProgression.maxUnlockedTier >= def.tier;
+        row.dataset.unlocked = unlocked ? 'true' : 'false';
+        const levelEl = row.querySelector<HTMLElement>('.tier-row-level');
+        const badgeEl = row.querySelector<HTMLElement>('.tier-row-badge');
+        if (levelEl) {
+          levelEl.textContent = tr('tiers.levelLabel', { level: def.maxLevel });
+        }
+        if (badgeEl) {
+          badgeEl.textContent = unlocked ? tr('tiers.statusUnlocked') : tr('tiers.statusLocked');
+        }
+      }
+
+      if (restoreStatusTextEl) {
+        if (tierStatusOverride) {
+          restoreStatusTextEl.textContent = tr(tierStatusOverride.key, tierStatusOverride.params);
+          restoreStatusTextEl.dataset.tone = tierStatusOverride.tone ?? 'neutral';
+        } else if (!savedTierDef) {
+          restoreStatusTextEl.textContent = tr('tiers.hintNoProgress');
+          restoreStatusTextEl.dataset.tone = 'neutral';
+        } else if (emulatorState !== 'running' || !screenEl?.querySelector('canvas')) {
+          restoreStatusTextEl.textContent = tr('tiers.hintStartEmulator', { code: savedTierDef.code });
+          restoreStatusTextEl.dataset.tone = 'neutral';
+        } else if (autoPausedByPortal !== 'none' || isEmulatorPaused()) {
+          restoreStatusTextEl.textContent = tr('tiers.hintPaused', { code: savedTierDef.code });
+          restoreStatusTextEl.dataset.tone = 'neutral';
+        } else {
+          restoreStatusTextEl.textContent = tr('tiers.hintReady');
+          restoreStatusTextEl.dataset.tone = 'neutral';
+        }
+      }
+    }
+
+    victoryCodeForm?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!victoryCodeInput) return;
+      const result = applyUnlockedTierCode(tierProgression, victoryCodeInput.value);
+      if (!result.matched) {
+        tierStatusOverride = { key: 'tiers.statusInvalid', tone: 'error' };
+        syncTierProgressionUi();
+        announce(tr('tiers.statusInvalid'));
+        victoryCodeInput.focus();
+        victoryCodeInput.select();
+        return;
+      }
+
+      tierProgression = result.nextState;
+      writeTierProgression(tierProgression, typeof window !== 'undefined' ? window.localStorage : null);
+      victoryCodeInput.value = '';
+
+      if (result.upgraded) {
+        const key: TranslationKey = isEmulatorReadyForTierRestore() ? 'tiers.statusSaved' : 'tiers.statusSavedStart';
+        tierStatusOverride = { key, params: { code: result.matched.code }, tone: 'success' };
+        syncTierProgressionUi();
+        announce(tr(key, { code: result.matched.code }));
+      } else {
+        tierStatusOverride = {
+          key: 'tiers.statusAlreadySaved',
+          params: { level: result.matched.maxLevel, code: result.matched.code },
+          tone: 'neutral',
+        };
+        syncTierProgressionUi();
+        announce(tr('tiers.statusAlreadySaved', { level: result.matched.maxLevel, code: result.matched.code }));
+      }
+    });
+
+    restoreCpcBtn?.addEventListener('click', async () => {
+      const savedTierDef = getTierDefinition(tierProgression.maxUnlockedTier);
+      if (!savedTierDef || isInjectingTierCode) return;
+
+      if (!isEmulatorReadyForTierRestore()) {
+        tierStatusOverride = null;
+        syncTierProgressionUi();
+        return;
+      }
+
+      const sequence = buildTierCodeKeySequence(savedTierDef.code);
+      if (!sequence) return;
+
+      const target = resolveEmulatorDispatchTarget(screenEl, null);
+      if (!target) return;
+
+      releaseAllSyntheticKeys();
+      focusEmulatorCanvas({ click: true });
+
+      isInjectingTierCode = true;
+      tierRestoreAbortController = new AbortController();
+      tierStatusOverride = {
+        key: 'tiers.statusInjecting',
+        params: { code: savedTierDef.code },
+        tone: 'neutral',
+      };
+      syncTierProgressionUi();
+      announce(tr('tiers.statusInjecting', { code: savedTierDef.code }));
+
+      try {
+        const result = await injectCpcKeySequence({
+          target,
+          keys: sequence,
+          signal: tierRestoreAbortController.signal,
+          onBeforeDispatch: (ev) => {
+            syntheticEvents.add(ev);
+          },
+        });
+
+        isInjectingTierCode = false;
+        tierRestoreAbortController = null;
+
+        if (result.completed) {
+          tierStatusOverride = {
+            key: 'tiers.statusRestored',
+            params: { code: savedTierDef.code },
+            tone: 'success',
+          };
+          syncTierProgressionUi();
+          announce(tr('tiers.statusRestored', { code: savedTierDef.code }));
+        } else {
+          tierStatusOverride = { key: 'tiers.statusCancelled', tone: 'neutral' };
+          syncTierProgressionUi();
+          announce(tr('tiers.statusCancelled'));
+        }
+      } catch {
+        isInjectingTierCode = false;
+        tierRestoreAbortController = null;
+        tierStatusOverride = { key: 'tiers.statusCancelled', tone: 'error' };
+        syncTierProgressionUi();
+      }
+    });
+
     window.addEventListener(LOCALE_CHANGE_EVENT, (event) => {
       const nextLocale = (event as CustomEvent<{ locale?: Locale }>).detail?.locale;
       if (nextLocale !== 'es' && nextLocale !== 'en') return;
@@ -4860,16 +5302,20 @@ const latest = allReleases[0];
       if (activeRecovery) {
         renderRecoveryPanel(activeRecovery, false);
       }
+      syncTierProgressionUi();
     });
 
     window.addEventListener('blur', () => {
+      cancelTierRestore();
       releaseAllSyntheticKeys();
       if (config.autoPauseOnBlur) {
         requestAutoPause('focus');
       }
+      syncTierProgressionUi();
     });
 
     window.addEventListener('pagehide', () => {
+      cancelTierRestore();
       releaseAllSyntheticKeys();
       if (config.autoPauseOnBlur) {
         requestAutoPause('focus');
@@ -4903,6 +5349,7 @@ const latest = allReleases[0];
     updateControlsCard();
     updateGamepadStatusUI();
     renderModalState();
+    syncTierProgressionUi();
     ensureGamepadLoop();
 
     if (document.readyState === 'loading') {
