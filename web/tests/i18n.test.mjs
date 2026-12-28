@@ -4,9 +4,14 @@ import { describe, it } from 'node:test';
 
 import {
   CHROME_LANG_SELECTOR,
+  HOME_TRANSLATIONS,
+  LAYOUT_TRANSLATIONS,
+  LOCALE_CHANGE_EVENT,
   LOCALE_STORAGE_KEY,
   TRANSLATIONS,
   applyDocumentTranslations,
+  applyHomeTranslations,
+  applyLayoutTranslations,
   detectBrowserLocale,
   normalizeLocale,
   parseSupportedLocales,
@@ -359,5 +364,250 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.match(indexSource, /class="audio-control-group"[\s\S]*?data-i18n-aria="audio\.groupAria"/);
     assert.match(indexSource, /id="volume-slider"[\s\S]*?data-i18n-aria="audio\.volumeAria"/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncAudioUI\(\)/);
+  });
+});
+
+describe('split layout/home dictionaries and startup locale guards', () => {
+  it('keeps LAYOUT_TRANSLATIONS and HOME_TRANSLATIONS disjoint and merged into TRANSLATIONS', () => {
+    const layoutEsKeys = Object.keys(LAYOUT_TRANSLATIONS.es).sort();
+    const layoutEnKeys = Object.keys(LAYOUT_TRANSLATIONS.en).sort();
+    const homeEsKeys = Object.keys(HOME_TRANSLATIONS.es).sort();
+    const homeEnKeys = Object.keys(HOME_TRANSLATIONS.en).sort();
+
+    assert.deepEqual(layoutEnKeys, layoutEsKeys);
+    assert.deepEqual(homeEnKeys, homeEsKeys);
+
+    const layoutSet = new Set(layoutEsKeys);
+    for (const homeKey of homeEsKeys) {
+      assert.equal(layoutSet.has(homeKey), false, `Key "${homeKey}" must not be duplicated across layout and home`);
+    }
+
+    const mergedKeys = [...layoutEsKeys, ...homeEsKeys].sort();
+    assert.deepEqual(mergedKeys, Object.keys(TRANSLATIONS.es).sort());
+    assert.deepEqual(mergedKeys, Object.keys(TRANSLATIONS.en).sort());
+  });
+
+  it('keeps BaseLayout.astro importing only i18nCore and covering every layout data-i18n* key', () => {
+    const baseLayoutSource = readFileSync(
+      new URL('../src/layouts/BaseLayout.astro', import.meta.url).pathname,
+      'utf8',
+    );
+
+    assert.match(baseLayoutSource, /from '\.\.\/utils\/i18nCore'/);
+    assert.doesNotMatch(baseLayoutSource, /from '\.\.\/utils\/i18n'/);
+    assert.doesNotMatch(baseLayoutSource, /from '\.\.\/utils\/i18nHome'/);
+
+    const attrRegex = /data-i18n(?:-(?:aria|suffix))?="([^"]+)"/g;
+    const layoutAttrKeys = new Set();
+    let match;
+    while ((match = attrRegex.exec(baseLayoutSource)) !== null) {
+      layoutAttrKeys.add(match[1]);
+    }
+    assert.ok(layoutAttrKeys.size >= 11, 'Expected layout chrome data-i18n* attributes in BaseLayout.astro');
+    for (const key of layoutAttrKeys) {
+      assert.ok(key in LAYOUT_TRANSLATIONS.es, `Expected BaseLayout key "${key}" in LAYOUT_TRANSLATIONS.es`);
+      assert.ok(key in LAYOUT_TRANSLATIONS.en, `Expected BaseLayout key "${key}" in LAYOUT_TRANSLATIONS.en`);
+    }
+  });
+
+  it('scopes applyLayoutTranslations to chrome keys and applyHomeTranslations to home keys', () => {
+    const navEl = { dataset: { i18n: 'nav.play' }, textContent: LAYOUT_TRANSLATIONS.es['nav.play'] };
+    const navAriaEl = {
+      dataset: { i18nAria: 'nav.aria' },
+      ariaLabel: LAYOUT_TRANSLATIONS.es['nav.aria'],
+      setAttribute(name, val) {
+        if (name === 'aria-label') this.ariaLabel = val;
+      },
+    };
+    const heroEl = { dataset: { i18n: 'hero.subtitle' }, textContent: HOME_TRANSLATIONS.es['hero.subtitle'] };
+    const modalEl = { dataset: { i18n: 'modal.title' }, textContent: HOME_TRANSLATIONS.es['modal.title'] };
+
+    const root = {
+      querySelectorAll(selector) {
+        if (selector === '[data-i18n]') return [navEl, heroEl, modalEl];
+        if (selector === '[data-i18n-aria]') return [navAriaEl];
+        return [];
+      },
+    };
+
+    applyLayoutTranslations(root, 'en');
+    assert.equal(navEl.textContent, LAYOUT_TRANSLATIONS.en['nav.play']);
+    assert.equal(navAriaEl.ariaLabel, LAYOUT_TRANSLATIONS.en['nav.aria']);
+    assert.equal(heroEl.textContent, HOME_TRANSLATIONS.es['hero.subtitle']);
+    assert.equal(modalEl.textContent, HOME_TRANSLATIONS.es['modal.title']);
+
+    applyHomeTranslations(root, 'en');
+    assert.equal(heroEl.textContent, HOME_TRANSLATIONS.en['hero.subtitle']);
+    assert.equal(modalEl.textContent, HOME_TRANSLATIONS.en['modal.title']);
+    assert.equal(navEl.textContent, LAYOUT_TRANSLATIONS.en['nav.play']);
+  });
+
+  it('wires BaseLayout.astro and index.astro to skip Spanish startup sweep and ignore duplicate locale events', () => {
+    const baseLayoutSource = readFileSync(
+      new URL('../src/layouts/BaseLayout.astro', import.meta.url).pathname,
+      'utf8',
+    );
+    const indexSource = readFileSync(
+      new URL('../src/pages/index.astro', import.meta.url).pathname,
+      'utf8',
+    );
+
+    assert.match(baseLayoutSource, /let renderedLocale:\s*Locale\s*=\s*'es'/);
+    assert.match(baseLayoutSource, /if\s*\(locale === renderedLocale\)\s*\{\s*return;\s*\}/);
+    assert.match(baseLayoutSource, /applyLayoutTranslations\(document,\s*locale\)/);
+    assert.match(baseLayoutSource, /if\s*\(initialLocale !== renderedLocale\)\s*\{\s*applyLocale\(initialLocale,\s*false\);\s*\}/);
+
+    assert.match(
+      indexSource,
+      /let currentLocale:\s*Locale\s*=\s*resolveInitialLocale\(\);\s*if\s*\(currentLocale === 'en'\)\s*\{\s*applyHomeTranslations\(document,\s*currentLocale\);\s*\}/,
+    );
+    assert.match(
+      indexSource,
+      /window\.addEventListener\(LOCALE_CHANGE_EVENT[\s\S]*?if\s*\(nextLocale === currentLocale\)\s*return;[\s\S]*?applyHomeTranslations\(document,\s*currentLocale\);/,
+    );
+  });
+
+  it('skips DOM sweeps and LOCALE_CHANGE_EVENT on Spanish startup and translates cleanly on English startup without duplicating home hydration', () => {
+    function runStartupSimulation({ storage, browserLang, supportedLocales = ['es', 'en'] }) {
+      let queryCalls = 0;
+      let ariaPressedWrites = 0;
+      let localeEventCount = 0;
+      let homeHydrationRuns = 0;
+      let htmlLang = 'es';
+
+      const navEl = { dataset: { i18n: 'nav.play' }, textContent: LAYOUT_TRANSLATIONS.es['nav.play'] };
+      const homeEl = { dataset: { i18n: 'toolbar.controls' }, textContent: HOME_TRANSLATIONS.es['toolbar.controls'] };
+      const root = {
+        querySelectorAll(selector) {
+          queryCalls += 1;
+          if (selector === '[data-i18n]') return [navEl, homeEl];
+          return [];
+        },
+      };
+
+      const buttons = [
+        {
+          dataset: { localeBtn: 'es' },
+          ariaPressed: 'true',
+          setAttribute(name, val) {
+            if (name === 'aria-pressed') {
+              ariaPressedWrites += 1;
+              this.ariaPressed = val;
+            }
+          },
+        },
+        {
+          dataset: { localeBtn: 'en' },
+          ariaPressed: 'false',
+          setAttribute(name, val) {
+            if (name === 'aria-pressed') {
+              ariaPressedWrites += 1;
+              this.ariaPressed = val;
+            }
+          },
+        },
+      ];
+
+      // 1. index.astro runs first
+      let currentLocale = resolveInitialLocale({ storage, browserLang });
+      if (currentLocale === 'en') {
+        applyHomeTranslations(root, currentLocale);
+      }
+      homeHydrationRuns += 1;
+
+      const onLocaleChange = (nextLocale) => {
+        if (nextLocale !== 'es' && nextLocale !== 'en') return;
+        if (nextLocale === currentLocale) return;
+        currentLocale = nextLocale;
+        applyHomeTranslations(root, currentLocale);
+        homeHydrationRuns += 1;
+      };
+
+      // 2. BaseLayout.astro runs second
+      let renderedLocale = 'es';
+      const applyLocale = (locale, persist = false) => {
+        if (persist) {
+          writeStoredLocale(locale, storage);
+        }
+        if (locale === renderedLocale) return;
+        renderedLocale = locale;
+        htmlLang = resolvePageLang(locale, supportedLocales);
+        buttons.forEach((btn) => {
+          btn.setAttribute('aria-pressed', btn.dataset.localeBtn === locale ? 'true' : 'false');
+        });
+        applyLayoutTranslations(root, locale);
+        localeEventCount += 1;
+        onLocaleChange(locale);
+      };
+
+      const initialLocale = resolveInitialLocale({ storage, browserLang });
+      if (initialLocale !== renderedLocale) {
+        applyLocale(initialLocale, false);
+      }
+
+      return {
+        getState: () => ({
+          htmlLang,
+          navText: navEl.textContent,
+          homeText: homeEl.textContent,
+          esPressed: buttons[0].ariaPressed,
+          enPressed: buttons[1].ariaPressed,
+          queryCalls,
+          ariaPressedWrites,
+          localeEventCount,
+          homeHydrationRuns,
+          storedLocale: readStoredLocale(storage),
+        }),
+        clickLocale: (locale) => applyLocale(locale, true),
+      };
+    }
+
+    // Default Spanish startup: zero DOM sweeps, zero aria-pressed writes, zero events, single hydration
+    const esStorage = createMemoryStorage();
+    const esSim = runStartupSimulation({ storage: esStorage, browserLang: 'es-ES' });
+    assert.deepEqual(esSim.getState(), {
+      htmlLang: 'es',
+      navText: LAYOUT_TRANSLATIONS.es['nav.play'],
+      homeText: HOME_TRANSLATIONS.es['toolbar.controls'],
+      esPressed: 'true',
+      enPressed: 'false',
+      queryCalls: 0,
+      ariaPressedWrites: 0,
+      localeEventCount: 0,
+      homeHydrationRuns: 1,
+      storedLocale: null,
+    });
+
+    // Clicking EN translates both layout and home and persists to storage
+    esSim.clickLocale('en');
+    assert.equal(esSim.getState().htmlLang, 'en');
+    assert.equal(esSim.getState().navText, LAYOUT_TRANSLATIONS.en['nav.play']);
+    assert.equal(esSim.getState().homeText, HOME_TRANSLATIONS.en['toolbar.controls']);
+    assert.equal(esSim.getState().esPressed, 'false');
+    assert.equal(esSim.getState().enPressed, 'true');
+    assert.equal(esSim.getState().storedLocale, 'en');
+    assert.equal(esSim.getState().homeHydrationRuns, 2);
+
+    // English startup: translates both layout and home, single home hydration (no duplicate on startup event)
+    const enStorage = createMemoryStorage();
+    const enSim = runStartupSimulation({ storage: enStorage, browserLang: 'en-US' });
+    assert.equal(enSim.getState().htmlLang, 'en');
+    assert.equal(enSim.getState().navText, LAYOUT_TRANSLATIONS.en['nav.play']);
+    assert.equal(enSim.getState().homeText, HOME_TRANSLATIONS.en['toolbar.controls']);
+    assert.equal(enSim.getState().esPressed, 'false');
+    assert.equal(enSim.getState().enPressed, 'true');
+    assert.equal(enSim.getState().localeEventCount, 1);
+    assert.equal(enSim.getState().homeHydrationRuns, 1);
+
+    // Switching back to ES updates both layout and home and persists
+    enSim.clickLocale('es');
+    assert.equal(enSim.getState().htmlLang, 'es');
+    assert.equal(enSim.getState().navText, LAYOUT_TRANSLATIONS.es['nav.play']);
+    assert.equal(enSim.getState().homeText, HOME_TRANSLATIONS.es['toolbar.controls']);
+    assert.equal(enSim.getState().esPressed, 'true');
+    assert.equal(enSim.getState().enPressed, 'false');
+    assert.equal(enSim.getState().storedLocale, 'es');
+    assert.equal(enSim.getState().homeHydrationRuns, 2);
+    assert.equal(LOCALE_CHANGE_EVENT, 'tradams:localechange');
   });
 });

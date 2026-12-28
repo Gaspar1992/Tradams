@@ -1,6 +1,6 @@
 ---
 import { serializeJsonLd } from '../utils/jsonLd';
-import type { Locale } from '../utils/i18n';
+import type { Locale } from '../utils/i18nCore';
 
 interface Props {
   title: string;
@@ -403,24 +403,29 @@ const jsonLd = {
       import { registerTradamsServiceWorker } from '../utils/serviceWorker';
       import {
         LOCALE_CHANGE_EVENT,
-        applyDocumentTranslations,
+        applyLayoutTranslations,
         parseSupportedLocales,
         resolveInitialLocale,
         resolvePageLang,
         syncChromeLangAttributes,
         writeStoredLocale,
         type Locale,
-      } from '../utils/i18n';
+      } from '../utils/i18nCore';
 
       void registerTradamsServiceWorker(import.meta.env.BASE_URL);
 
       const langButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-locale-btn]'));
       const supportedLocales = parseSupportedLocales(document.documentElement.dataset.i18nSupported);
+      let renderedLocale: Locale = 'es';
 
       function applyLocale(locale: Locale, persist = false) {
         if (persist) {
           writeStoredLocale(locale);
         }
+        if (locale === renderedLocale) {
+          return;
+        }
+        renderedLocale = locale;
         const pageLang = resolvePageLang(locale, supportedLocales);
         document.documentElement.lang = pageLang;
         syncChromeLangAttributes(document, locale, pageLang);
@@ -428,7 +433,7 @@ const jsonLd = {
           const isSelected = btn.dataset.localeBtn === locale;
           btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
         });
-        applyDocumentTranslations(document, locale);
+        applyLayoutTranslations(document, locale);
         window.dispatchEvent(new CustomEvent<{ locale: Locale }>(LOCALE_CHANGE_EVENT, { detail: { locale } }));
       }
 
@@ -442,7 +447,9 @@ const jsonLd = {
       });
 
       const initialLocale = resolveInitialLocale();
-      applyLocale(initialLocale, false);
+      if (initialLocale !== renderedLocale) {
+        applyLocale(initialLocale, false);
+      }
     </script>
   </body>
 </html>

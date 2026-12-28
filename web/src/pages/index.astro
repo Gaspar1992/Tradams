@@ -2329,6 +2329,7 @@ const latest = allReleases[0];
     } from '../utils/screenshotCapture';
     import {
       LOCALE_CHANGE_EVENT,
+      applyHomeTranslations,
       resolveInitialLocale,
       t,
       type Locale,
@@ -2385,6 +2386,9 @@ const latest = allReleases[0];
     } from '../utils/guideDrawer';
 
     let currentLocale: Locale = resolveInitialLocale();
+    if (currentLocale === 'en') {
+      applyHomeTranslations(document, currentLocale);
+    }
 
     function tr(key: TranslationKey, params?: Record<string, string | number>): string {
       return t(key, currentLocale, params);
@@ -5521,7 +5525,9 @@ const latest = allReleases[0];
     window.addEventListener(LOCALE_CHANGE_EVENT, (event) => {
       const nextLocale = (event as CustomEvent<{ locale?: Locale }>).detail?.locale;
       if (nextLocale !== 'es' && nextLocale !== 'en') return;
+      if (nextLocale === currentLocale) return;
       currentLocale = nextLocale;
+      applyHomeTranslations(document, currentLocale);
       syncFullscreenState();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
