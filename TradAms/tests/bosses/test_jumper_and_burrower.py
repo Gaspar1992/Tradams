@@ -204,11 +204,12 @@ def test_burrower_emerge_miss_stuns_and_allows_damage(vm: TradAmsVM) -> None:
 
 
 def test_burrower_emerge_hit_damages_player_without_stun(vm: TradAmsVM) -> None:
-    """Verify hitting the player on emerge deals damage without stunning Burrower."""
+    """Verify hitting the player on emerge holds BURROWER_SPRITE_NORMAL, plays SFX, and dives without stun."""
     vm.call("initialize_player_asm")
     vm.call("set_burrower_boss_asm")
     vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)  # overlaps boss at (34, 60)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.write_u8(vm.addr("sfx_active"), 0)
     life_before = vm.read_u8(vm.addr("player_life"))
 
     vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
@@ -216,8 +217,25 @@ def test_burrower_emerge_hit_damages_player_without_stun(vm: TradAmsVM) -> None:
     vm.call("burrower_state_machine")
 
     assert vm.read_u8(vm.addr("player_life")) < life_before
-    assert vm.read_u8(vm.addr("burrower_phase")) == 1  # DIVE directly, no stun
+    assert vm.read_u8(vm.addr("burrower_phase")) == 4  # EMERGE holds visible sprite
     assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+    assert vm.read_u8(vm.addr("burrower_emerge_hit")) == 1
+    spr_hi = vm.read_u8(vm.addr("all_defined_enemies") + 1)
+    spr_lo = vm.read_u8(vm.addr("all_defined_enemies") + 2)
+    assert ((spr_hi << 8) | spr_lo) == vm.addr("BURROWER_SPRITE_NORMAL")
+    assert vm.read_u8(vm.addr("sfx_active")) == 3  # hurt SFX overrides explosion SFX on damage
+
+    # Clear SFX and tick through EMERGE (10 ticks) -> DIVE directly, no stun
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    for _ in range(10):
+        vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 1  # DIVE
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+    assert vm.read_u8(vm.addr("burrower_emerge_hit")) == 0
+    spr_hi = vm.read_u8(vm.addr("all_defined_enemies") + 1)
+    spr_lo = vm.read_u8(vm.addr("all_defined_enemies") + 2)
+    assert ((spr_hi << 8) | spr_lo) == vm.addr("BURROWER_SPRITE_DIG")
+    assert vm.read_u8(vm.addr("sfx_active")) == 4  # Dash whoosh on dive
 
 
 def test_burrower_telegraph_is_visible_but_harmless_until_emerge(vm: TradAmsVM) -> None:
@@ -340,10 +358,12 @@ def test_jumper_and_burrower_reset_restore_initial_state(vm: TradAmsVM) -> None:
     vm.write_u8(vm.addr("burrower_phase"), 5)
     vm.write_u8(vm.addr("burrower_hidden"), 1)
     vm.write_u8(vm.addr("burrower_stunned"), 1)
+    vm.write_u8(vm.addr("burrower_emerge_hit"), 1)
     vm.call("burrower_reset_asm")
     assert vm.read_u8(vm.addr("burrower_phase")) == 0
     assert vm.read_u8(vm.addr("burrower_hidden")) == 0
     assert vm.read_u8(vm.addr("burrower_stunned")) == 0
+    assert vm.read_u8(vm.addr("burrower_emerge_hit")) == 0
 
 
 def test_burrower_surfacing_does_not_erase_player_before_vsync(vm: TradAmsVM) -> None:
@@ -396,5 +416,48 @@ def test_jumper_crouch_telegraph_and_landing_audio_cue(vm: TradAmsVM) -> None:
             break
     assert vm.read_u8(vm.addr("jumper_phase")) == 2
     assert vm.read_u8(vm.addr("sfx_active")) == 2
+
+
+def test_burrower_phase_transitions_play_expected_sfx(vm: TradAmsVM) -> None:
+    """Verify Burrower triggers dash, explosion, and enemy-hit SFX across phase transitions."""
+    vm.call("initialize_player_asm")
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16)  # far away for miss
+
+    # INTRO -> DIVE plays Dash whoosh (ID 4)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("burrower_phase"), 0)
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 4
+
+    # UNDER -> TELEGRAPH plays Dash whoosh (ID 4)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("burrower_phase"), 2)
+    vm.write_u8(vm.addr("burrower_hidden"), 1)
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 3
+    assert vm.read_u8(vm.addr("sfx_active")) == 4
+
+    # TELEGRAPH -> EMERGE (miss): move player away from telegraphed spot, clears stale emerge_hit and plays Explosion (ID 2)
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("burrower_emerge_hit"), 1)
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 4
+    assert vm.read_u8(vm.addr("burrower_emerge_hit")) == 0
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+
+    # EMERGE -> STUN plays Enemy hit (ID 5)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.call("burrower_state_machine")
+    assert vm.read_u8(vm.addr("burrower_phase")) == 5
+    assert vm.read_u8(vm.addr("burrower_stunned")) == 1
+    assert vm.read_u8(vm.addr("sfx_active")) == 5
+
 
 

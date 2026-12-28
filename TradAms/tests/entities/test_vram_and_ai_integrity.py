@@ -474,9 +474,9 @@ def test_overlap_helpers_preserve_registers_stack_and_memory_canaries(vm: TradAm
     cleaned = 0x9000
     vm.write_entity(cleaned, x=24, w=4, y=80, h=16, lx=24, ly=80)
 
-    # 1. mark_enemies_dirty_if_overlap_asm must preserve AF, BC, DE, HL, IX, IY, SP
+    # 1. mark_overlap_dirty_entity_asm must preserve AF, BC, DE, HL, IX, IY, SP
     vm.call(
-        "mark_enemies_dirty_if_overlap_asm",
+        "mark_overlap_dirty_entity_asm",
         af=0x5A3D,
         bc=0x1234,
         de=0x5678,
@@ -526,35 +526,34 @@ def test_overlap_helpers_all_8_slots_and_exact_boundaries(vm: TradAmsVM) -> None
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
 
     # Exact adjacency on X (slot 0 at x=8..12, probe at lx=12..16) -> NO overlap
-    probe = 0x9000
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-    vm.write_entity(probe, x=12, w=4, y=80, h=16, lx=12, ly=80)
-    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    vm.set_overlap_aabb(12, 4, 80, 16)
+    vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
 
     # Exact adjacency on Y (slot 0 at y=80..96, probe at ly=96..112) -> NO overlap
-    vm.write_entity(probe, x=8, w=4, y=96, h=16, lx=8, ly=96)
-    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    vm.set_overlap_aabb(8, 4, 96, 16)
+    vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
 
     # 1-byte overlap on slot 7 (x=64..68 -> probe lx=67..71, ly=95..111) -> marks bit 7 (0x80)
-    vm.write_entity(probe, x=67, w=4, y=95, h=16, lx=67, ly=95)
-    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    vm.set_overlap_aabb(67, 4, 95, 16)
+    vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x80
 
     # Multi-enemy simultaneous overlap: move slots 2, 5, 7 onto slot 0 (x=8, y=80)
     for slot in (2, 5, 7):
         vm.write_entity(pos_base + slot * 6, x=8, w=4, y=80, h=16, lx=8, ly=80)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-    vm.write_entity(probe, x=8, w=4, y=80, h=16, lx=8, ly=80)
-    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    vm.set_overlap_aabb(8, 4, 80, 16)
+    vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     # Slots 0, 2, 5, 7 -> bits (1<<0)|(1<<2)|(1<<5)|(1<<7) = 0xA5
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0xA5
 
     # Inactive slot 0 must be ignored even when overlapping
     vm.write_u8(def_base + 0, 0)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-    vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0xA4
 
     # Self-exclusion in check_other_enemy_collision_asm: slot 1 at x=16 has no other neighbor
@@ -644,11 +643,10 @@ def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
 
-    probe = 0x9000
-    vm.write_entity(probe, x=64, w=4, y=80, h=16, lx=64, ly=80)
-    t_med = vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+    vm.set_overlap_aabb(64, 4, 80, 16)
+    t_med = vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     t_chk = vm.call("check_other_enemy_collision_asm", c=0, iy=pos_base)
-    assert t_med < 1_950, f"mark_enemies_dirty_if_overlap_asm too slow: {t_med}T"
+    assert t_med < 1_950, f"mark_enemies_dirty_if_overlap_aabb_asm too slow: {t_med}T"
     assert t_chk < 1_950, f"check_other_enemy_collision_asm too slow: {t_chk}T"
 
 
@@ -728,6 +726,12 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
     ref_snaps = [_snapshot_box_vram(vm, ox, oy, 4, 16) for ox, oy in obstacles]
     assert all(any(any(row) for row in snap) for snap in ref_snaps)
+    # Adjacent slots alternate between Tradams_Obstacle_Tile and Tradams_Obstacle_Chip (IXL bit 1)
+    assert ref_snaps[0] != ref_snaps[1]
+    assert ref_snaps[1] != ref_snaps[2]
+    assert ref_snaps[2] != ref_snaps[3]
+    assert ref_snaps[0] == ref_snaps[2]
+    assert ref_snaps[1] == ref_snaps[3]
 
     # 1. Enemy bullet hits obstacle slot 1 at (32, 80): erases bullet cleanly & restores obstacle in PASS 2
     vm.write_bytes(vm.addr("enemy_hazards"), [1, 1, 0, 45, 31, 1, 31, 84, 4, 84])
@@ -779,6 +783,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     vm.call("draw_dirty_obstacles_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
     assert vm.read_box_nonzero_count(60, 140, 4, 16) > 0
+    assert _snapshot_box_vram(vm, 60, 140, 4, 16) == ref_snaps[0]
     assert vm.read_box_nonzero_count(16, 60, 4, 16) == 0
     assert _snapshot_box_vram(vm, 32, 80, 4, 16) == ref_snaps[1]
     assert _snapshot_box_vram(vm, 52, 80, 4, 16) == ref_snaps[2]

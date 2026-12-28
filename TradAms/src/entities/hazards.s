@@ -27,7 +27,6 @@
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
 .globl destroy_obstacles_near_asm
-.globl extract_entity_last_aabb_asm
 .globl _ovl_ent_lx2
 .globl _ovl_ent_ly
 
@@ -130,13 +129,15 @@ ret
 ;; enemy and sets cardinal velocity from direction A.
 ;; Input:  IY = enemy position pointer, A = direction (0=D, 1=U, 2=R, 3=L)
 ;; Output: None
+;; Preserves: IX
 ;;===============================================================================
 spawn_enemy_bullet_asm::
+    push ix
     push af
     call find_free_enemy_hazard
     jr z , _eh_slot_ok
     pop af
-    ret
+    jr _eb_done
 _eh_slot_ok:
     push hl
     pop ix
@@ -168,18 +169,20 @@ _eh_slot_ok:
 _eb_down:
     ld 1(ix) , #0
     ld 2(ix) , #4
-    ret
+    jr _eb_done
 _eb_up:
     ld 1(ix) , #0
     ld 2(ix) , #-4
-    ret
+    jr _eb_done
 _eb_right:
     ld 1(ix) , #2
     ld 2(ix) , #0
-    ret
+    jr _eb_done
 _eb_left:
     ld 1(ix) , #-2
     ld 2(ix) , #0
+_eb_done:
+    pop ix
 ret
 
 ;; Input: IY = enemy position
@@ -785,42 +788,6 @@ _imn_next:
     pop bc
     djnz _imn_loop
     xor a
-ret
-
-;;===============================================================================
-;; MARK_MINES_DIRTY_IF_OVERLAP_ASM
-;; Marks any active enemy or player mine dirty when a cleaned TEntity's last
-;; position overlaps its 2x8 footprint, so stationary mines repaint same-frame.
-;; Input:  HL = cleaned TEntity [x, w, lx, y, h, ly]
-;; Output: None
-;; Preserves: AF, BC, DE, HL, IX, IY
-;;===============================================================================
-mark_mines_dirty_if_overlap_asm::
-    push af
-    ld a  , (enemy_mines_active)
-    push hl
-    ld hl , #player_mines_active
-    or (hl)
-    pop hl
-    jr nz , _mm_active
-    pop af
-    ret
-_mm_active:
-    push bc
-    push de
-    push hl
-    push ix
-    push iy
-    ;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _mh_ly=ly, _mh_ly2=ly+h]
-    call extract_entity_last_aabb_asm
-    ld (_mh_ly) , hl
-    call _mm_scan_body
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    pop af
 ret
 
 ;;===============================================================================
