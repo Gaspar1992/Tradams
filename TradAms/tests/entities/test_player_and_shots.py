@@ -819,3 +819,221 @@ def test_capped_consumable_updates_only_bag_hud_flag(vm: TradAmsVM) -> None:
         assert vm.read_u8(hud) == 0
         assert vm.read_u8(hud + 4) == 0
 
+
+def _read_box_vram(vm: TradAmsVM, x: int, y: int, w: int, h: int) -> bytes:
+    """Read all bytes in the VRAM rectangle [x..x+w, y..y+h) row by row."""
+    return b"".join(vm.read_bytes(vm.cpc_vram_addr(x, yy), w) for yy in range(y, y + h))
+
+
+def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art(vm: TradAmsVM) -> None:
+    """Verify blink-off frames preserve frame_redraw_dirty for PASS 2 and never punch a PASS 3 cutout."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("reset_player_mines_asm")
+    vm.clear_playfield_vram()
+
+    # Place player over the center room floor-art emblem and spawn an overlapping enemy
+    ppos = vm.addr("player_position")
+    vm.write_entity(ppos, x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("actual_room"), 0)
+
+    # Spawn a Robot enemy in slot 0 overlapping the player
+    edef = vm.addr("all_defined_enemies")
+    vm.write_bytes(edef, [1, 0, 0, 1, 0])  # active=1, type=1 (ROBOT)
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.write_u8(vm.addr("active_enemy_count"), 1)
+    vm.write_u8(vm.addr("active_enemy_list"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0xFF)
+
+    # Initial room floor art + player draw
+    vm.call("draw_room_floor_art")
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("draw_player_asm")
+
+    # Configure a stationary blink-off frame (player_dash_timer == 0, cooldown & 2 != 0)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 6)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+
+    # PASS 1: clean_moved_player_asm -> redraw_room_floor_art_asm -> draw_player_early_asm
+    vm.call("clean_moved_player_asm")
+    vm.call("redraw_room_floor_art_asm")
+    vm.call("draw_player_early_asm")
+
+    assert vm.read_u8(vm.addr("frame_redraw_dirty")) == 1, "PASS 1 blink-off must leave frame_redraw_dirty=1 for PASS 2"
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0, "draw_player_early_asm must clear player_dirty_after"
+
+    # PASS 2 & PASS 3: heal floor art and redraw overlapping enemy
+    vm.call("draw_dirty_obstacles_asm")
+    vm.call("draw_stairs_asm")
+    vm.call("draw_special_room_asm")
+    vm.call("draw_objects_asm")
+    vm.call("draw_enemy_hazards_asm")
+    vm.call("draw_player_mines_asm")
+    vm.call("clean_moved_enemies_asm")
+    vm.call("redraw_room_floor_art_asm")
+    vm.call("draw_objects_asm")
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.call("draw_all_enemies_asm")
+    vm.call("draw_front_mines_asm")
+    vm.call("draw_attack_asm")
+
+    before_rpo = _read_box_vram(vm, 38, 92, 4, 16)
+    assert any(before_rpo), "Overlapping enemy and healed floor art must be visible before PASS 3 overlap check"
+
+    # End of PASS 3: redraw_player_if_enemy_overlap_asm must NOT punch a 4x16 black cutout
+    vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+    assert vm.read_u8(vm.addr("frame_redraw_dirty")) == 0
+    assert _read_box_vram(vm, 38, 92, 4, 16) == before_rpo, (
+        "PASS 3 blink-off guard must preserve overlapping enemy and floor art without erasing"
+    )
+
+    # Edge case: player_dirty_after=1 from floor heal/bullet clean with no enemy overlap on blink-off still skips erase
+    vm.call("reset_enemies_room_asm")
+    vm.call("draw_room_floor_art")
+    floor_only = _read_box_vram(vm, 38, 92, 4, 16)
+    assert any(floor_only), "Floor art must be visible under player before blink-off overlap check"
+    vm.write_u8(vm.addr("player_dirty_after"), 1)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+    assert vm.read_u8(vm.addr("frame_redraw_dirty")) == 0
+    assert _read_box_vram(vm, 38, 92, 4, 16) == floor_only
+
+    # Solid dash rendering (player_dash_timer > 0) and blink-on overlap redraws still repaint the player
+    vm.erase_box_vram(38, 92, 4, 16)
+    vm.write_u8(vm.addr("player_dash_timer"), 2)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 6)
+    vm.write_u8(vm.addr("player_dirty_after"), 1)
+    vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_box_nonzero_count(38, 92, 4, 16) > 0, "Dashing player must still repaint on overlap"
+
+    vm.erase_box_vram(38, 92, 4, 16)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 4)  # bit 1 clear -> blink-on
+    vm.write_u8(vm.addr("player_dirty_after"), 1)
+    vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_box_nonzero_count(38, 92, 4, 16) > 0, "Blink-on player must still repaint on overlap"
+
+
+def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixels(vm: TradAmsVM) -> None:
+    """Verify stationary cursor-aim turns and wall-blocked turns erase old asymmetric sprite pixels before drawing."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    vm.clear_playfield_vram()
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    action = vm.addr("actual_action")
+    aim = vm.addr("aim_action")
+    clean_dirty = vm.addr("player_clean_dirty")
+    redraw_dirty = vm.addr("frame_redraw_dirty")
+
+    # initialize_player_asm must clear player_clean_dirty
+    vm.write_u8(clean_dirty, 1)
+    vm.call("initialize_player_asm")
+    assert vm.read_u8(clean_dirty) == 0
+
+    def render_reference(facing: int) -> bytes:
+        vm.erase_box_vram(36, 92, 4, 16)
+        vm.write_entity(ppos, x=36, w=4, y=92, h=16, lx=36, ly=92)
+        vm.write_u8(vision, facing)
+        vm.write_u8(vision + 1, (facing + 1) & 3)
+        vm.write_u8(action, 0)
+        vm.write_u8(aim, 1 << facing)
+        vm.call("player_update_asm")
+        vm.call("reset_attacks_asm")
+        vm.write_u8(vm.addr("player_cooldown"), 0)
+        vm.erase_box_vram(36, 92, 4, 16)
+        vm.write_u8(redraw_dirty, 1)
+        vm.call("draw_player_asm")
+        return _read_box_vram(vm, 36, 92, 4, 16)
+
+    expected_down = render_reference(0)
+    expected_right = render_reference(2)
+    expected_left = render_reference(3)
+    assert expected_right != expected_left and expected_left != expected_down
+
+    # 1. Stationary cursor-aim turn: RIGHT (2) -> LEFT (3)
+    vm.erase_box_vram(36, 92, 4, 16)
+    vm.write_entity(ppos, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.write_u8(vision, 2)
+    vm.write_u8(vision + 1, 0)
+    vm.write_u8(action, 0)
+    vm.write_u8(aim, 0x04)  # CursorRight
+    vm.call("player_update_asm")
+    vm.call("clean_moved_player_asm")
+    vm.call("draw_player_early_asm")
+    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_right
+
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("player_cooldown"), 0)
+    vm.write_u8(redraw_dirty, 0)
+    vm.write_u8(clean_dirty, 0)
+    vm.write_u8(action, 0)
+    vm.write_u8(aim, 0x08)  # CursorLeft while standing still
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos) == 36 and vm.read_u8(ppos + 3) == 92
+    assert vm.read_u8(vision) == 3 and vm.read_u8(vision + 1) == 3
+    assert vm.read_u8(clean_dirty) == 1
+    assert vm.read_u8(redraw_dirty) == 1
+
+    vm.call("clean_moved_player_asm")
+    assert vm.read_u8(clean_dirty) == 0
+    vm.call("draw_player_early_asm")
+    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_left, (
+        "Stationary cursor-aim turn must erase old RIGHT pixels before drawing LEFT sprite"
+    )
+
+    # 2. Stationary wall-blocked turn: LEFT (3) -> RIGHT (2) blocked by obstacle at x=40
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=40, w=4, y=92, h=16)
+    vm.write_u8(redraw_dirty, 0)
+    vm.write_u8(clean_dirty, 0)
+    vm.write_u8(aim, 0)
+    vm.write_u8(action, 0x04)  # Move Right into blocking obstacle
+    vm.call("player_update_asm")
+    assert vm.read_u8(ppos) == 36 and vm.read_u8(ppos + 3) == 92, "Obstacle must keep player stationary"
+    assert vm.read_u8(vision) == 2 and vm.read_u8(vision + 1) == 2
+    assert vm.read_u8(clean_dirty) == 1
+    assert vm.read_u8(redraw_dirty) == 1
+
+    vm.call("clean_moved_player_asm")
+    assert vm.read_u8(clean_dirty) == 0
+    vm.call("draw_player_early_asm")
+    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_right, (
+        "Stationary wall-blocked turn must erase old LEFT pixels before drawing RIGHT sprite"
+    )
+
+    # 3. Stationary turn during a blink-off frame: RIGHT (2) -> DOWN (0)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 7)  # decrements to 6 in player_update_asm -> blink-off
+    vm.write_u8(redraw_dirty, 0)
+    vm.write_u8(clean_dirty, 0)
+    vm.write_u8(action, 0)
+    vm.write_u8(aim, 0x01)  # CursorDown
+    vm.call("player_update_asm")
+    vm.call("clean_moved_player_asm")
+    vm.call("draw_player_early_asm")
+    assert vm.read_u8(clean_dirty) == 0
+    assert vm.read_u8(redraw_dirty) == 1
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+    assert vm.read_box_nonzero_count(36, 92, 4, 16) == 0, "Blink-off stationary turn must erase old facing"
+
+    # Next blink-on frame renders the new DOWN facing cleanly
+    vm.write_u8(vm.addr("player_damage_cooldown"), 4)  # blink-on
+    vm.call("clean_moved_player_asm")
+    vm.call("draw_player_early_asm")
+    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_down
+
+

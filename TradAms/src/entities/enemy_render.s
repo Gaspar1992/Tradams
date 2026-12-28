@@ -39,6 +39,8 @@ enemy_draw_y_cache: .ds 8
 .globl frame_redraw_dirty
 .globl player_position
 .globl player_dirty_after
+.globl player_dash_timer
+.globl player_damage_cooldown
 .globl draw_player_asm
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
@@ -90,12 +92,20 @@ _rpo_chk_player:
 	ld  a , (player_dirty_after)
 	or  a
 	jr  nz , _rpo_force_draw
+_rpo_clear_dirty:
 	xor a
 	ld  (frame_redraw_dirty) , a
 ret
 _rpo_force_draw:
 	xor a
 	ld  (player_dirty_after) , a
+	ld  a , (player_dash_timer)
+	or  a
+	jr  nz , _rpo_do_draw
+	ld  a , (player_damage_cooldown)
+	and #2
+	jr  nz , _rpo_clear_dirty
+_rpo_do_draw:
 	ld  a , #1
 	ld  (frame_redraw_dirty) , a
 	jp  draw_player_asm
