@@ -9,7 +9,7 @@
 ;;   - Preserves player/enemy overlap integrity via
 ;;     redraw_player_if_enemy_overlap_asm and check_other_enemy_collision_asm.
 ;;   - Coordinates floor-art healing and Bloque C+ masked draws via
-;;     mark_enemy_c_dirty_asm, mark_enemies_dirty_if_overlap_asm, and
+;;     mark_enemy_c_dirty_asm, mark_enemies_dirty_if_overlap_aabb_asm, and
 ;;     mark_enemies_dirty_for_floor_mask_asm.
 ;; ============================================================================
 
@@ -668,32 +668,6 @@ _mark_enemy_c_dirty:
 	ld hl , #dirty_groups
 	set 2 , (hl)
 	pop hl
-	pop bc
-	pop af
-ret
-
-;;===============================================================================
-;; MARK_ENEMIES_DIRTY_IF_OVERLAP_ASM
-;; Input: HL = cleaned TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
-;;===============================================================================
-mark_enemies_dirty_if_overlap_asm::
-	push af
-	push bc
-	push de
-	push hl
-	push ix
-	push iy
-	;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _ovl_ly=ly, _ovl_ly2=ly+h]
-	call extract_entity_last_aabb_asm
-	ld (_ovl_ly) , hl
-	xor a
-	ld (_ovl_exclude) , a
-	call _scan_enemy_aabb_overlap_asm
-	call _commit_enemy_dirty_mask_asm
-	pop iy
-	pop ix
-	pop hl
-	pop de
 	pop bc
 	pop af
 ret

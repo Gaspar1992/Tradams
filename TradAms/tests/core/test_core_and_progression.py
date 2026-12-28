@@ -709,15 +709,12 @@ def test_tier_just_unlocked_tracks_only_tier_increment(vm: TradAmsVM) -> None:
 
 
 def test_mark_special_dirty_covers_lower_spikes_and_plates(vm: TradAmsVM) -> None:
-    """Verify mark_special_dirty_if_overlap_asm sets dirty_groups bit 0 for Y=124..148."""
-    scratch = 0x9000
-
+    """Verify mark_special_dirty_if_overlap_aabb_asm sets dirty_groups bit 0 for Y=124..148."""
     # Puzzle room (plates at Y=64 and Y=140)
     vm.write_u8(vm.addr("sr_mode"), 1)
     for ly in (124, 136, 140, 148):
         vm.write_u8(vm.addr("dirty_groups"), 0)
-        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
-        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        vm.call("mark_special_dirty_if_overlap_aabb_asm", c=ly, b=(ly + 12) & 0xFF)
         assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
             f"Expected dirty_groups bit 0 set for puzzle plate/hazard at ly={ly}"
         )
@@ -725,8 +722,7 @@ def test_mark_special_dirty_covers_lower_spikes_and_plates(vm: TradAmsVM) -> Non
     # Below lower cutoff (ly >= 156) and above upper cutoff (ly + h <= 52) remain clean
     for ly in (40, 156):
         vm.write_u8(vm.addr("dirty_groups"), 0)
-        vm.write_entity(scratch, x=18, w=4, y=ly, h=12, lx=18, ly=ly)
-        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        vm.call("mark_special_dirty_if_overlap_aabb_asm", c=ly, b=(ly + 12) & 0xFF)
         assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0, (
             f"Expected dirty_groups bit 0 clean outside hazard zone at ly={ly}"
         )
@@ -739,8 +735,7 @@ def test_mark_special_dirty_covers_lower_spikes_and_plates(vm: TradAmsVM) -> Non
     assert vm.read_u8(vm.addr("sr_mode")) == 0
     for ly in (124, 136, 148):
         vm.write_u8(vm.addr("dirty_groups"), 0)
-        vm.write_entity(scratch, x=16, w=4, y=ly, h=12, lx=16, ly=ly)
-        vm.call("mark_special_dirty_if_overlap_asm", hl=scratch)
+        vm.call("mark_special_dirty_if_overlap_aabb_asm", c=ly, b=(ly + 12) & 0xFF)
         assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0, (
             f"Expected dirty_groups bit 0 set for floor spikes at ly={ly}"
         )

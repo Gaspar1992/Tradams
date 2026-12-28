@@ -195,7 +195,7 @@ def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
 
 
 def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
-    """Verify check_other_enemy_collision_asm, mark_enemies_dirty_if_overlap_asm, and clean_moved_enemies_asm."""
+    """Verify check_other_enemy_collision_asm, mark_enemies_dirty_if_overlap_aabb_asm, and clean_moved_enemies_asm."""
     vm.call("reset_enemies_room_asm")
     vm.call("reset_player_mines_asm")
 
@@ -213,10 +213,11 @@ def test_enemy_helpers_overlap_dirty_clean_and_collision(vm: TradAmsVM) -> None:
     vm.call("check_other_enemy_collision_asm", iy=p0, c=0)
     assert vm.cpu.a != 0
 
-    # mark_enemies_dirty_if_overlap_asm sets dirty_groups bit 2 and enemy_dirty_mask
+    # mark_enemies_dirty_if_overlap_aabb_asm sets dirty_groups bit 2 and enemy_dirty_mask
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-    vm.call("mark_enemies_dirty_if_overlap_asm", hl=p0)
+    vm.set_overlap_aabb(28, 4, 90, 16)
+    vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x03) == 0x03
 

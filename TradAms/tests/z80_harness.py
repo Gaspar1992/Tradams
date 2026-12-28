@@ -135,6 +135,13 @@ class TradAmsVM:
         ly = y if ly is None else ly
         self.write_bytes(addr, [x & 0xFF, w & 0xFF, lx & 0xFF, y & 0xFF, h & 0xFF, ly & 0xFF])
 
+    def set_overlap_aabb(self, lx: int, w: int, ly: int, h: int) -> None:
+        """Populate shared AABB scratch bytes _ovl_ent_lx2.._ovl_ent_ly2 for *_aabb_asm routines."""
+        self.write_bytes(
+            self.addr("_ovl_ent_lx2"),
+            [(lx + w) & 0xFF, lx & 0xFF, ly & 0xFF, (ly + h) & 0xFF],
+        )
+
     def call(self, symbol: str, max_ticks: int = 2_000_000, **regs: int) -> int:
         """Call a Z80 routine by symbol name, verify clean stack return, return T-states used."""
         target = self.addr(symbol)
