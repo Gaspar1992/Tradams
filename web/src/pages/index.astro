@@ -199,33 +199,61 @@ const latest = allReleases[0];
           <span class="dpad-diag dpad-diag-sw" data-dpad-dir="sw" aria-hidden="true"></span>
           <span class="dpad-diag dpad-diag-se" data-dpad-dir="se" aria-hidden="true"></span>
 
-          <div class="dpad-dir dpad-dir-w" data-dpad-key="w" aria-hidden="true">
-            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+          <button
+            type="button"
+            class="dpad-dir dpad-dir-w"
+            data-dpad-key="w"
+            data-virtual-key="w"
+            aria-label="Arriba (W)"
+            aria-pressed="false"
+          >
+            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M8 3l5 6H3l5-6z" />
             </svg>
             <span class="dpad-key-label">W</span>
-          </div>
+          </button>
 
-          <div class="dpad-dir dpad-dir-s" data-dpad-key="s" aria-hidden="true">
+          <button
+            type="button"
+            class="dpad-dir dpad-dir-s"
+            data-dpad-key="s"
+            data-virtual-key="s"
+            aria-label="Abajo (S)"
+            aria-pressed="false"
+          >
             <span class="dpad-key-label">S</span>
-            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M8 13L3 7h10l-5 6z" />
             </svg>
-          </div>
+          </button>
 
-          <div class="dpad-dir dpad-dir-a" data-dpad-key="a" aria-hidden="true">
-            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+          <button
+            type="button"
+            class="dpad-dir dpad-dir-a"
+            data-dpad-key="a"
+            data-virtual-key="a"
+            aria-label="Izquierda (A)"
+            aria-pressed="false"
+          >
+            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M3 8l6-5v10L3 8z" />
             </svg>
             <span class="dpad-key-label">A</span>
-          </div>
+          </button>
 
-          <div class="dpad-dir dpad-dir-d" data-dpad-key="d" aria-hidden="true">
+          <button
+            type="button"
+            class="dpad-dir dpad-dir-d"
+            data-dpad-key="d"
+            data-virtual-key="d"
+            aria-label="Derecha (D)"
+            aria-pressed="false"
+          >
             <span class="dpad-key-label">D</span>
-            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+            <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M13 8l-6 5V3l6 5z" />
             </svg>
-          </div>
+          </button>
 
           <div class="dpad-thumb" data-dpad-thumb aria-hidden="true"></div>
         </div>
@@ -1442,10 +1470,23 @@ const latest = allReleases[0];
       align-items: center;
       justify-content: center;
       gap: 2px;
+      appearance: none;
+      -webkit-appearance: none;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      padding: 0;
+      margin: 0;
+      font: inherit;
       line-height: 1;
       color: var(--muted);
       pointer-events: none;
       transition: color 0.08s ease, text-shadow 0.08s ease;
+    }
+    .dpad-dir:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      color: #ffffff;
     }
     .dpad-dir-w {
       top: 7px;

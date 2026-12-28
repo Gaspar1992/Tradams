@@ -963,3 +963,342 @@ describe('unified 8-way sliding D-pad, multi-touch isolation, and preset bypass'
     assert.match(source, /onSyntheticEvent:\s*\(event\)\s*=>\s*\{\s*syntheticEvents\.add\(event\);/, 'Expected syntheticEvents wiring');
   });
 });
+
+function createAccessibleDpadGamepadHarness({ clickReleaseDelayMs = 20 } = {}) {
+  const rect = { left: 100, top: 100, width: 120, height: 120 };
+  const dpadTarget = new MockEventTarget();
+  const dpadClasses = new Set();
+  const capturedPointers = [];
+  const thumb = { style: { transform: 'translate(0px, 0px)' } };
+
+  const makeDirButton = (keyId) => {
+    const target = new MockEventTarget();
+    const classes = new Set();
+    const attrs = new Map([['aria-pressed', 'false']]);
+    return {
+      dataset: { dpadKey: keyId, virtualKey: keyId },
+      classes,
+      attrs,
+      classList: {
+        add(token) {
+          classes.add(token);
+        },
+        remove(token) {
+          classes.delete(token);
+        },
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    };
+  };
+
+  const makeDiagIndicator = (dir) => {
+    const classes = new Set();
+    return {
+      dataset: { dpadDir: dir },
+      classes,
+      classList: {
+        add(token) {
+          classes.add(token);
+        },
+        remove(token) {
+          classes.delete(token);
+        },
+      },
+    };
+  };
+
+  const dirButtons = {
+    w: makeDirButton('w'),
+    s: makeDirButton('s'),
+    a: makeDirButton('a'),
+    d: makeDirButton('d'),
+  };
+
+  const indicators = {
+    ...dirButtons,
+    nw: makeDiagIndicator('nw'),
+    ne: makeDiagIndicator('ne'),
+    sw: makeDiagIndicator('sw'),
+    se: makeDiagIndicator('se'),
+  };
+
+  const dpad = {
+    classes: dpadClasses,
+    capturedPointers,
+    thumb,
+    indicators,
+    classList: {
+      add(token) {
+        dpadClasses.add(token);
+      },
+      remove(token) {
+        dpadClasses.delete(token);
+      },
+    },
+    getBoundingClientRect: () => rect,
+    querySelector(selector) {
+      if (selector === '[data-dpad-thumb]') return thumb;
+      return null;
+    },
+    querySelectorAll() {
+      return Object.values(indicators);
+    },
+    setPointerCapture(pointerId) {
+      capturedPointers.push(pointerId);
+    },
+    addEventListener: dpadTarget.addEventListener.bind(dpadTarget),
+    removeEventListener: dpadTarget.removeEventListener.bind(dpadTarget),
+    dispatchEvent: dpadTarget.dispatchEvent.bind(dpadTarget),
+  };
+
+  const actionKeys = ['space', 'e', 'q', 'escape', 'c', 'm'];
+  const actionButtons = new Map();
+  for (const keyId of actionKeys) {
+    actionButtons.set(keyId, createMockButton(keyId));
+  }
+
+  const panelTarget = new MockEventTarget();
+  const panel = {
+    hidden: false,
+    querySelector(selector) {
+      if (selector === '[data-virtual-dpad]') return dpad;
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-virtual-key]') {
+        return [...Object.values(dirButtons), ...actionButtons.values()];
+      }
+      return [];
+    },
+    addEventListener: panelTarget.addEventListener.bind(panelTarget),
+    removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
+    dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
+  };
+
+  const dispatchedEvents = [];
+  const canvasTarget = {
+    dispatchEvent(event) {
+      dispatchedEvents.push(event);
+      return true;
+    },
+  };
+
+  const winTarget = new MockEventTarget();
+  const win = {
+    matchMedia: () => ({ matches: true }),
+    navigator: { maxTouchPoints: 5 },
+    addEventListener: winTarget.addEventListener.bind(winTarget),
+    removeEventListener: winTarget.removeEventListener.bind(winTarget),
+    dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
+  };
+
+  const docTarget = new MockEventTarget();
+  const doc = {
+    hidden: false,
+    addEventListener: docTarget.addEventListener.bind(docTarget),
+    removeEventListener: docTarget.removeEventListener.bind(docTarget),
+    dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
+  };
+
+  const pressStartSources = [];
+  const controller = createVirtualGamepadController({
+    panel,
+    getEventTarget: () => canvasTarget,
+    onPressStart: (source) => {
+      pressStartSources.push(source);
+    },
+    win,
+    doc,
+    storage: createMockStorage(),
+    EventCtor: MockKeyboardEvent,
+    clickReleaseDelayMs,
+  });
+
+  return {
+    dpad,
+    dirButtons,
+    actionButtons,
+    panel,
+    dispatchedEvents,
+    pressStartSources,
+    win,
+    doc,
+    controller,
+  };
+}
+
+describe('accessible keyboard and assistive-technology D-pad buttons', () => {
+  it('activates D-pad directional buttons via Enter, Space, blur, and programmatic click while syncing aria-pressed', async () => {
+    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const { dirButtons } = harness;
+
+    // Enter hold on W
+    const enterDown = createKeyEvent('keydown', 'Enter');
+    dirButtons.w.dispatchEvent(enterDown);
+    assert.equal(enterDown.defaultPrevented, true);
+    assert.equal(enterDown.propagationStopped, true);
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'true');
+    assert.equal(dirButtons.w.classes.has('is-active'), true);
+    assert.equal(dirButtons.s.attrs.get('aria-pressed'), 'false');
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['w']);
+
+    dirButtons.w.dispatchEvent(createKeyEvent('keyup', 'Enter'));
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'false');
+    assert.equal(dirButtons.w.classes.has('is-active'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Space hold on A released via blur
+    dirButtons.a.dispatchEvent(createKeyEvent('keydown', ' '));
+    assert.equal(dirButtons.a.attrs.get('aria-pressed'), 'true');
+    assert.equal(dirButtons.a.classes.has('is-active'), true);
+    dirButtons.a.dispatchEvent({ type: 'blur' });
+    assert.equal(dirButtons.a.attrs.get('aria-pressed'), 'false');
+    assert.equal(dirButtons.a.classes.has('is-active'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Programmatic click (switch / screen reader) on S
+    dirButtons.s.dispatchEvent({ type: 'click' });
+    assert.equal(dirButtons.s.attrs.get('aria-pressed'), 'true');
+    assert.equal(dirButtons.s.classes.has('is-active'), true);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['s']);
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(dirButtons.s.attrs.get('aria-pressed'), 'false');
+    assert.equal(dirButtons.s.classes.has('is-active'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Legacy 'Spacebar' on D
+    dirButtons.d.dispatchEvent(createKeyEvent('keydown', 'Spacebar'));
+    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'true');
+    dirButtons.d.dispatchEvent(createKeyEvent('keyup', 'Spacebar'));
+    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'false');
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:KeyW',
+        'keyup:KeyW',
+        'keydown:KeyA',
+        'keyup:KeyA',
+        'keydown:KeyS',
+        'keyup:KeyS',
+        'keydown:KeyD',
+        'keyup:KeyD',
+      ],
+    );
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click', 'keyboard']);
+  });
+
+  it('skips per-button pointer listeners on D-pad buttons and keeps aria-pressed synced across simultaneous pointer sliding and keyboard holds', () => {
+    const harness = createAccessibleDpadGamepadHarness();
+    const { dpad, dirButtons, actionButtons } = harness;
+
+    // Direct pointerdown on a D-pad button must NOT be handled by per-button listeners
+    const directPtr = createPointerEvent('pointerdown', 77);
+    dirButtons.w.dispatchEvent(directPtr);
+    assert.equal(directPtr.defaultPrevented, false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'false');
+
+    // Hold W via keyboard, then slide pointer to NE (W + D) on dpadEl
+    dirButtons.w.dispatchEvent(createKeyEvent('keydown', 'Enter'));
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'true');
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['w']);
+
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 195, 125));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 'w']);
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'true');
+    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'true');
+    assert.equal(dpad.indicators.ne.classes.has('is-active'), true);
+
+    // Multi-touch action button SPACE works independently alongside D-pad
+    actionButtons.get('space').dispatchEvent(createPointerEvent('pointerdown', 2));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['d', 'space', 'w']);
+    actionButtons.get('space').dispatchEvent(createPointerEvent('pointerup', 2));
+
+    // Release pointer on D-pad -> D releases, but W stays pressed because keyboard hold is still active
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 195, 125));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['w']);
+    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'false');
+    assert.equal(dirButtons.d.classes.has('is-active'), false);
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'true');
+    assert.equal(dirButtons.w.classes.has('is-active'), true);
+
+    // Release keyboard hold on W -> W finally releases
+    dirButtons.w.dispatchEvent(createKeyEvent('keyup', 'Enter'));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'false');
+    assert.equal(dirButtons.w.classes.has('is-active'), false);
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:KeyW',
+        'keydown:KeyD',
+        'keydown:Space',
+        'keyup:Space',
+        'keyup:KeyD',
+        'keyup:KeyW',
+      ],
+    );
+  });
+
+  it('resets aria-pressed to false on all D-pad directional buttons on releaseAllKeys / hide', () => {
+    const harness = createAccessibleDpadGamepadHarness();
+    const { dpad, dirButtons } = harness;
+
+    dirButtons.w.dispatchEvent(createKeyEvent('keydown', ' '));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 5, 195, 160));
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'true');
+    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'true');
+
+    harness.controller.setVisible(false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(dirButtons.w.attrs.get('aria-pressed'), 'false');
+    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'false');
+    assert.equal(dirButtons.w.classes.has('is-active'), false);
+    assert.equal(dirButtons.d.classes.has('is-active'), false);
+  });
+
+  it('renders four native accessible directional buttons inside [data-virtual-dpad] in index.astro', () => {
+    const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const dpadStart = source.indexOf('data-virtual-dpad');
+    const actionPadStart = source.indexOf('class="action-pad"');
+    assert.ok(dpadStart !== -1 && actionPadStart > dpadStart, 'Expected [data-virtual-dpad] before .action-pad');
+
+    const dpadMarkup = source.slice(dpadStart, actionPadStart);
+    const expectedButtons = [
+      { key: 'w', label: 'Arriba (W)' },
+      { key: 's', label: 'Abajo (S)' },
+      { key: 'a', label: 'Izquierda (A)' },
+      { key: 'd', label: 'Derecha (D)' },
+    ];
+
+    for (const { key, label } of expectedButtons) {
+      const btnMatch = dpadMarkup.match(
+        new RegExp(`<button\\b[^>]*data-dpad-key="${key}"[^>]*>`, 's'),
+      );
+      assert.ok(btnMatch, `Expected native <button> for data-dpad-key="${key}"`);
+      const openTag = btnMatch[0];
+      assert.match(openTag, /type="button"/, `Expected type="button" on ${key}`);
+      assert.match(openTag, new RegExp(`data-virtual-key="${key}"`), `Expected data-virtual-key="${key}"`);
+      assert.match(openTag, new RegExp(`aria-label="${label.replace(/[()]/g, '\\$&')}"`), `Expected aria-label="${label}"`);
+      assert.match(openTag, /aria-pressed="false"/, `Expected aria-pressed="false" on ${key}`);
+      assert.doesNotMatch(openTag, /aria-hidden="true"/, `Directional button ${key} must not be aria-hidden`);
+    }
+
+    const arrowSvgs = dpadMarkup.match(/<svg class="dpad-arrow"[^>]*>/g) ?? [];
+    assert.equal(arrowSvgs.length, 4, 'Expected 4 directional arrow SVGs');
+    for (const svgTag of arrowSvgs) {
+      assert.match(svgTag, /aria-hidden="true"/, 'Expected decorative .dpad-arrow SVG to be aria-hidden="true"');
+    }
+  });
+});
+
