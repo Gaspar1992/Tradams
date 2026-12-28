@@ -125,7 +125,17 @@ describe('guideCatalog.ts sync with TradAms/src/entities/item_pools.s', () => {
     );
 
     assert.ok(layoutSrc.includes('href={`${base}/guide`}'), 'BaseLayout.astro missing /guide link');
-    assert.ok(indexSrc.includes('href={`${base}/guide`}'), 'index.astro toolbar missing /guide link');
+    assert.ok(indexSrc.includes('id="btn-guide"'), 'index.astro toolbar missing #btn-guide drawer trigger');
+    const drawerSrc = readFileSync(
+      resolve(repoRoot, 'web', 'src', 'components', 'GuideDrawer.astro'),
+      'utf8',
+    );
+    assert.ok(
+      drawerSrc.includes('href={`${base}/guide`}') &&
+        drawerSrc.includes('target="_blank"') &&
+        drawerSrc.includes('rel="noopener noreferrer"'),
+      'GuideDrawer.astro missing new-tab /guide link with rel="noopener noreferrer"',
+    );
   });
 
   it('uses accessible control borders, global focus ring, and semantic figure markup on guide.astro', () => {
