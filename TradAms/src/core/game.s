@@ -156,7 +156,7 @@ code_input_buf::    .db #0 , #0 , #0 , #0 , #99
 code_input_len::    .db #0
 
 ;; 4 secret tier codes (CharSet indices: A=1..Z=26, 0=27..9=36)
-SECRET_CODES_TABLE:
+SECRET_CODES_TABLE::
     .db #20 , #28 , #18 , #31 , #1      ;; T1R4 -> Tier 1
     .db #20 , #29 , #18 , #35 , #2      ;; T2R8 -> Tier 2
     .db #20 , #30 , #28 , #29 , #3      ;; T312 -> Tier 3
