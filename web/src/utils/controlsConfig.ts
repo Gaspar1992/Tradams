@@ -5,6 +5,7 @@ import {
   writeStorageItem,
   type StorageLike,
 } from './storage.ts';
+import { t, type Locale } from './i18n.ts';
 
 export type ActionId =
   | 'up'
@@ -91,67 +92,67 @@ function toEmulatorKeySpec(spec: CpcKeySpec): EmulatorKeySpec {
 export const ACTIONS: readonly ActionDefinition[] = [
   {
     id: 'up',
-    label: 'Arriba',
+    label: t('action.up', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.w),
   },
   {
     id: 'down',
-    label: 'Abajo',
+    label: t('action.down', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.s),
   },
   {
     id: 'left',
-    label: 'Izquierda',
+    label: t('action.left', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.a),
   },
   {
     id: 'right',
-    label: 'Derecha',
+    label: t('action.right', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.d),
   },
   {
     id: 'shoot',
-    label: 'Disparar',
+    label: t('action.shoot', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.space),
   },
   {
     id: 'shootUp',
-    label: 'Disparar arriba',
+    label: t('action.shootUp', 'es'),
     target: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38, normalizedKey: 'ArrowUp' },
   },
   {
     id: 'shootDown',
-    label: 'Disparar abajo',
+    label: t('action.shootDown', 'es'),
     target: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, normalizedKey: 'ArrowDown' },
   },
   {
     id: 'shootLeft',
-    label: 'Disparar izquierda',
+    label: t('action.shootLeft', 'es'),
     target: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37, normalizedKey: 'ArrowLeft' },
   },
   {
     id: 'shootRight',
-    label: 'Disparar derecha',
+    label: t('action.shootRight', 'es'),
     target: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, normalizedKey: 'ArrowRight' },
   },
   {
     id: 'mine',
-    label: 'Colocar mina',
+    label: t('action.mine', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.e),
   },
   {
     id: 'dash',
-    label: 'Dash defensivo',
+    label: t('action.dash', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.q),
   },
   {
     id: 'pause',
-    label: 'Pausa & minimapa',
+    label: t('action.pause', 'es'),
     target: toEmulatorKeySpec(CPC_KEYS.escape),
   },
   {
     id: 'mute',
-    label: 'Silenciar audio',
+    label: t('action.mute', 'es'),
     target: { key: 'm', code: 'KeyM', keyCode: 77, normalizedKey: 'M' },
   },
 ] as const;
@@ -160,31 +161,8 @@ export const ACTION_BY_ID: Readonly<Record<ActionId, ActionDefinition>> = Object
   ACTIONS.map((action) => [action.id, action]),
 ) as Record<ActionId, ActionDefinition>;
 
-const LOCALIZED_ACTION_LABELS: Readonly<Record<'es' | 'en', Readonly<Record<ActionId, string>>>> = {
-  es: {
-    up: 'Arriba',
-    down: 'Abajo',
-    left: 'Izquierda',
-    right: 'Derecha',
-    shoot: 'Disparar',
-    mine: 'Colocar mina',
-    dash: 'Dash defensivo',
-    pause: 'Pausa & minimapa',
-  },
-  en: {
-    up: 'Up',
-    down: 'Down',
-    left: 'Left',
-    right: 'Right',
-    shoot: 'Shoot',
-    mine: 'Place mine',
-    dash: 'Defensive dash',
-    pause: 'Pause & minimap',
-  },
-};
-
-export function getActionLabel(actionId: ActionId, locale: 'es' | 'en' = 'es'): string {
-  return LOCALIZED_ACTION_LABELS[locale]?.[actionId] ?? ACTION_BY_ID[actionId].label;
+export function getActionLabel(actionId: ActionId, locale: Locale = 'es'): string {
+  return t(`action.${actionId}`, locale);
 }
 
 const NATIVE_EMULATOR_KEYS = new Set<string>(ACTIONS.map((action) => action.target.normalizedKey));

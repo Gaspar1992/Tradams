@@ -180,9 +180,14 @@ const ES_TRANSLATIONS = {
   'action.left': 'Izquierda',
   'action.right': 'Derecha',
   'action.shoot': 'Disparar',
+  'action.shootUp': 'Disparar arriba',
+  'action.shootDown': 'Disparar abajo',
+  'action.shootLeft': 'Disparar izquierda',
+  'action.shootRight': 'Disparar derecha',
   'action.mine': 'Colocar mina',
   'action.dash': 'Dash defensivo',
   'action.pause': 'Pausa & minimapa',
+  'action.mute': 'Silenciar audio',
 
   // Recovery panels & runtime feedback
   'recovery.retry': 'Reintentar carga',
@@ -407,9 +412,14 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'action.left': 'Left',
   'action.right': 'Right',
   'action.shoot': 'Shoot',
+  'action.shootUp': 'Shoot up',
+  'action.shootDown': 'Shoot down',
+  'action.shootLeft': 'Shoot left',
+  'action.shootRight': 'Shoot right',
   'action.mine': 'Place mine',
   'action.dash': 'Defensive dash',
   'action.pause': 'Pause & minimap',
+  'action.mute': 'Mute audio',
 
   // Recovery panels & runtime feedback
   'recovery.retry': 'Retry loading',
