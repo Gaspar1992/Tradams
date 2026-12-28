@@ -133,7 +133,7 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
 
     assert.match(
       layoutSource,
-      /<a href=\{`\$\{base\}\/guide`\}[^>]*data-nav-guide>Guía<\/a>/,
+      /<a href=\{`\$\{base\}\/guide`\}[^>]*data-nav-guide[^>]*>Guía<\/a>/,
       'Expected data-nav-guide hook on header Guía link in BaseLayout.astro',
     );
     assert.match(
