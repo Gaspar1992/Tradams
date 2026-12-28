@@ -23,8 +23,8 @@
 .include "src/world/room_constants.inc"
 .include "src/entities/enemy_constants.inc"
 
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSprite_asm
+.globl fast_get_screen_ptr_asm
+.globl draw_sprite_at_asm
 .globl cpct_drawSolidBox_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl draw_room_tile
@@ -253,32 +253,28 @@ _fa_corner_tl_top:
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TL
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_corner_tr_top:
 	ld c  , #70
 	ld b  , #44
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TR
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_corner_bl:
 	ld c  , #6
 	ld b  , #170
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TL
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_corner_br:
 	ld c  , #70
 	ld b  , #170
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TR
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_traces_h:
 	ld c  , #10
 	ld b  , #108
@@ -291,8 +287,7 @@ _fa_traces_h:
 	ld e  , #10
 	ld d  , #1
 	ld a  , #0xF0
-	call _dr_box
-ret
+	jp _dr_box
 _fa_traces_v:
 	ld c  , #39
 	ld b  , #46
@@ -305,8 +300,7 @@ _fa_traces_v:
 	ld e  , #1
 	ld d  , #14
 	ld a  , #0x80
-	call _dr_box
-ret
+	jp _dr_box
 
 _fa_emblem:
 	ld a  , (set_stairs)
@@ -323,46 +317,33 @@ _fa_emblem:
 	ld e  , #6
 	ld d  , #12
 	ld hl , #EMBLEM_CPU_SOCKET
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_object:
 	ld c  , #39
 	ld b  , #88
 	ld e  , #6
 	ld d  , #6
 	ld hl , #EMBLEM_PEDESTAL
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_boss:
 	ld c  , #38
 	ld b  , #100
 	ld e  , #4
 	ld d  , #12
 	ld hl , #EMBLEM_BOSS_SKULL
-	call _dr_spr
-ret
+	jp _dr_spr
 
 _dr_box:
 	push af
 	push de
-	ld de , #Screen_Start
-	call cpct_getScreenPtr_asm
+	call fast_get_screen_ptr_asm
 	ex de , hl
 	pop bc
 	pop af
-	call cpct_drawSolidBox_asm
-ret
+	jp cpct_drawSolidBox_asm
 
 _dr_spr:
-	push hl
-	push de
-	ld de , #Screen_Start
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop bc
-	pop hl
-	call cpct_drawSprite_asm
-ret
+	jp draw_sprite_at_asm
 
 ;;===============================================================================
 ;; UPDATE_WALL_HARDWARE_ASM

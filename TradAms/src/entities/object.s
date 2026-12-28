@@ -1099,6 +1099,7 @@ _mod_loop:
     ld hl , #all_objects_price
     call get_indexed_ptr_asm
     ld a  , (hl)
+    ld b  , a                   ;; Cache price byte for Y overlap check
     or a
     jr z  , _mod_x_chk
     ld a  , e
@@ -1116,11 +1117,8 @@ _mod_x_chk:
     cp 0(iy)
     jr c  , _mod_no_hit
     ;; Check Y overlap (include +12 lines if priced for price tag below sprite)
-    ld a  , c
-    ld hl , #all_objects_price
-    call get_indexed_ptr_asm
     ld d  , 4(iy)               ;; D = oh
-    ld a  , (hl)
+    ld a  , b                   ;; Reuse cached price byte
     or a
     jr z  , _mod_y_chk
     ld a  , d

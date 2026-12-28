@@ -137,6 +137,7 @@ enemy_attack_timer::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_spawn_grace::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_dirty_mask:: .db #0xFF
 enemy_clean_mask:: .db #0
+enemy_masked_draw_mask:: .db #0
 ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask::    .db #0
 DIR_TO_ROBOT_STATE::.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
@@ -864,6 +865,7 @@ _loop_reset_ai_mod:
 	ld (enemy_hidden_mask) , a
 	ld (enemy_dirty_mask) , a
 	ld (enemy_clean_mask) , a
+	ld (enemy_masked_draw_mask) , a
 	ld (active_enemy_count) , a
 	ld (active_enemy_mask) , a
 	ld a  , #1
