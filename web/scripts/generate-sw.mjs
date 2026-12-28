@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const CACHE_PREFIX = 'tradams-precache-';
+export const PRECACHE_CONCURRENCY = 4;
 export const RVMPLAYER_CDN_URL =
   'https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js';
 
@@ -54,13 +55,56 @@ export function getLatestReleaseVersion(releasesDir) {
   return bestVersion;
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractReferencedAstroAssets(indexHtml, normalizedBase) {
+  const referenced = new Set();
+  const astroPrefix = escapeRegExp(`${normalizedBase}_astro/`);
+  const regex = new RegExp(`${astroPrefix}([^"'?#\\s<>]+\\.(?:css|js))`, 'gi');
+  let match;
+  while ((match = regex.exec(indexHtml)) !== null) {
+    referenced.add(match[1]);
+  }
+  return referenced;
+}
+
+function collectTransitiveAstroJsImports(astroAssetsDir, initialFiles, availableFilesSet) {
+  const collected = new Set(initialFiles);
+  const queue = [...initialFiles].filter((name) => name.endsWith('.js'));
+  const importRegex = /(?:from|import)\s*["']\.\/([^"'?#\s]+\.js)["']/g;
+
+  while (queue.length > 0) {
+    const fileName = queue.shift();
+    const fullPath = join(astroAssetsDir, fileName);
+    if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
+      continue;
+    }
+    const source = readFileSync(fullPath, 'utf8');
+    importRegex.lastIndex = 0;
+    let match;
+    while ((match = importRegex.exec(source)) !== null) {
+      const dep = match[1];
+      if (availableFilesSet.has(dep) && !collected.has(dep)) {
+        collected.add(dep);
+        queue.push(dep);
+      }
+    }
+  }
+
+  return collected;
+}
+
 export function collectPrecacheManifest(distDir, basePath = '/Tradams/') {
   const normalizedBase = normalizeBasePath(basePath);
   const appShellUrls = [normalizedBase];
   const hashedFilePaths = [];
 
   const indexHtmlPath = join(distDir, 'index.html');
+  let indexHtml = '';
   if (existsSync(indexHtmlPath)) {
+    indexHtml = readFileSync(indexHtmlPath, 'utf8');
     hashedFilePaths.push(indexHtmlPath);
   }
 
@@ -75,15 +119,33 @@ export function collectPrecacheManifest(distDir, basePath = '/Tradams/') {
   const astroAssetsDir = join(distDir, '_astro');
   if (existsSync(astroAssetsDir)) {
     const builtFiles = readdirSync(astroAssetsDir)
-      .filter((name) => name.endsWith('.css') || name.endsWith('.js'))
+      .filter((name) => (name.endsWith('.css') || name.endsWith('.js')) && statSync(join(astroAssetsDir, name)).isFile())
       .sort();
 
-    for (const fileName of builtFiles) {
+    const availableFilesSet = new Set(builtFiles);
+    const referencedInIndex = indexHtml
+      ? [...extractReferencedAstroAssets(indexHtml, normalizedBase)].filter((name) =>
+          availableFilesSet.has(name),
+        )
+      : [];
+
+    const referencedWithDeps =
+      referencedInIndex.length > 0
+        ? collectTransitiveAstroJsImports(
+            astroAssetsDir,
+            referencedInIndex,
+            availableFilesSet,
+          )
+        : null;
+
+    const selectedFiles = referencedWithDeps
+      ? builtFiles.filter((name) => referencedWithDeps.has(name))
+      : builtFiles;
+
+    for (const fileName of selectedFiles) {
       const fullPath = join(astroAssetsDir, fileName);
-      if (statSync(fullPath).isFile()) {
-        appShellUrls.push(`${normalizedBase}_astro/${fileName}`);
-        hashedFilePaths.push(fullPath);
-      }
+      appShellUrls.push(`${normalizedBase}_astro/${fileName}`);
+      hashedFilePaths.push(fullPath);
     }
   }
 
@@ -130,6 +192,7 @@ const INDEX_URL = ${JSON.stringify(normalizedBase)};
 const SW_PATH = ${JSON.stringify(`${normalizedBase}sw.js`)};
 const DISK_URL = ${JSON.stringify(diskUrl)};
 const CDN_URL = ${JSON.stringify(cdnUrl)};
+const PRECACHE_CONCURRENCY = ${PRECACHE_CONCURRENCY};
 const APP_SHELL_URLS = ${JSON.stringify(appShellUrls, null, 2)};
 const STATIC_PRECACHED_PATHS = new Set([...APP_SHELL_URLS, DISK_URL]);
 
@@ -141,8 +204,13 @@ function isValidCorsResponse(response) {
   return Boolean(response && response.ok && response.type === 'cors');
 }
 
+function isImmutableAssetUrl(url) {
+  return typeof url === 'string' && url.startsWith(\`\${BASE_PATH}_astro/\`);
+}
+
 async function precacheSameOriginUrl(cache, url) {
-  const response = await fetch(url, { cache: 'reload' });
+  const cacheMode = isImmutableAssetUrl(url) ? 'default' : 'reload';
+  const response = await fetch(url, { cache: cacheMode });
   if (!isValidSameOriginResponse(response)) {
     throw new Error(\`Failed to precache \${url}: HTTP \${response ? response.status : 'network'}\`);
   }
@@ -150,7 +218,7 @@ async function precacheSameOriginUrl(cache, url) {
 }
 
 async function precacheCorsUrl(cache, url) {
-  const response = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'reload' });
+  const response = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'default' });
   if (!isValidCorsResponse(response)) {
     throw new Error(
       \`Failed to precache CORS asset \${url}: status=\${response ? response.status : 'network'} type=\${response ? response.type : 'unknown'}\`,
@@ -159,15 +227,49 @@ async function precacheCorsUrl(cache, url) {
   await cache.put(url, response);
 }
 
+async function runWithConcurrency(items, concurrency, worker) {
+  if (items.length === 0) {
+    return;
+  }
+  let nextIndex = 0;
+  let firstError = null;
+  const workerCount = Math.min(concurrency, items.length);
+
+  async function runWorker() {
+    while (!firstError && nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      try {
+        await worker(items[index]);
+      } catch (err) {
+        if (!firstError) {
+          firstError = err;
+        }
+        return;
+      }
+    }
+  }
+
+  const workers = [];
+  for (let i = 0; i < workerCount; i += 1) {
+    workers.push(runWorker());
+  }
+  await Promise.all(workers);
+  if (firstError) {
+    throw firstError;
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      for (const url of APP_SHELL_URLS) {
-        await precacheSameOriginUrl(cache, url);
-      }
-      await precacheSameOriginUrl(cache, DISK_URL);
-      await precacheCorsUrl(cache, CDN_URL);
+      const precacheTasks = [
+        ...APP_SHELL_URLS.map((url) => () => precacheSameOriginUrl(cache, url)),
+        () => precacheSameOriginUrl(cache, DISK_URL),
+        () => precacheCorsUrl(cache, CDN_URL),
+      ];
+      await runWithConcurrency(precacheTasks, PRECACHE_CONCURRENCY, (task) => task());
       await self.skipWaiting();
     })(),
   );
@@ -210,7 +312,7 @@ async function handleNavigationRequest(request, pathname) {
     const networkResponse = await fetch(request);
     if (isValidSameOriginResponse(networkResponse)) {
       await cache.put(pathname, networkResponse.clone());
-      if (pathname === INDEX_URL || pathname === \`\${BASE_PATH}index.html\`) {
+      if (pathname === \`\${BASE_PATH}index.html\`) {
         await cache.put(INDEX_URL, networkResponse.clone());
       }
     }

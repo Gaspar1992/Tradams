@@ -7,7 +7,9 @@ import vm from 'node:vm';
 
 import {
   CACHE_PREFIX,
+  PRECACHE_CONCURRENCY,
   RVMPLAYER_CDN_URL,
+  collectPrecacheManifest,
   generateServiceWorker,
 } from '../scripts/generate-sw.mjs';
 import {
@@ -19,12 +21,14 @@ const baseLayoutPath = new URL('../src/layouts/BaseLayout.astro', import.meta.ur
 
 function createMockCacheStorage(initialCaches = {}) {
   const store = new Map();
+  const putCalls = [];
   for (const [name, entries] of Object.entries(initialCaches)) {
     store.set(name, new Map(Object.entries(entries)));
   }
 
   return {
     store,
+    putCalls,
     async open(name) {
       if (!store.has(name)) {
         store.set(name, new Map());
@@ -33,6 +37,7 @@ function createMockCacheStorage(initialCaches = {}) {
       return {
         async put(reqOrUrl, response) {
           const key = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+          putCalls.push({ cacheName: name, key });
           bucket.set(key, response);
         },
         async match(reqOrUrl) {
@@ -315,6 +320,270 @@ describe('generateServiceWorker and sw.js runtime behavior', () => {
       await assert.rejects(() => runtime.dispatchLifecycle('install'), /Failed to precache CORS asset/);
       const bucket = mockCaches.store.get(generated.cacheName);
       assert.equal(bucket?.has(RVMPLAYER_CDN_URL) ?? false, false);
+      assert.equal(runtime.skipWaitingCalled, false);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('scopes _astro precache manifest to index.html and transitive JS imports while falling back when unreferenced', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-scope-'));
+    try {
+      mkdirSync(join(tempDir, '_astro'), { recursive: true });
+      writeFileSync(
+        join(tempDir, 'index.html'),
+        `<!doctype html><html><head>
+          <link rel="stylesheet" href="/Tradams/_astro/index.abc123.css">
+          <script type="module" src="/Tradams/_astro/index.def456.js"></script>
+        </head><body>TradAms</body></html>`,
+      );
+      writeFileSync(join(tempDir, 'site.webmanifest'), '{"name":"TradAms"}');
+      writeFileSync(join(tempDir, '_astro', 'index.abc123.css'), 'body{color:#fff}');
+      writeFileSync(
+        join(tempDir, '_astro', 'index.def456.js'),
+        'import { t } from "./shared.i18n.js"; console.log(t);',
+      );
+      writeFileSync(join(tempDir, '_astro', 'shared.i18n.js'), 'export const t = "ok";');
+      writeFileSync(join(tempDir, '_astro', 'guide.sec111.css'), '.guide{}');
+      writeFileSync(join(tempDir, '_astro', 'releases.sec222.js'), 'console.log("releases");');
+
+      const scoped = collectPrecacheManifest(tempDir, '/Tradams/');
+      assert.ok(scoped.appShellUrls.includes('/Tradams/_astro/index.abc123.css'));
+      assert.ok(scoped.appShellUrls.includes('/Tradams/_astro/index.def456.js'));
+      assert.ok(scoped.appShellUrls.includes('/Tradams/_astro/shared.i18n.js'));
+      assert.equal(scoped.appShellUrls.includes('/Tradams/_astro/guide.sec111.css'), false);
+      assert.equal(scoped.appShellUrls.includes('/Tradams/_astro/releases.sec222.js'), false);
+
+      // Modifying an excluded secondary-page asset does not alter buildHash
+      writeFileSync(join(tempDir, '_astro', 'guide.sec111.css'), '.guide{color:red}');
+      const afterExcludedEdit = collectPrecacheManifest(tempDir, '/Tradams/');
+      assert.equal(afterExcludedEdit.buildHash, scoped.buildHash);
+
+      // Modifying an included asset does alter buildHash
+      writeFileSync(join(tempDir, '_astro', 'index.abc123.css'), 'body{color:#000}');
+      const afterIncludedEdit = collectPrecacheManifest(tempDir, '/Tradams/');
+      assert.notEqual(afterIncludedEdit.buildHash, scoped.buildHash);
+
+      // Minimal index.html without /_astro/ references falls back to all dist/_astro/ files
+      writeFileSync(join(tempDir, 'index.html'), '<html><body>minimal</body></html>');
+      const fallback = collectPrecacheManifest(tempDir, '/Tradams/');
+      assert.ok(fallback.appShellUrls.includes('/Tradams/_astro/index.abc123.css'));
+      assert.ok(fallback.appShellUrls.includes('/Tradams/_astro/guide.sec111.css'));
+      assert.ok(fallback.appShellUrls.includes('/Tradams/_astro/releases.sec222.js'));
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses cache: default for immutable _astro assets and versioned CDN, and cache: reload for mutable paths', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-cache-mode-'));
+    try {
+      mkdirSync(join(tempDir, '_astro'), { recursive: true });
+      writeFileSync(
+        join(tempDir, 'index.html'),
+        `<link rel="stylesheet" href="/Tradams/_astro/index.111.css">
+         <script type="module" src="/Tradams/_astro/index.222.js"></script>`,
+      );
+      writeFileSync(join(tempDir, 'site.webmanifest'), '{}');
+      writeFileSync(join(tempDir, 'favicon.svg'), '<svg/>');
+      writeFileSync(join(tempDir, '_astro', 'index.111.css'), 'body{}');
+      writeFileSync(join(tempDir, '_astro', 'index.222.js'), 'export {};');
+      writeFileSync(join(tempDir, 'TradAms.dsk'), Buffer.from('DSK'));
+
+      const generated = generateServiceWorker({
+        distDir: tempDir,
+        basePath: '/Tradams/',
+        cacheVersionOverride: 'v1.7.0-cachemode',
+      });
+      const swSource = readFileSync(generated.swOutputPath, 'utf8');
+      const mockCaches = createMockCacheStorage();
+      const recordedInits = new Map();
+
+      const runtime = evaluateServiceWorker(swSource, {
+        caches: mockCaches,
+        fetchImpl: async (url, init = {}) => {
+          recordedInits.set(url, init);
+          if (url === RVMPLAYER_CDN_URL) {
+            return makeResponse('cdn', { type: 'cors' });
+          }
+          return makeResponse('ok', { type: 'basic' });
+        },
+      });
+
+      await runtime.dispatchLifecycle('install');
+
+      assert.equal(recordedInits.get('/Tradams/')?.cache, 'reload');
+      assert.equal(recordedInits.get('/Tradams/site.webmanifest')?.cache, 'reload');
+      assert.equal(recordedInits.get('/Tradams/favicon.svg')?.cache, 'reload');
+      assert.equal(recordedInits.get('/Tradams/TradAms.dsk')?.cache, 'reload');
+      assert.equal(recordedInits.get('/Tradams/_astro/index.111.css')?.cache, 'default');
+      assert.equal(recordedInits.get('/Tradams/_astro/index.222.js')?.cache, 'default');
+      assert.deepEqual({ ...recordedInits.get(RVMPLAYER_CDN_URL) }, {
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'default',
+      });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('precaches in bounded parallel batches and cuts install latency from N*latency to ceil(N/concurrency)*latency', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-bench-'));
+    try {
+      mkdirSync(join(tempDir, '_astro'), { recursive: true });
+      writeFileSync(join(tempDir, 'index.html'), '<html></html>');
+      writeFileSync(join(tempDir, 'site.webmanifest'), '{}');
+      writeFileSync(join(tempDir, 'favicon.svg'), '<svg/>');
+      writeFileSync(join(tempDir, 'favicon-32x32.png'), 'png');
+      writeFileSync(join(tempDir, 'apple-touch-icon.png'), 'png');
+      writeFileSync(join(tempDir, 'icon-192.png'), 'png');
+      writeFileSync(join(tempDir, 'icon-512.png'), 'png');
+      writeFileSync(join(tempDir, '_astro', 'chunk1.aaa.css'), 'a{}');
+      writeFileSync(join(tempDir, '_astro', 'chunk2.bbb.js'), 'export {};');
+      writeFileSync(join(tempDir, '_astro', 'chunk3.ccc.js'), 'export {};');
+      writeFileSync(join(tempDir, 'TradAms.dsk'), Buffer.from('DSK'));
+
+      const generated = generateServiceWorker({
+        distDir: tempDir,
+        basePath: '/Tradams/',
+        cacheVersionOverride: 'v1.7.0-bench',
+      });
+      const swSource = readFileSync(generated.swOutputPath, 'utf8');
+      const mockCaches = createMockCacheStorage();
+
+      const totalTasks = generated.appShellUrls.length + 2; // + DISK_URL + CDN_URL (12 total)
+      const latencyMs = 25;
+      let inFlight = 0;
+      let maxInFlight = 0;
+
+      const runtime = evaluateServiceWorker(swSource, {
+        caches: mockCaches,
+        fetchImpl: async (url) => {
+          inFlight += 1;
+          if (inFlight > maxInFlight) {
+            maxInFlight = inFlight;
+          }
+          await new Promise((resolve) => setTimeout(resolve, latencyMs));
+          inFlight -= 1;
+          if (url === RVMPLAYER_CDN_URL) {
+            return makeResponse('cdn', { type: 'cors' });
+          }
+          return makeResponse(`asset:${url}`, { type: 'basic' });
+        },
+      });
+
+      const start = performance.now();
+      await runtime.dispatchLifecycle('install');
+      const elapsedMs = performance.now() - start;
+
+      const expectedSequentialMs = totalTasks * latencyMs;
+      const expectedParallelWaves = Math.ceil(totalTasks / PRECACHE_CONCURRENCY);
+      const expectedParallelMinMs = expectedParallelWaves * latencyMs * 0.8;
+
+      assert.ok(PRECACHE_CONCURRENCY >= 4 && PRECACHE_CONCURRENCY <= 6);
+      assert.equal(maxInFlight, PRECACHE_CONCURRENCY);
+      assert.ok(
+        elapsedMs >= expectedParallelMinMs,
+        `Expected at least ${expectedParallelMinMs}ms for ${expectedParallelWaves} waves, got ${elapsedMs.toFixed(1)}ms`,
+      );
+      assert.ok(
+        elapsedMs < expectedSequentialMs * 0.6,
+        `Expected parallel install (< ${(expectedSequentialMs * 0.6).toFixed(1)}ms), got ${elapsedMs.toFixed(1)}ms (sequential would be ~${expectedSequentialMs}ms)`,
+      );
+      assert.equal(runtime.skipWaitingCalled, true);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects install atomically before skipWaiting when a same-origin asset fails under parallel precaching', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-atomic-'));
+    try {
+      mkdirSync(join(tempDir, '_astro'), { recursive: true });
+      writeFileSync(join(tempDir, 'index.html'), '<html></html>');
+      writeFileSync(join(tempDir, 'site.webmanifest'), '{}');
+      writeFileSync(join(tempDir, '_astro', 'ok.111.js'), 'export {};');
+      writeFileSync(join(tempDir, '_astro', 'bad.222.js'), 'export {};');
+
+      const generated = generateServiceWorker({
+        distDir: tempDir,
+        basePath: '/Tradams/',
+        cacheVersionOverride: 'v1.7.0-atomic',
+      });
+      const swSource = readFileSync(generated.swOutputPath, 'utf8');
+      const mockCaches = createMockCacheStorage();
+
+      const runtime = evaluateServiceWorker(swSource, {
+        caches: mockCaches,
+        fetchImpl: async (url) => {
+          if (url === '/Tradams/_astro/bad.222.js') {
+            return makeResponse('error', { status: 500, type: 'basic' });
+          }
+          if (url === RVMPLAYER_CDN_URL) {
+            return makeResponse('cdn', { type: 'cors' });
+          }
+          return makeResponse('ok', { type: 'basic' });
+        },
+      });
+
+      await assert.rejects(() => runtime.dispatchLifecycle('install'), /Failed to precache \/Tradams\/_astro\/bad\.222\.js: HTTP 500/);
+      assert.equal(runtime.skipWaitingCalled, false);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes INDEX_URL once on root navigation and aliases INDEX_URL only on /index.html navigation', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'tradams-sw-nav-'));
+    try {
+      writeFileSync(join(tempDir, 'index.html'), '<html>portal</html>');
+      const generated = generateServiceWorker({
+        distDir: tempDir,
+        basePath: '/Tradams/',
+        cacheVersionOverride: 'v1.7.0-nav',
+      });
+      const swSource = readFileSync(generated.swOutputPath, 'utf8');
+      const mockCaches = createMockCacheStorage();
+
+      const runtime = evaluateServiceWorker(swSource, {
+        caches: mockCaches,
+        fetchImpl: async (reqOrUrl) => {
+          const url = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+          if (url === RVMPLAYER_CDN_URL) {
+            return makeResponse('cdn', { type: 'cors' });
+          }
+          return makeResponse(`html:${url}`, { type: 'basic' });
+        },
+      });
+
+      // Root navigation: /Tradams/ -> exactly 1 cache.put
+      mockCaches.putCalls.length = 0;
+      const rootNav = runtime.dispatchFetch({
+        method: 'GET',
+        mode: 'navigate',
+        url: 'https://gaspar1992.github.io/Tradams/',
+      });
+      assert.equal(rootNav.responded, true);
+      await rootNav.responsePromise;
+      assert.deepEqual(
+        mockCaches.putCalls.map((c) => c.key),
+        ['/Tradams/'],
+      );
+
+      // Explicit /Tradams/index.html navigation -> writes both /Tradams/index.html and /Tradams/ alias
+      mockCaches.putCalls.length = 0;
+      const indexHtmlNav = runtime.dispatchFetch({
+        method: 'GET',
+        mode: 'navigate',
+        url: 'https://gaspar1992.github.io/Tradams/index.html',
+      });
+      assert.equal(indexHtmlNav.responded, true);
+      await indexHtmlNav.responsePromise;
+      assert.deepEqual(
+        mockCaches.putCalls.map((c) => c.key),
+        ['/Tradams/index.html', '/Tradams/'],
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
