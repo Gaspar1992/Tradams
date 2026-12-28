@@ -179,6 +179,27 @@ def test_object_variants_discount_and_double_effect(vm: TradAmsVM) -> None:
     vm.call("use_object_asm", d=7, c=0, hl=vm.addr("all_position_objects"))
     assert vm.read_u8(vm.addr("player_skills") + 4) == dmg_before + 2
 
+    # OVAR_DOUBLE_EFFECT also doubles negative fire-rate cooldown deltas
+    # (more_frrt -3 -> -6, turbo_bus -4 -> -8, zerowait_bus -5 -> -10, sync_crystal -4 -> -8)
+    frrt_addr = vm.addr("player_skills") + 5
+    pos_hl = vm.addr("all_position_objects")
+    for obj_id, expected_drop in ((8, 6), (18, 8), (30, 10), (37, 8)):
+        vm.call("reset_objects_asm")
+        vm.write_u8(frrt_addr, 20)
+        vm.write_u8(vm.addr("object_room_variant"), 0x01)  # OVAR_DOUBLE_EFFECT
+        vm.call("set_object_screen_asm", d=obj_id, bc=(92 << 8) | 22)
+        vm.call("use_object_asm", d=obj_id, c=0, hl=pos_hl)
+        assert vm.read_u8(frrt_addr) == 20 - expected_drop
+
+    # Doubled negative deltas must clamp safely to minimum cooldown 2 (both underflow and < 2)
+    for start_cd, obj_id in ((8, 30), (7, 8)):
+        vm.call("reset_objects_asm")
+        vm.write_u8(frrt_addr, start_cd)
+        vm.write_u8(vm.addr("object_room_variant"), 0x01)  # OVAR_DOUBLE_EFFECT
+        vm.call("set_object_screen_asm", d=obj_id, bc=(92 << 8) | 22)
+        vm.call("use_object_asm", d=obj_id, c=0, hl=pos_hl)
+        assert vm.read_u8(frrt_addr) == 2
+
 
 def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
     """Verify rebuild_active_enemies_asm updates active_enemy_count when enemies are added/removed."""
