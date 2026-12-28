@@ -33,6 +33,8 @@
 .globl BURROWER_SPRITE_STUN
 .globl ai_clamp_target_to_room_asm
 .globl set_enemy_sprite_cleanly_asm
+.globl sfx_play_explosion_asm
+.globl sfx_play_id_asm
 
 ;;===============================================================================
 ;; BURROWER BOSS (type 4): 12x48, three times the player in each axis.
@@ -58,6 +60,7 @@ burrower_phase::         .db #0
 burrower_timer::         .db #0
 burrower_hidden::        .db #0           ;; 1 while underground (invisible & invulnerable)
 burrower_stunned::       .db #0           ;; 1 while stunned & vulnerable
+burrower_emerge_hit::    .db #0           ;; 1 if emerge hit player (dive without stun)
 burrower_telegraph_len:: .db #BURROWER_TELEGRAPH_TICKS
 burrower_stun_len::      .db #BURROWER_STUN_TICKS
 burrower_under_len::     .db #BURROWER_UNDER_TICKS
@@ -75,11 +78,12 @@ burrower_dmg::           .db #2
 ;; ============================================================================
 burrower_reset_asm::
     xor a
-    ld (burrower_phase)   , a
-    ld (burrower_hidden)  , a
-    ld (burrower_stunned) , a
+    ld (burrower_phase)      , a
+    ld (burrower_hidden)     , a
+    ld (burrower_stunned)    , a
+    ld (burrower_emerge_hit) , a
     ld a  , #BURROWER_INTRO_TICKS
-    ld (burrower_timer)   , a
+    ld (burrower_timer)      , a
 ret
 
 ;; ============================================================================
@@ -157,7 +161,8 @@ _bs_under:
     set 0 , (hl)
     ld hl , #dirty_groups
     set 2 , (hl)
-ret
+    ld a  , #4
+    jp sfx_play_id_asm
 
 _bs_telegraph:
     ld hl , #burrower_timer
@@ -165,48 +170,65 @@ _bs_telegraph:
     ret nz
     ld hl , #BURROWER_SPRITE_NORMAL
     call _bs_set_sprite
+    call sfx_play_explosion_asm
     push iy
     pop ix
     ld iy , #player_position
     call collision_entities_asm
-    push ix
-    pop iy                          ;; restore IY = boss position
     or a
     jr z  , _bs_miss
+    ld a  , #1
+    ld (burrower_emerge_hit) , a
     ld a  , (player_damage_cooldown)
     or a
-    jr nz , _bs_enter_dive
+    jr nz , _bs_enter_emerge
     ld a  , (burrower_dmg)
     neg
     ld e  , a
     ld a  , #2
     call player_add_skills_values_asm
     call set_damage_cooldown
-_bs_enter_dive:
-    ld a  , #BURROWER_PHASE_DIVE
-    ld (burrower_phase) , a
-    ld a  , #BURROWER_DIVE_TICKS
-    ld (burrower_timer) , a
-    ld hl , #BURROWER_SPRITE_DIG
-    jr _bs_set_sprite
+    jr _bs_enter_emerge
 
 _bs_miss:
+    xor a
+    ld (burrower_emerge_hit) , a
+_bs_enter_emerge:
     ld a  , #BURROWER_PHASE_EMERGE
     ld (burrower_phase) , a
     ld a  , #BURROWER_EMERGE_TICKS
     ld (burrower_timer) , a
 ret
 
+_bs_enter_dive:
+    ld a  , #BURROWER_PHASE_DIVE
+    ld (burrower_phase) , a
+    ld a  , #BURROWER_DIVE_TICKS
+    ld (burrower_timer) , a
+    ld a  , #4
+    call sfx_play_id_asm
+    ld hl , #BURROWER_SPRITE_DIG
+    jr _bs_set_sprite
+
 _bs_emerge:
     ld hl , #burrower_timer
     dec (hl)
     ret nz
+    ld hl , #burrower_emerge_hit
+    ld a  , (hl)
+    or a
+    jr z  , _bs_enter_stun
+    ld (hl) , #0
+    jr _bs_enter_dive
+_bs_enter_stun:
     ld a  , #1
     ld (burrower_stunned) , a
     ld a  , #BURROWER_PHASE_STUN
     ld (burrower_phase)   , a
     ld a  , (burrower_stun_len)
     ld (burrower_timer)   , a
+    ld a  , #5
+    call sfx_play_id_asm
     ld hl , #BURROWER_SPRITE_STUN
     jr _bs_set_sprite
 

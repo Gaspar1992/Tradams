@@ -28,7 +28,8 @@
 .globl player_position
 .globl enemy_hit_flash
 .globl frame_redraw_dirty
-.globl rebuild_active_enemies_asm
+.globl active_enemies_dirty
+.globl sfx_play_id_asm
 .globl SNAKE_SPRITE_TAIL
 .globl hud_show_msg_asm
 .globl actual_level
@@ -598,7 +599,7 @@ ret
 ;;   (snake_tail_slot). Deactivates killed segments, promotes the new tail
 ;;   sprite, and destroys the head when no segments remain.
 ;; Inputs: A = damage amount.
-;; Outputs: Tail-calls rebuild_active_enemies_asm when a segment dies.
+;; Outputs: Marks active_enemies_dirty on death and plays hit/kill SFX.
 ;; Preserves: None (clobbers A, BC, DE, HL, IX).
 ;; ============================================================================
 snake_damage_tail_asm::
@@ -624,7 +625,8 @@ snake_damage_tail_asm::
 	call get_indexed_ptr_asm
 	ld (hl) , #10
 	call mark_enemy_c_dirty_asm
-ret
+	ld a  , #5                      ;; SFX ID 5 (Enemy hit, priority 2)
+	jp sfx_play_id_asm
 
 _sdt_killed:
 	ld 2(ix) , #0
@@ -651,7 +653,7 @@ _sdt_killed:
 	inc hl
 	ld (hl) , e
 	call mark_enemy_c_dirty_asm
-	jp rebuild_active_enemies_asm
+	jr _sdt_dirty_kill_sfx
 
 _sdt_kill_head:
 	ld hl , #all_defined_enemies
@@ -663,6 +665,9 @@ _sdt_kill_head:
 	ld (hl) , #0
 	call get_enemy_position
 	call clean_last_position_entity
+_sdt_dirty_kill_sfx:
 	ld a  , #1
 	ld (frame_redraw_dirty) , a
-	jp rebuild_active_enemies_asm
+	ld (active_enemies_dirty) , a
+	ld a  , #2                      ;; SFX ID 2 (Explosion, priority 4)
+	jp sfx_play_id_asm

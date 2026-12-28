@@ -807,24 +807,58 @@ def test_completed_special_rooms_stay_finished_on_reentry(vm: TradAmsVM) -> None
 
 
 def test_bet_room_single_wager_prevents_infinite_gambling_on_reentry(vm: TradAmsVM) -> None:
-    """Verify placing 1 wager in BET_ROOM allows further wagers in the same visit, but marks finished if player leaves."""
+    """Verify leaving BET_ROOM after 1 wager preserves 2 remaining uses on re-entry, marks finished on the 3rd wager, and resets on new level."""
     _setup_two_room_floor(vm, 7)
     vm.write_u8(vm.addr("change_room"), 1)
     vm.call("change_room_asm", max_ticks=500_000)
     assert vm.read_u8(vm.addr("sr_mode")) == 3
     assert vm.read_u8(vm.addr("sr_mode") + 2) == 3  # sr_uses == 3
+    assert vm.read_u8(vm.addr("sr_bet_uses_rem")) == 3
 
     vm.write_u8(vm.addr("player_bag"), 10)
     vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
     vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
     vm.call("update_special_room_asm", max_ticks=500_000)
 
-    # Still active in the same visit with 2 uses remaining, but actual_room[3] is marked finished
+    # Still active with 2 uses remaining and room still unfinished
     assert vm.read_u8(vm.addr("sr_mode")) == 3
     assert vm.read_u8(vm.addr("sr_mode") + 2) == 2
+    assert vm.read_u8(vm.addr("sr_bet_uses_rem")) == 2
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+
+    # Exit and re-enter -> BET_ROOM restores with exactly 2 uses remaining (not 3)
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 0
+    assert vm.read_u8(vm.addr("sr_bet_uses_rem")) == 2
+
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 2
+
+    # Spend 2nd wager -> 1 use remaining, still unfinished
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_u8(vm.addr("sr_mode") + 3, 0)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 3
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 1
+    assert vm.read_u8(vm.addr("sr_bet_uses_rem")) == 1
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+
+    # Spend 3rd wager -> exhausted and marked finished
+    vm.write_u8(vm.addr("player_bag"), 10)
+    vm.write_u8(vm.addr("sr_mode") + 3, 0)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("sr_mode") + 2) == 0
+    assert vm.read_u8(vm.addr("sr_bet_uses_rem")) == 0
     assert vm.read_u8(vm.addr("actual_room") + 3) == 1
 
-    # Exit and re-enter -> BET_ROOM must be finished and non-interactive
+    # Exit and re-enter -> stays finished and non-interactive
     vm.write_u8(vm.addr("change_room"), 0xFF)
     vm.call("change_room_asm", max_ticks=500_000)
     assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
@@ -832,6 +866,103 @@ def test_bet_room_single_wager_prevents_infinite_gambling_on_reentry(vm: TradAms
     vm.call("change_room_asm", max_ticks=500_000)
     assert vm.read_u8(vm.addr("actual_room") + 3) == 1
     assert vm.read_u8(vm.addr("sr_mode")) == 0
+
+    # New level generation resets sr_bet_uses_rem back to 3 (both >0 and 0 rooms)
+    vm.call("reset_generated_rooms_asm")
+    assert vm.read_u8(vm.addr("sr_bet_uses_rem")) == 3
+    vm.write_u8(vm.addr("sr_bet_uses_rem"), 1)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.call("reset_generated_rooms_asm")
+    assert vm.read_u8(vm.addr("sr_bet_uses_rem")) == 3
+
+
+def test_puzzle_plate_press_sets_dirty_groups_and_plays_sfx(vm: TradAmsVM) -> None:
+    """Verify stepping on a puzzle plate flags dirty_groups bit 0 for immediate redraw and plays SFX ID 7."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("setup_puzzle_room_asm")
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+
+    # Step onto plate 0 at (18, 64)
+    vm.write_entity(vm.addr("player_position"), x=18, w=4, y=64, h=16)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+
+    assert vm.read_u8(vm.addr("sr_mode") + 1) == 0x01  # sr_plates bit 0 set
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0x01
+    assert vm.read_u8(vm.addr("sfx_active")) == 7
+
+    # draw_special_room_asm consumes dirty_groups bit 0 on the same frame
+    vm.call("draw_special_room_asm", max_ticks=500_000)
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) == 0
+
+
+def test_special_room_success_sfx_cues(vm: TradAmsVM) -> None:
+    """Verify Puzzle completion (8), Temple sacrifice (3), Bet wins (6), and Bet lose (10) trigger expected SFX IDs."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("audio_muted"), 0)
+
+    # 1. Puzzle completion -> SFX ID 8
+    vm.call("setup_puzzle_room_asm")
+    vm.write_u8(vm.addr("sr_mode") + 1, 0x0F)  # all 4 plates pressed
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("sfx_active")) == 8
+
+    # 2. Temple sacrifice -> SFX ID 3
+    vm.call("setup_temple_room_asm")
+    vm.write_u8(vm.addr("player_life"), 4)
+    vm.write_u8(vm.addr("sr_cooldown"), 0)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    vm.call("update_special_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("player_life")) == 3
+    assert vm.read_u8(vm.addr("sfx_active")) == 3
+
+    # 3. Bet Room outcomes -> win +4 bits (6), win item (6), lose (10)
+    seen_win_bits = False
+    seen_win_item = False
+    seen_lose = False
+    for _ in range(64):
+        vm.call("reset_objects_asm")
+        vm.write_u8(vm.addr("sr_bet_uses_rem"), 3)
+        vm.call("setup_bet_room_asm")
+        vm.write_u8(vm.addr("player_bag"), 10)
+        vm.write_u8(vm.addr("sr_cooldown"), 0)
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        vm.write_u8(vm.addr("sfx_active"), 0)
+        vm.write_u8(vm.addr("sfx_prio"), 0)
+        vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+        vm.call("update_special_room_asm", max_ticks=500_000)
+
+        bits_after = vm.read_u8(vm.addr("player_bag"))
+        obj_spawned = (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+        sfx_id = vm.read_u8(vm.addr("sfx_active"))
+        if bits_after == 12:
+            assert sfx_id == 6
+            seen_win_bits = True
+        elif bits_after == 8 and obj_spawned:
+            assert sfx_id == 6
+            seen_win_item = True
+        else:
+            assert bits_after == 8 and not obj_spawned
+            assert sfx_id == 10
+            seen_lose = True
+
+        if seen_win_bits and seen_win_item and seen_lose:
+            break
+
+    assert seen_win_bits, "Expected to observe Bet Room +4 bits win path"
+    assert seen_win_item, "Expected to observe Bet Room win item path"
+    assert seen_lose, "Expected to observe Bet Room lose path"
 
 
 @pytest.mark.parametrize("room_type", [1, 5, 6, 8])
@@ -845,5 +976,141 @@ def test_non_gated_rooms_still_mark_finished_on_exit(vm: TradAmsVM, room_type: i
     vm.write_u8(vm.addr("change_room"), 0xFF)
     vm.call("change_room_asm", max_ticks=500_000)
     assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+
+
+def _blast_locked_right_door(vm: TradAmsVM) -> None:
+    """Blast the locked RIGHT door (DOORS_POSITIONS[2]) from the current room."""
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("draw_connection_room")
+    assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 0  # RIGHT door locked
+    dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT
+    door_x = vm.read_u8(dp_addr)
+    door_y = vm.read_u8(dp_addr + 1)
+    mine_ent = 0x9000
+    vm.write_entity(mine_ent, x=door_x, w=4, y=door_y, h=12)
+    vm.call("try_blast_locked_doors_asm", iy=mine_ent)
+
+
+def test_breach_ambush_scoped_to_target_room_only(vm: TradAmsVM) -> None:
+    """Verify blasting a locked door triggers the ambush only once when entering that breached room."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 3)
+    gen = vm.addr("generated_rooms")
+    # Room 10 (INITIAL_ROOM, fin=1): DOWN open (0x88) to room 18, RIGHT locked (0x20) to room 11
+    # Room 11 (STORE_ROOM, fin=0):   LEFT open (0x11) to room 10
+    # Room 18 (CONNECTOR_ROOM, fin=1): UP open (0x44) to room 10
+    vm.write_bytes(gen, [10, 0xA8, 10, 1, 11, 0x11, 6, 0, 18, 0x44, 1, 1])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0xA8, 10, 1])
+
+    _blast_locked_right_door(vm)
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+
+    # Entering unrelated cleared room 18 (DOWN = +8) must NOT trigger ambush or consume breach
+    vm.write_u8(vm.addr("change_room"), 8)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 18
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    # Return to room 10 (UP = -8 = 0xF8): still no ambush, breach remains armed for room 11
+    vm.write_u8(vm.addr("change_room"), 0xF8)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    # Entering the breached room 11 (RIGHT = +1) triggers the ambush and consumes breached_room_id
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a > 0
+
+    # Clear ambush, exit, and re-enter room 11: ambush must not fire a second time
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+
+
+def test_breach_combat_room_and_puzzle_room_no_leak(vm: TradAmsVM) -> None:
+    """Verify breached combat rooms spawn 4 EVAR_BREACHED enemies and breached puzzle rooms do not leak."""
+    # 1. Breached unvisited CONNECTOR_ROOM (type 1)
+    _setup_two_room_floor(vm, 1)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("generated_rooms") + 1, 0x20)  # Room 10 RIGHT locked
+    vm.write_u8(vm.addr("actual_room") + 1, 0x20)
+
+    _blast_locked_right_door(vm)
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 4
+    variants = vm.read_bytes(vm.addr("enemy_variant_mask"), 4)
+    assert all(v == 0x06 for v in variants)
+
+    # 2. Breached unvisited PUZZLE_ROOM (type 2) must not leak breached_room_hard to the next room
+    _setup_two_room_floor(vm, 2)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("generated_rooms") + 1, 0x20)  # Room 10 RIGHT locked
+    vm.write_u8(vm.addr("actual_room") + 1, 0x20)
+
+    _blast_locked_right_door(vm)
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+
+    # Leave puzzle room back to room 10: breached_room_hard must be cleared and no ambush spawned
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+
+
+def test_breached_room_id_cleared_on_floor_and_game_reset(vm: TradAmsVM) -> None:
+    """Verify reset_generated_rooms_asm (even when 0 rooms) and reset_room_state clear breached_room_id."""
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 11)
+    vm.call("reset_generated_rooms_asm")
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+
+    vm.write_u8(vm.addr("breached_room_id"), 19)
+    vm.write_u8(vm.addr("breached_room_hard"), 1)
+    vm.call("reset_room_state")
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    assert vm.cpu.a == 0
+
 
 

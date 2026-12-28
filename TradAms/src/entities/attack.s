@@ -166,11 +166,6 @@ set_attack_into_screen::
     ld 0(ix) , #1                       ;; Attack Active
     ld hl , #active_attack_count
     inc (hl)
-    push ix
-    push iy
-    call sfx_play_shot_asm
-    pop iy
-    pop ix
     ld a , 1(iy)                        ;; A = Aux Speed
     ld 1(ix) , a                        ;; Attack Speed = A
     ld a , 2(iy)                        ;; A = Aux Life
@@ -230,10 +225,10 @@ _x_axis_changes:
     ld 5(ix) , a                        ;; Centered Attack Y Last pos
     pop af
     cp #Min_screen_W                    ;; Compare with Min Screen W
-    jp m , disabled_new_attack
-    cp #Max_screen_W                    ;; Compare with Max Screen W
-    jp p , disabled_new_attack
-ret
+    jr c , disabled_new_attack
+    cp #Max_screen_W - bullet_width     ;; Compare with Max Screen W - bullet_width
+    jr nc , disabled_new_attack
+    jr _spawn_attack_ok
 _down_attack_direction:
     ld a , 4(iy)                        ;; A = Entity Height
     add 3(ix)                           ;; A = A + Attack Y Pos
@@ -258,21 +253,12 @@ _y_axis_changes:
     ld 0(ix) , a                        ;; Centered Attack X pos
     ld 2(ix) , a                        ;; Centered Attack X Last pos
     pop af
-    or a                                ;; Active Flags
-    jp p , _min_y_axis                  ;; IF A >= 0
-;;_max_y_axis:
-    sub #127                            ;; A = A - 127
-    ld b , a                            ;; B = A
-    ld a , #Max_screen_H                ;; A = Max Screen
-    sub #127                            ;; A = Max Screen - 127
-    cp b
-    jp m , disabled_new_attack
-    jp z , disabled_new_attack
-    ret                      
-_min_y_axis:
-    cp #Min_screen_H
-    jp m , disabled_new_attack
-ret
+    cp #Min_screen_H                    ;; Compare with Min Screen H
+    jr c , disabled_new_attack
+    cp #Max_screen_H - bullet_height    ;; Compare with Max Screen H - bullet_height
+    jr nc , disabled_new_attack
+_spawn_attack_ok:
+    jp sfx_play_shot_asm
 disabled_new_attack:
     ex de , hl
     ld a , (hl)
@@ -470,6 +456,14 @@ _try_bounce_attack:
     or a
     jr nz , _tba_fail
     ld (hl) , #1
+    ld a , 2(iy)                            ;; Restore X to last_x
+    ld 0(iy) , a
+    ld a , 5(iy)                            ;; Restore Y to last_y
+    ld 3(iy) , a
+    ld a , (_ua_slot)
+    ld hl , #attack_arc_step
+    call get_indexed_ptr_asm
+    ld (hl) , #0
     ld a , 1(ix)
     neg
     ld 1(ix) , a
