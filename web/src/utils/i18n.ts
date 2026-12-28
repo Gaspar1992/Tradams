@@ -52,6 +52,20 @@ const ES_TRANSLATIONS = {
   'boot.syncing': 'Sincronizando audio y teclado...',
 
   // Virtual gamepad
+  'vpad.sectionAria': 'Controles táctiles virtuales',
+  'vpad.slidingDpadAria': 'Cruceta direccional deslizante de 8 direcciones WASD',
+  'vpad.actionsAria': 'Botones de acción',
+  'vpad.shootSub': 'Disparar',
+  'vpad.mineSub': 'Mina',
+  'vpad.mineDesc': 'Colocar mina',
+  'vpad.dashSub': 'Dash',
+  'vpad.dashDesc': 'Dash defensivo',
+  'vpad.pauseSub': 'Pausa',
+  'vpad.pauseDesc': 'Pausa y minimapa',
+  'vpad.codeSub': 'Código',
+  'vpad.codeDesc': 'Introducir código en menú',
+  'vpad.audioSub': 'Audio',
+  'vpad.audioDesc': 'Silenciar audio',
   'vpad.shownAnnounce': 'Controles táctiles mostrados.',
   'vpad.hiddenAnnounce': 'Controles táctiles ocultos.',
 
@@ -284,6 +298,20 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'boot.syncing': 'Syncing audio and keyboard...',
 
   // Virtual gamepad
+  'vpad.sectionAria': 'Virtual touch controls',
+  'vpad.slidingDpadAria': '8-way sliding WASD directional pad',
+  'vpad.actionsAria': 'Action buttons',
+  'vpad.shootSub': 'Shoot',
+  'vpad.mineSub': 'Mine',
+  'vpad.mineDesc': 'Place mine',
+  'vpad.dashSub': 'Dash',
+  'vpad.dashDesc': 'Defensive dash',
+  'vpad.pauseSub': 'Pause',
+  'vpad.pauseDesc': 'Pause and minimap',
+  'vpad.codeSub': 'Code',
+  'vpad.codeDesc': 'Enter code in menu',
+  'vpad.audioSub': 'Audio',
+  'vpad.audioDesc': 'Mute audio',
   'vpad.shownAnnounce': 'Touch controls shown.',
   'vpad.hiddenAnnounce': 'Touch controls hidden.',
 

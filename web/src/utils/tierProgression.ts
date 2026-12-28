@@ -1,3 +1,7 @@
+import { type StorageLike } from './storage.ts';
+
+export type { StorageLike };
+
 export const TIER_PROGRESSION_STORAGE_KEY = 'tradams.progression.v1';
 
 export type TierLevel = 0 | 1 | 2 | 3 | 4;
@@ -10,11 +14,6 @@ export interface TierDefinition {
 
 export interface TierProgressionState {
   maxUnlockedTier: TierLevel;
-}
-
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
 }
 
 export interface ApplyTierCodeResult {
