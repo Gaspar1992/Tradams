@@ -19,30 +19,10 @@ import {
 } from '../src/utils/i18n.ts';
 import { ACTIONS, getActionLabel } from '../src/utils/controlsConfig.ts';
 import { createVirtualGamepadController } from '../src/utils/virtualGamepad.ts';
-
-function createMemoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
-
-function createThrowingStorage() {
-  return {
-    getItem() {
-      throw new Error('SecurityError: storage unavailable');
-    },
-    setItem() {
-      throw new Error('QuotaExceededError: storage unavailable');
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 describe('i18n locale detection and storage helpers', () => {
   it('detects Spanish for es* browser tags and English for all other locales', () => {

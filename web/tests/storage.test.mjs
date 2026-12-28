@@ -8,30 +8,10 @@ import {
   readStorageItem,
   writeStorageItem,
 } from '../src/utils/storage.ts';
-
-function createMemoryStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
-
-function createThrowingStorage() {
-  return {
-    getItem() {
-      throw new Error('SecurityError');
-    },
-    setItem() {
-      throw new Error('QuotaExceededError');
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 function collectFiles(dir) {
   const results = [];

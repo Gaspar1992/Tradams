@@ -15,19 +15,10 @@ import {
   toggleAudioMute,
   writeAudioConfig,
 } from '../src/utils/audioConfig.ts';
-
-function createMemoryStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 describe('audioConfig state transitions and gain calculation', () => {
   it('clamps volume to 0..100 integers and defaults non-finite values', () => {
@@ -85,14 +76,7 @@ describe('audioConfig localStorage persistence and error resilience', () => {
   });
 
   it('catches storage exceptions cleanly in restricted contexts', () => {
-    const throwingStorage = {
-      getItem() {
-        throw new Error('SecurityError');
-      },
-      setItem() {
-        throw new Error('QuotaExceededError');
-      },
-    };
+    const throwingStorage = createThrowingStorage();
 
     assert.deepEqual(readAudioConfig(throwingStorage), createDefaultAudioConfig());
     assert.doesNotThrow(() => writeAudioConfig({ muted: true, volume: 50 }, throwingStorage));
