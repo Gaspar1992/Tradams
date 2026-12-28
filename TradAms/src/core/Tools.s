@@ -175,19 +175,7 @@ mark_overlap_dirty_entity_asm::
     push iy
     ;; Extract last-position AABB once: D = lx, E = lx + w, C = ly, B = ly + h.
     ;; HL advances by +5 to (orig_TEntity + 5) for the player self-clean check.
-    inc hl                          ;; +1 = w
-    ld a  , (hl)                    ;; A = w
-    inc hl                          ;; +2 = lx
-    ld d  , (hl)                    ;; D = lx
-    add d
-    ld e  , a                       ;; E = lx + w
-    inc hl                          ;; +3 = y
-    inc hl                          ;; +4 = h
-    ld a  , (hl)                    ;; A = h
-    inc hl                          ;; +5 = ly
-    ld c  , (hl)                    ;; C = ly
-    add c
-    ld b  , a                       ;; B = ly + h
+    call _extract_last_aabb
     ;; Publish shared AABB scratch for object / enemy / mine fast-paths
     ld (_ovl_ent_lx2) , de
     ld (_ovl_ent_ly)  , bc
@@ -377,6 +365,64 @@ _feb6_loop:
     pop de
     jr _feb6_loop
 
+;; ============================================================================
+;; _extract_last_aabb
+;;   Extracts a TEntity's last-position AABB bounds from HL.
+;; Inputs: HL = TEntity ptr (x, w, lx, y, h, ly).
+;; Outputs: D = lx, E = lx + w, C = ly, B = ly + h, HL = orig_HL + 5.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+_extract_last_aabb:
+    inc hl                          ;; +1 = w
+    ld a  , (hl)                    ;; A = w
+    inc hl                          ;; +2 = lx
+    ld d  , (hl)                    ;; D = lx
+    add d
+    ld e  , a                       ;; E = lx + w
+    inc hl                          ;; +3 = y
+    inc hl                          ;; +4 = h
+    ld a  , (hl)                    ;; A = h
+    inc hl                          ;; +5 = ly
+    ld c  , (hl)                    ;; C = ly
+    add c
+    ld b  , a                       ;; B = ly + h
+ret
+
+;; ============================================================================
+;; _test_entity_aabb_overlap
+;;   Tests strict 2D AABB overlap between target TEntity (HL) and
+;;   (D = lx, E = lx + w, C = ly, B = ly + h).
+;; Inputs: HL = target TEntity ptr, D = lx, E = lx + w, C = ly, B = ly + h.
+;; Outputs: Carry set (C) on overlap, Carry clear (NC) when disjoint.
+;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
+;; ============================================================================
+_test_entity_aabb_overlap:
+    ld a  , (hl)                    ;; tx
+    cp e
+    ret nc                          ;; tx >= lx + w => disjoint (C=0)
+    inc hl
+    add (hl)                        ;; tx + tw
+    dec hl
+    cp d
+    jr c  , _teao_disjoint          ;; tx + tw < lx => disjoint (clear C)
+    ret z                           ;; tx + tw == lx => disjoint (C=0)
+    inc hl
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; ty
+    cp b
+    ret nc                          ;; ty >= ly + h => disjoint (C=0)
+    inc hl
+    add (hl)                        ;; ty + th
+    cp c
+    jr c  , _teao_disjoint          ;; ty + th < ly => disjoint (clear C)
+    ret z                           ;; ty + th == ly => disjoint (C=0)
+    scf                             ;; overlap => C=1
+ret
+_teao_disjoint:
+    or a                            ;; disjoint => C=0
+ret
+
 ;; Fast-path: HL = cleaned TEntity + 5, D = lx, E = lx + w, C = ly, B = ly + h.
 ;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
 _mark_player_dirty_aabb:
@@ -391,26 +437,8 @@ _mark_player_dirty_aabb:
     ret z
 _mpd_aabb_test:
     ld hl , #player_position
-    ld a  , (hl)                    ;; px
-    cp e
+    call _test_entity_aabb_overlap
     ret nc
-    inc hl
-    add (hl)                        ;; px + pw
-    dec hl
-    cp d
-    ret c
-    ret z
-    inc hl
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; py
-    cp b
-    ret nc
-    inc hl
-    add (hl)                        ;; py + ph
-    cp c
-    ret c
-    ret z
     ld a  , #1
     ld (player_dirty_after) , a
 ret
@@ -426,26 +454,8 @@ _mark_stairs_dirty_aabb:
     bit 3 , a
     ret nz
     ld hl , #exit_position
-    ld a  , (hl)                    ;; ex
-    cp e
+    call _test_entity_aabb_overlap
     ret nc
-    inc hl
-    add (hl)                        ;; ex + ew
-    dec hl
-    cp d
-    ret c
-    ret z
-    inc hl
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; ey
-    cp b
-    ret nc
-    inc hl
-    add (hl)                        ;; ey + eh
-    cp c
-    ret c
-    ret z
     ld hl , #dirty_groups
     set 3 , (hl)
 ret
@@ -460,51 +470,23 @@ ret
 ;; ============================================================================
 check_floor_decor_overlap_asm::
     push bc
-    ld a  , (floor_heal_needed)
-    ld b  , a
-    xor a
-    ld (floor_heal_needed) , a
-    call mark_floor_heal
-    ld a  , (floor_heal_needed)
-    ld c  , a
-    ld a  , b
-    ld (floor_heal_needed) , a
-    ld a  , c
-    pop bc
-    or a
-ret
-;;===============================================================================
-;; FUNCTION MARK_FLOOR_HEAL (per-piece rect overlap, preserves all registers)
-;; Input: HL => TEntity (x,w,lx,y,h,ly). Sets one bit per decoration piece touched.
-;; Exits immediately when floor_heal_needed == 0x7F (all 7 pieces already dirty).
-;;===============================================================================
-mark_floor_heal:
-    push af
-    ld  a , (floor_heal_needed)
-    cp  #0x7F
-    jr  z , _mfh_ret_af
-    push bc
     push de
     push hl
-    inc hl
-    ld  a , (hl)         ;; width
-    inc hl
-    ld  d , (hl)         ;; D = lx
-    add d
-    ld  e , a            ;; E = lx + width
-    inc hl
-    inc hl
-    ld  a , (hl)         ;; height
-    inc hl
-    ld  c , (hl)         ;; C = ly
-    add c
-    ld  b , a            ;; B = ly + height
+    ld a  , (floor_heal_needed)
+    push af
+    xor a
+    ld (floor_heal_needed) , a
+    call _extract_last_aabb
     call _mark_floor_heal_body
+    ld hl , #floor_heal_needed
+    ld c  , (hl)
+    pop af
+    ld (hl) , a
+    ld a  , c
     pop hl
     pop de
     pop bc
-_mfh_ret_af:
-    pop af
+    or a
 ret
 
 ;; Fast-path: D = lx, E = lx + w, C = ly, B = ly + h.
