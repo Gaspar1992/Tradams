@@ -36,7 +36,6 @@ pause_text_pos_y     = #46
 gameover_text_pos_x  = #35
 gameover_text_pos_y  = #72
 gameover_sub_pos_x   = #33
-gameover_sub_pos_y   = #110
 level_text_pos_x     = #36
 level_text_pos_y     = #92
 
