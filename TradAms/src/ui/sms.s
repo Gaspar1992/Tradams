@@ -160,6 +160,8 @@ CharSet::
     System_Free:  .db 19 , 25 , 19 , 20 , 5 , 13 , 0 , 6 , 18 , 5 , 5 , 99
                 ;;   T   I   E   R   _   U   N   L   O   C   K   E   D   FN
     Tier_Unlocked: .db 20 , 9 , 5 , 18 , 0 , 21 , 14 , 12 , 15 , 3 , 11 , 5 , 4 , 99
+                ;;   C   O   D   E   _   X   X   X   X   FN (4-byte code filled dynamically)
+    _dvs_code_buf: .db 3 , 15 , 4 , 5 , 0 , 0 , 0 , 0 , 0 , 99
                 ;;   L    E   V    E   L    _   FN
     Level_Text:  .db 12 , 5 , 22 , 5 , 12 , 0 , 99
 
@@ -180,7 +182,9 @@ CharSet::
 .globl secret_wall_opened
 .globl run_rooms_cleared
 .globl run_items_collected
+.globl max_unlocked_tier
 .globl tier_just_unlocked
+.globl SECRET_CODES_TABLE
 .globl code_input_len
 
 ;;===============================================================================
@@ -1242,8 +1246,29 @@ _dvs_title:
     ld 2(ix) , #0
     ld hl , #Tier_Unlocked
     call draw_sentence
+    ld a  , (max_unlocked_tier)
+    dec a
+    cp #4
+    jr nc , _dvs_stats
+    ld e  , a
+    add a , a
+    add a , a
+    add a , e
+    ld e  , a
+    ld d  , #0
+    ld hl , #SECRET_CODES_TABLE
+    add hl , de
+    ld de , #_dvs_code_buf + 5
+    ld bc , #4
+    ldir
+    ld ix , #Sentences_values
+    ld 0(ix) , #35
+    ld 1(ix) , #100
+    ld 2(ix) , #0
+    ld hl , #_dvs_code_buf
+    call draw_sentence
 _dvs_stats:
-    ld a  , #106
+    ld a  , #110
     call _draw_run_stats_row
     ld ix , #Sentences_values
     ld 0(ix) , #gameover_sub_pos_x

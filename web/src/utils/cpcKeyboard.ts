@@ -9,7 +9,16 @@ export type CpcKeyId =
   | 'escape'
   | 'c'
   | 'p'
-  | 'm';
+  | 'm'
+  | 't'
+  | 'r'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '6'
+  | '8'
+  | 'enter';
 
 export interface SyntheticKeySpec {
   readonly key: string;
@@ -47,7 +56,152 @@ export const CPC_KEYS: Readonly<Record<CpcKeyId, CpcKeySpec>> = {
   c: { id: 'c', key: 'c', code: 'KeyC', keyCode: 67, normalizedKey: 'C' },
   p: { id: 'p', key: 'p', code: 'KeyP', keyCode: 80, normalizedKey: 'P' },
   m: { id: 'm', key: 'm', code: 'KeyM', keyCode: 77, normalizedKey: 'M' },
+  t: { id: 't', key: 't', code: 'KeyT', keyCode: 84, normalizedKey: 'T' },
+  r: { id: 'r', key: 'r', code: 'KeyR', keyCode: 82, normalizedKey: 'R' },
+  '1': { id: '1', key: '1', code: 'Digit1', keyCode: 49, normalizedKey: '1' },
+  '2': { id: '2', key: '2', code: 'Digit2', keyCode: 50, normalizedKey: '2' },
+  '3': { id: '3', key: '3', code: 'Digit3', keyCode: 51, normalizedKey: '3' },
+  '4': { id: '4', key: '4', code: 'Digit4', keyCode: 52, normalizedKey: '4' },
+  '6': { id: '6', key: '6', code: 'Digit6', keyCode: 54, normalizedKey: '6' },
+  '8': { id: '8', key: '8', code: 'Digit8', keyCode: 56, normalizedKey: '8' },
+  enter: { id: 'enter', key: 'Enter', code: 'Enter', keyCode: 13, normalizedKey: 'Enter' },
 };
+
+export const DEFAULT_SEQUENCE_PRESS_MS = 80;
+export const DEFAULT_SEQUENCE_RELEASE_MS = 100;
+export const DEFAULT_SEQUENCE_FIRST_KEY_RELEASE_MS = 180;
+
+export type TimerHandle = ReturnType<typeof setTimeout>;
+
+export interface KeySequenceInjectorOptions {
+  target: DispatchTargetLike;
+  keys: readonly SyntheticKeySpec[];
+  pressDurationMs?: number;
+  releaseDelayMs?: number;
+  firstKeyReleaseDelayMs?: number;
+  EventCtor?: KeyboardEventConstructor;
+  onBeforeDispatch?: (event: KeyboardEvent) => void;
+  schedule?: (fn: () => void, ms: number) => TimerHandle;
+  cancel?: (id: TimerHandle) => void;
+  signal?: AbortSignal;
+}
+
+export interface KeySequenceInjectionResult {
+  completed: boolean;
+  dispatchedCount: number;
+}
+
+export function buildTierCodeKeySequence(rawCode: string): CpcKeySpec[] | null {
+  const normalized = rawCode.trim().toLowerCase();
+  if (normalized.length !== 4) return null;
+
+  const charSpecs: CpcKeySpec[] = [];
+  for (const ch of normalized) {
+    if (!Object.prototype.hasOwnProperty.call(CPC_KEYS, ch)) {
+      return null;
+    }
+    charSpecs.push(CPC_KEYS[ch as CpcKeyId]);
+  }
+
+  return [CPC_KEYS.c, ...charSpecs, CPC_KEYS.enter];
+}
+
+export function injectCpcKeySequence(
+  options: KeySequenceInjectorOptions,
+): Promise<KeySequenceInjectionResult> {
+  const {
+    target,
+    keys,
+    pressDurationMs = DEFAULT_SEQUENCE_PRESS_MS,
+    releaseDelayMs = DEFAULT_SEQUENCE_RELEASE_MS,
+    firstKeyReleaseDelayMs = DEFAULT_SEQUENCE_FIRST_KEY_RELEASE_MS,
+    EventCtor = KeyboardEvent,
+    onBeforeDispatch,
+    schedule = (fn, ms) => setTimeout(fn, ms),
+    cancel = (id) => clearTimeout(id),
+    signal,
+  } = options;
+
+  if (keys.length === 0 || signal?.aborted) {
+    return Promise.resolve({ completed: keys.length === 0 && !signal?.aborted, dispatchedCount: 0 });
+  }
+
+  return new Promise<KeySequenceInjectionResult>((resolve) => {
+    let index = 0;
+    let heldKey: SyntheticKeySpec | null = null;
+    let timerId: TimerHandle | null = null;
+    let settled = false;
+    let dispatchedCount = 0;
+
+    const dispatch = (type: 'keydown' | 'keyup', keySpec: SyntheticKeySpec) => {
+      const event = createSyntheticKeyboardEvent(type, keySpec, EventCtor);
+      onBeforeDispatch?.(event);
+      target.dispatchEvent(event);
+    };
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        cancel(timerId);
+        timerId = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+
+    const finish = (completed: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ completed, dispatchedCount });
+    };
+
+    const onAbort = () => {
+      if (heldKey) {
+        const keyToRelease = heldKey;
+        heldKey = null;
+        dispatch('keyup', keyToRelease);
+      }
+      finish(false);
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const stepPress = () => {
+      if (settled || signal?.aborted) {
+        finish(false);
+        return;
+      }
+      const keySpec = keys[index];
+      heldKey = keySpec;
+      dispatch('keydown', keySpec);
+
+      timerId = schedule(() => {
+        timerId = null;
+        if (settled || signal?.aborted) {
+          onAbort();
+          return;
+        }
+        heldKey = null;
+        dispatch('keyup', keySpec);
+        dispatchedCount += 1;
+
+        const isLast = index === keys.length - 1;
+        if (isLast) {
+          finish(true);
+          return;
+        }
+
+        const gapMs = index === 0 ? firstKeyReleaseDelayMs : releaseDelayMs;
+        index += 1;
+        timerId = schedule(() => {
+          timerId = null;
+          stepPress();
+        }, gapMs);
+      }, pressDurationMs);
+    };
+
+    stepPress();
+  });
+}
 
 export function createSyntheticKeyboardEvent(
   type: 'keydown' | 'keyup',

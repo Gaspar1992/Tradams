@@ -448,7 +448,66 @@ def test_victory_screen_centering_and_tier_unlocked_gating(vm: TradAmsVM) -> Non
     assert vm.read_box_nonzero_count(44, 78, 1, 6) > 0
     assert vm.read_box_nonzero_count(45, 78, 4, 6) == 0
     assert vm.read_box_nonzero_count(0, 92, 80, 6) == 0
+    assert vm.read_box_nonzero_count(0, 100, 80, 6) == 0
     assert vm.read_box_nonzero_count(33, 122, 1, 6) > 0
+
+
+def test_victory_screen_reveals_tier_code_for_all_tiers(vm: TradAmsVM) -> None:
+    """Verify Victory screen renders CODE XXXX below TIER UNLOCKED for tiers 1..4 and guards invalid/zero states."""
+    charset_addr = vm.addr("CharSet")
+
+    def expected_glyph(char_idx: int) -> list[int]:
+        if char_idx == 0:
+            return [0] * 6
+        return [vm.read_u8(charset_addr + (char_idx - 1) * 6 + row) for row in range(6)]
+
+    def read_vram_col(x: int, y: int) -> list[int]:
+        return [vm.read_u8(vm.cpc_vram_addr(x, y + row)) for row in range(6)]
+
+    # CharSet indices: C=3, O=15, D=4, E=5, space=0; T=20, R=18, 1=28, 2=29, 3=30, 4=31, 6=33, 8=35
+    expected_codes = [
+        (1, 2, [20, 28, 18, 31]),   # T1R4
+        (2, 4, [20, 29, 18, 35]),   # T2R8
+        (3, 8, [20, 30, 28, 29]),   # T312
+        (4, 12, [20, 31, 28, 33]),  # T416
+    ]
+
+    for tier, level, code_chars in expected_codes:
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("actual_level"), level)
+        vm.write_u8(vm.addr("max_unlocked_tier"), tier)
+        vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+        assert vm.call("draw_victory_screen") < 450_000
+
+        # TIER UNLOCKED at Y=92, CODE XXXX at X=35..43, Y=100, stats at Y=110, PRESS ANY KEY at Y=122
+        assert vm.read_box_nonzero_count(33, 92, 13, 6) > 0
+        assert vm.read_box_nonzero_count(30, 100, 5, 6) == 0
+        assert vm.read_box_nonzero_count(44, 100, 5, 6) == 0
+
+        full_sentence = [3, 15, 4, 5, 0] + code_chars  # "CODE XXXX"
+        for offset, char_idx in enumerate(full_sentence):
+            assert read_vram_col(35 + offset, 100) == expected_glyph(char_idx), (
+                f"Tier {tier} char offset {offset} (idx={char_idx}) mismatch at X={35 + offset}, Y=100"
+            )
+
+    # When tier_just_unlocked == 0, neither TIER UNLOCKED nor CODE XXXX is drawn even if max_unlocked_tier > 0
+    vm.call("clear_screen_asm")
+    vm.write_u8(vm.addr("actual_level"), 4)
+    vm.write_u8(vm.addr("max_unlocked_tier"), 2)
+    vm.write_u8(vm.addr("tier_just_unlocked"), 0)
+    vm.call("draw_victory_screen")
+    assert vm.read_box_nonzero_count(0, 92, 80, 6) == 0
+    assert vm.read_box_nonzero_count(0, 100, 80, 6) == 0
+
+    # Guard against out-of-range max_unlocked_tier (0 or 5) when tier_just_unlocked != 0
+    for invalid_tier in (0, 5):
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("actual_level"), 2)
+        vm.write_u8(vm.addr("max_unlocked_tier"), invalid_tier)
+        vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+        vm.call("draw_victory_screen")
+        assert vm.read_box_nonzero_count(33, 92, 13, 6) > 0
+        assert vm.read_box_nonzero_count(0, 100, 80, 6) == 0
 
 
 def test_secret_codes_screen_centered_and_input_box_framed(vm: TradAmsVM) -> None:
