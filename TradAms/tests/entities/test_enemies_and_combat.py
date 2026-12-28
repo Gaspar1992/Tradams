@@ -1191,3 +1191,89 @@ def test_set_enemy_skills_scales_common_by_tier_and_preserves_bosses_and_clamps(
     assert (sk_stat[0], sk_stat[1]) == (0, 0)
 
 
+def test_bullet_overkill_clamps_hp_to_zero_and_skips_same_frame_contact(vm: TradAmsVM) -> None:
+    """Regression: overkill bullet clamps HP to 0 and dead enemy deals no same-frame contact damage/knockback."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Active Robot (type 1, contact dmg + knockback) at (40, 80, 4x16) with 2 HP and 2 contact dmg
+    spr0 = vm.addr("Tradams_Robot_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.call("get_enemy_skills", bc=0)
+    eskills = vm.cpu.hl
+    vm.write_bytes(eskills, [1, 2, 2, 10, 2, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_spawn_grace"), 0)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Overkill bullet (damage 5 > 2 HP) overlaps enemy
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6, lx=40, ly=82)
+
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(eskills + 2) == 0
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 10
+
+    # Same frame: player overlaps the just-killed enemy -> no damage, no cooldown, no knockback
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 0
+    assert vm.read_u8(epos) == 40 and vm.read_u8(epos + 3) == 80
+    assert vm.read_u8(vm.addr("enemy_stun_timer")) == 0
+
+    # Next frame: enemies_update_asm still deactivates the zero-HP enemy normally
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(vm.addr("all_defined_enemies")) == 0
+
+
+def test_mine_overkill_clamps_hp_to_zero_and_skips_same_frame_contact(vm: TradAmsVM) -> None:
+    """Regression: mine explosion overkill clamps HP to 0 and skips same-frame contact damage/knockback."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Active Robot at (40, 80, 4x16) with 3 HP (mine deals 8)
+    spr0 = vm.addr("Tradams_Robot_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.call("get_enemy_skills", bc=0)
+    eskills = vm.cpu.hl
+    vm.write_bytes(eskills, [1, 2, 3, 10, 2, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_spawn_grace"), 0)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Detonate mine at (40, 80)
+    mine_pos = 0x9000
+    vm.write_entity(mine_pos, x=40, w=4, y=80, h=8, lx=40, ly=80)
+    vm.call("mine_explode_damage_asm", iy=mine_pos)
+    assert vm.read_u8(eskills + 2) == 0
+    assert vm.read_u8(vm.addr("enemy_hit_flash")) == 10
+
+    # Same-frame contact check must skip zero-HP enemy
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life_before = vm.read_u8(vm.addr("player_life"))
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 0
+    assert vm.read_u8(epos) == 40 and vm.read_u8(epos + 3) == 80
+
+    # Defensive check: negative signed HP (0xFE) is also skipped by contact collision
+    vm.write_u8(eskills + 2, 0xFE)
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life_before
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) == 0
+
+
+
