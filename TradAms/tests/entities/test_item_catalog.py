@@ -1,5 +1,6 @@
 """Tests for the 40-item catalog, High-RAM ZX7B sprite decrunch, tier pools, and boss relics."""
 
+import pytest
 from z80_harness import TradAmsVM
 
 
@@ -584,6 +585,103 @@ def test_locked_boss_room_skips_pickup_banner_and_cleared_boss_room_shows_relic(
     vm.call("use_object_asm", de=(25 << 8), bc=0, hl=pos_hl)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0
+
+
+@pytest.mark.parametrize("room_type", [8, 5])  # OBJECT_ROOM, normal HIDDEN_ROOM
+def test_reward_room_reentry_preserves_double_item_bonus_without_respawn(
+    vm: TradAmsVM, room_type: int
+) -> None:
+    """Verify leaving and re-entering a 2X OBJECT_ROOM or normal HIDDEN_ROOM restores bit 0 without respawning and awards 2X on pickup."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)  # room 11 + level 2 = 13 (odd -> 2X)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 2)
+    vm.write_bytes(vm.addr("generated_rooms"), [10, 0x22, 10, 1, 11, 0x11, room_type, 0])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0x22, 10, 1])
+
+    # First entry into 2X reward room
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0x01
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+
+    # Replace spawned item in slot 0 with ID 7 (+1 DMG) to assert deterministic 2X (+2) effect
+    vm.write_u8(vm.addr("all_objects"), 7)
+    dmg_before = vm.read_u8(vm.addr("player_skills") + 4)
+
+    # Exit without picking up the item -> room 11 marked finished, variant cleared
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+
+    # Re-enter finished reward room -> bit 0 recomputed, item not respawned
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0x01
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+    assert vm.read_u8(vm.addr("all_objects")) == 7
+
+    # Collect the waiting item via objects_collision_asm -> receives 2X (+2 DMG)
+    pos_addr = vm.addr("all_position_objects")
+    ox = vm.read_u8(pos_addr)
+    oy = vm.read_u8(pos_addr + 3)
+    vm.write_entity(vm.addr("player_position"), x=ox, w=4, y=oy, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects")) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+    assert vm.read_u8(vm.addr("player_skills") + 4) == dmg_before + 2
+
+
+@pytest.mark.parametrize("room_type", [8, 5])  # OBJECT_ROOM, normal HIDDEN_ROOM
+def test_non_2x_reward_room_keeps_variant_zero_and_1x_value_on_reentry(
+    vm: TradAmsVM, room_type: int
+) -> None:
+    """Verify non-2X OBJECT_ROOM and normal HIDDEN_ROOM keep object_room_variant == 0 and 1X pickup value on first entry and re-entry."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)  # room 11 + level 1 = 12 (even -> 1X)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 2)
+    vm.write_bytes(vm.addr("generated_rooms"), [10, 0x22, 10, 1, 11, 0x11, room_type, 0])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0x22, 10, 1])
+
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+
+    vm.write_u8(vm.addr("all_objects"), 7)  # +1 DMG
+    dmg_before = vm.read_u8(vm.addr("player_skills") + 4)
+
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+
+    pos_addr = vm.addr("all_position_objects")
+    ox = vm.read_u8(pos_addr)
+    oy = vm.read_u8(pos_addr + 3)
+    vm.write_entity(vm.addr("player_position"), x=ox, w=4, y=oy, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("all_objects")) == 0
+    assert vm.read_u8(vm.addr("player_skills") + 4) == dmg_before + 1
+
 
 
 
