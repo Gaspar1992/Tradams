@@ -183,11 +183,11 @@ def test_static_mines_skip_redundant_redraws_and_repaint_on_overlap(vm: TradAmsV
     assert t_eh_idle < 650, f"draw_enemy_hazards_asm not skipped when clean: {t_eh_idle}T"
     assert vm.read_box_nonzero_count(25, 94, 2, 8) > 0 and vm.read_box_nonzero_count(40, 100, 2, 8) > 0
 
-    # Verify mark_mines_dirty_if_overlap_asm preserves AF, BC, DE, HL, IX, IY, SP
+    # Verify mark_overlap_dirty_entity_asm preserves AF, BC, DE, HL, IX, IY, SP
     probe = 0x7020
     vm.write_entity(probe, x=24, w=4, y=92, h=16, lx=24, ly=92)
     vm.call(
-        "mark_mines_dirty_if_overlap_asm",
+        "mark_overlap_dirty_entity_asm",
         af=0x3C55,
         bc=0x1122,
         de=0x3344,

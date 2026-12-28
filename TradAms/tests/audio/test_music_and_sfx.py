@@ -1,6 +1,6 @@
 """Tests for the AY-3-8912 music sequencer, room theme selection, fades, and SFX."""
 
-from z80_harness import TradAmsVM
+from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
 def _attach_ay_capture(vm: TradAmsVM) -> list[tuple[int, int]]:
@@ -429,19 +429,8 @@ def test_keyboard_key_m_toggles_audio_muted_once_per_press_release(vm: TradAmsVM
 
 def test_keyboard_key_m_mute_suppressed_when_disabled_and_in_codes_menu(vm: TradAmsVM) -> None:
     """Verify key_m_mute_disabled prevents Key_M from toggling audio_muted and is toggled by codes_menu_bucle."""
-    kbd_state = {"line": 0, "m_pressed": True}
-
-    def on_out(port: int, val: int) -> None:
-        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
-            kbd_state["line"] = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
-            return 0xFF ^ 0x40  # Key_M = 0x4004
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
+    kbd = vm.attach_keyboard()
+    kbd.press(0x4004)  # Key_M
 
     # 1. With key_m_mute_disabled == 1, Key_M does not toggle audio_muted and clears stale key_m_prev
     vm.write_u8(vm.addr("audio_muted"), 0)
@@ -463,35 +452,20 @@ def test_keyboard_key_m_mute_suppressed_when_disabled_and_in_codes_menu(vm: Trad
     assert vm.read_u8(vm.addr("key_m_prev")) == 1
 
     # 3. codes_menu_bucle sets key_m_mute_disabled = 1 while active, reads Key_M as letter M (13), and clears it on exit
-    matrix = [0xFF] * 10
-    selected_row = 0
     vsync_ticks = 0
     observed_disabled_flags: list[int] = []
 
-    def on_codes_out(port: int, val: int) -> None:
-        nonlocal selected_row
-        if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-            selected_row = val & 0x0F
-
-    def on_codes_in(port: int) -> int:
+    def handle_codes_vsync(codes_kbd: CPCKeyboardMatrix) -> None:
         nonlocal vsync_ticks
-        hi = port >> 8
-        if hi == 0xF5:
-            vsync_ticks += 1
-            observed_disabled_flags.append(vm.read_u8(vm.addr("key_m_mute_disabled")))
-            for i in range(10):
-                matrix[i] = 0xFF
-            if vsync_ticks == 3:
-                matrix[4] &= (~0x40) & 0xFF  # Key_M -> CharSet index 13
-            elif vsync_ticks == 5:
-                matrix[8] &= (~0x04) & 0xFF  # Key_Esc -> exit codes_menu_bucle
-            return 0xFF
-        if hi == 0xF4 and 0 <= selected_row < 10:
-            return matrix[selected_row]
-        return 0xFF
+        vsync_ticks += 1
+        observed_disabled_flags.append(vm.read_u8(vm.addr("key_m_mute_disabled")))
+        codes_kbd.reset()
+        if vsync_ticks == 3:
+            codes_kbd.press(0x4004)  # Key_M -> CharSet index 13
+        elif vsync_ticks == 5:
+            codes_kbd.press(0x0408)  # Key_Esc -> exit codes_menu_bucle
 
-    vm.cpu.set_output_callback(on_codes_out)
-    vm.cpu.set_input_callback(on_codes_in)
+    vm.attach_keyboard(on_vsync=handle_codes_vsync)
     vm.call("codes_menu_bucle", max_ticks=5_000_000)
 
     assert observed_disabled_flags and all(flag == 1 for flag in observed_disabled_flags)
@@ -698,23 +672,11 @@ def test_audio_unmute_and_theme_switch_while_muted_resumes_cleanly(vm: TradAmsVM
 
 def test_keyboard_key_m_toggle_resets_audio_mute_silenced_latch(vm: TradAmsVM) -> None:
     """Verify toggling KEY_M clears audio_mute_silenced so every mute edge silences once."""
-    kbd_state = {"line": 0, "m_pressed": False}
-
-    def on_out(port: int, val: int) -> None:
-        if ((port >> 8) & 0xFF) == 0xF6 and (val & 0xC0) == 0x40:
-            kbd_state["line"] = val & 0x0F
-
-    def on_in(port: int) -> int:
-        if ((port >> 8) & 0xFF) == 0xF4 and kbd_state["m_pressed"] and kbd_state["line"] == 4:
-            return 0xFF ^ 0x40  # Key_M = 0x4004
-        return 0xFF
-
-    vm.cpu.set_output_callback(on_out)
-    vm.cpu.set_input_callback(on_in)
+    kbd = vm.attach_keyboard()
 
     # Simulate stale latch before pressing Key_M
     vm.write_u8(vm.addr("audio_mute_silenced"), 1)
-    kbd_state["m_pressed"] = True
+    kbd.press(0x4004)  # Key_M
     vm.call("keyboard_function")
     assert vm.read_u8(vm.addr("audio_muted")) == 1
     assert vm.read_u8(vm.addr("audio_mute_silenced")) == 0
