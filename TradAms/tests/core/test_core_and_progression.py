@@ -909,14 +909,60 @@ def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> Non
     assert ticks >= 9
     assert vm4.read_u8(vm4.addr("music_pause_duck")) == 0
 
-    # 5. Pressing M while paused toggles audio_muted without triggering title exit
+    # 5. Pressing M while paused toggles audio_muted, refreshes row-1 M badge, and renders row-2 banner
     vm5 = TradAmsVM()
     vm5.call("initialize_player_asm")
+    vm5.call("initialize_player_hud_asm")
+    vm5.call("draw_player_hud_asm")
     vm5.write_u8(vm5.addr("audio_muted"), 0)
     vm5.write_u8(vm5.addr("key_m_prev"), 0)
+    vm5.write_u8(vm5.addr("audio_mute_hud_pending"), 0)
+    assert vm5.read_u8(vm5.addr("hud_last_audio_muted")) == 0
+    assert vm5.read_box_nonzero_count(48, 0, 1, 8) == 0
+    assert vm5.read_box_nonzero_count(30, 12, 20, 6) == 0
     ret_a, ticks = _run_pause_script(vm5, {1: [KEY_P], 4: [KEY_M], 8: [KEY_P]})
     assert ret_a == 0
     assert vm5.read_u8(vm5.addr("audio_muted")) == 1
+    assert vm5.read_u8(vm5.addr("audio_mute_hud_pending")) == 0
+    assert vm5.read_u8(vm5.addr("hud_last_audio_muted")) == 1
+    assert vm5.read_u8(vm5.addr("hud_msg_timer")) > 0
+    assert vm5.read_box_nonzero_count(48, 1, 1, 6) > 0
+    assert vm5.read_box_nonzero_count(30, 12, 20, 6) > 0
+
+
+def test_main_menu_ignores_key_m_until_another_key_or_joy0_fire_starts(vm: TradAmsVM) -> None:
+    """Verify main_menu filters Key_M (0x4004) in menu_bucle until another key or Joy0 fire starts."""
+    KEY_M = 0x4004
+    KEY_SPACE = 0x8005
+    JOY0_FIRE1 = 0x1009
+
+    for start_keycode in (KEY_SPACE, JOY0_FIRE1):
+        vm_run = TradAmsVM()
+        vsync_ticks = 0
+
+        # Scripted frames across VSYNC ticks:
+        #   ticks 1..2: idle (exits _mm_wait_release1, enters menu_bucle)
+        #   ticks 3..5: Key_M held (must stay inside menu_bucle)
+        #   ticks 6..7: Key_M released
+        #   ticks 8..9: Key_M pressed again (must still stay inside menu_bucle)
+        #   tick 10:    Key_M released
+        #   ticks 11..12: start key/fire pressed (starts Level 1 -> _mm_wait_release2)
+        #   ticks 13+:  all released (returns from main_menu)
+        def handle_vsync(kbd: CPCKeyboardMatrix, code: int = start_keycode) -> None:
+            nonlocal vsync_ticks
+            vsync_ticks += 1
+            kbd.reset()
+            if vsync_ticks in (3, 4, 5, 8, 9):
+                kbd.press(KEY_M)
+            elif vsync_ticks in (11, 12):
+                kbd.press(code)
+
+        vm_run.attach_keyboard(on_vsync=handle_vsync)
+        vm_run.call("main_menu", max_ticks=5_000_000)
+
+        assert vsync_ticks >= 13, (
+            f"main_menu exited early during Key_M before 0x{start_keycode:04X} (ticks={vsync_ticks})"
+        )
 
 
 def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm: TradAmsVM) -> None:
