@@ -793,3 +793,43 @@ def test_perf_hud_dirty_mask_and_fast_text_renderer(vm: TradAmsVM) -> None:
     assert t_digits12 < 7_000, f"12-digit draw_sentence took {t_digits12:,}T"
 
 
+def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> None:
+    """Verify hoisted enemy/bullet AABB collision stays fast in 8-enemy combat and preserves exact semantics."""
+    init_playfield(vm, level=16, room_type=1)
+    spawn_n_active_enemies(vm, 8)
+    atk = vm.addr("all_attacks")
+
+    # 1. 8 active enemies x 4 non-colliding bullets: hoisted AABB must stay well under baseline (~20,155T)
+    for slot in range(4):
+        vm.write_bytes(atk + slot * 5, [1, 2, 20, 2, 5])
+        vm.call("get_attack_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=4 + slot * 2, w=2, y=40, h=6, lx=4 + slot * 2, ly=40)
+    vm.write_u8(vm.addr("active_attack_count"), 4)
+
+    t_8e4b = vm.call("enemies_bullet_collision_asm")
+    print(f"\n[PERF] enemies_bullet_collision_asm (8 enemies x 4 bullets miss): {t_8e4b:,}T")
+    assert t_8e4b < 11_000, f"enemies_bullet_collision_asm 8e x 4b too slow: {t_8e4b:,}T (baseline ~20,155T)"
+    assert vm.read_u8(vm.addr("active_attack_count")) == 4
+
+    # 2. Strict touching-edge inequality: bullets touching all 4 sides of enemy 0 (12..16, 54..70) must NOT hit
+    vm.call("reset_attacks_asm")
+    touching = (
+        (10, 54),  # bx2 == ex1 (12)
+        (16, 54),  # bx1 == ex2 (16)
+        (12, 48),  # by2 == ey1 (54)
+        (12, 70),  # by1 == ey2 (70)
+    )
+    for slot, (bx, by) in enumerate(touching):
+        vm.write_bytes(atk + slot * 5, [1, 2, 20, 2, 5])
+        vm.call("get_attack_position", bc=slot)
+        vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6, lx=bx, ly=by)
+    vm.write_u8(vm.addr("active_attack_count"), 4)
+
+    vm.call("get_enemy_skills", c=0)
+    hp_before = vm.read_u8(vm.cpu.hl + 2)
+    vm.call("enemies_bullet_collision_asm")
+    vm.call("get_enemy_skills", c=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == hp_before, "Touching edges must not register as a bullet hit"
+    assert vm.read_u8(vm.addr("active_attack_count")) == 4
+
+
