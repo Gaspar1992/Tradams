@@ -762,6 +762,27 @@ get_indexed_ptr_asm::
 ret
 
 ;; ============================================================================
+;; clear_solid_box_at_asm / draw_solid_box_at_asm
+;;   Draws a solid color box at screen coordinates (C, B).
+;;   clear_solid_box_at_asm clears with color 0x00 and falls through.
+;; Inputs: C = X (bytes), B = Y (lines), E = width (bytes), D = height (lines),
+;;         A = color (draw_solid_box_at_asm only).
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+clear_solid_box_at_asm::
+    xor a
+draw_solid_box_at_asm::
+    push af
+    push de
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc                      ;; B = height, C = width
+    pop af
+    jp cpct_drawSolidBox_asm
+
+;; ============================================================================
 ;; draw_sprite_at_asm
 ;;   Draws an unmasked sprite at screen coordinates (C, B).
 ;; Inputs: HL = sprite ptr, C = X (bytes), B = Y (lines), E = width, D = height.

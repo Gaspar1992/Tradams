@@ -166,7 +166,8 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
-.globl cpct_drawSolidBox_asm
+.globl draw_solid_box_at_asm
+.globl clear_solid_box_at_asm
 .globl actual_level
 .globl actual_room
 .globl room_combat_locked
@@ -314,25 +315,6 @@ _hud_draw_2dig:
 	jp draw_text_at_asm
 
 ;;===============================================================================
-;; _HUD_CLEAR_BOX / _HUD_DRAW_BOX
-;; Draws a solid box at (C=X, B=Y) with size (L=width, H=height) and colour A
-;; (_hud_clear_box clears with colour 0).
-;; Input:  B = Y, C = X, H = height, L = width, A = colour (_hud_draw_box only)
-;; Clobbers: AF, BC, DE, HL
-;;===============================================================================
-_hud_clear_box:
-	xor a
-_hud_draw_box:
-	push af
-	push hl
-	ld de , #0xC000
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop bc
-	pop af
-	jp cpct_drawSolidBox_asm
-
-;;===============================================================================
 ;; DRAW_PLAYER_COMBAT_CUES_HUD (Row 1 unused gap X=40..48, Y=0..7)
 ;; Dirty-tracked dash readiness (X=40..41), shot modifiers (X=43..47), and
 ;; audio mute indicator (X=48).
@@ -359,8 +341,8 @@ _hd_dash_redraw:
 	;; Clear dash slot (40, 0, w=2, h=8)
 	ld c  , #40
 	ld b  , #0
-	ld hl , #0x0802
-	call _hud_clear_box
+	ld de , #0x0802
+	call clear_solid_box_at_asm
 	pop af
 	or a
 	jr z  , _hd_dash_cool
@@ -370,17 +352,17 @@ _hd_dash_redraw:
 	call _hd_draw_cue_char
 	ld c  , #41
 	ld b  , #1
-	ld hl , #0x0601
+	ld de , #0x0601
 	ld a  , #0xFF
-	call _hud_draw_box
+	call draw_solid_box_at_asm
 	jr _hd_chk_shots
 _hd_dash_cool:
 	;; Cooling: dim bar (2x2) at (40, 3)
 	ld c  , #40
 	ld b  , #3
-	ld hl , #0x0202
+	ld de , #0x0202
 	ld a  , #0x0F
-	call _hud_draw_box
+	call draw_solid_box_at_asm
 
 _hd_chk_shots:
 	;; Reload H = hud_last_shot_flags after dash redraw clobbered HL
@@ -397,8 +379,8 @@ _hd_chk_shots_h:
 	;; Clear shot-modifier slots (43, 0, w=5, h=8)
 	ld c  , #43
 	ld b  , #0
-	ld hl , #0x0805
-	call _hud_clear_box
+	ld de , #0x0805
+	call clear_solid_box_at_asm
 	pop af
 	bit 0 , a
 	jr z  , _hd_chk_arc
@@ -435,8 +417,8 @@ _hd_mute_val:
 	push af
 	ld c  , #48
 	ld b  , #0
-	ld hl , #0x0801
-	call _hud_clear_box
+	ld de , #0x0801
+	call clear_solid_box_at_asm
 	pop af
 	or a
 	ret z
@@ -540,12 +522,12 @@ hud_clear_msg_asm::
 	call _hud_invalidate_boss_bar_cache
 	ld c  , #2
 	ld b  , #12
-	ld hl , #0x0626
-	call _hud_clear_box
+	ld de , #0x0626
+	call clear_solid_box_at_asm
 	ld c  , #40
 	ld b  , #12
-	ld hl , #0x0626
-	jp _hud_clear_box
+	ld de , #0x0626
+	jp clear_solid_box_at_asm
 
 ;;===============================================================================
 ;; BOSS 3x1 HP BAR & ENRAGE INDICATOR (Row 2 at Y=12..16)
@@ -741,23 +723,23 @@ _hdb_lbl_ok:
 	push de
 	ld c  , #24
 	ld b  , #13
-	ld h  , #4                      ;; H = height = 4
-	ld l  , d                       ;; L = width = fill
+	ld e  , d                       ;; E = width = fill
+	ld d  , #4                      ;; D = height = 4
 	ld a  , #0xFF                   ;; bright pen 3
-	call _hud_draw_box
+	call draw_solid_box_at_asm
 	pop de                          ;; D = fill
 _hdb_draw_track:
 	ld a  , #32
 	sub d                           ;; A = 32 - fill
 	ret z
-	ld l  , a                       ;; L = remaining width
-	ld h  , #4                      ;; H = height = 4
+	ld e  , a                       ;; E = remaining width
 	ld a  , #24
 	add d                           ;; A = 24 + fill
 	ld c  , a
 	ld b  , #13
+	ld d  , #4                      ;; D = height = 4
 	ld a  , #0x0F                   ;; dark track pen 1
-	jp _hud_draw_box
+	jp draw_solid_box_at_asm
 ;;===============================================================================
 ;; FUNCTION GET_SCREEN_HUD_POINTER
 ;;===============================================================================

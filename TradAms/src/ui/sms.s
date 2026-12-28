@@ -208,6 +208,8 @@ CharSet::
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
+.globl draw_solid_box_at_asm
+.globl clear_solid_box_at_asm
 .globl fast_get_screen_ptr_asm
 .globl int_to_string_asm
 .globl actual_level
@@ -389,13 +391,9 @@ clear_main_menu_sentences::
     call clear_sentence
     ld c  , #10
     ld b  , #112
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    xor a
-    ld c  , #62
-    ld b  , #66
-    call cpct_drawSolidBox_asm
+    ld e  , #62
+    ld d  , #66
+    call clear_solid_box_at_asm
     call reset_values
 ret
 
@@ -416,7 +414,7 @@ draw_keycap_asm::
     ld e  , a
     ld d  , #10
     ld a  , #0xFF
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     ;; Bottom 3D shadow edge (pen 1 = 0xF0): (C-1, B+8, E+2, 2)
     pop de
     pop bc
@@ -431,15 +429,14 @@ draw_keycap_asm::
     ld e  , a
     ld d  , #2
     ld a  , #0xF0
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     ;; Inner dark key face (pen 0 = 0x00): (C, B-1, E, 8)
     pop de
     pop bc
     push bc
     dec b
     ld d  , #8
-    xor a
-    call _dpm_draw_box
+    call clear_solid_box_at_asm
     ;; Key label centered at (C, B)
     pop bc
     pop hl
@@ -584,14 +581,13 @@ draw_codes_input_asm::
     ld e  , #14
     ld d  , #14
     ld a  , #0xFF
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     ;; Inner dark face (X=34..45, Y=94..103, pen 0 = 0x00)
     ld c  , #34
     ld b  , #94
     ld e  , #12
     ld d  , #10
-    xor a
-    call _dpm_draw_box
+    call clear_solid_box_at_asm
     pop hl
     ;; Render 4 centered slots at X = 35, 38, 41, 44
     ld c  , #35
@@ -613,7 +609,7 @@ _dci_inactive_slot:
     ld d  , #1
     ld a  , #0xF0
 _dci_draw_marker:
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     pop bc
     pop hl
     ld a  , (hl)
@@ -710,7 +706,7 @@ _sms_dbt_loop:
     ld a  , (hl)
     inc hl
     push hl
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     pop hl
     pop bc
     djnz _sms_dbt_loop
@@ -747,8 +743,7 @@ draw_pause_screen::
     ld b  , #142
     ld e  , #32
     ld d  , #16
-    xor a
-    call _dpm_draw_box
+    call clear_solid_box_at_asm
     call draw_pause_minimap_asm
     ld c  , #26
     ld b  , #150
@@ -789,8 +784,7 @@ clear_pause_confirm_asm::
     ld b  , #160
     ld e  , #32
     ld d  , #12
-    xor a
-    jp _dpm_draw_box
+    jp clear_solid_box_at_asm
 
 ;;======================================================
 ;;  CLEAR_PAUSE_SCREEN
@@ -811,8 +805,7 @@ clear_pause_screen::
     ld b  , #142
     ld e  , #32
     ld d  , #30
-    xor a
-    call _dpm_draw_box
+    call clear_solid_box_at_asm
     jp reset_values
 
 _dpm_min_col: .db #0
@@ -827,19 +820,7 @@ _clear_pause_minimap_box:
     ld b  , #58
     ld e  , #32
     ld d  , #84
-    xor a
-    jp _dpm_draw_box
-
-_dpm_draw_box:
-    ;; Entry: C = X, B = Y, E = W, D = H, A = color
-    push af
-    push de
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop bc                          ;; B = H, C = W
-    pop af
-    jp cpct_drawSolidBox_asm
+    jp clear_solid_box_at_asm
 
 ;;======================================================
 ;;  DRAW_PAUSE_MINIMAP_ASM
@@ -871,7 +852,7 @@ draw_pause_minimap_asm::
     ld e  , #30
     ld d  , #1
     ld a  , #0x0F
-    call _dpm_draw_box              ;; Divider line
+    call draw_solid_box_at_asm      ;; Divider line
     call _dpm_draw_legend
 
     ld a  , (NUMBER_OF_GENERATED_ROOMS)
@@ -1011,7 +992,7 @@ _dpm_loop:
     ld b  , e
     ld de , #0x0502                 ;; D = H=5, E = W=2
     ld a  , h
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     pop hl                          ;; H = outer, L = inner
     pop de                          ;; restore D = X, E = Y
     ld a  , l
@@ -1022,7 +1003,7 @@ _dpm_loop:
     ld b  , e
     inc b                           ;; Y + 1
     ld de , #0x0302                 ;; D = H=3, E = W=2
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     pop de
 _dpm_skip_inner:
     call _dpm_draw_corridors
@@ -1127,7 +1108,7 @@ _dpm_htick:
     ld de , #0x0101                 ;; D = H=1, E = W=1
 _dpm_tick_go:
     ld a  , #0x0F                   ;; pen 1
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     pop de
 ret
 
@@ -1159,7 +1140,7 @@ _dpm_leg_loop:
     inc b                           ;; swatch Y = label Y + 1
     ld e  , #1
     ld d  , #4
-    call _dpm_draw_box
+    call draw_solid_box_at_asm
     pop de                          ;; restore D = label Y, E = char_idx
     pop bc                          ;; restore C = swatch X
     ld a  , e
