@@ -15,9 +15,10 @@
 
 .area _DATA
 
-player_dash_timer:: .db #0
-player_dash_cd::    .db #0
-player_dash_dir::   .db #0
+player_dash_timer::  .db #0
+player_dash_cd::     .db #0
+player_dash_dir::    .db #0
+player_clean_dirty:: .db #0
 
 ;;===============================================================================
 ;; DEFINED CONSTANTS
@@ -203,6 +204,7 @@ _third_init_loop:
 	ld (hl) , a
 	ld hl , #aim_action
 	ld (hl) , a
+	ld (player_clean_dirty) , a
 	jp init_run_boss_pool_asm
 
 ;;===============================================================================
@@ -408,7 +410,7 @@ ret
 ;;===============================================================================
 ;; FUNCTION APPLY_AIM_DIRECTION
 ;; Resolves non-zero aim_action (bit0=Down, bit1=Up, bit2=Right, bit3=Left) into
-;; player_vision and refreshes select_player_sprite + frame_redraw_dirty on change.
+;; player_vision and refreshes select_player_sprite (and dirty flags) on change.
 ;; Input:  A = aim_action (non-zero)
 ;; Output: None
 ;;===============================================================================
@@ -426,14 +428,7 @@ apply_aim_direction:
 _aad_apply:
 	ld hl , #player_vision
 	ld (hl) , b
-	inc hl
-	ld a  , (hl)				;; A = last_vision
-	cp b
-	ret z						;; Facing unchanged -> skip redraw
-	call select_player_sprite
-	ld a  , #1
-	ld (frame_redraw_dirty) , a
-ret
+	jp select_player_sprite
 
 ;;===============================================================================
 ;; FUNCTION PLAYER_TRY_DASH_ASM
@@ -588,17 +583,27 @@ select_player_sprite:
 	ld  (hl) , c 			;; First Part of Pointer
 	inc hl 					;; Next Position
 	ld  (hl) , b 			;; Second Part of Pointer 
+	ld   a , #1
+	ld  (player_clean_dirty) , a
+	ld  (frame_redraw_dirty) , a
 ret
 ;;===============================================================================
 ;; FUNCTION CLEAN_MOVED_PLAYER_ASM
-;; Erases the player's previous VRAM position if moved and updates last coords.
+;; Erases the player's previous VRAM position if moved or facing changed, and
+;; updates last coords.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 clean_moved_player_asm::
 	ld hl , #player_position
 	call check_sprite_draw
+	jr nz , _cmp_do_clean
+	ld a  , (player_clean_dirty)
+	or a
 	ret z
+_cmp_do_clean:
+	xor a
+	ld (player_clean_dirty) , a
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	ld hl , #player_position
@@ -609,8 +614,9 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_EARLY_ASM
-;; Draws the player early in the frame (preserving frame_redraw_dirty and
-;; recording player_dirty_after) to minimize beam-chase flicker.
+;; Draws the player early in the frame (OR-preserving frame_redraw_dirty so
+;; PASS 2 heals blink-off erasures, and clearing player_dirty_after) to minimize
+;; beam-chase flicker.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
@@ -618,10 +624,12 @@ draw_player_early_asm::
 	ld  a , (frame_redraw_dirty)
 	push af
 	call draw_player_asm
-	ld  a , (frame_redraw_dirty)
-	ld  (player_dirty_after) , a
+	ld  hl , #frame_redraw_dirty
 	pop af
-	ld  (frame_redraw_dirty) , a
+	or  (hl)
+	ld  (hl) , a
+	xor a
+	ld  (player_dirty_after) , a
 ret
 
 ;;===============================================================================
