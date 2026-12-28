@@ -43,11 +43,12 @@ class CPCKeyboardMatrix:
         self.matrix: list[int] = [0xFF] * 10
         self.selected_row: int = 0
 
-    def press(self, keycode: int) -> None:
-        """Press a CPCtelera keycode (low byte = row 0..9, high byte = bitmask)."""
-        row = keycode & 0xFF
-        mask = (keycode >> 8) & 0xFF
-        self.matrix[row] &= (~mask) & 0xFF
+    def press(self, *keycodes: int) -> None:
+        """Press one or more CPCtelera keycodes (low byte = row 0..9, high byte = bitmask)."""
+        for keycode in keycodes:
+            row = keycode & 0xFF
+            mask = (keycode >> 8) & 0xFF
+            self.matrix[row] &= (~mask) & 0xFF
 
     def release(self, keycode: int) -> None:
         """Release a CPCtelera keycode (low byte = row 0..9, high byte = bitmask)."""
