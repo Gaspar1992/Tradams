@@ -729,7 +729,7 @@ ret
 ;; FUNCTION USE_OBJECT_ASM
 ;; Erases and consumes an object slot, increments run_items_collected (capped at
 ;; 99), and applies its skill, consumable bag, or shot-flag effect (doubling
-;; positive values when OVAR_DOUBLE_EFFECT is active).
+;; signed values when OVAR_DOUBLE_EFFECT is active).
 ;; Input:  D = object ID, C = array slot (0..9), HL = object position pointer
 ;; Output: None
 ;;=============================================================
@@ -771,8 +771,6 @@ _uo_ic_ok:
     ld hl , #object_room_variant
     bit 0 , (hl)
     jr z  , _uo_no_dbl
-    bit 7 , e
-    jr nz , _uo_no_dbl              ;; Never double negative values (e.g. fire_rate -3)
     sla e
 _uo_no_dbl:
     ld a , 5(ix)                    ;; Player Part Objective
