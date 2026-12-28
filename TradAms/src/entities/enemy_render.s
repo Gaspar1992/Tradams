@@ -430,7 +430,6 @@ ret
 ;; Output: None
 ;;===============================================================================
 set_enemy_sprite_cleanly_asm::
-_set_enemy_sprite_cleanly:
 	ld a  , 1(ix)
 	cp h
 	jr nz , _sesc_changed
@@ -765,10 +764,6 @@ _medf_next:
 	pop bc
 _medf_ret_af:
 	pop af
-ret
-
-_call_de:
-	push de
 ret
 
 ;;===============================================================================

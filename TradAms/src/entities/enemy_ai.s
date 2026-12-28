@@ -273,10 +273,6 @@ _ai_unstuck_dir:
 	and #states_filter
 	ld 4(ix) , a
 	jp update_sprite_value
-_ai_choose_dir:
-	ld a , c
-	ld hl , #enemy_ai_timer
-	call get_indexed_ptr_asm
 _ai_choose_dir_hl:
 	push bc
 	push hl
@@ -472,11 +468,6 @@ _m_unstuck_dir:
 	ld 4(ix) , a
 	pop bc
 	jr _m_sprite_anim
-_m_new_dir:
-	push bc
-	ld a , c
-	ld hl , #enemy_ai_timer
-	call simple_loop_inc_hl
 _m_new_dir_hl:
 	push hl
 	call cpct_getRandom_lcg_u8_asm
