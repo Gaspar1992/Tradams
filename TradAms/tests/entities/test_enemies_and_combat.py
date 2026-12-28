@@ -1359,6 +1359,100 @@ def test_for_each_active_enemy_sparse_slots_empty_and_dirty_rebuild(vm: TradAmsV
     assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
     assert vm.read_u8(vm.addr("active_enemy_count")) == 3
     assert list(vm.read_bytes(vm.addr("active_enemy_list"), 3)) == [3, 5, 7]
+def test_active_enemy_mask_sparse_slots_self_exclude_midframe_death_and_knockback_revert(
+    vm: TradAmsVM,
+) -> None:
+    """Verify active_enemy_mask & HL-only scan across sparse slots, self-exclude, mid-frame death, and knockback."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+
+    def_base = vm.addr("all_defined_enemies")
+    pos_base = vm.addr("all_enemy_position")
+    spr = vm.addr("Tradams_Robot_0")
+    hi, lo = (spr >> 8) & 0xFF, spr & 0xFF
+
+    # 1. Sparse active slots {1, 5, 7} -> mask == 0b10100010 (0xA2)
+    sparse_coords = {1: (16, 60), 5: (40, 100), 7: (62, 140)}
+    for slot, (ex, ey) in sparse_coords.items():
+        vm.write_bytes(def_base + slot * 5, [1, hi, lo, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=ex, w=4, y=ey, h=16, lx=ex, ly=ey)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0xA2
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 3
+
+    # Touching edges around slot 5 (40..44, 100..116) must NOT overlap; 1-unit overlap MUST hit
+    probe = 0x9000
+    for px, py in ((36, 100), (44, 100), (40, 84), (40, 116)):
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
+        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0, f"touching edge ({px},{py}) should not hit"
+
+    # Both ey > _ovl_ly (probe above) and ey <= _ovl_ly (probe below) must hit slot 5 only
+    for px, py in ((40, 92), (40, 108)):
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
+        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == (1 << 5)
+
+    # 2. Single active enemy excluded via _ovl_exclude exits immediately without entering slot loop
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(def_base, [1, hi, lo, 1, 0])
+    vm.write_entity(pos_base, x=30, w=4, y=90, h=16, lx=30, ly=90)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0x01
+    t_self = vm.call("check_other_enemy_collision_asm", c=0, iy=pos_base)
+    assert vm.cpu.a == 0
+    assert t_self < 400, f"single-enemy self-excluded scan took {t_self}T (expected <400T)"
+
+    # 3. Mid-frame death in enemies_update_asm: slot 0 dies while overlapping slot 1; slot 2 stays intact
+    vm.call("reset_enemies_room_asm")
+    for slot, (ex, ey, hp) in ((0, (30, 90, 0)), (1, (32, 94, 10)), (2, (56, 130, 10))):
+        vm.write_bytes(def_base + slot * 5, [1, hi, lo, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=ex, w=4, y=ey, h=16, lx=ex, ly=ey)
+        vm.call("get_enemy_skills", c=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 1, hp, 10, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0x07
+
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(def_base) == 0
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0x06
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 2
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    # Cleaning dead slot 0 must dirty overlapping live slot 1, and must NOT dirty dead slot 0
+    dirty = vm.read_u8(vm.addr("enemy_dirty_mask"))
+    assert (dirty & 0x01) == 0
+    assert (dirty & 0x02) != 0
+
+    # 4. Knockback revert reads live coordinates from all_enemy_position
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=32, w=4, y=90, h=16, lx=32, ly=90)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    # Slot 0 overlaps player at (34, 90); knockback (+6, +16) targets (40, 106) where slot 1 sits
+    for slot, (ex, ey) in ((0, (34, 90)), (1, (40, 106))):
+        vm.write_bytes(def_base + slot * 5, [1, hi, lo, 1, 0])
+        vm.write_entity(pos_base + slot * 6, x=ex, w=4, y=ey, h=16, lx=ex, ly=ey)
+        vm.call("get_enemy_skills", c=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 1, 10, 10, 1, 0, 0, 0])
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.call("player_enemies_collision_asm")
+    assert (vm.read_u8(pos_base), vm.read_u8(pos_base + 3)) == (34, 90), (
+        "knockback into occupied slot 1 must revert slot 0 position"
+    )
+
+    # Move slot 1 out of the way -> knockback now succeeds to (40, 106)
+    vm.write_entity(pos_base + 6, x=60, w=4, y=150, h=16, lx=60, ly=150)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("player_enemies_collision_asm")
+    assert (vm.read_u8(pos_base), vm.read_u8(pos_base + 3)) == (40, 106)
 
 
 
