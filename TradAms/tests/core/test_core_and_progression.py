@@ -1279,3 +1279,175 @@ def test_codes_menu_key_enter_submits_and_joy0_fire_exits(vm: TradAmsVM) -> None
 
     assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
 
+
+def test_secret_seed_codes_parse_hex_and_reject_invalid(vm: TradAmsVM) -> None:
+    """Verify apply_secret_code_asm parses SD00/SD7A/SDFF hex codes and rejects invalid entries."""
+    # CharSet: S=19, D=4, A..F=1..6, 0..9=27..36
+    valid_cases = [
+        ([19, 4, 27, 27], 0x00),  # SD00
+        ([19, 4, 34, 1], 0x7A),   # SD7A
+        ([19, 4, 6, 6], 0xFF),    # SDFF
+        ([19, 4, 28, 36], 0x19),  # SD19
+        ([19, 4, 2, 5], 0xBE),    # SDBE
+    ]
+    for buf, expected_seed in valid_cases:
+        vm.write_u8(vm.addr("max_unlocked_tier"), 2)
+        vm.write_u8(vm.addr("SEED"), 0x42)
+        vm.write_u8(vm.addr("run_seed"), 0x42)
+        vm.write_u8(vm.addr("seed_locked"), 0)
+        vm.write_bytes(vm.addr("code_input_buf"), buf)
+        vm.call("apply_secret_code_asm", ix=0x1234, iy=0x5678)
+        assert vm.cpu.a == 1
+        assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
+        assert vm.read_u8(vm.addr("SEED")) == expected_seed
+        assert vm.read_u8(vm.addr("run_seed")) == expected_seed
+        assert vm.read_u8(vm.addr("seed_locked")) == 1
+        assert vm.read_u8(vm.addr("max_unlocked_tier")) == 2
+
+    # Invalid hex / partial / wrong prefix must return 0 without mutating SEED, run_seed, or seed_locked
+    invalid_cases = [
+        [19, 4, 26, 26],  # SDZZ
+        [19, 4, 7, 27],   # SDG0
+        [19, 4, 34, 0],   # SD7<empty>
+        [19, 4, 0, 0],    # SD<empty><empty>
+        [19, 4, 37, 27],  # SD.0
+        [19, 1, 34, 1],   # SA7A (wrong prefix)
+    ]
+    for buf in invalid_cases:
+        vm.write_u8(vm.addr("SEED"), 0x55)
+        vm.write_u8(vm.addr("run_seed"), 0x66)
+        vm.write_u8(vm.addr("seed_locked"), 0)
+        vm.write_bytes(vm.addr("code_input_buf"), buf)
+        vm.call("apply_secret_code_asm", ix=0x1111, iy=0x2222)
+        assert vm.cpu.a == 0
+        assert vm.cpu.ix == 0x1111 and vm.cpu.iy == 0x2222
+        assert vm.read_u8(vm.addr("SEED")) == 0x55
+        assert vm.read_u8(vm.addr("run_seed")) == 0x66
+        assert vm.read_u8(vm.addr("seed_locked")) == 0
+
+
+def test_seed_code_produces_deterministic_level_and_boss_pool_and_nonzero_xsp40_for_zero(vm: TradAmsVM) -> None:
+    """Verify SD00/SD7A deterministically reproduce level layout and boss pool and never lock up xsp40."""
+    def run_from_code(buf: list[int]) -> tuple[bytes, bytes, list[int]]:
+        m = TradAmsVM()
+        m.write_bytes(m.addr("code_input_buf"), buf)
+        m.call("apply_secret_code_asm")
+        assert m.cpu.a == 1
+        assert m.read_u8(m.addr("seed_locked")) == 1
+        m.call("seed_run_rng_from_seed_asm")
+        m.call("initialize_player_asm")
+        boss_pool = m.read_bytes(m.addr("run_boss_pool"), 12)
+        m.write_u8(m.addr("actual_level"), 1)
+        m.call("generate_new_level_asm")
+        level_matrix = m.read_bytes(m.addr("LEVEL_MATRIX"), 64)
+        # Draw 8 xsp40 samples to verify non-degenerate stream even for SD00
+        samples = []
+        for _ in range(8):
+            m.call("cpct_getRandom_xsp40_u8_asm")
+            samples.append(m.cpu.a)
+        return level_matrix, boss_pool, samples
+
+    # SD7A is reproducible across fresh VMs
+    m1_mat, m1_boss, m1_rng = run_from_code([19, 4, 34, 1])
+    m2_mat, m2_boss, m2_rng = run_from_code([19, 4, 34, 1])
+    assert m1_mat == m2_mat
+    assert m1_boss == m2_boss
+    assert m1_rng == m2_rng
+
+    # SD00 is reproducible and expands to a nonzero xsp40 state (no constant/degenerate sequence)
+    z1_mat, z1_boss, z1_rng = run_from_code([19, 4, 27, 27])
+    z2_mat, z2_boss, z2_rng = run_from_code([19, 4, 27, 27])
+    assert z1_mat == z2_mat
+    assert z1_boss == z2_boss
+    assert z1_rng == z2_rng
+    assert len(set(z1_rng)) >= 4, f"Expected non-degenerate xsp40 outputs for SD00, got {z1_rng}"
+    assert (z1_mat, z1_boss) != (m1_mat, m1_boss)
+
+    # Verify run_seed persists across multi-floor generation while SEED mutates
+    vm.write_bytes(vm.addr("code_input_buf"), [19, 4, 34, 1])  # SD7A
+    vm.call("apply_secret_code_asm")
+    vm.call("seed_run_rng_from_seed_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("generate_new_level_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("generate_new_level_asm")
+    assert vm.read_u8(vm.addr("run_seed")) == 0x7A
+    assert vm.read_u8(vm.addr("SEED")) != 0x7A
+
+
+def test_pause_restart_prepare_updates_run_seed_and_reseeds_xsp40(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm snapshots the new SEED into run_seed and seeds xsp40."""
+    vm.write_u8(vm.addr("SEED"), 0x42)
+    vm.write_u8(vm.addr("run_seed"), 0x42)
+    vm.call("pause_restart_prepare_asm")
+    new_seed = vm.read_u8(vm.addr("SEED"))
+    assert new_seed != 0x42
+    assert vm.read_u8(vm.addr("run_seed")) == new_seed
+    boss_pool_after_restart = vm.read_bytes(vm.addr("run_boss_pool"), 12)
+
+    # Seeding a fresh VM with the exact same new_seed must reproduce the exact same boss pool
+    vm2 = TradAmsVM()
+    vm2.write_u8(vm2.addr("SEED"), new_seed)
+    vm2.call("seed_run_rng_from_seed_asm")
+    vm2.call("initialize_player_asm")
+    assert vm2.read_bytes(vm2.addr("run_boss_pool"), 12) == boss_pool_after_restart
+
+
+def test_main_menu_honors_seed_locked_clears_lock_and_seeds_xsp40(vm: TradAmsVM) -> None:
+    """Verify main_menu skips SEED randomization when seed_locked=1, clears lock, and seeds xsp40."""
+    def run_main_menu(wait_frames: int, locked_code: list[int] | None) -> tuple[int, int, int, bytes]:
+        m = TradAmsVM()
+        m.write_u8(m.addr("menu_entropy_tick"), 0)
+        if locked_code is not None:
+            m.write_bytes(m.addr("code_input_buf"), locked_code)
+            m.call("apply_secret_code_asm")
+            assert m.cpu.a == 1
+        else:
+            m.write_u8(m.addr("SEED"), 0x08)
+            m.write_u8(m.addr("seed_locked"), 0)
+
+        scan_count = 0
+        trigger_scan: int | None = None
+        tick_addr = m.addr("menu_entropy_tick")
+
+        def on_row_select(row: int) -> None:
+            nonlocal scan_count
+            if row == 0:
+                scan_count += 1
+
+        def on_row_read(row: int, kbd: CPCKeyboardMatrix) -> None:
+            nonlocal trigger_scan
+            if row == 5:
+                if m.read_u8(tick_addr) == wait_frames:
+                    if trigger_scan is None:
+                        trigger_scan = scan_count
+                    if scan_count == trigger_scan:
+                        kbd.press(0x8005)
+                    else:
+                        kbd.release(0x8005)
+                else:
+                    kbd.release(0x8005)
+
+        m.attach_keyboard(on_row_select=on_row_select, on_row_read=on_row_read)
+        m.call("main_menu", max_ticks=5_000_000)
+        return (
+            m.read_u8(m.addr("SEED")),
+            m.read_u8(m.addr("run_seed")),
+            m.read_u8(m.addr("seed_locked")),
+            m.read_bytes(m.addr("run_boss_pool"), 12),
+        )
+
+    # Locked SD7A produces identical SEED, run_seed, and boss pool regardless of wait_frames, and clears seed_locked
+    s1, rs1, lock1, bp1 = run_main_menu(2, [19, 4, 34, 1])
+    s2, rs2, lock2, bp2 = run_main_menu(13, [19, 4, 34, 1])
+    assert (s1, rs1, lock1) == (0x7A, 0x7A, 0)
+    assert (s2, rs2, lock2) == (0x7A, 0x7A, 0)
+    assert bp1 == bp2
+
+    # Unlocked run randomizes SEED and snapshots it into run_seed
+    su, rsu, locku, _ = run_main_menu(7, None)
+    assert rsu == su
+    assert locku == 0
+
+
+
