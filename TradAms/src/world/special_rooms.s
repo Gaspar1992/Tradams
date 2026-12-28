@@ -48,7 +48,7 @@ PUZZLE_OPPOSITE_SPAWN:
 
 SR_LBL_HP:      .db #16, #1, #25, #0, #28, #8, #16, #99 ;; "PAY 1HP"
 SR_LBL_BET:     .db #2, #5, #20, #0, #29, #2, #9, #20, #99 ;; "BET 2BIT"
-SR_LBL_SHOP:      .db #19, #8, #15, #16, #0, #2, #9, #20, #19, #99 ;; "SHOP BITS"
+SR_LBL_SHOP::     .db #19, #8, #15, #16, #0, #2, #9, #20, #19, #99 ;; "SHOP BITS"
 SR_LBL_SHOP_SALE:: .db #19, #8, #15, #16, #0, #19, #1, #12, #5, #99 ;; "SHOP SALE"
 SR_MSG_WIN4:    .db #23, #9, #14, #0, #31, #0, #2, #9, #20, #19, #99 ;; "WIN 4 BITS"
 SR_MSG_WINI:    .db #23, #9, #14, #0, #9, #20, #5, #13, #99 ;; "WIN ITEM"
@@ -98,6 +98,7 @@ SAFE_SPIKE_SLOTS:
 .globl set_object_screen_asm
 .globl set_priced_object_screen_asm
 .globl player_add_skills_values_asm
+.globl last_damage_source
 .globl player_add_consumables_values_asm
 .globl set_damage_cooldown
 .globl player_position
@@ -244,14 +245,14 @@ enter_store_banner_asm::
     ld (hl) , #4
     ld hl , #dirty_groups
     set 0 , (hl)
+show_store_banner_msg_asm::
     ld hl , #object_room_variant
     bit 1 , (hl)
     ld hl , #SR_LBL_SHOP
     jr z  , _esb_show
     ld hl , #SR_LBL_SHOP_SALE
 _esb_show:
-    call hud_show_sticky_msg_asm
-ret
+    jp hud_show_sticky_msg_asm
 
 ;;===============================================================================
 ;; SETUP_STORE_ROOM_ASM
@@ -863,6 +864,8 @@ _loop_upd_spk:
     djnz _loop_upd_spk
 ret
 _spk_hit_player:
+    ld a  , #15                     ;; DMG_SRC_SPIKES
+    ld (last_damage_source) , a
     ld a  , #2
     ld e  , #-1
     call player_add_skills_values_asm

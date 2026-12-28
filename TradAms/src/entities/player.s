@@ -108,6 +108,8 @@ player_cooldown:: .db #0
 player_mine_cooldown:: .db #0
 player_damage_cooldown:: .db #0
 player_shot_flags:: .db #0
+;; Last fatal/non-fatal damage source ID (0=none, 1..12=enemy_type+1, 13=BULLET, 14=MINE, 15=SPIKES)
+last_damage_source:: .db #0
 
 SHOT_PIERCE    = #0x01
 SHOT_PARABOLIC = #0x02
@@ -147,6 +149,7 @@ SHOT_BOUNCE    = #0x04
 .globl check_solid_enemy_collision_asm
 .globl actual_action
 .globl aim_action
+.globl shop_hover_slot
 .globl trigger_border_flash_asm
 
 .globl number_of_bag_parameters
@@ -193,6 +196,8 @@ _third_init_loop:
 	ld hl , #player_damage_cooldown
 	ld (hl) , a
 	ld hl , #player_shot_flags
+	ld (hl) , a
+	ld hl , #last_damage_source
 	ld (hl) , a
 	ld hl , #player_dash_timer
 	ld (hl) , a
@@ -398,6 +403,9 @@ _pu_chk_attack:
 	call player_attack
 	jr _pu_chk_mine
 _pu_chk_fire:
+	ld a  , (shop_hover_slot)
+	inc a
+	jr nz , _pu_chk_mine
 	ld a  , (actual_action)
 	bit 4 , a
 	call nz , player_attack

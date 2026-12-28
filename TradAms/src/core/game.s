@@ -33,6 +33,7 @@
 .globl cpct_scanKeyboard_asm
 .globl cpct_setPALColour_asm
 .globl cpct_setPalette_asm
+.globl cpct_setSeed_xsp40_u8_asm
 .globl palette_GREEN
 ;; GENERAL
 .globl interruption_function
@@ -142,6 +143,8 @@ tier_just_unlocked:: .db #0          ;; 1 only when max_unlocked_tier incremente
 TIER_LEVEL_CAPS::   .db #2 , #4 , #8 , #12 , #16
 victory_flag:       .db #0
 menu_entropy_tick:: .db #0
+run_seed::          .db #0           ;; Initial Level 1 seed for current run
+seed_locked::       .db #0           ;; 1 when player entered SDXX custom seed
 
 BORDER_HW_BLACK    = #0x14
 BORDER_FLASH_TICKS = #6
@@ -153,7 +156,7 @@ code_input_buf::    .db #0 , #0 , #0 , #0 , #99
 code_input_len::    .db #0
 
 ;; 4 secret tier codes (CharSet indices: A=1..Z=26, 0=27..9=36)
-SECRET_CODES_TABLE:
+SECRET_CODES_TABLE::
     .db #20 , #28 , #18 , #31 , #1      ;; T1R4 -> Tier 1
     .db #20 , #29 , #18 , #35 , #2      ;; T2R8 -> Tier 2
     .db #20 , #30 , #28 , #29 , #3      ;; T312 -> Tier 3
@@ -372,6 +375,9 @@ menu_bucle:
 .endif
     call is_any_key_or_joy0_fire_asm
     jp z , menu_bucle
+    ld a  , (seed_locked)
+    or a
+    jr nz , _mm_seed_ready
     ld a  , r
     rlca
     ld hl , #menu_entropy_tick
@@ -379,6 +385,10 @@ menu_bucle:
     ld hl , #SEED
     xor (hl)
     ld (hl) , a
+_mm_seed_ready:
+    xor a
+    ld (seed_locked) , a
+    call seed_run_rng_from_seed_asm
     call _wait_input_release
     call wait_vsync_reset_raster
     call clear_main_menu
@@ -389,9 +399,62 @@ _mm_open_codes:
     jp main_menu
 
 ;; ============================================================================
+;; seed_run_rng_from_seed_asm
+;;   Snapshots SEED into run_seed and expands the 8-bit seed into a guaranteed-
+;;   nonzero 32-bit state (DE:HL) + odd 8-bit Weyl seed (A) for xsp40.
+;; Inputs: None (reads SEED).
+;; Outputs: run_seed = SEED; xsp40 state initialized deterministically.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+seed_run_rng_from_seed_asm::
+    ld a  , (SEED)
+    ld (run_seed) , a
+    ld c  , a
+    xor #0xA5
+    ld l  , a
+    ld a  , c
+    add a , #0x5A
+    ld h  , a
+    ld a  , c
+    xor #0x3C
+    ld e  , a
+    ld a  , c
+    add a , #0xC3
+    ld d  , a
+    ld a  , c
+    xor #0x55
+    or #0x01
+    jp cpct_setSeed_xsp40_u8_asm
+
+;; ============================================================================
+;; _parse_hex_nibble
+;;   Converts a CharSet index into a 4-bit hex nibble (0..15).
+;; Inputs: A = CharSet index ('A'..'F' = 1..6, '0'..'9' = 27..36).
+;; Outputs: Carry clear and A = 0..15 if valid; Carry set if invalid.
+;; Preserves: BC, DE, HL, IX, IY.
+;; ============================================================================
+_parse_hex_nibble:
+    or a
+    jr z  , _phn_bad
+    cp #7
+    jr c  , _phn_alpha
+    cp #27
+    jr c  , _phn_bad
+    cp #37
+    jr nc , _phn_bad
+    sub #27
+    ret
+_phn_alpha:
+    add a , #9
+    ret
+_phn_bad:
+    scf
+    ret
+
+;; ============================================================================
 ;; apply_secret_code_asm
-;;   Validates the 4-byte code_input_buf against SECRET_CODES_TABLE and
-;;   upgrades max_unlocked_tier if the matched tier exceeds the current one.
+;;   Validates the 4-byte code_input_buf against SECRET_CODES_TABLE (tier codes)
+;;   or SDXX hex seed codes (locking SEED/run_seed and setting seed_locked = 1).
 ;; Inputs: None (reads code_input_buf).
 ;; Outputs: A = 1 (NZ) if valid code matched, 0 (Z) if invalid.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
@@ -428,6 +491,36 @@ _asc_next:
     add hl , de
     pop bc
     djnz _asc_outer
+    ;; Check for SDXX hex seed code ('S' = 19, 'D' = 4)
+    ld hl , #code_input_buf
+    ld a  , (hl)
+    cp #19
+    jr nz , _asc_invalid
+    inc hl
+    ld a  , (hl)
+    cp #4
+    jr nz , _asc_invalid
+    inc hl
+    ld a  , (hl)
+    call _parse_hex_nibble
+    jr c  , _asc_invalid
+    add a
+    add a
+    add a
+    add a
+    ld b  , a
+    inc hl
+    ld a  , (hl)
+    call _parse_hex_nibble
+    jr c  , _asc_invalid
+    or b
+    ld (SEED) , a
+    ld (run_seed) , a
+    ld a  , #1
+    ld (seed_locked) , a
+    or a
+ret
+_asc_invalid:
     xor a
 ret
 
@@ -665,6 +758,11 @@ _erc_play_stinger:
     call reset_room_state
     call clear_screen_asm
     call game_over_bucle
+    or a
+    jr z  , _erc_to_menu
+    call pause_restart_prepare_asm
+    jp game_bucle
+_erc_to_menu:
     ld hl , #actual_level
     ld (hl) , #0
 ret
@@ -849,6 +947,7 @@ pause_restart_prepare_asm::
     ld hl , #SEED
     xor (hl)
     ld (hl) , a
+    call seed_run_rng_from_seed_asm
     jp initialize_player_asm
 
 ;; ============================================================================
@@ -875,11 +974,26 @@ _go_wait_release1:
 _go_wait_press:
     call wait_vsync_reset_raster
     call cpct_scanKeyboard_asm
+    ld hl , #0x0406                 ;; Key_R -> quick restart
+    call cpct_isKeyPressed_asm
+    or a
+    jr nz , _go_retry_pressed
     call is_any_key_or_joy0_fire_asm
-    jr z , _go_wait_press
+    jr z  , _go_wait_press
+    ld c  , #0                      ;; Return 0 -> main_menu
+    jr _go_wait_release2
+_go_retry_pressed:
+    ld c  , #1                      ;; Return 1 -> quick restart
+_go_wait_release2:
+    push bc
     call _wait_input_release
+    pop bc
+    push bc
     call wait_vsync_reset_raster
     call clear_screen_asm
+    pop bc
+    ld a  , c
+    or a
 ret
 
 ;; ============================================================================

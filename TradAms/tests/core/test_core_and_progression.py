@@ -1326,3 +1326,317 @@ def test_codes_menu_key_enter_submits_and_joy0_fire_exits(vm: TradAmsVM) -> None
 
     assert vm.read_u8(vm.addr("max_unlocked_tier")) == 1
 
+
+def test_secret_seed_codes_parse_hex_and_reject_invalid(vm: TradAmsVM) -> None:
+    """Verify apply_secret_code_asm parses SD00/SD7A/SDFF hex codes and rejects invalid entries."""
+    # CharSet: S=19, D=4, A..F=1..6, 0..9=27..36
+    valid_cases = [
+        ([19, 4, 27, 27], 0x00),  # SD00
+        ([19, 4, 34, 1], 0x7A),   # SD7A
+        ([19, 4, 6, 6], 0xFF),    # SDFF
+        ([19, 4, 28, 36], 0x19),  # SD19
+        ([19, 4, 2, 5], 0xBE),    # SDBE
+    ]
+    for buf, expected_seed in valid_cases:
+        vm.write_u8(vm.addr("max_unlocked_tier"), 2)
+        vm.write_u8(vm.addr("SEED"), 0x42)
+        vm.write_u8(vm.addr("run_seed"), 0x42)
+        vm.write_u8(vm.addr("seed_locked"), 0)
+        vm.write_bytes(vm.addr("code_input_buf"), buf)
+        vm.call("apply_secret_code_asm", ix=0x1234, iy=0x5678)
+        assert vm.cpu.a == 1
+        assert vm.cpu.ix == 0x1234 and vm.cpu.iy == 0x5678
+        assert vm.read_u8(vm.addr("SEED")) == expected_seed
+        assert vm.read_u8(vm.addr("run_seed")) == expected_seed
+        assert vm.read_u8(vm.addr("seed_locked")) == 1
+        assert vm.read_u8(vm.addr("max_unlocked_tier")) == 2
+
+    # Invalid hex / partial / wrong prefix must return 0 without mutating SEED, run_seed, or seed_locked
+    invalid_cases = [
+        [19, 4, 26, 26],  # SDZZ
+        [19, 4, 7, 27],   # SDG0
+        [19, 4, 34, 0],   # SD7<empty>
+        [19, 4, 0, 0],    # SD<empty><empty>
+        [19, 4, 37, 27],  # SD.0
+        [19, 1, 34, 1],   # SA7A (wrong prefix)
+    ]
+    for buf in invalid_cases:
+        vm.write_u8(vm.addr("SEED"), 0x55)
+        vm.write_u8(vm.addr("run_seed"), 0x66)
+        vm.write_u8(vm.addr("seed_locked"), 0)
+        vm.write_bytes(vm.addr("code_input_buf"), buf)
+        vm.call("apply_secret_code_asm", ix=0x1111, iy=0x2222)
+        assert vm.cpu.a == 0
+        assert vm.cpu.ix == 0x1111 and vm.cpu.iy == 0x2222
+        assert vm.read_u8(vm.addr("SEED")) == 0x55
+        assert vm.read_u8(vm.addr("run_seed")) == 0x66
+        assert vm.read_u8(vm.addr("seed_locked")) == 0
+
+
+def test_seed_code_produces_deterministic_level_and_boss_pool_and_nonzero_xsp40_for_zero(vm: TradAmsVM) -> None:
+    """Verify SD00/SD7A deterministically reproduce level layout and boss pool and never lock up xsp40."""
+    def run_from_code(buf: list[int]) -> tuple[bytes, bytes, list[int]]:
+        m = TradAmsVM()
+        m.write_bytes(m.addr("code_input_buf"), buf)
+        m.call("apply_secret_code_asm")
+        assert m.cpu.a == 1
+        assert m.read_u8(m.addr("seed_locked")) == 1
+        m.call("seed_run_rng_from_seed_asm")
+        m.call("initialize_player_asm")
+        boss_pool = m.read_bytes(m.addr("run_boss_pool"), 12)
+        m.write_u8(m.addr("actual_level"), 1)
+        m.call("generate_new_level_asm")
+        level_matrix = m.read_bytes(m.addr("LEVEL_MATRIX"), 64)
+        # Draw 8 xsp40 samples to verify non-degenerate stream even for SD00
+        samples = []
+        for _ in range(8):
+            m.call("cpct_getRandom_xsp40_u8_asm")
+            samples.append(m.cpu.a)
+        return level_matrix, boss_pool, samples
+
+    # SD7A is reproducible across fresh VMs
+    m1_mat, m1_boss, m1_rng = run_from_code([19, 4, 34, 1])
+    m2_mat, m2_boss, m2_rng = run_from_code([19, 4, 34, 1])
+    assert m1_mat == m2_mat
+    assert m1_boss == m2_boss
+    assert m1_rng == m2_rng
+
+    # SD00 is reproducible and expands to a nonzero xsp40 state (no constant/degenerate sequence)
+    z1_mat, z1_boss, z1_rng = run_from_code([19, 4, 27, 27])
+    z2_mat, z2_boss, z2_rng = run_from_code([19, 4, 27, 27])
+    assert z1_mat == z2_mat
+    assert z1_boss == z2_boss
+    assert z1_rng == z2_rng
+    assert len(set(z1_rng)) >= 4, f"Expected non-degenerate xsp40 outputs for SD00, got {z1_rng}"
+    assert (z1_mat, z1_boss) != (m1_mat, m1_boss)
+
+    # Verify run_seed persists across multi-floor generation while SEED mutates
+    vm.write_bytes(vm.addr("code_input_buf"), [19, 4, 34, 1])  # SD7A
+    vm.call("apply_secret_code_asm")
+    vm.call("seed_run_rng_from_seed_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("generate_new_level_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("generate_new_level_asm")
+    assert vm.read_u8(vm.addr("run_seed")) == 0x7A
+    assert vm.read_u8(vm.addr("SEED")) != 0x7A
+
+
+def test_pause_restart_prepare_updates_run_seed_and_reseeds_xsp40(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm snapshots the new SEED into run_seed and seeds xsp40."""
+    vm.write_u8(vm.addr("SEED"), 0x42)
+    vm.write_u8(vm.addr("run_seed"), 0x42)
+    vm.call("pause_restart_prepare_asm")
+    new_seed = vm.read_u8(vm.addr("SEED"))
+    assert new_seed != 0x42
+    assert vm.read_u8(vm.addr("run_seed")) == new_seed
+    boss_pool_after_restart = vm.read_bytes(vm.addr("run_boss_pool"), 12)
+
+    # Seeding a fresh VM with the exact same new_seed must reproduce the exact same boss pool
+    vm2 = TradAmsVM()
+    vm2.write_u8(vm2.addr("SEED"), new_seed)
+    vm2.call("seed_run_rng_from_seed_asm")
+    vm2.call("initialize_player_asm")
+    assert vm2.read_bytes(vm2.addr("run_boss_pool"), 12) == boss_pool_after_restart
+
+
+def test_main_menu_honors_seed_locked_clears_lock_and_seeds_xsp40(vm: TradAmsVM) -> None:
+    """Verify main_menu skips SEED randomization when seed_locked=1, clears lock, and seeds xsp40."""
+    def run_main_menu(wait_frames: int, locked_code: list[int] | None) -> tuple[int, int, int, bytes]:
+        m = TradAmsVM()
+        m.write_u8(m.addr("menu_entropy_tick"), 0)
+        if locked_code is not None:
+            m.write_bytes(m.addr("code_input_buf"), locked_code)
+            m.call("apply_secret_code_asm")
+            assert m.cpu.a == 1
+        else:
+            m.write_u8(m.addr("SEED"), 0x08)
+            m.write_u8(m.addr("seed_locked"), 0)
+
+        scan_count = 0
+        trigger_scan: int | None = None
+        tick_addr = m.addr("menu_entropy_tick")
+
+        def on_row_select(row: int) -> None:
+            nonlocal scan_count
+            if row == 0:
+                scan_count += 1
+
+        def on_row_read(row: int, kbd: CPCKeyboardMatrix) -> None:
+            nonlocal trigger_scan
+            if row == 5:
+                if m.read_u8(tick_addr) == wait_frames:
+                    if trigger_scan is None:
+                        trigger_scan = scan_count
+                    if scan_count == trigger_scan:
+                        kbd.press(0x8005)
+                    else:
+                        kbd.release(0x8005)
+                else:
+                    kbd.release(0x8005)
+
+        m.attach_keyboard(on_row_select=on_row_select, on_row_read=on_row_read)
+        m.call("main_menu", max_ticks=5_000_000)
+        return (
+            m.read_u8(m.addr("SEED")),
+            m.read_u8(m.addr("run_seed")),
+            m.read_u8(m.addr("seed_locked")),
+            m.read_bytes(m.addr("run_boss_pool"), 12),
+        )
+
+    # Locked SD7A produces identical SEED, run_seed, and boss pool regardless of wait_frames, and clears seed_locked
+    s1, rs1, lock1, bp1 = run_main_menu(2, [19, 4, 34, 1])
+    s2, rs2, lock2, bp2 = run_main_menu(13, [19, 4, 34, 1])
+    assert (s1, rs1, lock1) == (0x7A, 0x7A, 0)
+    assert (s2, rs2, lock2) == (0x7A, 0x7A, 0)
+    assert bp1 == bp2
+
+    # Unlocked run randomizes SEED and snapshots it into run_seed
+    su, rsu, locku, _ = run_main_menu(7, None)
+    assert rsu == su
+    assert locku == 0
+
+
+def test_game_over_bucle_quick_restart_and_menu_exit(vm: TradAmsVM) -> None:
+    """Verify game_over_bucle returns 1 on Key_R (with entry debounce) and 0 on Joy0_Fire1 or non-R keys."""
+    cases = [
+        (0x0406, 0x0406, 1),  # Held R on entry -> debounced -> fresh R -> retry (A=1)
+        (0x1009, 0x1009, 0),  # Joy0_Fire1 -> menu exit (A=0)
+        (0x8005, 0x8005, 0),  # Key_Space -> menu exit (A=0)
+    ]
+    for entry_code, press_code, expected_ret in cases:
+        matrix = [0xFF] * 10
+        selected_row = 0
+        vsync_ticks = 0
+
+        def set_matrix_for_tick(
+            tick: int, ec: int = entry_code, pc: int = press_code
+        ) -> None:
+            for i in range(10):
+                matrix[i] = 0xFF
+            # ticks 1..2: held key on entry (must wait in _go_wait_release1)
+            # ticks 3..4: all released (enters _go_wait_press)
+            # ticks 5..6: target key pressed (enters _go_wait_release2)
+            # ticks 7+:   all released (clears screen and returns A)
+            if tick in (1, 2):
+                matrix[ec & 0xFF] &= (~((ec >> 8) & 0xFF)) & 0xFF
+            elif tick in (5, 6):
+                matrix[pc & 0xFF] &= (~((pc >> 8) & 0xFF)) & 0xFF
+
+        def on_out(port: int, val: int) -> None:
+            nonlocal selected_row
+            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
+                selected_row = val & 0x0F
+
+        def on_in(port: int) -> int:
+            nonlocal vsync_ticks
+            hi = port >> 8
+            if hi == 0xF5:
+                vsync_ticks += 1
+                set_matrix_for_tick(vsync_ticks)
+                return 0xFF
+            if hi == 0xF4 and 0 <= selected_row < 10:
+                return matrix[selected_row]
+            return 0xFF
+
+        vm.write_u8(vm.addr("last_damage_source"), 2)  # ROBOT
+        vm.cpu.set_output_callback(on_out)
+        vm.cpu.set_input_callback(on_in)
+        vm.call("game_over_bucle", max_ticks=5_000_000)
+
+        assert vsync_ticks >= 7, (
+            f"game_over_bucle returned too early for 0x{press_code:04X} (ticks={vsync_ticks})"
+        )
+        assert vm.cpu.a == expected_ret, (
+            f"Expected A={expected_ret} for 0x{press_code:04X}, got {vm.cpu.a}"
+        )
+
+
+def test_pause_restart_prepare_preserves_tier_and_clears_damage_source(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm keeps max_unlocked_tier while resetting run state and last_damage_source."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("max_unlocked_tier"), 3)
+    vm.write_u8(vm.addr("actual_level"), 7)
+    vm.write_u8(vm.addr("last_damage_source"), 8)  # OVERLORD
+
+    vm.call("pause_restart_prepare_asm")
+    assert vm.read_u8(vm.addr("max_unlocked_tier")) == 3
+    assert vm.read_u8(vm.addr("actual_level")) == 0
+    assert vm.read_u8(vm.addr("last_damage_source")) == 0
+
+
+def test_last_damage_source_tracks_contact_burrower_bullet_mine_and_spikes(vm: TradAmsVM) -> None:
+    """Verify all five fatal damage sites record the expected last_damage_source ID."""
+    # 1. Enemy contact: Robot (type 1 -> ID 2) and Mole (type 11 -> ID 12)
+    for enemy_type, expected_src in ((1, 2), (11, 12)):
+        vm.call("initialize_player_asm")
+        assert vm.read_u8(vm.addr("last_damage_source")) == 0
+        vm.call("reset_enemies_room_asm")
+        vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, enemy_type, 0])
+        vm.write_u8(vm.addr("enemy_phase"), 0)
+        vm.call("get_enemy_position", bc=0)
+        vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
+        vm.call("get_enemy_skills", bc=0)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+        vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
+        vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+        vm.call("player_enemies_collision_asm")
+        assert vm.read_u8(vm.addr("last_damage_source")) == expected_src
+
+    # 2. Burrower emerge strike (_bs_telegraph -> ID 5)
+    vm.call("initialize_player_asm")
+    vm.call("set_burrower_boss_asm")
+    vm.call("get_enemy_position", bc=0)
+    boss_pos = vm.cpu.hl
+    vm.write_entity(boss_pos, x=36, w=12, y=80, h=48, lx=36, ly=80)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.write_u8(vm.addr("burrower_phase"), 3)  # BURROWER_PHASE_TELEGRAPH
+    vm.write_u8(vm.addr("burrower_timer"), 1)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.call("burrower_state_machine", bc=0)
+    assert vm.read_u8(vm.addr("last_damage_source")) == 5
+
+    # 3. Enemy bullet hit (update_enemy_hazards_asm -> ID 13)
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16, lx=40, ly=92)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    hz = vm.addr("enemy_hazards")
+    # [0]=type(1=bullet), [1]=vx(1), [2]=vy(0), [3]=ttl(20), [4..9]=TEntity(x,w,lx,y,h,ly)
+    vm.write_bytes(hz, [1, 1, 0, 20, 39, 2, 39, 94, 4, 94])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("last_damage_source")) == 13
+
+    # 4. Mine blast hit (detonate_mine_at_asm via update_player_mines_asm -> ID 14)
+    vm.call("initialize_player_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16, lx=40, ly=92)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    pm = vm.addr("player_mines")
+    # [0]=active(1), [1]=timer(1), [2..7]=TEntity(x,w,lx,y,h,ly)
+    vm.write_bytes(pm, [1, 1, 40, 2, 40, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.call("update_player_mines_asm")
+    assert vm.read_u8(vm.addr("last_damage_source")) == 14
+
+    # 5. Room spikes hit (_spk_hit_player via update_special_room_asm -> ID 15)
+    vm.call("initialize_player_asm")
+    vm.call("reset_special_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
+    vm.call("setup_room_spikes_asm")
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    safe_slots = (
+        (16, 68), (60, 68), (16, 136), (60, 136),
+        (28, 84), (48, 84), (28, 124), (48, 124),
+    )
+    for sx, sy in safe_slots:
+        vm.write_entity(vm.addr("player_position"), x=sx, w=4, y=sy, h=16, lx=sx, ly=sy)
+        vm.call("update_special_room_asm")
+        if vm.read_u8(vm.addr("last_damage_source")) == 15:
+            break
+    assert vm.read_u8(vm.addr("last_damage_source")) == 15
+

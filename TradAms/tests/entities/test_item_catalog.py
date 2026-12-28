@@ -266,6 +266,7 @@ def test_priced_object_price_tag_vram_erase_exact_4x8_box(vm: TradAmsVM) -> None
     vm.write_u8(vm.addr("player_bag"), 5)
     vm.write_entity(vm.addr("player_position"), x=ox, w=ow, y=oy, h=oh)
     fill_enclosing_box(ox, tag_y, 0x55)
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("all_objects")) == 0
     assert vm.read_u8(vm.addr("player_bag")) == 2
@@ -538,6 +539,15 @@ def test_shop_purchase_triggers_pickup_banner(vm: TradAmsVM) -> None:
     py = vm.read_u8(vm.addr("player_position") + 3)
     vm.call("set_priced_object_screen_asm", d=18, bc=(py << 8) | px, a=5)
 
+    # Hovering previews the item on row 2 without spending bits
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("player_bag")) == 10
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) > 0
+
+    # Confirm press (bit 4) buys the item and triggers timed pickup banner
+    vm.write_u8(vm.addr("actual_action"), 0x10)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("player_bag")) == 5
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50

@@ -128,6 +128,41 @@ CharSet::
         .db 5 , 24 , 9 , 20 , 0 , 18 , 21 , 14 , 39 , 0 , 25 , 0 , 15 , 18 , 0 , 14 , 99
                 ;;   P    R    E    S   S    _   A   N    Y    _   K    E   Y    FN
     Press_any:   .db 16 , 18 , 5 , 19 , 19 , 0 , 1 , 14 , 25 , 0 , 11 , 5 , 25 , 99
+                ;;   R    _   R    E   T    R    Y    _   _   M    E   N    U    FN
+    Game_Over_Prompt:
+        .db 18 , 0 , 18 , 5 , 20 , 18 , 25 , 0 , 0 , 13 , 5 , 14 , 21 , 99
+    _SMS_BY_PREFIX:    .db 2  , 25 , 0  , 99                                     ;; "BY "
+    _SMS_KILL_BOMBER:  .db 2  , 15 , 13 , 2  , 5  , 18 , 99                      ;; "BOMBER"
+    _SMS_KILL_ROBOT:   .db 18 , 15 , 2  , 15 , 20 , 99                           ;; "ROBOT"
+    _SMS_KILL_TURRET:  .db 20 , 21 , 18 , 18 , 5  , 20 , 99                      ;; "TURRET"
+    _SMS_KILL_JUMPER:  .db 10 , 21 , 13 , 16 , 5  , 18 , 99                      ;; "JUMPER"
+    _SMS_KILL_BURROWER:.db 2  , 21 , 18 , 18 , 15 , 23 , 5  , 18 , 99            ;; "BURROWER"
+    _SMS_KILL_SNAKE:   .db 19 , 14 , 1  , 11 , 5  , 99                           ;; "SNAKE"
+    _SMS_KILL_OVERLORD:.db 15 , 22 , 5  , 18 , 12 , 15 , 18 , 4  , 99            ;; "OVERLORD"
+    _SMS_KILL_CHARGER: .db 3  , 8  , 1  , 18 , 7  , 5  , 18 , 99                 ;; "CHARGER"
+    _SMS_KILL_SENTINEL:.db 19 , 5  , 14 , 20 , 9  , 14 , 5  , 12 , 99            ;; "SENTINEL"
+    _SMS_KILL_HOPPER:  .db 8  , 15 , 16 , 16 , 5  , 18 , 99                      ;; "HOPPER"
+    _SMS_KILL_MOLE:    .db 13 , 15 , 12 , 5  , 99                                ;; "MOLE"
+    _SMS_KILL_BULLET:  .db 2  , 21 , 12 , 12 , 5  , 20 , 99                      ;; "BULLET"
+    _SMS_KILL_MINE:    .db 13 , 9  , 14 , 5  , 99                                ;; "MINE"
+    _SMS_KILL_SPIKES:  .db 19 , 16 , 9  , 11 , 5  , 19 , 99                      ;; "SPIKES"
+    _SMS_KILLER_COUNT = #15
+    _SMS_KILLER_TABLE:
+        .dw _SMS_KILL_BOMBER
+        .dw _SMS_KILL_ROBOT
+        .dw _SMS_KILL_TURRET
+        .dw _SMS_KILL_JUMPER
+        .dw _SMS_KILL_BURROWER
+        .dw _SMS_KILL_SNAKE
+        .dw _SMS_KILL_SNAKE
+        .dw _SMS_KILL_OVERLORD
+        .dw _SMS_KILL_CHARGER
+        .dw _SMS_KILL_SENTINEL
+        .dw _SMS_KILL_HOPPER
+        .dw _SMS_KILL_MOLE
+        .dw _SMS_KILL_BULLET
+        .dw _SMS_KILL_MINE
+        .dw _SMS_KILL_SPIKES
     KEY_W:       .db 23 , 99
     KEY_A:       .db 1  , 99
     KEY_S:       .db 19 , 99
@@ -160,12 +195,16 @@ CharSet::
     System_Free:  .db 19 , 25 , 19 , 20 , 5 , 13 , 0 , 6 , 18 , 5 , 5 , 99
                 ;;   T   I   E   R   _   U   N   L   O   C   K   E   D   FN
     Tier_Unlocked: .db 20 , 9 , 5 , 18 , 0 , 21 , 14 , 12 , 15 , 3 , 11 , 5 , 4 , 99
+                ;;   C   O   D   E   _   X   X   X   X   FN (4-byte code filled dynamically)
+    _dvs_code_buf: .db 3 , 15 , 4 , 5 , 0 , 0 , 0 , 0 , 0 , 99
                 ;;   L    E   V    E   L    _   FN
     Level_Text:  .db 12 , 5 , 22 , 5 , 12 , 0 , 99
 
     ;; BUFFER TO FUNCTION INT TO STRING
                         ;;   0    0    FN
     StringBuffer::      .db 27 , 27  , 99
+                        ;;   S    E   E   D   _   0    0    FN
+    _SMS_SEED_BUF:      .db 19 , 5 , 5 , 4 , 0 , 27 , 27 , 99
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -180,8 +219,12 @@ CharSet::
 .globl secret_wall_opened
 .globl run_rooms_cleared
 .globl run_items_collected
+.globl max_unlocked_tier
 .globl tier_just_unlocked
+.globl last_damage_source
+.globl SECRET_CODES_TABLE
 .globl code_input_len
+.globl run_seed
 
 ;;===============================================================================
 ;; CODE SECTION
@@ -805,11 +848,14 @@ draw_pause_minimap_asm::
     ld hl , #_pause_minimap_frame
     ld b  , #4
     call _sms_draw_box_table
-    ;; Header "MAP" + resume hint "P ESC" + divider
+    ;; Header "MAP" + "SEED XX" + resume hint "P ESC" + divider
     ld c  , #27
     ld b  , #62
     ld hl , #Pause_Map_Label
     call _sms_draw_text_at
+    ld c  , #35
+    ld b  , #62
+    call _draw_seed_row
     ld c  , #48
     ld b  , #62
     ld hl , #Pause_Resume_Hint
@@ -1126,7 +1172,9 @@ ret
 
 ;;======================================================
 ;;  DRAW_GAME_OVER_SCREEN
-;;  Renders "GAME OVER", the run stats row (LV/RM/IT), and "PRESS ANY KEY".
+;;  Renders "GAME OVER", optional killer attribution ("BY <NAME>" when
+;;  1 <= last_damage_source <= _SMS_KILLER_COUNT), the run stats row
+;;  (LV/RM/IT), and "R RETRY  MENU".
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
@@ -1135,11 +1183,51 @@ draw_game_over_screen::
     ld b  , #gameover_text_pos_y
     ld hl , #Game_Over
     call _sms_draw_text_at
-    ld a  , #90
+    ld a  , (last_damage_source)
+    or a
+    jr z  , _dgo_stats
+    cp #_SMS_KILLER_COUNT + 1
+    jr nc , _dgo_stats
+    dec a
+    add a
+    ld e  , a
+    ld d  , #0
+    ld hl , #_SMS_KILLER_TABLE
+    add hl , de
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    ex de , hl                      ;; HL = killer name string ptr
+    push hl
+    ld c  , #3                      ;; prefix "BY " length
+_dgo_len_loop:
+    ld a  , (hl)
+    cp #99
+    jr z  , _dgo_len_done
+    inc hl
+    inc c
+    jr _dgo_len_loop
+_dgo_len_done:
+    ld a  , #80
+    sub c
+    srl a
+    ld ix , #Sentences_values
+    ld 0(ix) , a
+    ld 1(ix) , #84
+    ld 2(ix) , #0
+    ld hl , #_SMS_BY_PREFIX
+    call draw_sentence
+    pop hl
+    call draw_sentence
+_dgo_stats:
+    ld a  , #98
     call _draw_run_stats_row
+    ld c  , #36
+    ld b  , #106
+    call _draw_seed_row
     ld c  , #gameover_sub_pos_x
-    ld b  , #gameover_sub_pos_y
-    ld hl , #Press_any
+    ld b  , #114
+    ld hl , #Game_Over_Prompt
     call _sms_draw_text_at
     jp reset_values
 
@@ -1147,7 +1235,7 @@ draw_game_over_screen::
 ;;  DRAW_VICTORY_SCREEN
 ;;  Renders "RUN COMPLETE" (or "SYSTEM FREE" for level >= 16), optional
 ;;  "TIER UNLOCKED" (when tier_just_unlocked != 0), run stats row (LV/RM/IT),
-;;  and "PRESS ANY KEY".
+;;  and "R RETRY  MENU".
 ;;  Input:  None
 ;;  Output: None
 ;;======================================================
@@ -1168,12 +1256,34 @@ _dvs_title:
     ld b  , #92
     ld hl , #Tier_Unlocked
     call _sms_draw_text_at
+    ld a  , (max_unlocked_tier)
+    dec a
+    cp #4
+    jr nc , _dvs_stats
+    ld e  , a
+    add a , a
+    add a , a
+    add a , e
+    ld e  , a
+    ld d  , #0
+    ld hl , #SECRET_CODES_TABLE
+    add hl , de
+    ld de , #_dvs_code_buf + 5
+    ld bc , #4
+    ldir
+    ld c  , #35
+    ld b  , #100
+    ld hl , #_dvs_code_buf
+    call _sms_draw_text_at
 _dvs_stats:
     ld a  , #106
     call _draw_run_stats_row
+    ld c  , #36
+    ld b  , #114
+    call _draw_seed_row
     ld c  , #gameover_sub_pos_x
     ld b  , #122
-    ld hl , #Press_any
+    ld hl , #Game_Over_Prompt
     call _sms_draw_text_at
     jp reset_values
 
@@ -1215,6 +1325,37 @@ _drs_lbl:
     call _sms_draw_text_at
     pop bc
 ret
+
+;; Input: C = X coordinate, B = Y coordinate | Draws "SEED XX" from run_seed
+_draw_seed_row:
+    ld ix , #Sentences_values
+    ld 0(ix) , c
+    ld 1(ix) , b
+    ld 2(ix) , #0
+    ld a  , (run_seed)
+    ld c  , a
+    rrca
+    rrca
+    rrca
+    rrca
+    call _nibble_to_charset
+    ld (_SMS_SEED_BUF + 5) , a
+    ld a  , c
+    call _nibble_to_charset
+    ld (_SMS_SEED_BUF + 6) , a
+    ld hl , #_SMS_SEED_BUF
+    jp draw_sentence
+
+;; Input: A = byte (low 4 bits used) | Output: A = CharSet index ('0'..'9'=27..36, 'A'..'F'=1..6)
+_nibble_to_charset:
+    and #0x0F
+    cp #10
+    jr nc , _ntc_alpha
+    add a , #27
+    ret
+_ntc_alpha:
+    sub #9
+    ret
 
 ;;======================================================
 ;;  DRAW_LEVEL_SCREEN
