@@ -22,8 +22,10 @@
 
 
 .globl simple_loop_inc_hl
-.globl draw_entity_asm
 .globl clean_last_position_entity
+.globl check_sprite_draw
+.globl update_entity_position
+.globl draw_sprite_at_asm
 .globl move_entity_asm
 .globl all_attack_position
 .globl check_obstacle_collision_asm
@@ -92,7 +94,7 @@ defineEntityAttack aux , 0 , 0 , 0 , 0 , 0   ;; AUXILIAR
 ;; FUNCTION DRAW_ATTACK_ASM
 ;; Renders all active player projectiles in all_attacks using bullet_sprite.
 ;; Input:  None
-;; Output: None (draws active bullets via draw_entity_asm)
+;; Output: None (draws active bullets via draw_sprite_at_asm)
 ;;===============================================================================
 draw_attack_asm::
     ld a , (active_attack_count)
@@ -124,9 +126,25 @@ draw_attack:
     ld a  , (player_shot_flags)
     bit 1 , a
     call nz , mark_obstacles_dirty_if_overlap_asm
-    ld de , #bullet_sprite
-    call draw_entity_asm
-ret
+    push hl
+    call check_sprite_draw
+    pop hl
+    jr z , _da_draw
+    push hl
+    call clean_last_position_entity
+    pop hl
+    call update_entity_position
+_da_draw:
+    ld c , (hl)
+    inc hl
+    ld e , (hl)
+    inc hl
+    inc hl
+    ld b , (hl)
+    inc hl
+    ld d , (hl)
+    ld hl , #bullet_sprite
+    jp draw_sprite_at_asm
 ;;===============================================================================
 ;; defineEntityAttack name , Active,  Speed , life , Direction , Damage
 ;;===============================================================================
