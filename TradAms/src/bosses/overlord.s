@@ -26,7 +26,12 @@
 .globl frame_redraw_dirty
 .globl mark_enemy_c_dirty_asm
 .globl get_enemy_def_ptr_asm
-.globl rebuild_active_enemies_asm
+.globl active_enemies_dirty
+.globl enemy_hit_flash
+.globl enemy_ai_timer
+.globl enemy_stun_timer
+.globl enemy_attack_timer
+.globl enemy_spawn_grace
 .globl spawn_enemy_bullet_asm
 .globl actual_level
 .globl Tradams_Robot_0
@@ -285,6 +290,22 @@ _otsm_slot_ok:
     ret
 _otsm_pos_ok:
     pop bc                          ;; C = slot
+    ld b  , #0                      ;; BC = slot index (1 or 2)
+    ld hl , #enemy_hit_flash
+    add hl , bc
+    ld (hl) , b
+    ld hl , #enemy_ai_timer
+    add hl , bc
+    ld (hl) , b
+    ld hl , #enemy_stun_timer
+    add hl , bc
+    ld (hl) , b
+    ld hl , #enemy_attack_timer
+    add hl , bc
+    ld (hl) , b
+    ld hl , #enemy_spawn_grace
+    add hl , bc
+    ld (hl) , b
     pop hl                          ;; HL = def ptr
     ld de , #Tradams_Robot_0
     ld (hl) , #1
@@ -314,14 +335,16 @@ _otsm_pos_ok:
     ld 7(ix) , #0
     pop bc
     call mark_enemy_c_dirty_asm
-    jp rebuild_active_enemies_asm
+    ld a  , #1
+    ld (active_enemies_dirty) , a
+ret
 
 ;; ============================================================================
 ;; overlord_on_death_asm
 ;;   Deactivates and cleans up any remaining support minions in enemy slots
-;;   1 and 2 when the Overlord is defeated, then rebuilds active enemies.
+;;   1 and 2 when the Overlord is defeated, then marks active enemies dirty.
 ;; Inputs: None.
-;; Outputs: Tail-calls rebuild_active_enemies_asm.
+;; Outputs: Sets frame_redraw_dirty and active_enemies_dirty.
 ;; Preserves: None (clobbers A, BC, DE, HL).
 ;; ============================================================================
 overlord_on_death_asm::
@@ -346,4 +369,5 @@ _ood_next:
     djnz _ood_loop
     ld a  , #1
     ld (frame_redraw_dirty) , a
-    jp rebuild_active_enemies_asm
+    ld (active_enemies_dirty) , a
+ret

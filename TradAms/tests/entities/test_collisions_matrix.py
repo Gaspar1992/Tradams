@@ -398,7 +398,7 @@ def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: T
         oy = 60 if idx < 7 else 140
         vm.write_bytes(obs_addr + idx * 6, [ox, 4, ox, oy, 12, oy])
 
-    probe = 0x7000
+    probe = 0x9600
     # Exact adjacency on obstacle 7 -> no collision, preserves BC, DE, HL, IX, IY, SP
     vm.write_entity(probe, x=64, w=4, y=140, h=16, lx=64, ly=140)
     t_obs = vm.call(
