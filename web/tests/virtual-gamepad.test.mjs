@@ -975,6 +975,44 @@ describe('unified 8-way sliding D-pad, multi-touch isolation, and preset bypass'
     assert.match(source, /fullscreenTarget\.requestFullscreen/, 'Expected requestFullscreen() on #emulator-stage');
     assert.match(source, /onSyntheticEvent:\s*\(event\)\s*=>\s*\{\s*syntheticEvents\.add\(event\);/, 'Expected syntheticEvents wiring');
   });
+
+  it('omits backdrop-filter on virtual gamepad overlay controls in fullscreen and mobile landscape modes', () => {
+    const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const fullscreenStart = source.indexOf('#emulator-stage:fullscreen {');
+    const landscapeStart = source.indexOf('@media (orientation: landscape) and (max-height: 540px) {');
+    const nextMediaStart = source.indexOf('@media (max-width: 359px) {', landscapeStart);
+
+    assert.ok(fullscreenStart !== -1, 'Expected #emulator-stage:fullscreen CSS section');
+    assert.ok(landscapeStart > fullscreenStart, 'Expected mobile landscape @media CSS section after fullscreen rules');
+    assert.ok(nextMediaStart > landscapeStart, 'Expected @media (max-width: 359px) after mobile landscape rules');
+
+    const fullscreenBlock = source.slice(fullscreenStart, landscapeStart);
+    const landscapeBlock = source.slice(landscapeStart, nextMediaStart);
+
+    for (const [label, block] of [
+      ['fullscreen', fullscreenBlock],
+      ['mobile landscape', landscapeBlock],
+    ]) {
+      assert.doesNotMatch(
+        block,
+        /(?:-webkit-)?backdrop-filter\s*:/i,
+        `Expected ${label} virtual gamepad overlay rules not to declare backdrop-filter`,
+      );
+
+      for (const selector of ['\\.dpad', '\\.utility-row', '\\.utility-btn', '\\.action-btn\\.primary']) {
+        const ruleRegex = new RegExp(`${selector}\\s*\\{[^}]*background:\\s*rgba\\([^,]+,[^,]+,[^,]+,\\s*([0-9.]+)\\s*\\)`);
+        const match = block.match(ruleRegex);
+        assert.ok(match, `Expected ${label} rule for ${selector} to set an rgba() background`);
+        const alpha = Number.parseFloat(match[1]);
+        assert.ok(
+          alpha >= 0.78 && alpha <= 0.92,
+          `Expected ${label} ${selector} background alpha (${alpha}) to be semi-opaque (0.78..0.92)`,
+        );
+      }
+    }
+  });
 });
 
 function createAccessibleDpadGamepadHarness({ clickReleaseDelayMs = 20 } = {}) {
