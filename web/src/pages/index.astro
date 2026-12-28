@@ -319,7 +319,6 @@ const latest = allReleases[0];
         class="audio-mute-btn"
         id="btn-mute"
         aria-pressed="false"
-        aria-label="Silenciar audio (M)"
       >
         <svg class="btn-icon" data-icon="unmuted" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -1167,7 +1166,9 @@ const latest = allReleases[0];
     }
     .audio-control-group {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
+      justify-content: center;
       gap: 10px;
       min-height: 36px;
       padding: 4px 12px;
@@ -1176,6 +1177,7 @@ const latest = allReleases[0];
       background: var(--panel);
       color: var(--text);
       max-width: 100%;
+      box-sizing: border-box;
     }
     .audio-control-group.is-muted {
       border-color: var(--accent);
@@ -1185,6 +1187,8 @@ const latest = allReleases[0];
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      min-width: 0;
+      max-width: 100%;
       padding: 2px 4px;
       border: none;
       border-radius: 4px;
@@ -1218,11 +1222,15 @@ const latest = allReleases[0];
       display: inline-flex;
       align-items: center;
       gap: 8px;
+      min-width: 0;
+      max-width: 100%;
     }
     .volume-slider {
       -webkit-appearance: none;
       appearance: none;
       width: 84px;
+      min-width: 0;
+      max-width: 100%;
       height: 6px;
       border-radius: 9999px;
       background: linear-gradient(to right, var(--accent) 0%, var(--accent) 100%, var(--border) 100%, var(--border) 100%);
@@ -1276,8 +1284,16 @@ const latest = allReleases[0];
         gap: 8px;
         padding: 4px 10px;
       }
+      .audio-mute-btn {
+        white-space: normal;
+      }
       .volume-slider {
         width: 72px;
+      }
+    }
+    @media (max-width: 360px) {
+      .audio-divider {
+        display: none;
       }
     }
     .toolbar-hint {
@@ -2359,20 +2375,12 @@ const latest = allReleases[0];
     function syncAudioUI() {
       const displayPct = getDisplayVolume(audioConfig);
       const fallbackActive = isAudioFallbackActive();
-      const muteKeyLabel = formatKeyLabel(config?.keyboard?.mute ?? 'M');
 
       audioGroupEl?.classList.toggle('is-muted', audioConfig.muted);
       audioGroupEl?.classList.toggle('is-fallback', fallbackActive);
 
       if (btnMute) {
         setAttrIfChanged(btnMute, 'aria-pressed', audioConfig.muted ? 'true' : 'false');
-        setAttrIfChanged(
-          btnMute,
-          'aria-label',
-          audioConfig.muted
-            ? `Activar audio (${muteKeyLabel})`
-            : `Silenciar audio (${muteKeyLabel})`,
-        );
         const actionText = btnMute.querySelector<HTMLElement>('.mute-action-text');
         if (actionText) {
           actionText.textContent = audioConfig.muted ? 'Activar' : 'Silenciar';
