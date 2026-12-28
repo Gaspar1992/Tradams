@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   LOCALE_STORAGE_KEY,
   TRANSLATIONS,
+  applyDocumentTranslations,
   detectBrowserLocale,
   normalizeLocale,
   readStoredLocale,
@@ -124,14 +125,47 @@ describe('i18n dictionary parity and interpolation', () => {
     );
   });
 
-  it('provides localized action labels in controlsConfig without mutating ACTIONS', () => {
+  it('provides localized action labels in controlsConfig from i18n for every action', () => {
     for (const action of ACTIONS) {
-      assert.equal(getActionLabel(action.id, 'es'), action.label);
-      assert.ok(getActionLabel(action.id, 'en').length > 0);
+      const key = `action.${action.id}`;
+      assert.ok(key in TRANSLATIONS.es, `Expected ${key} in TRANSLATIONS.es`);
+      assert.ok(key in TRANSLATIONS.en, `Expected ${key} in TRANSLATIONS.en`);
+      assert.equal(action.label, TRANSLATIONS.es[key]);
+      assert.equal(getActionLabel(action.id, 'es'), TRANSLATIONS.es[key]);
+      assert.equal(getActionLabel(action.id, 'en'), TRANSLATIONS.en[key]);
     }
     assert.equal(getActionLabel('up', 'en'), 'Up');
+    assert.equal(getActionLabel('shootUp', 'en'), 'Shoot up');
+    assert.equal(getActionLabel('shootDown', 'en'), 'Shoot down');
+    assert.equal(getActionLabel('shootLeft', 'en'), 'Shoot left');
+    assert.equal(getActionLabel('shootRight', 'en'), 'Shoot right');
     assert.equal(getActionLabel('mine', 'en'), 'Place mine');
     assert.equal(getActionLabel('pause', 'en'), 'Pause & minimap');
+    assert.equal(getActionLabel('mute', 'en'), 'Mute audio');
+  });
+
+  it('translates all action data-i18n cells via applyDocumentTranslations', () => {
+    const cells = ACTIONS.map((action) => ({
+      actionId: action.id,
+      dataset: { i18n: `action.${action.id}` },
+      textContent: action.label,
+    }));
+    const root = {
+      querySelectorAll(selector) {
+        if (selector === '[data-i18n]') return cells;
+        return [];
+      },
+    };
+
+    applyDocumentTranslations(root, 'en');
+    for (const cell of cells) {
+      assert.equal(cell.textContent, TRANSLATIONS.en[`action.${cell.actionId}`]);
+    }
+
+    applyDocumentTranslations(root, 'es');
+    for (const cell of cells) {
+      assert.equal(cell.textContent, TRANSLATIONS.es[`action.${cell.actionId}`]);
+    }
   });
 
   it('supports localized announcements in createVirtualGamepadController', () => {
