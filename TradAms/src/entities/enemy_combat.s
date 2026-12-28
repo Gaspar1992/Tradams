@@ -456,6 +456,8 @@ mine_check_enemy_contact_asm::
 	jp _for_each_active_enemy
 
 _mine_contact_cb:
+	call _is_burrower_intangible
+	jr nz , _solid_cb_miss
 	call get_enemy_position
 	push hl
 	pop ix

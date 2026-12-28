@@ -937,47 +937,6 @@ _spk_chk_done:
 ret
 
 ;;===============================================================================
-;; MARK_SPECIAL_DIRTY_IF_OVERLAP_ASM
-;; Input: HL = TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
-;;===============================================================================
-mark_special_dirty_if_overlap_asm::
-    push af
-    ld a  , (dirty_groups)
-    bit 0 , a
-    jr nz , _msd_ret
-    ld a  , (sr_mode)
-    or a
-    jr nz , _msd_chk
-    ld a  , (room_spikes_count)
-    or a
-    jr z  , _msd_ret
-_msd_chk:
-    push hl
-    push bc
-    inc hl
-    inc hl
-    inc hl
-    inc hl                  ;; HL = &h
-    ld b  , (hl)            ;; B = h
-    inc hl                  ;; HL = &ly
-    ld a  , (hl)            ;; A = ly
-    cp #156
-    jr nc , _msd_done       ;; ly >= 156 -> below special room & lower spike/plate zone
-    add b                   ;; A = ly + h
-    jr c  , _msd_hit
-    cp #53
-    jr c  , _msd_done       ;; ly + h <= 52 -> above special room zone
-_msd_hit:
-    ld hl , #dirty_groups
-    set 0 , (hl)
-_msd_done:
-    pop bc
-    pop hl
-_msd_ret:
-    pop af
-ret
-
-;;===============================================================================
 ;; MARK_SPECIAL_DIRTY_IF_OVERLAP_AABB_ASM
 ;; Fast-path using precomputed Y bounds: C = ly, B = (ly + h) & 0xFF.
 ;; Preserves: BC, DE, IX, IY (clobbers AF, HL).

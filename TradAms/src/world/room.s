@@ -308,6 +308,7 @@ definedRoom initValues
 NUMBER_OF_GENERATED_ROOMS:: .db #0
 room_walls_drawn::   .db #0
 breached_room_hard:: .db #0
+breached_room_id::   .db #0xFF
 
 ;; CONNECTIONS 
 
@@ -812,6 +813,8 @@ ret
 reset_generated_rooms_asm::
 	ld hl , #sr_bet_uses_rem
 	ld (hl) , #3
+	ld a  , #0xFF
+	ld (breached_room_id) , a
 	ld hl , #NUMBER_OF_GENERATED_ROOMS
 	ld  a , (hl)
 	or a 

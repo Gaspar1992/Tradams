@@ -978,3 +978,139 @@ def test_non_gated_rooms_still_mark_finished_on_exit(vm: TradAmsVM, room_type: i
     assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
 
 
+def _blast_locked_right_door(vm: TradAmsVM) -> None:
+    """Blast the locked RIGHT door (DOORS_POSITIONS[2]) from the current room."""
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("draw_connection_room")
+    assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 0  # RIGHT door locked
+    dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT
+    door_x = vm.read_u8(dp_addr)
+    door_y = vm.read_u8(dp_addr + 1)
+    mine_ent = 0x9000
+    vm.write_entity(mine_ent, x=door_x, w=4, y=door_y, h=12)
+    vm.call("try_blast_locked_doors_asm", iy=mine_ent)
+
+
+def test_breach_ambush_scoped_to_target_room_only(vm: TradAmsVM) -> None:
+    """Verify blasting a locked door triggers the ambush only once when entering that breached room."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 3)
+    gen = vm.addr("generated_rooms")
+    # Room 10 (INITIAL_ROOM, fin=1): DOWN open (0x88) to room 18, RIGHT locked (0x20) to room 11
+    # Room 11 (STORE_ROOM, fin=0):   LEFT open (0x11) to room 10
+    # Room 18 (CONNECTOR_ROOM, fin=1): UP open (0x44) to room 10
+    vm.write_bytes(gen, [10, 0xA8, 10, 1, 11, 0x11, 6, 0, 18, 0x44, 1, 1])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0xA8, 10, 1])
+
+    _blast_locked_right_door(vm)
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+
+    # Entering unrelated cleared room 18 (DOWN = +8) must NOT trigger ambush or consume breach
+    vm.write_u8(vm.addr("change_room"), 8)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 18
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    # Return to room 10 (UP = -8 = 0xF8): still no ambush, breach remains armed for room 11
+    vm.write_u8(vm.addr("change_room"), 0xF8)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    # Entering the breached room 11 (RIGHT = +1) triggers the ambush and consumes breached_room_id
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a > 0
+
+    # Clear ambush, exit, and re-enter room 11: ambush must not fire a second time
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+
+
+def test_breach_combat_room_and_puzzle_room_no_leak(vm: TradAmsVM) -> None:
+    """Verify breached combat rooms spawn 4 EVAR_BREACHED enemies and breached puzzle rooms do not leak."""
+    # 1. Breached unvisited CONNECTOR_ROOM (type 1)
+    _setup_two_room_floor(vm, 1)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("generated_rooms") + 1, 0x20)  # Room 10 RIGHT locked
+    vm.write_u8(vm.addr("actual_room") + 1, 0x20)
+
+    _blast_locked_right_door(vm)
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 4
+    variants = vm.read_bytes(vm.addr("enemy_variant_mask"), 4)
+    assert all(v == 0x06 for v in variants)
+
+    # 2. Breached unvisited PUZZLE_ROOM (type 2) must not leak breached_room_hard to the next room
+    _setup_two_room_floor(vm, 2)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("generated_rooms") + 1, 0x20)  # Room 10 RIGHT locked
+    vm.write_u8(vm.addr("actual_room") + 1, 0x20)
+
+    _blast_locked_right_door(vm)
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+
+    # Leave puzzle room back to room 10: breached_room_hard must be cleared and no ambush spawned
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+
+
+def test_breached_room_id_cleared_on_floor_and_game_reset(vm: TradAmsVM) -> None:
+    """Verify reset_generated_rooms_asm (even when 0 rooms) and reset_room_state clear breached_room_id."""
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 11)
+    vm.call("reset_generated_rooms_asm")
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+
+    vm.write_u8(vm.addr("breached_room_id"), 19)
+    vm.write_u8(vm.addr("breached_room_hard"), 1)
+    vm.call("reset_room_state")
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    assert vm.cpu.a == 0
+
+
+
