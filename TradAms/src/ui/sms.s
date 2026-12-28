@@ -443,7 +443,7 @@ draw_keycap_asm::
     ;; Key label centered at (C, B)
     pop bc
     pop hl
-    jp _sms_draw_text_at
+    jp draw_text_at_asm
 
 ;;======================================================
 ;;  DRAW_MAIN_SENTECES_MENU
@@ -456,7 +456,7 @@ draw_main_senteces_menu::
     ld c  , #initial_main_text_pos_x
     ld b  , #initial_main_text_pos_y
     ld hl , #Press_any
-    call _sms_draw_text_at      ;; Draw Sentences
+    call draw_text_at_asm       ;; Draw Sentences
     ;; WASD inverted-T cluster + MOVE (centered X=13..68)
     ld c  , #17
     ld b  , #114
@@ -481,7 +481,7 @@ draw_main_senteces_menu::
     ld c  , #16
     ld b  , #142
     ld hl , #LBL_MOVE
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ;; SPACE + SHOOT
     ld c  , #34
     ld b  , #128
@@ -491,7 +491,7 @@ draw_main_senteces_menu::
     ld c  , #34
     ld b  , #142
     ld hl , #LBL_SHOOT
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ;; E + MINE, P / ESC + PAUSE
     ld c  , #53
     ld b  , #116
@@ -501,7 +501,7 @@ draw_main_senteces_menu::
     ld c  , #57
     ld b  , #116
     ld hl , #LBL_MINE
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld c  , #53
     ld b  , #132
     ld e  , #1
@@ -515,7 +515,7 @@ draw_main_senteces_menu::
     ld c  , #63
     ld b  , #132
     ld hl , #LBL_PAUSE
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ;; Q + DASH (right column below ESC)
     ld c  , #53
     ld b  , #148
@@ -525,7 +525,7 @@ draw_main_senteces_menu::
     ld c  , #57
     ld b  , #148
     ld hl , #LBL_DASH
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ;; C + CODES (centered below)
     ld c  , #34
     ld b  , #156
@@ -535,7 +535,7 @@ draw_main_senteces_menu::
     ld c  , #38
     ld b  , #156
     ld hl , #LBL_CODES
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ;; M + MUTE (left column aligned with C + CODES)
     ld c  , #13
     ld b  , #156
@@ -545,12 +545,12 @@ draw_main_senteces_menu::
     ld c  , #17
     ld b  , #156
     ld hl , #LBL_MUTE
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ;; Joystick 0 chord hint (centered below C + CODES)
     ld c  , #27
     ld b  , #170
     ld hl , #LBL_JOY_HINT
-    jp _sms_draw_text_at
+    jp draw_text_at_asm
 
 ;;======================================================
 ;;  DRAW_CODES_SCREEN_ASM
@@ -562,11 +562,11 @@ draw_codes_screen_asm::
     ld c  , #35
     ld b  , #76
     ld hl , #Enter_Code
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld c  , #32
     ld b  , #124
     ld hl , #Code_Help
-    call _sms_draw_text_at
+    call draw_text_at_asm
     jp reset_values
 
 ;;======================================================
@@ -668,11 +668,18 @@ draw_codes_status_asm::
 _dcs_draw:
     ld c  , #36
     ld b  , #110
-    call _sms_draw_text_at
+    call draw_text_at_asm
     jp reset_values
 
-_sms_draw_text_at:
-    ;; Entry: C = X, B = Y, HL = 99-terminated string ptr
+;;======================================================
+;;  DRAW_TEXT_AT_ASM
+;;  Sets Sentences_values cursor to (X, Y, 0) and draws a
+;;  99-terminated character-index string via draw_sentence.
+;;  Input:  C = X, B = Y, HL = 99-terminated string ptr
+;;  Output: None (Sentences_values cursor advanced)
+;;  Preserves: IX, IY
+;;======================================================
+draw_text_at_asm::
     push hl
     ld hl , #Sentences_values
     ld (hl) , c
@@ -685,7 +692,7 @@ _sms_draw_text_at:
 
 _pause_draw_line:
     ;; Entry: C = X, B = Y, HL = 99-terminated string ptr
-    call _sms_draw_text_at
+    call draw_text_at_asm
     jp reset_values
 
 _sms_draw_box_table:
@@ -851,14 +858,14 @@ draw_pause_minimap_asm::
     ld c  , #27
     ld b  , #62
     ld hl , #Pause_Map_Label
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld c  , #35
     ld b  , #62
     call _draw_seed_row
     ld c  , #48
     ld b  , #62
     ld hl , #Pause_Resume_Hint
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld c  , #25
     ld b  , #70
     ld e  , #30
@@ -1162,7 +1169,7 @@ _dpm_leg_loop:
     ld c  , a
     ld b  , d
     ld hl , #_dpm_leg_buf
-    call _sms_draw_text_at
+    call draw_text_at_asm
     pop hl
     pop de                          ;; restore D = label Y
     pop bc
@@ -1181,7 +1188,7 @@ draw_game_over_screen::
     ld c  , #gameover_text_pos_x
     ld b  , #gameover_text_pos_y
     ld hl , #Game_Over
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld a  , (last_damage_source)
     or a
     jr z  , _dgo_stats
@@ -1210,12 +1217,10 @@ _dgo_len_done:
     ld a  , #80
     sub c
     srl a
-    ld ix , #Sentences_values
-    ld 0(ix) , a
-    ld 1(ix) , #84
-    ld 2(ix) , #0
+    ld c  , a
+    ld b  , #84
     ld hl , #_SMS_BY_PREFIX
-    call draw_sentence
+    call draw_text_at_asm
     pop hl
     call draw_sentence
 _dgo_stats:
@@ -1227,7 +1232,7 @@ _dgo_stats:
     ld c  , #gameover_sub_pos_x
     ld b  , #114
     ld hl , #Game_Over_Prompt
-    call _sms_draw_text_at
+    call draw_text_at_asm
     jp reset_values
 
 ;;======================================================
@@ -1247,14 +1252,14 @@ draw_victory_screen::
 _dvs_title:
     ld c  , #34
     ld b  , #78
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld a  , (tier_just_unlocked)
     or a
     jr z  , _dvs_stats
     ld c  , #gameover_sub_pos_x
     ld b  , #92
     ld hl , #Tier_Unlocked
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld a  , (max_unlocked_tier)
     dec a
     cp #4
@@ -1273,7 +1278,7 @@ _dvs_title:
     ld c  , #35
     ld b  , #100
     ld hl , #_dvs_code_buf
-    call _sms_draw_text_at
+    call draw_text_at_asm
 _dvs_stats:
     ld a  , #106
     call _draw_run_stats_row
@@ -1283,7 +1288,7 @@ _dvs_stats:
     ld c  , #gameover_sub_pos_x
     ld b  , #122
     ld hl , #Game_Over_Prompt
-    call _sms_draw_text_at
+    call draw_text_at_asm
     jp reset_values
 
 _SMS_LBL_LV: .db #12, #22, #99       ;; "LV"
@@ -1318,32 +1323,28 @@ _drs_num:
     push bc
     call int_to_string_asm
     pop bc
-    jp _sms_draw_text_at
+    jp draw_text_at_asm
 _drs_lbl:
     push bc
-    call _sms_draw_text_at
+    call draw_text_at_asm
     pop bc
 ret
 
 ;; Input: C = X coordinate, B = Y coordinate | Draws "SEED XX" from run_seed
 _draw_seed_row:
-    ld ix , #Sentences_values
-    ld 0(ix) , c
-    ld 1(ix) , b
-    ld 2(ix) , #0
     ld a  , (run_seed)
-    ld c  , a
+    ld e  , a
     rrca
     rrca
     rrca
     rrca
     call _nibble_to_charset
     ld (_SMS_SEED_BUF + 5) , a
-    ld a  , c
+    ld a  , e
     call _nibble_to_charset
     ld (_SMS_SEED_BUF + 6) , a
     ld hl , #_SMS_SEED_BUF
-    jp draw_sentence
+    jp draw_text_at_asm
 
 ;; Input: A = byte (low 4 bits used) | Output: A = CharSet index ('0'..'9'=27..36, 'A'..'F'=1..6)
 _nibble_to_charset:
@@ -1366,7 +1367,7 @@ draw_level_screen::
     ld c  , #level_text_pos_x
     ld b  , #level_text_pos_y
     ld hl , #Level_Text
-    call _sms_draw_text_at
+    call draw_text_at_asm
     ld hl , #actual_level
     call int_to_string_asm
     call draw_sentence
