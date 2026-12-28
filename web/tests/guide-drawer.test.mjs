@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
+  bindGuideFilterController,
   buildGuideItemSearchBlob,
   matchesGuideItem,
   shouldInterceptGuideNavClick,
@@ -91,6 +92,198 @@ describe('guideDrawer pure helpers', () => {
         altKey: false,
       }),
       false,
+    );
+  });
+});
+
+function createFakeChip(dataset) {
+  const classes = new Set();
+  const attrs = new Map();
+  const listeners = new Map();
+  return {
+    dataset,
+    classList: {
+      toggle(token, force) {
+        const next = force === undefined ? !classes.has(token) : Boolean(force);
+        if (next) classes.add(token);
+        else classes.delete(token);
+        return next;
+      },
+      contains(token) {
+        return classes.has(token);
+      },
+    },
+    setAttribute(name, value) {
+      attrs.set(name, value);
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    },
+    click() {
+      listeners.get('click')?.();
+    },
+  };
+}
+
+function createFakeInput() {
+  const listeners = new Map();
+  let focusCalls = 0;
+  return {
+    value: '',
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    },
+    input(nextValue) {
+      this.value = nextValue;
+      listeners.get('input')?.();
+    },
+    focus() {
+      focusCalls += 1;
+    },
+    get focusCalls() {
+      return focusCalls;
+    },
+  };
+}
+
+function createFakeButton() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    },
+    click() {
+      listeners.get('click')?.();
+    },
+  };
+}
+
+describe('bindGuideFilterController', () => {
+  it('handles category selection, search filtering, status text, empty state, and reset', () => {
+    const searchInput = createFakeInput();
+    const resetBtn = createFakeButton();
+    const statusEl = { textContent: '' };
+    const emptyStateEl = { hidden: true };
+
+    const allChip = createFakeChip({ filter: 'all' });
+    const baseChip = createFakeChip({ filter: 'Base' });
+    const relicChip = createFakeChip({ filter: 'Reliquia de Jefe' });
+    const missingDatasetChip = createFakeChip({});
+
+    const cards = [
+      {
+        dataset: { category: 'Base', search: 'botiquín extra vida #1' },
+        hidden: false,
+      },
+      {
+        dataset: { category: 'Reliquia de Jefe', search: 'cañón railgun perforación #28' },
+        hidden: false,
+      },
+      {
+        dataset: { category: 'Reliquia de Jefe', search: 'escudo cuántico #31' },
+        hidden: false,
+      },
+    ];
+
+    const controller = bindGuideFilterController({
+      searchInput,
+      filterChips: [allChip, baseChip, relicChip, missingDatasetChip],
+      itemCards: cards,
+      statusEl,
+      emptyStateEl,
+      resetBtn,
+      chipDatasetKey: 'filter',
+    });
+
+    // Category chip selection
+    relicChip.click();
+    assert.equal(controller.getActiveCategory(), 'Reliquia de Jefe');
+    assert.equal(relicChip.classList.contains('active'), true);
+    assert.equal(relicChip.getAttribute('aria-pressed'), 'true');
+    assert.equal(allChip.classList.contains('active'), false);
+    assert.equal(allChip.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, false, false],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 2 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, true);
+
+    // Search within active category
+    searchInput.input('RAILGUN');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, false, true],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 1 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, true);
+
+    // Empty state when no items match
+    searchInput.input('inexistente');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, true, true],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 0 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, false);
+
+    // Reset button restores all cards, clears input, hides empty state, and focuses search input
+    resetBtn.click();
+    assert.equal(searchInput.value, '');
+    assert.equal(controller.getActiveCategory(), 'all');
+    assert.equal(allChip.classList.contains('active'), true);
+    assert.equal(allChip.getAttribute('aria-pressed'), 'true');
+    assert.equal(relicChip.classList.contains('active'), false);
+    assert.equal(relicChip.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [false, false, false],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 3 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, true);
+    assert.equal(searchInput.focusCalls, 1);
+
+    // Missing chip dataset key defaults to 'all'
+    baseChip.click();
+    assert.equal(controller.getActiveCategory(), 'Base');
+    missingDatasetChip.click();
+    assert.equal(controller.getActiveCategory(), 'all');
+    assert.equal(missingDatasetChip.classList.contains('active'), true);
+    assert.equal(missingDatasetChip.getAttribute('aria-pressed'), 'true');
+  });
+
+  it('guards missing optional DOM nodes and supports guideFilter dataset key', () => {
+    const relicChip = createFakeChip({ guideFilter: 'Reliquia de Jefe' });
+    const cards = [
+      { dataset: { category: 'Base', search: 'item 1' }, hidden: false },
+      { dataset: { category: 'Reliquia de Jefe', search: 'item 2' }, hidden: false },
+    ];
+
+    const controller = bindGuideFilterController({
+      searchInput: null,
+      filterChips: [relicChip],
+      itemCards: cards,
+      statusEl: null,
+      emptyStateEl: null,
+      resetBtn: null,
+      chipDatasetKey: 'guideFilter',
+    });
+
+    relicChip.click();
+    assert.equal(controller.getActiveCategory(), 'Reliquia de Jefe');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, false],
+    );
+
+    controller.reset();
+    assert.equal(controller.getActiveCategory(), 'all');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [false, false],
     );
   });
 });
