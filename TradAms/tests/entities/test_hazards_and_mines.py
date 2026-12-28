@@ -541,3 +541,82 @@ def test_moving_enemy_bullet_erasure_marks_overlapping_layers_dirty(vm: TradAmsV
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
     assert (vm.read_u8(vm.addr("player_mine_dirty_mask")) & 0x01) != 0
 
+
+def test_mine_contact_ignores_intangible_burrower_and_mole_but_hits_other_slots(vm: TradAmsVM) -> None:
+    """Verify hidden/telegraphing Burrowers and Moles do not trigger mines while tangible slots still detonate them."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # 1. Burrower boss at (34, 60) with overlapping player mine at (39, 80)
+    vm.call("set_burrower_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=76, h=16)
+    vm.call("spawn_player_mine_asm")
+    pm = vm.addr("player_mines")
+    assert vm.read_u8(pm) == 1
+
+    # Diving (phase 1), Underground/Hidden (phase 2, hidden=1), and Telegraph (phase 3) must return A = 0
+    for phase, hidden in ((1, 0), (2, 1), (3, 0)):
+        vm.write_u8(vm.addr("burrower_phase"), phase)
+        vm.write_u8(vm.addr("burrower_hidden"), hidden)
+        vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+        assert vm.cpu.a == 0, f"intangible Burrower (phase={phase}, hidden={hidden}) triggered mine"
+        assert vm.cpu.iy == pm + 2
+
+    # update_player_mines_asm must not detonate the mine while Burrower is underground
+    vm.write_u8(vm.addr("burrower_phase"), 2)
+    vm.write_u8(vm.addr("burrower_hidden"), 1)
+    vm.write_u8(pm + 1, 50)
+    vm.call("update_player_mines_asm")
+    assert vm.read_u8(pm) == 1
+
+    # Visible emerged (phase 4) and stunned (phase 5) Burrower must trigger contact
+    for phase in (4, 5):
+        vm.write_u8(vm.addr("burrower_phase"), phase)
+        vm.write_u8(vm.addr("burrower_hidden"), 0)
+        vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+        assert vm.cpu.a == 1, f"tangible Burrower (phase={phase}) failed to trigger mine"
+
+    # 2. Mole (type 11) in slot 0 hidden or telegraphing (phase 2) must return A = 0
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16)
+    vm.call("spawn_player_mine_asm")
+
+    # Hidden Mole (enemy_hidden_mask bit 0 set)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x01)
+    vm.write_u8(vm.addr("enemy_phase"), 1)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 0
+    assert vm.cpu.iy == pm + 2
+
+    # Telegraphing Mole (visible bit, enemy_phase[0] == 2)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x00)
+    vm.write_u8(vm.addr("enemy_phase"), 2)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 0
+    assert vm.cpu.iy == pm + 2
+
+    # Emerged Mole (enemy_phase[0] == 3) triggers mine
+    vm.write_u8(vm.addr("enemy_phase"), 3)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 1
+
+    # 3. Intangible Mole in slot 0 must not block a tangible Robot in slot 1 from detonating the mine
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0, 1, 0, 0, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.call("get_enemy_position", bc=1)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x01)
+    vm.write_u8(vm.addr("enemy_phase"), 2)
+    vm.call("mine_check_enemy_contact_asm", iy=pm + 2)
+    assert vm.cpu.a == 1
+    assert vm.cpu.iy == pm + 2
+
