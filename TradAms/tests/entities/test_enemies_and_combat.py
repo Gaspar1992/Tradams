@@ -489,7 +489,9 @@ def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
     vm.call("reset_attacks_asm")
 
     spr0 = vm.addr("Tradams_Sentinel_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 9, 0])
+    spr1 = vm.addr("Tradams_Sentinel_1")
+    def0 = vm.addr("all_defined_enemies")
+    vm.write_bytes(def0, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 9, 0])
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=12, lx=40, ly=100)
     vm.call("get_enemy_skills", bc=0)
@@ -498,14 +500,69 @@ def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
     vm.call("rebuild_active_enemies_asm")
 
     # Tick up to 520 frames until Sentinel fires an enemy hazard bullet
-    fired = False
+    fired_slot = None
     haz_addr = vm.addr("enemy_hazards")
     for _ in range(520):
         vm.call("enemies_update_asm")
-        if any(vm.read_u8(haz_addr + i * 10) == 1 for i in range(6)):
-            fired = True
+        for i in range(6):
+            if vm.read_u8(haz_addr + i * 10) == 1:
+                fired_slot = haz_addr + i * 10
+                break
+        if fired_slot is not None:
             break
-    assert fired
+    assert fired_slot is not None
+
+    # Bullet velocity must remain a valid cardinal velocity (not clobbered by Sentinel sprite bytes)
+    vx_u8 = vm.read_u8(fired_slot + 1)
+    vy_u8 = vm.read_u8(fired_slot + 2)
+    valid_velocities = {(0, 4), (0, 0xFC), (2, 0), (0xFE, 0)}
+    assert (vx_u8, vy_u8) in valid_velocities, f"corrupted bullet velocity: {(vx_u8, vy_u8)}"
+
+    # Sentinel sprite pointer in all_defined_enemies[0] must remain a valid Sentinel sprite
+    sentinel_spr = (vm.read_u8(def0 + 1) << 8) | vm.read_u8(def0 + 2)
+    assert sentinel_spr in (spr0, spr1), f"unexpected Sentinel sprite pointer: {sentinel_spr:#06x}"
+
+    # Bullet must survive and move by (vx, vy) on update_enemy_hazards_asm
+    bx_before = vm.read_u8(fired_slot + 4)
+    by_before = vm.read_u8(fired_slot + 7)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(fired_slot) == 1, "bullet expired immediately on first hazard update"
+    vx = vx_u8 - 256 if vx_u8 >= 128 else vx_u8
+    vy = vy_u8 - 256 if vy_u8 >= 128 else vy_u8
+    assert (vm.read_u8(fired_slot + 4), vm.read_u8(fired_slot + 7)) == (bx_before + vx, by_before + vy)
+
+
+def test_sentinel_unstucks_when_obstacle_blocks_path_toward_player(vm: TradAmsVM) -> None:
+    """Verify Sentinel changes direction when an interior obstacle blocks its direct path to the player."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("setup_room_spikes_asm")
+
+    def0 = vm.addr("all_defined_enemies")
+    sspr = vm.addr("Tradams_Sentinel_0")
+    vm.call("get_enemy_position", bc=0)
+    pos0 = vm.cpu.hl
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+
+    # Sentinel at (24, 84) moving RIGHT (state 3), player directly to the right at (60, 84),
+    # and an interior obstacle directly blocking RIGHT movement at (28, 84).
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=84, h=16, lx=60, ly=84)
+    vm.write_bytes(def0, [1, (sspr >> 8) & 0xFF, sspr & 0xFF, 9, 3])  # SENTINEL, RIGHT
+    vm.write_entity(pos0, x=24, w=4, y=84, h=12, lx=24, ly=84)
+    vm.write_u8(vm.addr("enemy_stun_timer"), 0)
+    vm.write_u8(vm.addr("enemy_attack_timer"), 50)
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=28, w=4, y=84, h=12)
+
+    vm.call("sentinel_state_machine", ix=def0, bc=0)
+    assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (24, 84)
+    new_dir = vm.read_u8(def0 + 4)
+    assert new_dir != 3, "Sentinel stayed on blocked RIGHT direction toward player"
+    assert new_dir in (0, 1, 2), f"Sentinel picked invalid state: {new_dir}"
 
 
 def test_set_enemies_room_spawns_new_common_archetypes(vm: TradAmsVM) -> None:

@@ -688,7 +688,19 @@ _ssm_after_fire:
 	jr nz , _ssm_anim
 	;; Unstuck on obstacle
 	push bc
+	ld a  , 4(ix)
+	push af
 	call _robot_pick_snake_dir
+	pop af
+	cp 4(ix)
+	jr nz , _ssm_unstuck_ok
+	call cpct_getRandom_lcg_u8_asm
+	and #1
+	inc a						;; +1 or +2 (guaranteed different dir)
+	add 4(ix)
+	and #states_filter
+	ld 4(ix) , a
+_ssm_unstuck_ok:
 	pop bc
 _ssm_anim:
 	ld a  , (enemy_ai_tick)
