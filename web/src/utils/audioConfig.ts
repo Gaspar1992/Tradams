@@ -1,3 +1,11 @@
+import {
+  readStorageItem,
+  writeStorageItem,
+  type StorageLike,
+} from './storage.ts';
+
+export type { StorageLike };
+
 export const AUDIO_STORAGE_KEY = 'tradams.audio.v1';
 export const DEFAULT_AUDIO_VOLUME = 100;
 export const MIN_AUDIO_VOLUME = 0;
@@ -6,11 +14,6 @@ export const MAX_AUDIO_VOLUME = 100;
 export interface AudioConfig {
   muted: boolean;
   volume: number;
-}
-
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
 }
 
 export function createDefaultAudioConfig(): AudioConfig {
@@ -92,22 +95,12 @@ export function parseAudioConfig(raw: string | null | undefined): AudioConfig {
 }
 
 export function readAudioConfig(storage?: StorageLike | null): AudioConfig {
-  if (!storage) return createDefaultAudioConfig();
-  try {
-    return parseAudioConfig(storage.getItem(AUDIO_STORAGE_KEY));
-  } catch {
-    return createDefaultAudioConfig();
-  }
+  return parseAudioConfig(readStorageItem(AUDIO_STORAGE_KEY, storage));
 }
 
 export function writeAudioConfig(
   config: Readonly<AudioConfig>,
   storage?: StorageLike | null,
 ): void {
-  if (!storage) return;
-  try {
-    storage.setItem(AUDIO_STORAGE_KEY, serializeAudioConfig(config));
-  } catch {
-    // Ignore storage quota or private-browsing errors.
-  }
+  writeStorageItem(AUDIO_STORAGE_KEY, serializeAudioConfig(config), storage);
 }

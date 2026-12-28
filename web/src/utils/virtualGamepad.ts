@@ -3,6 +3,13 @@ import {
   createSyntheticKeyboardEvent as createSharedSyntheticKeyboardEvent,
   type CpcKeyId,
 } from './cpcKeyboard.ts';
+import {
+  readStorageItem,
+  writeStorageItem,
+  type StorageLike,
+} from './storage.ts';
+
+export type { StorageLike };
 
 export interface VirtualKeyDefinition {
   id: string;
@@ -52,30 +59,15 @@ export function detectTouchDevice(env: TouchDetectionEnv = window): boolean {
   return hasCoarsePointer || maxTouchPoints > 0;
 }
 
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
 export function readTouchPreference(storage?: StorageLike | null): boolean | null {
-  if (!storage) return null;
-  try {
-    const value = storage.getItem(TOUCH_PREF_STORAGE_KEY);
-    if (value === 'shown') return true;
-    if (value === 'hidden') return false;
-  } catch {
-    // Ignore storage access errors in private browsing or restricted contexts.
-  }
+  const value = readStorageItem(TOUCH_PREF_STORAGE_KEY, storage);
+  if (value === 'shown') return true;
+  if (value === 'hidden') return false;
   return null;
 }
 
 export function writeTouchPreference(visible: boolean, storage?: StorageLike | null): void {
-  if (!storage) return;
-  try {
-    storage.setItem(TOUCH_PREF_STORAGE_KEY, visible ? 'shown' : 'hidden');
-  } catch {
-    // Ignore storage access errors in private browsing or restricted contexts.
-  }
+  writeStorageItem(TOUCH_PREF_STORAGE_KEY, visible ? 'shown' : 'hidden', storage);
 }
 
 export const DPAD_KEY_IDS = ['w', 'a', 's', 'd'] as const;

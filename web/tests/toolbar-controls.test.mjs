@@ -73,7 +73,8 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /id="btn-crt-mode"[^>]*aria-pressed="true"/, 'Expected #btn-crt-mode with initial aria-pressed="true"');
     assert.match(source, /Modo CRT/, 'Expected Modo CRT label');
     assert.match(source, /Modo Píxel Nítido/, 'Expected Modo Píxel Nítido label');
-    assert.match(source, /DISPLAY_STORAGE_KEY/, 'Expected index.astro to persist display preference via DISPLAY_STORAGE_KEY');
+    assert.match(source, /readDisplayConfig/, 'Expected index.astro to load display preference via readDisplayConfig');
+    assert.match(source, /writeDisplayConfig/, 'Expected index.astro to persist display preference via writeDisplayConfig');
     assert.match(
       source,
       /#cpc-screen\[data-crt="off"\]\s*:global\(canvas\)\s*\{[^}]*image-rendering:\s*pixelated;/,
