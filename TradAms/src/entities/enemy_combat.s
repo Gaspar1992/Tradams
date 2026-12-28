@@ -121,6 +121,9 @@ _loop_enemies_bullet_collision:
 	push hl 							;; Save active_enemy_list ptr --------(1)
 	call get_enemy_def_ptr_asm
 	push hl								;; Save defined enemy ptr ------------(2)
+	ld  a , (hl)						;; A = active flag
+	or  a
+	jr  z , _next_enemy_to_evaluate		;; Skip slot deactivated earlier this pass
 	call _is_burrower_intangible
 	jr nz , _next_enemy_to_evaluate
 	call bullet_enemy_check_collision   ;; A = Collision && IY = Bullet Pointer
@@ -151,6 +154,9 @@ _bec_damage:
 	pop ix 								;; Recover HL Values into IX --------(3)
 	ld a , 2(ix)						;; A = Enemy Life Points
 	sub 4(iy)							;; A = A - IY
+	jr nc , _bec_hp_ok
+	xor a
+_bec_hp_ok:
 	ld 2(ix) , a						;; Decrement Life Points
 	pop hl
 	pop de
@@ -170,7 +176,7 @@ _next_enemy_to_evaluate:
 	inc hl								;; Next active slot in list
 	pop bc 								;; Recover BC -----------------------(0B)
 	djnz _loop_enemies_bullet_collision
-ret
+	jp ensure_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION BULLET_ENEMY_CHECK_COLLISION
 ;; Input Parameters:	HL = Define Enemy Pointer
@@ -364,6 +370,10 @@ _pec_on_hit:
 	call get_enemy_skills
 	push hl 							;; Save HL Values
 	pop  ix 							;; Recover HL Values into IX
+	ld a , 2(ix)						;; A = Enemy Life Points
+	or a
+	jp z , _next_PE_collision			;; Skip dead enemy (HP == 0)
+	jp m , _next_PE_collision			;; Skip negative HP enemy
 	ld a , 4(ix)						;; E = Enemy Player
 	neg 								;; A = -A
 	ld e , a  							;; E = A
@@ -561,6 +571,9 @@ _mine_normal_dmg:
 	pop ix
 	ld a  , 2(ix)
 	sub #8
+	jr nc , _mine_hp_ok
+	xor a
+_mine_hp_ok:
 	ld 2(ix) , a
 	pop bc
 	ld a  , c

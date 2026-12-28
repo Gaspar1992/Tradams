@@ -348,6 +348,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl room_combat_locked
 .globl room_obstacles_count
 .globl draw_room_obstacles_asm
+.globl sr_bet_uses_rem
 
 
 .area _CODE 
@@ -812,6 +813,8 @@ ret
 reset_generated_rooms_asm::
 	ld a  , #0xFF
 	ld (breached_room_id) , a
+	ld hl , #sr_bet_uses_rem
+	ld (hl) , #3
 	ld hl , #NUMBER_OF_GENERATED_ROOMS
 	ld  a , (hl)
 	or a 

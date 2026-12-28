@@ -123,6 +123,10 @@ _loop_enemies_update:
 	ld c  , (hl)						;; C = active slot index
 	push bc 							;; Save (B=rem, C=slot) -----------(0)
 	push hl 							;; Save active_enemy_list ptr ------(1)
+	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[c]
+	ld a  , (hl)						;; A = active flag
+	or a
+	jr z  , _check_next_enemy			;; Skip slot deactivated earlier this frame
 	ld a  , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm

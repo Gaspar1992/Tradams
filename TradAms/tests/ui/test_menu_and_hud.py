@@ -1081,3 +1081,38 @@ def test_pause_minimap_full_8x8_grid_fits_without_clipping_within_budget(vm: Tra
     t_clear = vm.call("clear_pause_screen")
     assert t_clear < 200_000, f"8x8 clear_pause_screen exceeded 200kT budget: {t_clear}"
     assert vm.read_box_nonzero_count(12, 46, 56, 126) == 0
+
+
+def test_boss_hp_bar_renders_zero_fill_on_overkill_frame(vm: TradAmsVM) -> None:
+    """Regression: overkill bullet on a single-slot boss clamps HP to 0 so boss bar renders 0 fill, not 100%."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_attacks_asm")
+    vm.write_u8(vm.addr("actual_level"), 8)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+    vm.write_u8(vm.addr("overlord_vulnerable"), 1)
+
+    # Set Overlord HP to 2 and draw initial low-HP bar (1-byte sliver)
+    vm.call("get_enemy_skills", c=0)
+    skills_ptr = vm.cpu.hl
+    vm.write_u8(skills_ptr + 2, 2)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 1
+
+    # Hit Overlord with an overkill bullet (damage 5 > 2 HP) at boss position
+    vm.call("get_enemy_position", bc=0)
+    bx = vm.read_u8(vm.cpu.hl)
+    by = vm.read_u8(vm.cpu.hl + 3)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6, lx=bx, ly=by)
+
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(skills_ptr + 2) == 0
+
+    # Same-frame boss bar draw must render 0 fill (not wrap to 0xFD and clamp to 32)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0
+

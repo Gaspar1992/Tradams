@@ -336,7 +336,7 @@ def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: T
     vm.call("reset_player_mines_asm")
 
     obs_addr = vm.addr("room_obstacles")
-    mine_ent = 0x7000
+    mine_ent = 0x9600
 
     # 1. Zero obstacles destroyed -> must skip deferred overlap scan
     vm.write_u8(vm.addr("room_obstacles_count"), 1)

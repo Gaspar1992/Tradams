@@ -29,6 +29,7 @@ sr_mode::       .db #0          ;; 0 = none, 1 = puzzle, 2 = temple, 3 = bet
 sr_plates:      .db #0          ;; 4-bit mask of pressed puzzle plates
 sr_uses:        .db #0          ;; remaining uses for bet room
 sr_cooldown::   .db #0          ;; interaction cooldown in frames
+sr_bet_uses_rem:: .db #3        ;; floor-scoped remaining bet room uses
 
 ;; Scratch TEntity (x, w, lx, y, h, ly)
 sr_box_ent:     .db #0, #4, #0, #0, #8, #0
@@ -313,13 +314,16 @@ ret
 
 ;;===============================================================================
 ;; SETUP_BET_ROOM_ASM
-;; Initializes bet room (sr_mode = 3, sr_uses = 3, sr_cooldown = 15)
-;; and marks dirty_groups bit 0.
+;; Initializes bet room (sr_mode = 3, sr_uses = sr_bet_uses_rem,
+;; sr_cooldown = 15) and marks dirty_groups bit 0.
 ;;===============================================================================
 setup_bet_room_asm::
-    ld hl , #sr_mode
-    ld (hl) , #3
+    ld a  , (sr_bet_uses_rem)
+    or a
+    ret z
     ld hl , #sr_uses
+    ld (hl) , a
+    ld hl , #sr_mode
     ld (hl) , #3
     ld hl , #sr_cooldown
     ld (hl) , #15
@@ -405,6 +409,8 @@ _puz_rnd_cons:
 _puz_spawn_r2:
     ld bc , #0x602C             ;; B=96, C=44
     call set_object_screen_asm
+    ld a  , #8                  ;; SFX_ROOM_CLEAR
+    call sfx_play_id_asm
     ld hl , #SR_MSG_PUZ
     call hud_show_msg_asm
 ret
@@ -442,6 +448,10 @@ _loop_upd_puz:
     ld a  , (hl)
     or e
     ld (hl) , a
+    ld hl , #dirty_groups
+    set 0 , (hl)
+    ld a  , #7                  ;; SFX_DOOR_UNLOCK
+    call sfx_play_id_asm
     ld a  , #4
     sub b
     add a
@@ -490,6 +500,8 @@ _upd_temple_ok:
     ld e  , #-1
     call player_add_skills_values_asm
     call set_damage_cooldown
+    ld a  , #3                  ;; SFX_HURT
+    call sfx_play_id_asm
     ;; Spawn tier-unlocked item at (38, 114)
     call pick_unlocked_item_id_asm
     ld bc , #0x7226             ;; B=114, C=38
@@ -533,7 +545,8 @@ _upd_bet_ok:
     ld (hl) , #35
     ld hl , #sr_uses
     dec (hl)
-    call _sr_mark_finished
+    ld hl , #sr_bet_uses_rem
+    dec (hl)
     call cpct_getRandom_lcg_u8_asm
     bit 0 , a
     jr nz , _bet_lose           ;; 50% lose
@@ -543,10 +556,14 @@ _upd_bet_ok:
     xor a
     ld e  , #4
     call player_add_consumables_values_asm
+    ld a  , #6                  ;; SFX_PICKUP
+    call sfx_play_id_asm
     ld hl , #SR_MSG_WIN4
     call hud_show_msg_asm
     jr _bet_check_done
 _bet_lose:
+    ld a  , #10                 ;; SFX_DENY
+    call sfx_play_id_asm
     ld hl , #SR_MSG_LOSE
     call hud_show_msg_asm
     jr _bet_check_done
@@ -557,6 +574,8 @@ _bet_win_item:
     ld d  , a
     ld bc , #0x7226             ;; B=114, C=38
     call set_object_screen_asm
+    ld a  , #6                  ;; SFX_PICKUP
+    call sfx_play_id_asm
     ld hl , #SR_MSG_WINI
     call hud_show_msg_asm
 _bet_check_done:
