@@ -27,6 +27,10 @@ import {
   serializeTouchLayoutConfig,
   writeTouchLayoutConfig,
 } from '../src/utils/virtualGamepad.ts';
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 class MockEventTarget {
   #listeners = new Map();
@@ -108,19 +112,6 @@ function createMockToggleButton() {
   };
 }
 
-function createMockStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
-
 function createPointerEvent(type, pointerId, extra = {}) {
   let prevented = false;
   return {
@@ -182,7 +173,7 @@ function createTestHarness({
   };
 
   const toggleButton = createMockToggleButton();
-  const storage = createMockStorage();
+  const storage = createMemoryStorage();
   if (savedPref !== null) {
     storage.setItem(TOUCH_PREF_STORAGE_KEY, savedPref);
   }
@@ -777,7 +768,7 @@ function createUnifiedGamepadHarness({ onSyntheticEvent } = {}) {
     onSyntheticEvent,
     win,
     doc,
-    storage: createMockStorage(),
+    storage: createMemoryStorage(),
     EventCtor: MockKeyboardEvent,
   });
 
@@ -1127,7 +1118,7 @@ function createAccessibleDpadGamepadHarness({ clickReleaseDelayMs = 20 } = {}) {
     },
     win,
     doc,
-    storage: createMockStorage(),
+    storage: createMemoryStorage(),
     EventCtor: MockKeyboardEvent,
     clickReleaseDelayMs,
   });
@@ -1432,7 +1423,7 @@ function createTwinStickHarness({ onSyntheticEvent } = {}) {
     onSyntheticEvent,
     win,
     doc,
-    storage: createMockStorage(),
+    storage: createMemoryStorage(),
     EventCtor: MockKeyboardEvent,
   });
 
@@ -1583,7 +1574,7 @@ describe('touch layout preference serialization and panel application', () => {
       aimMode: 'classic',
     });
 
-    const storage = createMockStorage();
+    const storage = createMemoryStorage();
     writeTouchLayoutConfig({ opacity: 50, scale: 90, aimMode: 'classic' }, storage);
     assert.ok(storage.getItem(TOUCH_LAYOUT_STORAGE_KEY));
     assert.deepEqual(readTouchLayoutConfig(storage), {
@@ -1601,14 +1592,7 @@ describe('touch layout preference serialization and panel application', () => {
       { opacity: 100, scale: 80, aimMode: 'twin-stick' },
     );
 
-    const throwingStorage = {
-      getItem() {
-        throw new Error('SecurityError');
-      },
-      setItem() {
-        throw new Error('QuotaExceededError');
-      },
-    };
+    const throwingStorage = createThrowingStorage();
     assert.deepEqual(readTouchLayoutConfig(throwingStorage), createDefaultTouchLayoutConfig());
     assert.doesNotThrow(() =>
       writeTouchLayoutConfig({ opacity: 70, scale: 110, aimMode: 'classic' }, throwingStorage),
