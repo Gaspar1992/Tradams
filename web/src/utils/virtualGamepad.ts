@@ -116,21 +116,11 @@ export function parseTouchLayoutConfig(raw: string | null | undefined): TouchLay
 }
 
 export function readTouchLayoutConfig(storage?: StorageLike | null): TouchLayoutConfig {
-  if (!storage) return createDefaultTouchLayoutConfig();
-  try {
-    return parseTouchLayoutConfig(storage.getItem(TOUCH_LAYOUT_STORAGE_KEY));
-  } catch {
-    return createDefaultTouchLayoutConfig();
-  }
+  return parseTouchLayoutConfig(readStorageItem(TOUCH_LAYOUT_STORAGE_KEY, storage));
 }
 
 export function writeTouchLayoutConfig(config: TouchLayoutConfig, storage?: StorageLike | null): void {
-  if (!storage) return;
-  try {
-    storage.setItem(TOUCH_LAYOUT_STORAGE_KEY, serializeTouchLayoutConfig(config));
-  } catch {
-    // Ignore storage access errors in private browsing or restricted contexts.
-  }
+  writeStorageItem(TOUCH_LAYOUT_STORAGE_KEY, serializeTouchLayoutConfig(config), storage);
 }
 
 export interface TouchLayoutPanelLike {
