@@ -75,11 +75,10 @@ def test_music_update_loops_at_track_end(vm: TradAmsVM) -> None:
     end_marker = start + 64
     assert vm.read_u8(end_marker) == 0xFF
 
-    # Point music_ptr at the 0xFF end marker and trigger one step
+    # Point music_ptr at the 0xFF end marker and trigger one 50Hz step
     vm.write_u8(vm.addr("music_ptr"), end_marker & 0xFF)
     vm.write_u8(vm.addr("music_ptr") + 1, (end_marker >> 8) & 0xFF)
-    vm.write_u8(vm.addr("music_on") + 1, 1)  # music_div = 1
-    vm.write_u8(vm.addr("music_on") + 2, 1)  # music_step_cnt = 1
+    vm.write_u8(vm.addr("music_step_cnt"), 1)
     vm.call("music_update_asm")
 
     ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
@@ -279,18 +278,18 @@ def test_music_fade_to_theme_during_fade_in_preserves_same_theme_and_switches_di
     assert vm.read_u8(vm.addr("music_fade_vol")) == fade_vol
 
 
-def test_music_fade_track_swap_sets_div_6_and_on_1_without_double_tick(
+def test_music_fade_track_swap_sets_on_1_without_double_tick(
     vm: TradAmsVM,
 ) -> None:
-    """Verify _mu_fade_step leaves music_div == 6 and music_on == 1 on track swap (no 3.3ms double-tick)."""
+    """Verify _mu_fade_step leaves music_on == 1 on track swap and 300Hz ISR waits 6 ticks before next 50Hz step."""
     vm.call("music_set_theme_asm", a=2)
     vm.call("music_update_asm")
     vm.call("music_fade_to_theme_asm", a=0)
 
-    # Step 300Hz ticks until the exact tick that swaps tracks into fade-in (state 2)
+    # Step 300Hz interrupts until the exact 50Hz tick that swaps tracks into fade-in (state 2)
     swapped = False
     for _ in range(400):
-        vm.call("music_update_asm")
+        vm.call("interruption_function")
         if vm.read_u8(vm.addr("music_fade_state")) == 2:
             swapped = True
             break
@@ -298,19 +297,23 @@ def test_music_fade_track_swap_sets_div_6_and_on_1_without_double_tick(
     assert swapped
     assert vm.read_u8(vm.addr("music_theme")) == 0
     assert vm.read_u8(vm.addr("music_on")) == 1
-    assert vm.read_u8(vm.addr("music_on") + 1) == 6  # music_div == 6
 
     start = vm.read_u8(vm.addr("music_start")) | (vm.read_u8(vm.addr("music_start") + 1) << 8)
     ptr_after_swap = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
     assert ptr_after_swap == start + 2  # first note played on the swap 50Hz tick
+    step_cnt_after_swap = vm.read_u8(vm.addr("music_step_cnt"))
 
-    # Next 5 300Hz ticks must only decrement music_div (no double-tick 3.3ms later)
-    for expected_div in (5, 4, 3, 2, 1):
-        vm.call("music_update_asm")
+    # Next 5 300Hz ticks must not step music (no double-tick 3.3ms later)
+    for _ in range(5):
+        vm.call("interruption_function")
         assert vm.read_u8(vm.addr("music_on")) == 1
-        assert vm.read_u8(vm.addr("music_on") + 1) == expected_div
+        assert vm.read_u8(vm.addr("music_step_cnt")) == step_cnt_after_swap
         ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
         assert ptr == ptr_after_swap
+
+    # 6th 300Hz tick runs the next 50Hz music step
+    vm.call("interruption_function")
+    assert vm.read_u8(vm.addr("music_step_cnt")) == step_cnt_after_swap - 1
 
 
 def test_sfx_table_all_8_ids_play_decay_and_preserve_music_mixer(vm: TradAmsVM) -> None:
@@ -499,8 +502,9 @@ def test_music_pause_duck_attenuates_and_restores_volume(vm: TradAmsVM) -> None:
     writes.clear()
     vm.write_u8(vm.addr("music_vol_b"), 5)
     vm.write_u8(vm.addr("music_vol_c"), 5)
-    vm.write_u8(vm.addr("music_on") + 1, 1)  # music_div = 1
-    vm.write_u8(vm.addr("music_on") + 2, 5)  # music_step_cnt > 1 (decay only)
+    vm.write_u8(vm.addr("music_last_vol_b"), 0xFF)
+    vm.write_u8(vm.addr("music_last_vol_c"), 0xFF)
+    vm.write_u8(vm.addr("music_step_cnt"), 5)  # music_step_cnt > 1 (decay only)
     vm.call("music_update_asm")
     assert [v for r, v in writes if r == 9][-1] == 0
     assert [v for r, v in writes if r == 10][-1] == 0
@@ -510,8 +514,7 @@ def test_music_pause_duck_attenuates_and_restores_volume(vm: TradAmsVM) -> None:
     vm.write_u8(vm.addr("music_pause_duck"), 0)
     vm.write_u8(vm.addr("music_vol_b"), 12)
     vm.write_u8(vm.addr("music_vol_c"), 10)
-    vm.write_u8(vm.addr("music_on") + 1, 1)  # music_div = 1
-    vm.write_u8(vm.addr("music_on") + 2, 5)  # decay only
+    vm.write_u8(vm.addr("music_step_cnt"), 5)  # decay only
     vm.call("music_update_asm")
     assert [v for r, v in writes if r == 9][-1] == 11  # 12 -> 11, duck 0
     assert [v for r, v in writes if r == 10][-1] == 9  # 10 -> 9, duck 0
@@ -545,8 +548,7 @@ def test_title_theme_loops_at_0xff_sentinel(vm: TradAmsVM) -> None:
 
     vm.write_u8(vm.addr("music_ptr"), end_marker & 0xFF)
     vm.write_u8(vm.addr("music_ptr") + 1, (end_marker >> 8) & 0xFF)
-    vm.write_u8(vm.addr("music_on") + 1, 1)  # music_div = 1
-    vm.write_u8(vm.addr("music_on") + 2, 1)  # music_step_cnt = 1
+    vm.write_u8(vm.addr("music_step_cnt"), 1)
     vm.call("music_update_asm")
 
     ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
@@ -583,12 +585,10 @@ def test_audio_muted_silences_psg_once_then_emits_zero_writes(vm: TradAmsVM) -> 
     assert vm.read_u8(vm.addr("sfx_active")) == 0
     assert vm.read_u8(vm.addr("sfx_prio")) == 0
 
-    # Subsequent 300Hz music ticks and 50Hz SFX ticks must perform zero PSG writes
+    # Subsequent 300Hz interrupt frames (18x 300Hz = 3x 50Hz) must perform zero PSG writes
     writes.clear()
-    for _ in range(3):
-        for _ in range(6):
-            vm.call("music_update_asm")
-        vm.call("sfx_update_asm")
+    for _ in range(18):
+        vm.call("interruption_function")
     assert writes == [], f"Expected zero PSG writes while muted, got {writes}"
 
 
@@ -722,3 +722,116 @@ def test_sfx_clink_and_deny_ids_9_and_10_play_decay_and_respect_priority(vm: Tra
     vm.write_u8(vm.addr("sfx_prio"), 0)
     vm.call("sfx_play_id_asm", a=11)
     assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+
+def test_interruption_function_dispatches_music_at_50hz_and_raster_zone_at_300hz(
+    vm: TradAmsVM,
+) -> None:
+    """Verify interruption_function updates raster_zone at 300Hz and music_update_asm once per 6 ticks (50Hz)."""
+    vm.call("music_set_theme_asm", a=2)
+    start = vm.read_u8(vm.addr("music_start")) | (vm.read_u8(vm.addr("music_start") + 1) << 8)
+    assert vm.read_u8(vm.addr("music_on")) == 3
+
+    # First 5 300Hz interrupts advance raster_zone (1..5) without stepping music
+    for expected_rz in (1, 2, 3, 4, 5):
+        vm.call("interruption_function")
+        assert vm.read_u8(vm.addr("raster_zone")) == expected_rz
+        assert vm.read_u8(vm.addr("music_on")) == 3
+
+    # 6th 300Hz interrupt wraps raster_zone to 0 and runs the first 50Hz music tick
+    vm.call("interruption_function")
+    assert vm.read_u8(vm.addr("raster_zone")) == 0
+    assert vm.read_u8(vm.addr("music_on")) == 1
+    ptr = vm.read_u8(vm.addr("music_ptr")) | (vm.read_u8(vm.addr("music_ptr") + 1) << 8)
+    assert ptr == start + 2
+
+
+def test_sfx_skips_redundant_reg6_reg7_and_zero_delta_reg0_reg1(vm: TradAmsVM) -> None:
+    """Verify active SFX writes Reg 6/7 only on init (and Reg 7 on stop) and skips Reg 0/1 when delta == 0."""
+    writes = _attach_ay_capture(vm)
+
+    # Explosion (ID 2): delta == 0, noise == 0x1B, mixer == 0x30, duration == 16
+    vm.call("sfx_play_id_asm", a=2)
+    vm.call("sfx_update_asm")
+    assert [(r, v) for r, v in writes] == [
+        (0, 0x20),
+        (1, 0x03),
+        (6, 0x1B),
+        (7, 0x30),
+        (8, 15),
+    ]
+
+    # Remaining 15 active ticks must ONLY write Reg 8 (zero redundant writes to Regs 0, 1, 6, 7)
+    writes.clear()
+    for expected_vol in range(14, -1, -1):
+        vm.call("sfx_update_asm")
+        assert writes == [(8, expected_vol)], f"Unexpected steady-tick writes: {writes}"
+        writes.clear()
+
+    # Stop tick silences Reg 8 and restores music mixer 0x39 on Reg 7
+    vm.call("sfx_update_asm")
+    assert writes == [(8, 0), (7, 0x39)]
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+
+def test_sfx_nonzero_delta_skips_reg1_when_period_hi_unchanged_and_preempt_reinits(
+    vm: TradAmsVM,
+) -> None:
+    """Verify non-zero delta SFX skips Reg 1 unless period_hi changes, and preemption writes full init regs."""
+    writes = _attach_ay_capture(vm)
+
+    # Door unlock (ID 7): period = 0x0120, delta = -20 (0xEC), noise = 0x0A, mixer = 0x30
+    # Tick 1: 0x0120 - 20 = 0x010C (init writes 0, 1, 6, 7, 8)
+    vm.call("sfx_play_id_asm", a=7)
+    vm.call("sfx_update_asm")
+    assert [r for r, _ in writes] == [0, 1, 6, 7, 8]
+    assert writes[0] == (0, 0x0C)
+    assert writes[1] == (1, 0x01)
+
+    # Tick 2: 0x010C - 20 = 0x00F8 (period_hi changes 1 -> 0: writes 0, 1, 8; skips 6, 7)
+    writes.clear()
+    vm.call("sfx_update_asm")
+    assert writes == [(0, 0xF8), (1, 0x00), (8, 12)]
+
+    # Tick 3: 0x00F8 - 20 = 0x00E4 (period_hi unchanged 0 -> 0: writes 0, 8; skips 1, 6, 7)
+    writes.clear()
+    vm.call("sfx_update_asm")
+    assert writes == [(0, 0xE4), (8, 11)]
+
+    # Preempt active ID 7 (prio 3) with Explosion ID 2 (prio 4): must re-write all init regs on first tick
+    writes.clear()
+    vm.call("sfx_play_id_asm", a=2)
+    vm.call("sfx_update_asm")
+    assert writes == [(0, 0x20), (1, 0x03), (6, 0x1B), (7, 0x30), (8, 15)]
+
+
+def test_music_skips_redundant_vol_writes_after_settling_and_restores_on_unmute(
+    vm: TradAmsVM,
+) -> None:
+    """Verify _mu_decay emits zero Reg 9/10 writes after settling at MUSIC_VOL_FLOOR, and unmute restores them."""
+    writes = _attach_ay_capture(vm)
+
+    # Theme 1 (special): step_len = 14, first step plays bass=3 (vol 13) and lead=27 (vol 11)
+    vm.call("music_set_theme_asm", a=1)
+    # Decay ticks 1..8: bass decays 13->12->...->5, lead decays 11->10->...->5 (settled after tick 6)
+    for _ in range(8):
+        vm.call("music_update_asm")
+    assert vm.read_u8(vm.addr("music_vol_b")) == 5
+    assert vm.read_u8(vm.addr("music_vol_c")) == 5
+
+    # Ticks 9..13 are still within the same 14-frame step at settled floor volume 5 -> zero PSG writes
+    writes.clear()
+    for _ in range(5):
+        vm.call("music_update_asm")
+    assert writes == [], f"Expected zero redundant Reg 9/10 writes once settled, got {writes}"
+
+    # Mute silences once and invalidates shadow cache; unmuting without switching theme restores audible vol 5
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.call("music_update_asm")
+    assert writes == [(8, 0), (9, 0), (10, 0)]
+
+    writes.clear()
+    vm.write_u8(vm.addr("audio_muted"), 0)
+    vm.write_u8(vm.addr("music_step_cnt"), 5)  # stay on settled floor volume 5
+    vm.call("music_update_asm")
+    assert writes == [(9, 5), (10, 5)], f"Expected audible restore after unmute, got {writes}"

@@ -51,29 +51,28 @@ def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
 
 
 def test_perf_audio_isr_muted_50hz_overhead(vm: TradAmsVM) -> None:
-    """Verify steady-state muted 300Hz music (6x) + 50Hz SFX (1x) ISR cost stays under 750 T-states/frame."""
+    """Verify steady-state muted 50Hz music (1x) + SFX (1x) ISR cost stays under 250 T-states/frame."""
     vm.call("music_set_theme_asm", a=0)
     vm.call("music_update_asm")
     vm.call("sfx_play_explosion_asm")
     vm.write_u8(vm.addr("audio_muted"), 1)
 
-    # First muted frame latches PSG silence once
-    for _ in range(6):
-        vm.call("music_update_asm")
+    # First muted 50Hz frame latches PSG silence once
+    vm.call("music_update_asm")
     vm.call("sfx_update_asm")
     assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
 
-    # Measure steady-state muted cost across full 50Hz frames (6x 300Hz + 1x 50Hz)
+    # Measure steady-state muted cost across full 50Hz frames (1x 50Hz music + 1x 50Hz SFX)
     peak_muted = 0
     for _ in range(6):
-        t_frame = sum(vm.call("music_update_asm") for _ in range(6)) + vm.call("sfx_update_asm")
+        t_frame = vm.call("music_update_asm") + vm.call("sfx_update_asm")
         peak_muted = max(peak_muted, t_frame)
 
     print(
-        f"\n[PERF] Muted Audio 50Hz ISR (6x 300Hz music + 1x 50Hz SFX): "
+        f"\n[PERF] Muted Audio 50Hz ISR (1x 50Hz music + 1x 50Hz SFX): "
         f"steady_peak={peak_muted:,}T ({peak_muted*100/CPC_50HZ_FRAME_T:.2f}% of 50Hz)"
     )
-    assert peak_muted < 750, f"Muted 50Hz audio ISR took {peak_muted}T (expected <750T)"
+    assert peak_muted < 250, f"Muted 50Hz audio ISR took {peak_muted}T (expected <250T)"
 
 
 def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
