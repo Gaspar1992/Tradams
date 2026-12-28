@@ -1248,3 +1248,82 @@ def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm
     assert vm.call("draw_victory_screen") < 350_000
     assert vm.read_box_nonzero_count(33, 122, 13, 6) > 0
 
+
+def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_saves_cycles(
+    vm: TradAmsVM,
+) -> None:
+    """Verify 1-HP changes in player_skills+2 update only the affected heart slot and cost fewer T-states than a full redraw."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.erase_box_vram(0, 0, 20, 8)
+
+    assert vm.read_u8(vm.addr("hud_last_life")) == 0xFF
+    assert vm.read_u8(vm.addr("hud_last_max_life")) == 0xFF
+
+    skills_addr = vm.addr("player_skills")
+    changes_addr = vm.addr("hud_changes")
+
+    def read_heart_bar(num_hearts: int) -> bytes:
+        return b"".join(vm.read_bytes(vm.cpc_vram_addr(0, y), num_hearts * 2) for y in range(8))
+
+    def reference_heart_bar(life: int, max_life: int) -> bytes:
+        ref = TradAmsVM()
+        ref.call("init_mask_lut_asm")
+        ref.call("initialize_player_asm")
+        ref.call("initialize_player_hud_asm")
+        ref.erase_box_vram(0, 0, 20, 8)
+        ref.write_u8(ref.addr("player_skills") + 2, life)
+        ref.write_u8(ref.addr("player_skills") + 3, max_life)
+        ref.write_u8(ref.addr("hud_changes"), 1)
+        ref.call("draw_player_life_hud", hl=ref.addr("hud_changes"))
+        return b"".join(ref.read_bytes(ref.cpc_vram_addr(0, y), max_life) for y in range(8))
+
+    # Full initial draw with 5 hearts (max_life=10, life=10)
+    vm.write_u8(skills_addr + 2, 10)
+    vm.write_u8(skills_addr + 3, 10)
+    vm.write_u8(changes_addr, 1)
+    t_full = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 10
+    assert vm.read_u8(vm.addr("hud_last_max_life")) == 10
+    assert read_heart_bar(5) == reference_heart_bar(10, 10)
+
+    # Single-HP damage (10 -> 9): updates only slot 4, matches full redraw VRAM, strictly fewer T-states
+    vm.write_u8(skills_addr + 2, 9)
+    vm.write_u8(changes_addr, 1)
+    t_dmg1 = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 9
+    assert read_heart_bar(5) == reference_heart_bar(9, 10)
+    assert t_dmg1 < t_full, f"Expected differential 1-HP damage ({t_dmg1}T) < full draw ({t_full}T)"
+
+    # Single-HP damage (9 -> 8): full -> half -> empty on slot 4
+    vm.write_u8(skills_addr + 2, 8)
+    vm.write_u8(changes_addr, 1)
+    t_dmg2 = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 8
+    assert read_heart_bar(5) == reference_heart_bar(8, 10)
+    assert t_dmg2 < t_full
+
+    # Single-HP heal (8 -> 9): restores half heart on slot 4
+    vm.write_u8(skills_addr + 2, 9)
+    vm.write_u8(changes_addr, 1)
+    t_heal1 = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 9
+    assert read_heart_bar(5) == reference_heart_bar(9, 10)
+    assert t_heal1 < t_full
+
+    # Unchanged HP skips drawing completely
+    vm.write_u8(changes_addr, 1)
+    t_noop = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert t_noop < t_heal1
+
+    # Increasing max_life (10 -> 12) triggers a full heart bar redraw
+    vm.write_u8(skills_addr + 2, 11)
+    vm.write_u8(skills_addr + 3, 12)
+    vm.write_u8(changes_addr, 1)
+    vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 11
+    assert vm.read_u8(vm.addr("hud_last_max_life")) == 12
+    assert read_heart_bar(6) == reference_heart_bar(11, 12)
+
+
