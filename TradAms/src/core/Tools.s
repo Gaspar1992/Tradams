@@ -156,8 +156,7 @@ draw_entity_asm::
     inc hl                              ;; Next Position Height
     ld b , (hl)                         ;; B = Height (HL)
     pop hl                              ;; Recover Memory Sprite Pointer
-    call cpct_drawSprite_asm            ;; Draw Sprite            
-ret
+    jp _dsa_dispatch                    ;; Width-specialized blit (fallback: cpct_drawSprite_asm)
 ;; ============================================================================
 ;; mark_overlap_dirty_entity_asm
 ;;   Marks overlapping floor decor, special rooms, objects, enemies, player,
@@ -796,6 +795,7 @@ draw_sprite_at_asm::
     ex de , hl
     pop hl
     pop bc
+_dsa_dispatch:
     ld a , c
     cp #4
     jr z , _dsa_4

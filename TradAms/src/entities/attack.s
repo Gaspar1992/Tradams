@@ -98,6 +98,7 @@ draw_attack_asm::
     ld a , (active_attack_count)
     or a
     ret z
+    push af                                 ;; Save Remaining Active Count
     ld b , #max_attack_into_screen          ;; B = Max Number of Iterations
     ld c , #0                               ;; C = Array Pos
     ld hl , #all_attacks                    ;; HL = Pointer to All Attacks
@@ -113,10 +114,15 @@ _loop_draw_attacks:
     pop hl                                  ;; Recover HL
     pop de                                  ;; Recover DE Stride
     pop bc                                  ;; Recover BC Values
+    pop af                                  ;; A = Remaining Active Bullets
+    dec a
+    ret z                                   ;; All active bullets drawn -> early exit
+    push af                                 ;; Save Updated Remaining Count
 _next_draw_attack:
     add hl , de                             ;; HL += entity_attack_parameters
     inc c                                   ;; increment C
     djnz _loop_draw_attacks
+    pop af                                  ;; Balance stack if loop bound reached
 ret
 
 draw_attack:
