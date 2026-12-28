@@ -251,8 +251,7 @@ object_room_variant:: .db #0
 .globl int_to_string_asm
 .globl draw_sentence
 .globl _ovl_ent_lx2
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSolidBox_asm
+.globl clear_solid_box_at_asm
 .globl check_obstacle_collision_asm
 
 shop_deny_cd::      .db #0
@@ -429,13 +428,8 @@ _sos_evict_slot:
     add 4(iy)
     add #2
     ld b  , a
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    xor a
-    ld c  , #4
-    ld b  , #8
-    call cpct_drawSolidBox_asm
+    ld de , #0x0804                 ;; D = height (8), E = width (4)
+    call clear_solid_box_at_asm
 _sos_evict_offroom:
     pop de
     pop hl
@@ -640,13 +634,8 @@ erase_object_price_tag:
     add 4(iy)
     add #2
     ld b  , a
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    xor a
-    ld c  , #4
-    ld b  , #8
-    jp cpct_drawSolidBox_asm
+    ld de , #0x0804                 ;; D = height (8), E = width (4)
+    jp clear_solid_box_at_asm
 
 ;;=============================================================
 ;; FUNCTION IS_SLOT_IN_ACTUAL_ROOM
