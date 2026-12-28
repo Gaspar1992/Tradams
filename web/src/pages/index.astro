@@ -2,6 +2,7 @@
 import { getCollection } from 'astro:content';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ControlsModal from '../components/ControlsModal.astro';
+import GuideDrawer from '../components/GuideDrawer.astro';
 import { getTitleLangAttr } from '../utils/releaseLang';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -377,7 +378,20 @@ const latest = allReleases[0];
     </button>
     <a class="btn" href={`${base}/TradAms.dsk`} download data-i18n="toolbar.downloadDsk">Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download data-i18n="toolbar.downloadCdt">Descargar .CDT</a>
-    <a class="btn" href={`${base}/guide`}>Guía de Objetos</a>
+    <button
+      type="button"
+      class="btn"
+      id="btn-guide"
+      aria-haspopup="dialog"
+      aria-controls="guide-drawer"
+      aria-expanded="false"
+    >
+      <svg class="btn-icon" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 4.5A2.5 2.5 0 0 1 5.5 2H10v15H5.5A2.5 2.5 0 0 0 3 19.5z"></path>
+        <path d="M17 4.5A2.5 2.5 0 0 0 14.5 2H10v15h4.5a2.5 2.5 0 0 1 2.5 2.5z"></path>
+      </svg>
+      <span>Guía de Objetos</span>
+    </button>
     <a class="btn" href={`${base}/releases`} data-i18n="toolbar.changelogCount" data-i18n-count={String(allReleases.length)}>Ver Evolutivo ({allReleases.length} Releases)</a>
     <button
       class="btn btn-touch-toggle"
@@ -461,6 +475,7 @@ const latest = allReleases[0];
   </section>
 
   <ControlsModal />
+  <GuideDrawer />
 
   <style>
     .hero { text-align: center; margin-bottom: 16px; }
@@ -1094,7 +1109,8 @@ const latest = allReleases[0];
     .toolbar .btn {
       gap: 6px;
     }
-    .toolbar .btn[aria-pressed="true"] {
+    .toolbar .btn[aria-pressed="true"],
+    .toolbar .btn[aria-expanded="true"] {
       border-color: var(--accent);
       color: var(--accent);
       background: #123524;
@@ -1845,6 +1861,11 @@ const latest = allReleases[0];
       serializeDisplayConfig,
       type DisplayConfig,
     } from '../utils/displayConfig';
+    import {
+      matchesGuideItem,
+      shouldInterceptGuideNavClick,
+      type GuideFilterCategory,
+    } from '../utils/guideDrawer';
 
     let currentLocale: Locale = resolveInitialLocale();
 
@@ -3541,6 +3562,7 @@ const latest = allReleases[0];
     });
 
     document.addEventListener('keydown', (event) => {
+      if (isGuideDrawerOpen || isModalOpen) return;
       if (emulatorState !== 'idle' || launchOverlayEl?.hidden) return;
       if (event.key !== 'Enter') return;
       const target = event.target as HTMLElement | null;
@@ -4022,7 +4044,7 @@ const latest = allReleases[0];
     }
 
     function openControlsModal() {
-      if (!modalOverlay || isModalOpen) return;
+      if (!modalOverlay || isModalOpen || isGuideDrawerOpen) return;
       lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
       isModalOpen = true;
       pendingAnnounceClose = false;
@@ -4084,6 +4106,205 @@ const latest = allReleases[0];
     modalOverlay?.addEventListener('click', (e) => {
       if (e.target === modalOverlay) {
         closeControlsModal(false);
+      }
+    });
+
+    // In-page Guide Drawer (<dialog>) with modal auto-pause and search/filter
+    const guideDrawer = document.getElementById('guide-drawer') as HTMLDialogElement | null;
+    const guideBtn = document.getElementById('btn-guide') as HTMLButtonElement | null;
+    const navGuideLink = document.querySelector<HTMLAnchorElement>('a[data-nav-guide]');
+    const guideCloseBtn = document.getElementById('guide-drawer-close-btn') as HTMLButtonElement | null;
+    const guideResumeBtn = document.getElementById('guide-drawer-resume-btn') as HTMLButtonElement | null;
+    const guideSearchInput = document.getElementById('guide-drawer-search') as HTMLInputElement | null;
+    const guideStatusEl = document.getElementById('guide-drawer-status');
+    const guideEmptyEl = document.getElementById('guide-drawer-empty');
+    const guideResetBtn = document.getElementById('guide-drawer-reset-btn') as HTMLButtonElement | null;
+    const guidePauseStatusEl = document.getElementById('guide-drawer-pause-status');
+    const guideTablist = document.getElementById('guide-drawer-tablist');
+    const guideTabBtns = Array.from(
+      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-tab]') ?? [],
+    );
+    const guideFilterChips = Array.from(
+      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-filter]') ?? [],
+    );
+    const guideItemCards = Array.from(
+      guideDrawer?.querySelectorAll<HTMLElement>('.guide-item-card') ?? [],
+    );
+    const guidePanels: Record<'items' | 'bosses' | 'hud', HTMLElement | null> = {
+      items: document.getElementById('guide-panel-items'),
+      bosses: document.getElementById('guide-panel-bosses'),
+      hud: document.getElementById('guide-panel-hud'),
+    };
+
+    let isGuideDrawerOpen = false;
+    let lastFocusedBeforeGuide: HTMLElement | null = null;
+    let activeGuideTab: 'items' | 'bosses' | 'hud' = 'items';
+    let activeGuideCategory: GuideFilterCategory = 'all';
+
+    function applyGuideFilters() {
+      const query = guideSearchInput?.value ?? '';
+      let visibleCount = 0;
+
+      for (const card of guideItemCards) {
+        const category = card.dataset.category ?? '';
+        const haystack = card.dataset.search ?? '';
+        const visible = matchesGuideItem(category, haystack, activeGuideCategory, query);
+        card.hidden = !visible;
+        if (visible) visibleCount += 1;
+      }
+
+      if (guideStatusEl) {
+        guideStatusEl.textContent = `Mostrando ${visibleCount} de ${guideItemCards.length} objetos`;
+      }
+      if (guideEmptyEl) {
+        guideEmptyEl.hidden = visibleCount > 0;
+      }
+    }
+
+    function setGuideCategory(nextCategory: GuideFilterCategory) {
+      activeGuideCategory = nextCategory;
+      for (const chip of guideFilterChips) {
+        const isSelected = (chip.dataset.guideFilter ?? 'all') === activeGuideCategory;
+        chip.classList.toggle('active', isSelected);
+        chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      }
+      applyGuideFilters();
+    }
+
+    function switchGuideTab(nextTab: 'items' | 'bosses' | 'hud', focusTab = false) {
+      activeGuideTab = nextTab;
+      for (const btn of guideTabBtns) {
+        const isSelected = btn.dataset.guideTab === nextTab;
+        btn.classList.toggle('active', isSelected);
+        btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        btn.setAttribute('tabindex', isSelected ? '0' : '-1');
+        if (isSelected && focusTab) {
+          btn.focus();
+        }
+      }
+      (Object.keys(guidePanels) as Array<'items' | 'bosses' | 'hud'>).forEach((key) => {
+        const panel = guidePanels[key];
+        if (panel) {
+          panel.hidden = key !== nextTab;
+        }
+      });
+    }
+
+    function syncGuidePauseIndicator() {
+      if (!guidePauseStatusEl) return;
+      const isPausedRunning =
+        emulatorState === 'running' && (autoPausedByPortal !== 'none' || isEmulatorPaused());
+      guidePauseStatusEl.textContent = isPausedRunning
+        ? 'Emulador en pausa · RAM intacta'
+        : 'Guía rápida · Amstrad CPC 6128';
+    }
+
+    function handleGuideDrawerClosed() {
+      if (!isGuideDrawerOpen) return;
+      isGuideDrawerOpen = false;
+      guideBtn?.setAttribute('aria-expanded', 'false');
+      guideBtn?.classList.remove('active');
+      if (autoPausedByPortal === 'modal') {
+        resumeFromAutoPause({ focusCanvas: true });
+      } else {
+        (lastFocusedBeforeGuide ?? guideBtn)?.focus();
+        if (canPollGamepad()) {
+          ensureGamepadLoop();
+        } else {
+          stopGamepadLoop();
+        }
+      }
+    }
+
+    function openGuideDrawer(triggerEl: HTMLElement | null = null) {
+      if (!guideDrawer || isGuideDrawerOpen || isModalOpen) return;
+      lastFocusedBeforeGuide =
+        triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
+      isGuideDrawerOpen = true;
+      releaseAllSyntheticKeys();
+      stopGamepadLoop();
+      requestAutoPause('modal');
+      syncGuidePauseIndicator();
+      guideBtn?.setAttribute('aria-expanded', 'true');
+      guideBtn?.classList.add('active');
+      if (typeof guideDrawer.showModal === 'function') {
+        if (!guideDrawer.open) {
+          guideDrawer.showModal();
+        }
+      } else {
+        guideDrawer.setAttribute('open', '');
+      }
+      if (activeGuideTab === 'items' && guideSearchInput) {
+        guideSearchInput.focus();
+      } else {
+        guideCloseBtn?.focus();
+      }
+      announce('Guía de objetos y jefes abierta.');
+    }
+
+    function closeGuideDrawer() {
+      if (!guideDrawer || !isGuideDrawerOpen) return;
+      if (typeof guideDrawer.close === 'function' && guideDrawer.open) {
+        guideDrawer.close();
+      } else {
+        guideDrawer.removeAttribute('open');
+        handleGuideDrawerClosed();
+      }
+    }
+
+    guideBtn?.addEventListener('click', () => openGuideDrawer(guideBtn));
+    navGuideLink?.addEventListener('click', (e: MouseEvent) => {
+      if (!shouldInterceptGuideNavClick(e)) return;
+      e.preventDefault();
+      openGuideDrawer(navGuideLink);
+    });
+    guideCloseBtn?.addEventListener('click', closeGuideDrawer);
+    guideResumeBtn?.addEventListener('click', closeGuideDrawer);
+    guideDrawer?.addEventListener('close', handleGuideDrawerClosed);
+    guideDrawer?.addEventListener('click', (e) => {
+      if (e.target === guideDrawer) {
+        closeGuideDrawer();
+      }
+    });
+
+    guideSearchInput?.addEventListener('input', applyGuideFilters);
+    for (const chip of guideFilterChips) {
+      chip.addEventListener('click', () => {
+        setGuideCategory((chip.dataset.guideFilter as GuideFilterCategory) || 'all');
+      });
+    }
+    guideResetBtn?.addEventListener('click', () => {
+      if (guideSearchInput) {
+        guideSearchInput.value = '';
+      }
+      setGuideCategory('all');
+      guideSearchInput?.focus();
+    });
+
+    for (const tabBtn of guideTabBtns) {
+      tabBtn.addEventListener('click', () => {
+        const tab = tabBtn.dataset.guideTab;
+        if (tab === 'items' || tab === 'bosses' || tab === 'hud') {
+          switchGuideTab(tab, false);
+        }
+      });
+    }
+
+    guideTablist?.addEventListener('keydown', (e: KeyboardEvent) => {
+      const order: Array<'items' | 'bosses' | 'hud'> = ['items', 'bosses', 'hud'];
+      const currentIdx = order.indexOf(activeGuideTab);
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        switchGuideTab(order[(currentIdx + 1) % order.length], true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        switchGuideTab(order[(currentIdx - 1 + order.length) % order.length], true);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        switchGuideTab(order[0], true);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        switchGuideTab(order[order.length - 1], true);
       }
     });
 
@@ -4316,6 +4537,17 @@ const latest = allReleases[0];
           return;
         }
 
+        if (isGuideDrawerOpen) {
+          if (
+            (e.key === 'Escape' || e.key === 'Esc') &&
+            (!guideDrawer || typeof guideDrawer.showModal !== 'function')
+          ) {
+            e.preventDefault();
+            closeGuideDrawer();
+          }
+          return;
+        }
+
         if (
           !isModalOpen &&
           !restartDialog?.open &&
@@ -4396,6 +4628,7 @@ const latest = allReleases[0];
           }
           return;
         }
+        if (isGuideDrawerOpen) return;
         if (!isEmulatorStageFocused(e.target)) return;
 
         const resolution = resolveKeyboardTranslation(config.keyboard, normalized);
@@ -4413,7 +4646,7 @@ const latest = allReleases[0];
         isDocumentVisible: !document.hidden,
         hasConnectedGamepad: pad !== null,
         emulatorState,
-        isModalOpen,
+        isModalOpen: isModalOpen || isGuideDrawerOpen,
         capturingGpAction,
       });
     }
@@ -4559,6 +4792,7 @@ const latest = allReleases[0];
         autoPauseOverlayEl &&
         !autoPauseOverlayEl.hidden &&
         !isModalOpen &&
+        !isGuideDrawerOpen &&
         !restartDialog?.open
       ) {
         btnResumeAutoPause?.focus({ preventScroll: true });
