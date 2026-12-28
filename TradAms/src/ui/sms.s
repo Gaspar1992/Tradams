@@ -166,6 +166,8 @@ CharSet::
     ;; BUFFER TO FUNCTION INT TO STRING
                         ;;   0    0    FN
     StringBuffer::      .db 27 , 27  , 99
+                        ;;   S    E   E   D   _   0    0    FN
+    _SMS_SEED_BUF:      .db 19 , 5 , 5 , 4 , 0 , 27 , 27 , 99
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
@@ -182,6 +184,7 @@ CharSet::
 .globl run_items_collected
 .globl tier_just_unlocked
 .globl code_input_len
+.globl run_seed
 
 ;;===============================================================================
 ;; CODE SECTION
@@ -805,11 +808,14 @@ draw_pause_minimap_asm::
     ld hl , #_pause_minimap_frame
     ld b  , #4
     call _sms_draw_box_table
-    ;; Header "MAP" + resume hint "P ESC" + divider
+    ;; Header "MAP" + "SEED XX" + resume hint "P ESC" + divider
     ld c  , #27
     ld b  , #62
     ld hl , #Pause_Map_Label
     call _sms_draw_text_at
+    ld c  , #35
+    ld b  , #62
+    call _draw_seed_row
     ld c  , #48
     ld b  , #62
     ld hl , #Pause_Resume_Hint
@@ -1137,6 +1143,9 @@ draw_game_over_screen::
     call _sms_draw_text_at
     ld a  , #90
     call _draw_run_stats_row
+    ld c  , #36
+    ld b  , #100
+    call _draw_seed_row
     ld c  , #gameover_sub_pos_x
     ld b  , #gameover_sub_pos_y
     ld hl , #Press_any
@@ -1171,6 +1180,9 @@ _dvs_title:
 _dvs_stats:
     ld a  , #106
     call _draw_run_stats_row
+    ld c  , #36
+    ld b  , #114
+    call _draw_seed_row
     ld c  , #gameover_sub_pos_x
     ld b  , #122
     ld hl , #Press_any
@@ -1215,6 +1227,37 @@ _drs_lbl:
     call _sms_draw_text_at
     pop bc
 ret
+
+;; Input: C = X coordinate, B = Y coordinate | Draws "SEED XX" from run_seed
+_draw_seed_row:
+    ld ix , #Sentences_values
+    ld 0(ix) , c
+    ld 1(ix) , b
+    ld 2(ix) , #0
+    ld a  , (run_seed)
+    ld c  , a
+    rrca
+    rrca
+    rrca
+    rrca
+    call _nibble_to_charset
+    ld (_SMS_SEED_BUF + 5) , a
+    ld a  , c
+    call _nibble_to_charset
+    ld (_SMS_SEED_BUF + 6) , a
+    ld hl , #_SMS_SEED_BUF
+    jp draw_sentence
+
+;; Input: A = byte (low 4 bits used) | Output: A = CharSet index ('0'..'9'=27..36, 'A'..'F'=1..6)
+_nibble_to_charset:
+    and #0x0F
+    cp #10
+    jr nc , _ntc_alpha
+    add a , #27
+    ret
+_ntc_alpha:
+    sub #9
+    ret
 
 ;;======================================================
 ;;  DRAW_LEVEL_SCREEN

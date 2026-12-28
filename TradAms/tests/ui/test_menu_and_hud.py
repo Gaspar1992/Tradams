@@ -1115,4 +1115,45 @@ def test_boss_hp_bar_renders_zero_fill_on_overkill_frame(vm: TradAmsVM) -> None:
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0
+def test_seed_xx_renders_on_pause_game_over_and_victory_and_clears_cleanly(vm: TradAmsVM) -> None:
+    """Verify SEED XX renders exact CharSet glyphs on Pause (35,62), Game Over (36,100), and Victory (36,114)."""
+    charset_addr = vm.addr("CharSet")
+
+    def assert_seed_glyphs(m: TradAmsVM, x_start: int, y_start: int, seed_val: int) -> None:
+        hi = (seed_val >> 4) & 0x0F
+        lo = seed_val & 0x0F
+        hex_to_code = lambda n: (27 + n) if n < 10 else (n - 9)
+        expected_codes = [19, 5, 5, 4, 0, hex_to_code(hi), hex_to_code(lo)]
+        for offset, code in enumerate(expected_codes):
+            x = x_start + offset
+            for row in range(6):
+                actual = m.read_u8(m.cpc_vram_addr(x, y_start + row))
+                expected = 0x00 if code == 0 else m.read_u8(charset_addr + (code - 1) * 6 + row)
+                assert actual == expected, (
+                    f"SEED 0x{seed_val:02X} mismatch at ({x}, {y_start + row}) code={code}: "
+                    f"got 0x{actual:02X}, expected 0x{expected:02X}"
+                )
+
+    for seed_val in (0x00, 0x7A, 0xFF):
+        # 1. Pause screen (X=35, Y=62) + clean erase by clear_pause_screen
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("run_seed"), seed_val)
+        assert vm.call("draw_pause_screen") < 200_000
+        assert_seed_glyphs(vm, 35, 62, seed_val)
+        assert vm.call("clear_pause_screen") < 200_000
+        assert vm.read_box_nonzero_count(35, 62, 7, 6) == 0
+
+        # 2. Game Over screen (X=36, Y=100)
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("run_seed"), seed_val)
+        assert vm.call("draw_game_over_screen") < 350_000
+        assert_seed_glyphs(vm, 36, 100, seed_val)
+
+        # 3. Victory screen (X=36, Y=114)
+        vm.call("clear_screen_asm")
+        vm.write_u8(vm.addr("actual_level"), 4)
+        vm.write_u8(vm.addr("tier_just_unlocked"), 1)
+        vm.write_u8(vm.addr("run_seed"), seed_val)
+        assert vm.call("draw_victory_screen") < 450_000
+        assert_seed_glyphs(vm, 36, 114, seed_val)
 
