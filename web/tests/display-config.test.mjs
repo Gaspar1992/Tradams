@@ -5,8 +5,23 @@ import {
   DISPLAY_STORAGE_KEY,
   createDefaultDisplayConfig,
   parseDisplayConfig,
+  readDisplayConfig,
   serializeDisplayConfig,
+  writeDisplayConfig,
 } from '../src/utils/displayConfig.ts';
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    map,
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+    },
+  };
+}
 
 describe('displayConfig persistence helpers', () => {
   it('uses tradams.display.v1 storage key and enables CRT by default', () => {
@@ -34,5 +49,30 @@ describe('displayConfig persistence helpers', () => {
     assert.deepEqual(parseDisplayConfig('{}'), defaults);
     assert.deepEqual(parseDisplayConfig('{"crtEnabled":"false"}'), defaults);
     assert.deepEqual(parseDisplayConfig('{"crtEnabled":0}'), defaults);
+  });
+
+  it('reads and writes display config via DISPLAY_STORAGE_KEY and survives storage errors', () => {
+    const storage = createMemoryStorage();
+    const crtOff = { crtEnabled: false };
+
+    writeDisplayConfig(crtOff, storage);
+    assert.equal(storage.map.has(DISPLAY_STORAGE_KEY), true);
+    assert.deepEqual(readDisplayConfig(storage), crtOff);
+
+    const throwingStorage = {
+      getItem() {
+        throw new Error('SecurityError');
+      },
+      setItem() {
+        throw new Error('QuotaExceededError');
+      },
+    };
+
+    assert.deepEqual(readDisplayConfig(throwingStorage), createDefaultDisplayConfig());
+    assert.doesNotThrow(() => writeDisplayConfig(crtOff, throwingStorage));
+    assert.deepEqual(readDisplayConfig(null), createDefaultDisplayConfig());
+    assert.doesNotThrow(() => writeDisplayConfig(crtOff, null));
+    assert.deepEqual(readDisplayConfig(undefined), createDefaultDisplayConfig());
+    assert.doesNotThrow(() => writeDisplayConfig(crtOff, undefined));
   });
 });

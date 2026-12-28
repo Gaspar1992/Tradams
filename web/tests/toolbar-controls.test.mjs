@@ -53,6 +53,48 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*para silenciar audio/, 'Expected M mute hint in .toolbar-hint');
   });
 
+  it('aligns #btn-mute accessible name with visible label and enables wrapping on .audio-control-group', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(
+      source,
+      /class="audio-control-group"[^>]*role="group"[^>]*aria-label="Controles de audio"/,
+      'Expected .audio-control-group to preserve role="group" and aria-label="Controles de audio"',
+    );
+    const muteBtnTagMatch = source.match(/<button\b[^>]*id="btn-mute"[^>]*>/);
+    assert.ok(muteBtnTagMatch, 'Expected #btn-mute button opening tag');
+    assert.doesNotMatch(
+      muteBtnTagMatch[0],
+      /\baria-label=/,
+      'Expected #btn-mute not to set a conflicting aria-label attribute',
+    );
+    assert.doesNotMatch(
+      source,
+      /setAttrIfChanged\(\s*btnMute,\s*'aria-label'/,
+      'Expected syncAudioUI() not to overwrite aria-label on #btn-mute',
+    );
+    assert.match(
+      source,
+      /\.audio-control-group\s*\{[^}]*flex-wrap:\s*wrap;[^}]*box-sizing:\s*border-box;/s,
+      'Expected .audio-control-group to declare flex-wrap: wrap and box-sizing: border-box',
+    );
+    assert.match(
+      source,
+      /\.audio-mute-btn\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s,
+      'Expected .audio-mute-btn to declare min-width: 0 and max-width: 100%',
+    );
+    assert.match(
+      source,
+      /\.volume-slider-wrap\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s,
+      'Expected .volume-slider-wrap to declare min-width: 0 and max-width: 100%',
+    );
+    assert.match(
+      source,
+      /\.volume-slider\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s,
+      'Expected .volume-slider to declare min-width: 0 and max-width: 100%',
+    );
+  });
+
   it('uses a single fullscreen sync helper without redundant btnFullscreen alias', () => {
     const source = readFileSync(indexAstroPath, 'utf8');
 
@@ -73,7 +115,8 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /id="btn-crt-mode"[^>]*aria-pressed="true"/, 'Expected #btn-crt-mode with initial aria-pressed="true"');
     assert.match(source, /Modo CRT/, 'Expected Modo CRT label');
     assert.match(source, /Modo Píxel Nítido/, 'Expected Modo Píxel Nítido label');
-    assert.match(source, /DISPLAY_STORAGE_KEY/, 'Expected index.astro to persist display preference via DISPLAY_STORAGE_KEY');
+    assert.match(source, /readDisplayConfig/, 'Expected index.astro to load display preference via readDisplayConfig');
+    assert.match(source, /writeDisplayConfig/, 'Expected index.astro to persist display preference via writeDisplayConfig');
     assert.match(
       source,
       /#cpc-screen\[data-crt="off"\]\s*:global\(canvas\)\s*\{[^}]*image-rendering:\s*pixelated;/,

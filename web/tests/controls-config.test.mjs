@@ -5,6 +5,7 @@ import {
   ACTIONS,
   DEFAULT_DEADZONE,
   KEYBOARD_PRESETS,
+  STORAGE_KEY,
   applyKeyboardPreset,
   assignGamepadBinding,
   assignKeyboardBinding,
@@ -16,9 +17,11 @@ import {
   formatKeyLabel,
   normalizeKeyboardKey,
   parseControlsConfig,
+  readControlsConfig,
   resolveKeyboardTranslation,
   serializeControlsConfig,
   shouldPollGamepad,
+  writeControlsConfig,
 } from '../src/utils/controlsConfig.ts';
 
 describe('controlsConfig presets and key normalization', () => {
@@ -468,5 +471,41 @@ describe('gamepad evaluation and localStorage persistence', () => {
       autoPauseOnBlur: 'false',
     });
     assert.equal(parseControlsConfig(invalidFlagPayload).autoPauseOnBlur, true);
+  });
+
+  it('reads and writes controls config via STORAGE_KEY and survives storage errors', () => {
+    const map = new Map();
+    const storage = {
+      getItem(key) {
+        return map.has(key) ? map.get(key) : null;
+      },
+      setItem(key, value) {
+        map.set(key, String(value));
+      },
+    };
+
+    const custom = applyKeyboardPreset(createDefaultControlsConfig(), 'azerty');
+    custom.deadzone = 0.35;
+    custom.autoPauseOnBlur = false;
+
+    writeControlsConfig(custom, storage);
+    assert.equal(map.has(STORAGE_KEY), true);
+    assert.deepEqual(readControlsConfig(storage), custom);
+
+    const throwingStorage = {
+      getItem() {
+        throw new Error('SecurityError');
+      },
+      setItem() {
+        throw new Error('QuotaExceededError');
+      },
+    };
+
+    assert.deepEqual(readControlsConfig(throwingStorage), createDefaultControlsConfig());
+    assert.doesNotThrow(() => writeControlsConfig(custom, throwingStorage));
+    assert.deepEqual(readControlsConfig(null), createDefaultControlsConfig());
+    assert.doesNotThrow(() => writeControlsConfig(custom, null));
+    assert.deepEqual(readControlsConfig(undefined), createDefaultControlsConfig());
+    assert.doesNotThrow(() => writeControlsConfig(custom, undefined));
   });
 });
