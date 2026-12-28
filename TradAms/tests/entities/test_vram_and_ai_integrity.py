@@ -726,6 +726,12 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
     ref_snaps = [_snapshot_box_vram(vm, ox, oy, 4, 16) for ox, oy in obstacles]
     assert all(any(any(row) for row in snap) for snap in ref_snaps)
+    # Adjacent slots alternate between Tradams_Obstacle_Tile and Tradams_Obstacle_Chip (IXL bit 1)
+    assert ref_snaps[0] != ref_snaps[1]
+    assert ref_snaps[1] != ref_snaps[2]
+    assert ref_snaps[2] != ref_snaps[3]
+    assert ref_snaps[0] == ref_snaps[2]
+    assert ref_snaps[1] == ref_snaps[3]
 
     # 1. Enemy bullet hits obstacle slot 1 at (32, 80): erases bullet cleanly & restores obstacle in PASS 2
     vm.write_bytes(vm.addr("enemy_hazards"), [1, 1, 0, 45, 31, 1, 31, 84, 4, 84])
@@ -777,6 +783,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
     vm.call("draw_dirty_obstacles_asm")
     assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 0
     assert vm.read_box_nonzero_count(60, 140, 4, 16) > 0
+    assert _snapshot_box_vram(vm, 60, 140, 4, 16) == ref_snaps[0]
     assert vm.read_box_nonzero_count(16, 60, 4, 16) == 0
     assert _snapshot_box_vram(vm, 32, 80, 4, 16) == ref_snaps[1]
     assert _snapshot_box_vram(vm, 52, 80, 4, 16) == ref_snaps[2]
