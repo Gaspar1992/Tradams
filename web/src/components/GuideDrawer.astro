@@ -10,6 +10,16 @@ import { buildGuideItemSearchBlob } from '../utils/guideDrawer';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
+const CATEGORY_I18N_KEY: Record<(typeof GUIDE_CATEGORIES)[number]['id'], string> = {
+  all: 'guide.filterAll',
+  Base: 'guide.filterBase',
+  'Tier 1': 'guide.filterTier1',
+  'Tier 2': 'guide.filterTier2',
+  'Tier 3': 'guide.filterTier3',
+  'Tier 4': 'guide.filterTier4',
+  'Reliquia de Jefe': 'guide.filterBossRelic',
+};
+
 function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' | 'chip' {
   if (item.category === 'Reliquia de Jefe') return 'relic';
   if (item.shotFlags.length > 0) return 'shot';
@@ -27,7 +37,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
   <div class="guide-drawer-panel" data-purpose="guide-drawer">
     <header class="guide-drawer-header">
       <div class="guide-header-copy">
-        <h2 id="guide-drawer-title">GUÍA DE OBJETOS Y JEFES</h2>
+        <h2 id="guide-drawer-title" data-i18n="guide.title">GUÍA DE OBJETOS Y JEFES</h2>
         <a
           id="guide-drawer-external-link"
           class="guide-external-link"
@@ -35,7 +45,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
           target="_blank"
           rel="noopener noreferrer"
         >
-          <span>Abrir en nueva pestaña</span>
+          <span data-i18n="guide.openExternal">Abrir en nueva pestaña</span>
           <svg
             class="guide-external-icon"
             aria-hidden="true"
@@ -57,6 +67,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         id="guide-drawer-close-btn"
         class="guide-esc-btn"
         aria-label="Cerrar guía (Esc)"
+        data-i18n-aria="guide.closeAria"
       >
         Esc
       </button>
@@ -67,6 +78,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
       class="guide-drawer-tabs"
       role="tablist"
       aria-label="Secciones de la guía"
+      data-i18n-aria="guide.tablistAria"
     >
       <button
         type="button"
@@ -77,6 +89,8 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         aria-controls="guide-panel-items"
         tabindex="0"
         data-guide-tab="items"
+        data-i18n="guide.tabItems"
+        data-i18n-count={String(GUIDE_ITEMS.length)}
       >
         Objetos ({GUIDE_ITEMS.length})
       </button>
@@ -89,6 +103,8 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         aria-controls="guide-panel-bosses"
         tabindex="-1"
         data-guide-tab="bosses"
+        data-i18n="guide.tabBosses"
+        data-i18n-count={String(GUIDE_BOSSES.length)}
       >
         Jefes ({GUIDE_BOSSES.length})
       </button>
@@ -101,6 +117,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         aria-controls="guide-panel-hud"
         tabindex="-1"
         data-guide-tab="hud"
+        data-i18n="guide.tabHud"
       >
         Indicadores HUD
       </button>
@@ -115,7 +132,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
       >
         <div class="guide-filters-sticky">
           <div class="guide-search-wrap">
-            <label class="sr-only" for="guide-drawer-search">Buscar objeto, reliquia o efecto</label>
+            <label class="sr-only" for="guide-drawer-search" data-i18n="guide.searchLabel">Buscar objeto, reliquia o efecto</label>
             <svg
               class="guide-search-icon"
               aria-hidden="true"
@@ -136,15 +153,18 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
               autocomplete="off"
               spellcheck="false"
               placeholder="Buscar objeto, reliquia o efecto..."
+              data-i18n-placeholder="guide.searchPlaceholder"
             />
           </div>
 
-          <div class="guide-chip-group" role="group" aria-label="Filtrar objetos por categoría">
+          <div class="guide-chip-group" role="group" aria-label="Filtrar objetos por categoría" data-i18n-aria="guide.filterGroupAria">
             {GUIDE_CATEGORIES.map((cat) => (
               <button
                 type="button"
                 class:list={['guide-filter-chip', { active: cat.id === 'all' }]}
                 data-guide-filter={cat.id}
+                data-i18n={CATEGORY_I18N_KEY[cat.id]}
+                data-i18n-count={cat.id === 'all' ? String(GUIDE_ITEMS.length) : undefined}
                 aria-pressed={cat.id === 'all' ? 'true' : 'false'}
               >
                 {cat.label}
@@ -175,6 +195,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
                 class="guide-item-card"
                 data-category={item.category}
                 data-search={searchBlob}
+                data-i18n-lang-part="es"
               >
                 <div class:list={['guide-item-icon', { relic: isBossRelic }]} aria-hidden="true">
                   {iconKind === 'heart' && (
@@ -219,7 +240,12 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
                     </span>
                     <span class="guide-stat-pill">{item.statSummary}</span>
                     {item.shotFlags.map((flag) => (
-                      <span class="guide-flag-pill" title={`Indicador HUD ${flag}`}>
+                      <span
+                        class="guide-flag-pill"
+                        title={`Indicador HUD ${flag}`}
+                        data-i18n-title="guide.hudFlagTitle"
+                        data-i18n-flag={flag}
+                      >
                         {flag}
                       </span>
                     ))}
@@ -232,8 +258,8 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
           })}
 
           <div id="guide-drawer-empty" class="guide-empty-state" hidden>
-            <p>No hay objetos que coincidan con la búsqueda o el filtro activo.</p>
-            <button type="button" id="guide-drawer-reset-btn" class="btn">
+            <p data-i18n="guide.emptyMessage">No hay objetos que coincidan con la búsqueda o el filtro activo.</p>
+            <button type="button" id="guide-drawer-reset-btn" class="btn" data-i18n="guide.resetFilters">
               Mostrar todos los objetos
             </button>
           </div>
@@ -248,13 +274,13 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         tabindex="0"
         hidden
       >
-        <p class="guide-section-intro">
+        <p class="guide-section-intro" data-i18n="guide.bossesIntro">
           Derrotar a cualquier jefe desbloquea la sala y suelta una reliquia exclusiva sin repetición
           del pool de partida (IDs #25–#36).
         </p>
 
         {GUIDE_BOSSES.map((boss) => (
-          <article class="guide-boss-card">
+          <article class="guide-boss-card" data-i18n-lang-part="es">
             <div class="guide-boss-head">
               <h3>{boss.name}</h3>
               <span class="badge cyan">{boss.levels}</span>
@@ -262,15 +288,15 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
             <p class="guide-boss-role">{boss.role} · <strong>{boss.hpFormula}</strong></p>
             <dl class="guide-boss-specs">
               <div>
-                <dt>Patrón</dt>
+                <dt data-i18n="guide.bossPattern" data-i18n-lang-part="page">Patrón</dt>
                 <dd>{boss.phases}</dd>
               </div>
               <div>
-                <dt>Ventana de daño</dt>
+                <dt data-i18n="guide.bossDamageWindow" data-i18n-lang-part="page">Ventana de daño</dt>
                 <dd>{boss.vulnerability}</dd>
               </div>
               <div>
-                <dt>Consejo</dt>
+                <dt data-i18n="guide.bossTip" data-i18n-lang-part="page">Consejo</dt>
                 <dd>{boss.tip}</dd>
               </div>
             </dl>
@@ -286,7 +312,11 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         tabindex="0"
         hidden
       >
-        <div class="guide-hud-preview" aria-label="Vista previa del banner de recogida en el HUD Mode 1">
+        <div
+          class="guide-hud-preview"
+          aria-label="Vista previa del banner de recogida en el HUD Mode 1"
+          data-i18n-aria="guide.hudPreviewAria"
+        >
           <div class="guide-hud-preview-top">
             <span class="guide-hud-hp"><span aria-hidden="true">♥</span> HP 4/5</span>
             <span class="guide-hud-mode">MODE 1 · HUD</span>
@@ -294,14 +324,14 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
           <div class="guide-hud-banner">
             <span>RAILGUN PIERCE</span>
           </div>
-          <p class="guide-hud-caption">
+          <p class="guide-hud-caption" data-i18n="guide.hudCaption">
             Banner centrado en fila 2 durante 1 s al recoger objetos, comprar en tienda o reclamar reliquias.
           </p>
         </div>
 
         <div class="guide-cues-list">
           {HUD_CUES.map((cue) => (
-            <article class="guide-cue-card">
+            <article class="guide-cue-card" data-i18n-lang-part="es">
               <kbd class="guide-cue-key">{cue.key}</kbd>
               <div class="guide-cue-copy">
                 <h3>{cue.title}</h3>
@@ -316,9 +346,9 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
     <footer class="guide-drawer-footer">
       <div class="guide-pause-indicator">
         <span class="guide-pause-dot" aria-hidden="true"></span>
-        <span id="guide-drawer-pause-status">Emulador en pausa · RAM intacta</span>
+        <span id="guide-drawer-pause-status" data-i18n="guide.pauseRunning">Emulador en pausa · RAM intacta</span>
       </div>
-      <button type="button" id="guide-drawer-resume-btn" class="guide-resume-btn">
+      <button type="button" id="guide-drawer-resume-btn" class="guide-resume-btn" data-i18n="guide.resumeBtn">
         Volver al juego
       </button>
     </footer>

@@ -332,22 +332,22 @@ describe('client Service Worker helpers and BaseLayout wiring', () => {
     assert.deepEqual(resolveOfflineBadgeState({ swReady: false, online: true }), {
       visible: false,
       mode: 'hidden',
-      label: '',
+      labelKey: '',
     });
     assert.deepEqual(resolveOfflineBadgeState({ swReady: true, online: true }), {
       visible: true,
       mode: 'ready',
-      label: 'Listo sin conexión',
+      labelKey: 'offline.ready',
     });
     assert.deepEqual(resolveOfflineBadgeState({ swReady: true, online: false }), {
       visible: true,
       mode: 'offline',
-      label: 'Modo sin conexión',
+      labelKey: 'offline.mode',
     });
     assert.deepEqual(resolveOfflineBadgeState({ swReady: false, online: false }), {
       visible: true,
       mode: 'offline',
-      label: 'Modo sin conexión',
+      labelKey: 'offline.mode',
     });
   });
 

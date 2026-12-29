@@ -40,9 +40,10 @@ const latest = allReleases[0];
       type="button"
       hidden
       aria-label="Salir de pantalla completa"
+      data-i18n-aria="toolbar.exitFullscreenAria"
     >
       <span class="exit-fullscreen-dot" aria-hidden="true"></span>
-      <span>Salir</span>
+      <span data-i18n="toolbar.exitFullscreenShort">Salir</span>
     </button>
 
     <div class="stage-screen">
@@ -132,7 +133,7 @@ const latest = allReleases[0];
             >
               <polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline>
             </svg>
-            <span id="launch-offline-text">Listo sin conexión</span>
+            <span id="launch-offline-text" data-i18n="offline.ready">Listo sin conexión</span>
           </span>
         </div>
         <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
@@ -208,6 +209,7 @@ const latest = allReleases[0];
             data-dpad-key="w"
             data-virtual-key="w"
             aria-label="Arriba (W)"
+            data-i18n-aria="vpad.dirUpAria"
             aria-pressed="false"
           >
             <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -222,6 +224,7 @@ const latest = allReleases[0];
             data-dpad-key="s"
             data-virtual-key="s"
             aria-label="Abajo (S)"
+            data-i18n-aria="vpad.dirDownAria"
             aria-pressed="false"
           >
             <span class="dpad-key-label">S</span>
@@ -236,6 +239,7 @@ const latest = allReleases[0];
             data-dpad-key="a"
             data-virtual-key="a"
             aria-label="Izquierda (A)"
+            data-i18n-aria="vpad.dirLeftAria"
             aria-pressed="false"
           >
             <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -250,6 +254,7 @@ const latest = allReleases[0];
             data-dpad-key="d"
             data-virtual-key="d"
             aria-label="Derecha (D)"
+            data-i18n-aria="vpad.dirRightAria"
             aria-pressed="false"
           >
             <span class="dpad-key-label">D</span>
@@ -505,7 +510,7 @@ const latest = allReleases[0];
         <rect x="1.75" y="2.5" width="12.5" height="9" rx="1.5"></rect>
         <path d="M5.5 13.75h5M8 11.5v2.25" stroke-linecap="round"></path>
       </svg>
-      <span class="btn-label">Modo CRT</span>
+      <span class="btn-label" data-i18n="toolbar.crtMode">Modo CRT</span>
     </button>
     <button type="button" class="btn" id="btn-screenshot">
       <svg class="btn-icon" aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
@@ -515,7 +520,7 @@ const latest = allReleases[0];
           d="M1 8a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 018.07 3h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0016.07 6H17a2 2 0 012 2v7a2 2 0 01-2 2H3a2 2 0 01-2-2V8zm13.5 3a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM10 14a3 3 0 100-6 3 3 0 000 6z"
         ></path>
       </svg>
-      <span>Capturar pantalla (F12)</span>
+      <span data-i18n="toolbar.screenshot">Capturar pantalla (F12)</span>
     </button>
     <a class="btn" href={`${base}/TradAms.dsk`} download data-i18n="toolbar.downloadDsk">Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download data-i18n="toolbar.downloadCdt">Descargar .CDT</a>
@@ -531,7 +536,7 @@ const latest = allReleases[0];
         <path d="M3 4.5A2.5 2.5 0 0 1 5.5 2H10v15H5.5A2.5 2.5 0 0 0 3 19.5z"></path>
         <path d="M17 4.5A2.5 2.5 0 0 0 14.5 2H10v15h4.5a2.5 2.5 0 0 1 2.5 2.5z"></path>
       </svg>
-      <span>Guía de Objetos</span>
+      <span data-i18n="toolbar.guide">Guía de Objetos</span>
     </button>
     <a class="btn" href={`${base}/releases`} data-i18n="toolbar.changelogCount" data-i18n-count={String(allReleases.length)}>Ver Evolutivo ({allReleases.length} Releases)</a>
     <button
@@ -546,7 +551,7 @@ const latest = allReleases[0];
     </button>
   </div>
   <p class="toolbar-hint">
-    Atajo en pantalla completa: <kbd>P</kbd> o <kbd data-control-display="pause">ESC</kbd> para Pausa &amp; minimapa (<kbd>R</kbd> reiniciar · <kbd>X</kbd> menú) · <kbd data-control-display="mute">M</kbd> para silenciar audio · <kbd>F12</kbd> para capturar pantalla · «Reiniciar CPC» reinicia en frío la RAM · El foco vuelve automáticamente al juego
+    <span data-i18n="toolbar.hintPrefix">Atajo en pantalla completa:</span> <kbd>P</kbd> <span data-i18n="toolbar.hintOr">o</span> <kbd data-control-display="pause">ESC</kbd> <span data-i18n="toolbar.hintPause">para Pausa &amp; minimapa</span> (<kbd>R</kbd> <span data-i18n="toolbar.hintRestartKey">reiniciar</span> · <kbd>X</kbd> <span data-i18n="toolbar.hintMenuKey">menú</span>) · <kbd data-control-display="mute">M</kbd> <span data-i18n="toolbar.hintMute">para silenciar audio</span> · <kbd>F12</kbd> <span data-i18n="toolbar.hintScreenshot">para capturar pantalla</span> · <span data-i18n="toolbar.hintFooter">«Reiniciar CPC» reinicia en frío la RAM · El foco vuelve automáticamente al juego</span>
   </p>
 
   <dialog
@@ -597,11 +602,11 @@ const latest = allReleases[0];
         <li data-i18n-suffix="controls.mine"><kbd data-control-display="mine">E</kbd> — Colocar mina</li>
         <li data-i18n-suffix="controls.dash"><kbd data-control-display="dash">Q</kbd> — Dash defensivo</li>
         <li data-i18n-suffix="controls.pause"><kbd>P</kbd> / <kbd data-control-display="pause">ESC</kbd> — Pausa &amp; minimapa</li>
-        <li><kbd>R</kbd> (en pausa) — Reiniciar partida (mantiene tiers)</li>
-        <li><kbd>X</kbd> (en pausa) — Volver al menú principal</li>
+        <li data-i18n-suffix="controls.restartPause"><kbd>R</kbd> (en pausa) — Reiniciar partida (mantiene tiers)</li>
+        <li data-i18n-suffix="controls.menuPause"><kbd>X</kbd> (en pausa) — Volver al menú principal</li>
         <li data-i18n-suffix="controls.code"><kbd>C</kbd> (en menú) — Introducir código</li>
-        <li><kbd data-control-display="mute">M</kbd> — Silenciar audio</li>
-        <li><kbd>F12</kbd> — Capturar pantalla (PNG)</li>
+        <li data-i18n-suffix="controls.mute"><kbd data-control-display="mute">M</kbd> — Silenciar audio</li>
+        <li data-i18n-suffix="controls.screenshot"><kbd>F12</kbd> — Capturar pantalla (PNG)</li>
       </ul>
     </div>
     <div class="card tier-progression-card" id="tier-progression-card">
@@ -2542,9 +2547,11 @@ const latest = allReleases[0];
       }
       if (btnCrtMode) {
         setAttrIfChanged(btnCrtMode, 'aria-pressed', crtEnabled ? 'true' : 'false');
-        const label = btnCrtMode.querySelector('.btn-label');
-        const nextText = crtEnabled ? 'Modo CRT' : 'Modo Píxel Nítido';
+        const label = btnCrtMode.querySelector<HTMLElement>('.btn-label');
+        const nextKey: TranslationKey = crtEnabled ? 'toolbar.crtMode' : 'toolbar.pixelCrispMode';
+        const nextText = tr(nextKey);
         if (label) {
+          label.dataset.i18n = nextKey;
           label.textContent = nextText;
         } else {
           btnCrtMode.textContent = nextText;
@@ -3096,9 +3103,11 @@ const latest = allReleases[0];
       }
       if (fullscreenBtn) {
         setAttrIfChanged(fullscreenBtn, 'aria-pressed', isFullscreen ? 'true' : 'false');
-        const label = fullscreenBtn.querySelector('.btn-label');
-        const nextText = isFullscreen ? 'Salir de Pantalla Completa' : 'Pantalla Completa';
+        const label = fullscreenBtn.querySelector<HTMLElement>('.btn-label');
+        const nextKey: TranslationKey = isFullscreen ? 'toolbar.fullscreenExit' : 'toolbar.fullscreenEnter';
+        const nextText = tr(nextKey);
         if (label) {
+          label.dataset.i18n = nextKey;
           label.textContent = nextText;
         } else {
           fullscreenBtn.textContent = nextText;
@@ -4039,8 +4048,9 @@ const latest = allReleases[0];
       });
       launchOfflinePillEl.hidden = !state.visible;
       launchOfflinePillEl.dataset.offlineMode = state.mode;
-      if (state.label) {
-        launchOfflineTextEl.textContent = state.label;
+      if (state.labelKey) {
+        launchOfflineTextEl.dataset.i18n = state.labelKey;
+        launchOfflineTextEl.textContent = tr(state.labelKey);
       }
     }
 
@@ -4258,7 +4268,7 @@ const latest = allReleases[0];
       if (applyDisplayPreferenceToEmulator(nextCrt)) {
         displayPreferenceAppliedForSession = true;
       }
-      announce(nextCrt ? 'Modo CRT activado.' : 'Modo Píxel Nítido activado.');
+      announce(tr(nextCrt ? 'toolbar.crtModeOnAnnounce' : 'toolbar.crtModeOffAnnounce'));
     });
 
     async function handleScreenshotCapture() {
@@ -4266,14 +4276,14 @@ const latest = allReleases[0];
       const canvas = screenEl?.querySelector('canvas') ?? null;
 
       if (isBooting || emulatorState === 'booting') {
-        const msg = 'Espera a que termine de arrancar el emulador antes de capturar pantalla.';
+        const msg = tr('screenshot.booting');
         showScreenshotToast(msg, 'warn');
         announce(msg);
         return;
       }
 
       if (!canvas || emulatorState === 'idle' || emulatorState === 'error') {
-        const msg = 'Inicia primero el emulador para capturar pantalla.';
+        const msg = tr('screenshot.notStarted');
         showScreenshotToast(msg, 'warn');
         announce(msg);
         if (emulatorState === 'idle') {
@@ -4290,12 +4300,12 @@ const latest = allReleases[0];
         });
         if (result.ok) {
           const msg = result.copiedToClipboard
-            ? `Captura guardada: ${result.filename} · Copiada al portapapeles`
-            : `Captura guardada: ${result.filename}`;
+            ? tr('screenshot.savedClipboard', { filename: result.filename })
+            : tr('screenshot.saved', { filename: result.filename });
           showScreenshotToast(msg, 'success');
           announce(msg);
         } else {
-          const msg = 'No se pudo capturar la pantalla del emulador.';
+          const msg = tr('screenshot.failed');
           showScreenshotToast(msg, 'warn');
           announce(msg);
         }
@@ -4753,9 +4763,9 @@ const latest = allReleases[0];
       if (!guidePauseStatusEl) return;
       const isPausedRunning =
         emulatorState === 'running' && (autoPausedByPortal !== 'none' || isEmulatorPaused());
-      guidePauseStatusEl.textContent = isPausedRunning
-        ? 'Emulador en pausa · RAM intacta'
-        : 'Guía rápida · Amstrad CPC 6128';
+      const nextKey: TranslationKey = isPausedRunning ? 'guide.pauseRunning' : 'guide.pauseIdle';
+      guidePauseStatusEl.dataset.i18n = nextKey;
+      guidePauseStatusEl.textContent = tr(nextKey);
     }
 
     function handleGuideDrawerClosed() {
@@ -4798,7 +4808,7 @@ const latest = allReleases[0];
       } else {
         guideCloseBtn?.focus();
       }
-      announce('Guía de objetos y jefes abierta.');
+      announce(tr('guide.openedAnnounce'));
     }
 
     function closeGuideDrawer() {
@@ -5530,6 +5540,10 @@ const latest = allReleases[0];
       if (nextLocale !== 'es' && nextLocale !== 'en') return;
       currentLocale = nextLocale;
       syncFullscreenState();
+      syncCrtUi(displayConfig.crtEnabled);
+      syncOfflineIndicator();
+      applyGuideFilters();
+      syncGuidePauseIndicator();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
       updateGamepadStatusUI();
