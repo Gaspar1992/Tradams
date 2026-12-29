@@ -1390,18 +1390,17 @@ def test_active_enemy_mask_sparse_slots_self_exclude_midframe_death_and_knockbac
     assert vm.read_u8(vm.addr("active_enemy_count")) == 3
 
     # Touching edges around slot 5 (40..44, 100..116) must NOT overlap; 1-unit overlap MUST hit
-    probe = 0x9000
     for px, py in ((36, 100), (44, 100), (40, 84), (40, 116)):
         vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
-        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        vm.set_overlap_aabb(px, 4, py, 16)
+        vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
         assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0, f"touching edge ({px},{py}) should not hit"
 
     # Both ey > _ovl_ly (probe above) and ey <= _ovl_ly (probe below) must hit slot 5 only
     for px, py in ((40, 92), (40, 108)):
         vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
-        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        vm.set_overlap_aabb(px, 4, py, 16)
+        vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
         assert vm.read_u8(vm.addr("enemy_dirty_mask")) == (1 << 5)
 
     # 2. Single active enemy excluded via _ovl_exclude exits immediately without entering slot loop

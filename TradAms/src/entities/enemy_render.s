@@ -674,28 +674,6 @@ _mark_enemy_c_dirty:
 ret
 
 ;;===============================================================================
-;; MARK_ENEMIES_DIRTY_IF_OVERLAP_ASM
-;; Input: HL = cleaned TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
-;;===============================================================================
-mark_enemies_dirty_if_overlap_asm::
-	push af
-	push bc
-	push de
-	push hl
-	;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _ovl_ly=ly, _ovl_ly2=ly+h]
-	call extract_entity_last_aabb_asm
-	ld (_ovl_ly) , hl
-	xor a
-	ld (_ovl_exclude) , a
-	call _scan_enemy_aabb_overlap_asm
-	call _commit_enemy_dirty_mask_asm
-	pop hl
-	pop de
-	pop bc
-	pop af
-ret
-
-;;===============================================================================
 ;; MARK_ENEMIES_DIRTY_IF_OVERLAP_AABB_ASM
 ;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2.
 ;; Copies Y bounds to _ovl_ly/_ovl_ly2 (private to enemy_render.s) and runs scan.
