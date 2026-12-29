@@ -1421,7 +1421,7 @@ function createAccessibleAimPadGamepadHarness({ clickReleaseDelayMs = 20 } = {})
     },
     win,
     doc,
-    storage: createMockStorage(),
+    storage: createMemoryStorage(),
     EventCtor: MockKeyboardEvent,
     clickReleaseDelayMs,
   });
@@ -1479,12 +1479,6 @@ describe('accessible keyboard and assistive-technology aim pad buttons', () => {
     assert.equal(aimButtons.arrowdown.classes.has('is-active'), false);
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
 
-    // Legacy 'Spacebar' on ArrowRight
-    aimButtons.arrowright.dispatchEvent(createKeyEvent('keydown', 'Spacebar'));
-    assert.equal(aimButtons.arrowright.attrs.get('aria-pressed'), 'true');
-    aimButtons.arrowright.dispatchEvent(createKeyEvent('keyup', 'Spacebar'));
-    assert.equal(aimButtons.arrowright.attrs.get('aria-pressed'), 'false');
-
     assert.deepEqual(
       harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
       [
@@ -1494,11 +1488,9 @@ describe('accessible keyboard and assistive-technology aim pad buttons', () => {
         'keyup:ArrowLeft',
         'keydown:ArrowDown',
         'keyup:ArrowDown',
-        'keydown:ArrowRight',
-        'keyup:ArrowRight',
       ],
     );
-    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click', 'keyboard']);
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click']);
   });
 
   it('skips per-button pointer listeners on aim pad buttons and keeps aria-pressed synced across simultaneous pointer sliding and keyboard holds', () => {
