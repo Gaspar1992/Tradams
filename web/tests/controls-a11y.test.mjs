@@ -140,7 +140,19 @@ describe('ControlsModal and index.astro accessibility contracts', () => {
     assert.ok(actionPadMatch, 'Expected .action-pad section in index.astro');
     const actionSection = actionPadMatch[0];
 
-    const actionButtons = actionSection.match(/<button[\s\S]*?<\/button>/g) ?? [];
+    const allButtons = actionSection.match(/<button[\s\S]*?<\/button>/g) ?? [];
+    const aimButtons = allButtons.filter((btn) => /\bdata-aim-key=/.test(btn));
+    const actionButtons = allButtons.filter((btn) => !/\bdata-aim-key=/.test(btn));
+
+    assert.equal(aimButtons.length, 4, 'Expected 4 aim pad directional buttons in #virtual-gamepad');
+    for (const btn of aimButtons) {
+      assert.match(
+        btn,
+        /\baria-label="[^"]+"/,
+        `Expected icon-only aim pad button to expose an accessible aria-label: ${btn}`,
+      );
+    }
+
     assert.equal(actionButtons.length, 6, 'Expected 6 action buttons in #virtual-gamepad');
     for (const btn of actionButtons) {
       assert.doesNotMatch(

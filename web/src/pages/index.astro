@@ -22,7 +22,7 @@ const latest = allReleases[0];
     src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js"
     integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS"
     crossorigin="anonymous"
-    defer
+    async
     is:inline
   ></script>
 
@@ -40,9 +40,10 @@ const latest = allReleases[0];
       type="button"
       hidden
       aria-label="Salir de pantalla completa"
+      data-i18n-aria="toolbar.exitFullscreenAria"
     >
       <span class="exit-fullscreen-dot" aria-hidden="true"></span>
-      <span>Salir</span>
+      <span data-i18n="toolbar.exitFullscreenShort">Salir</span>
     </button>
 
     <div class="stage-screen">
@@ -132,7 +133,7 @@ const latest = allReleases[0];
             >
               <polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline>
             </svg>
-            <span id="launch-offline-text">Listo sin conexión</span>
+            <span id="launch-offline-text" data-i18n="offline.ready">Listo sin conexión</span>
           </span>
         </div>
         <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
@@ -208,6 +209,7 @@ const latest = allReleases[0];
             data-dpad-key="w"
             data-virtual-key="w"
             aria-label="Arriba (W)"
+            data-i18n-aria="vpad.dirUpAria"
             aria-pressed="false"
           >
             <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -222,6 +224,7 @@ const latest = allReleases[0];
             data-dpad-key="s"
             data-virtual-key="s"
             aria-label="Abajo (S)"
+            data-i18n-aria="vpad.dirDownAria"
             aria-pressed="false"
           >
             <span class="dpad-key-label">S</span>
@@ -236,6 +239,7 @@ const latest = allReleases[0];
             data-dpad-key="a"
             data-virtual-key="a"
             aria-label="Izquierda (A)"
+            data-i18n-aria="vpad.dirLeftAria"
             aria-pressed="false"
           >
             <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -250,6 +254,7 @@ const latest = allReleases[0];
             data-dpad-key="d"
             data-virtual-key="d"
             aria-label="Derecha (D)"
+            data-i18n-aria="vpad.dirRightAria"
             aria-pressed="false"
           >
             <span class="dpad-key-label">D</span>
@@ -270,29 +275,65 @@ const latest = allReleases[0];
             >
               <div class="dpad-ring" aria-hidden="true"></div>
 
-              <div class="dpad-dir aim-dir aim-dir-n" data-aim-key="arrowup" data-aim-dir="n" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-n"
+                data-aim-key="arrowup"
+                data-aim-dir="n"
+                data-virtual-key="arrowup"
+                aria-label="Apuntar y disparar arriba"
+                data-i18n-aria="vpad.aimUpAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M8 3l5 6H3l5-6z" />
                 </svg>
-              </div>
+              </button>
 
-              <div class="dpad-dir aim-dir aim-dir-s" data-aim-key="arrowdown" data-aim-dir="s" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-s"
+                data-aim-key="arrowdown"
+                data-aim-dir="s"
+                data-virtual-key="arrowdown"
+                aria-label="Apuntar y disparar abajo"
+                data-i18n-aria="vpad.aimDownAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M8 13L3 7h10l-5 6z" />
                 </svg>
-              </div>
+              </button>
 
-              <div class="dpad-dir aim-dir aim-dir-w" data-aim-key="arrowleft" data-aim-dir="w" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-w"
+                data-aim-key="arrowleft"
+                data-aim-dir="w"
+                data-virtual-key="arrowleft"
+                aria-label="Apuntar y disparar izquierda"
+                data-i18n-aria="vpad.aimLeftAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M3 8l6-5v10L3 8z" />
                 </svg>
-              </div>
+              </button>
 
-              <div class="dpad-dir aim-dir aim-dir-e" data-aim-key="arrowright" data-aim-dir="e" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-e"
+                data-aim-key="arrowright"
+                data-aim-dir="e"
+                data-virtual-key="arrowright"
+                aria-label="Apuntar y disparar derecha"
+                data-i18n-aria="vpad.aimRightAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M13 8l-6 5V3l6 5z" />
                 </svg>
-              </div>
+              </button>
 
               <div class="dpad-thumb aim-thumb" data-aim-thumb aria-hidden="true">
                 <span class="aim-thumb-label" data-i18n="vpad.aimLabel">AIM</span>
@@ -469,7 +510,7 @@ const latest = allReleases[0];
         <rect x="1.75" y="2.5" width="12.5" height="9" rx="1.5"></rect>
         <path d="M5.5 13.75h5M8 11.5v2.25" stroke-linecap="round"></path>
       </svg>
-      <span class="btn-label">Modo CRT</span>
+      <span class="btn-label" data-i18n="toolbar.crtMode">Modo CRT</span>
     </button>
     <button type="button" class="btn" id="btn-screenshot">
       <svg class="btn-icon" aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
@@ -479,7 +520,7 @@ const latest = allReleases[0];
           d="M1 8a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 018.07 3h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0016.07 6H17a2 2 0 012 2v7a2 2 0 01-2 2H3a2 2 0 01-2-2V8zm13.5 3a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM10 14a3 3 0 100-6 3 3 0 000 6z"
         ></path>
       </svg>
-      <span>Capturar pantalla (F12)</span>
+      <span data-i18n="toolbar.screenshot">Capturar pantalla (F12)</span>
     </button>
     <a class="btn" href={`${base}/TradAms.dsk`} download data-i18n="toolbar.downloadDsk">Descargar .DSK</a>
     <a class="btn" href={`${base}/TradAms.cdt`} download data-i18n="toolbar.downloadCdt">Descargar .CDT</a>
@@ -495,7 +536,7 @@ const latest = allReleases[0];
         <path d="M3 4.5A2.5 2.5 0 0 1 5.5 2H10v15H5.5A2.5 2.5 0 0 0 3 19.5z"></path>
         <path d="M17 4.5A2.5 2.5 0 0 0 14.5 2H10v15h4.5a2.5 2.5 0 0 1 2.5 2.5z"></path>
       </svg>
-      <span>Guía de Objetos</span>
+      <span data-i18n="toolbar.guide">Guía de Objetos</span>
     </button>
     <a class="btn" href={`${base}/releases`} data-i18n="toolbar.changelogCount" data-i18n-count={String(allReleases.length)}>Ver Evolutivo ({allReleases.length} Releases)</a>
     <button
@@ -510,7 +551,7 @@ const latest = allReleases[0];
     </button>
   </div>
   <p class="toolbar-hint">
-    Atajo en pantalla completa: <kbd>P</kbd> o <kbd data-control-display="pause">ESC</kbd> para Pausa &amp; minimapa (<kbd>R</kbd> reiniciar · <kbd>X</kbd> menú) · <kbd data-control-display="mute">M</kbd> para silenciar audio · <kbd>F12</kbd> para capturar pantalla · «Reiniciar CPC» reinicia en frío la RAM · El foco vuelve automáticamente al juego
+    <span data-i18n="toolbar.hintPrefix">Atajo en pantalla completa:</span> <kbd>P</kbd> <span data-i18n="toolbar.hintOr">o</span> <kbd data-control-display="pause">ESC</kbd> <span data-i18n="toolbar.hintPause">para Pausa &amp; minimapa</span> (<kbd>R</kbd> <span data-i18n="toolbar.hintRestartKey">reiniciar</span> · <kbd>X</kbd> <span data-i18n="toolbar.hintMenuKey">menú</span>) · <kbd data-control-display="mute">M</kbd> <span data-i18n="toolbar.hintMute">para silenciar audio</span> · <kbd>F12</kbd> <span data-i18n="toolbar.hintScreenshot">para capturar pantalla</span> · <span data-i18n="toolbar.hintFooter">«Reiniciar CPC» reinicia en frío la RAM · El foco vuelve automáticamente al juego</span>
   </p>
 
   <dialog
@@ -561,11 +602,11 @@ const latest = allReleases[0];
         <li data-i18n-suffix="controls.mine"><kbd data-control-display="mine">E</kbd> — Colocar mina</li>
         <li data-i18n-suffix="controls.dash"><kbd data-control-display="dash">Q</kbd> — Dash defensivo</li>
         <li data-i18n-suffix="controls.pause"><kbd>P</kbd> / <kbd data-control-display="pause">ESC</kbd> — Pausa &amp; minimapa</li>
-        <li><kbd>R</kbd> (en pausa) — Reiniciar partida (mantiene tiers)</li>
-        <li><kbd>X</kbd> (en pausa) — Volver al menú principal</li>
+        <li data-i18n-suffix="controls.restartPause"><kbd>R</kbd> (en pausa) — Reiniciar partida (mantiene tiers)</li>
+        <li data-i18n-suffix="controls.menuPause"><kbd>X</kbd> (en pausa) — Volver al menú principal</li>
         <li data-i18n-suffix="controls.code"><kbd>C</kbd> (en menú) — Introducir código</li>
-        <li><kbd data-control-display="mute">M</kbd> — Silenciar audio</li>
-        <li><kbd>F12</kbd> — Capturar pantalla (PNG)</li>
+        <li data-i18n-suffix="controls.mute"><kbd data-control-display="mute">M</kbd> — Silenciar audio</li>
+        <li data-i18n-suffix="controls.screenshot"><kbd>F12</kbd> — Capturar pantalla (PNG)</li>
       </ul>
     </div>
     <div class="card tier-progression-card" id="tier-progression-card">
@@ -606,8 +647,6 @@ const latest = allReleases[0];
             spellcheck="false"
             autocapitalize="characters"
             placeholder="T1R4"
-            aria-label="Código de tier de 4 caracteres"
-            data-i18n-aria="tiers.recordInputAria"
           />
           <button class="tier-save-btn" id="victory-code-save-btn" type="submit" data-i18n="tiers.saveBtn">
             Guardar
@@ -2212,7 +2251,7 @@ const latest = allReleases[0];
       min-height: 34px;
       padding: 4px 8px;
       border-radius: 5px;
-      border: 1px solid #334155;
+      border: 1px solid var(--btn-border);
       background: #080d12;
       color: var(--accent);
       font: inherit;
@@ -2222,14 +2261,17 @@ const latest = allReleases[0];
       text-transform: uppercase;
       text-align: center;
     }
+    .tier-code-input[aria-invalid='true'] {
+      border-color: var(--btn-danger-border);
+    }
     .tier-code-input::placeholder {
-      color: #64748b;
+      color: var(--muted);
     }
     .tier-save-btn {
       min-height: 34px;
       padding: 4px 12px;
       border-radius: 5px;
-      border: 1px solid #334155;
+      border: 1px solid var(--btn-border);
       background: #080d12;
       color: var(--text);
       font: inherit;
@@ -2256,7 +2298,7 @@ const latest = allReleases[0];
       gap: 10px;
       padding: 8px 0;
       border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-      color: #64748b;
+      color: var(--muted);
     }
     .tier-row:last-child {
       border-bottom: none;
@@ -2458,11 +2500,32 @@ const latest = allReleases[0];
 
     let isBooting = false;
     let scriptLoadPromise: Promise<boolean> | null = null;
+    let baseRvmScriptState: 'pending' | 'loaded' | 'error' = 'pending';
     let activeRecovery: RecoveryState | null = null;
     let activeBootPhaseKey: TranslationKey | null = null;
 
     function getRvmPlayer(): RvmPlayerFn | undefined {
       return (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
+    }
+
+    const initialRvmScript = document.getElementById('rvmplayer-script') as HTMLScriptElement | null;
+    if (typeof getRvmPlayer() === 'function') {
+      baseRvmScriptState = 'loaded';
+    } else if (initialRvmScript) {
+      initialRvmScript.addEventListener(
+        'load',
+        () => {
+          baseRvmScriptState = typeof getRvmPlayer() === 'function' ? 'loaded' : 'error';
+        },
+        { once: true },
+      );
+      initialRvmScript.addEventListener(
+        'error',
+        () => {
+          baseRvmScriptState = 'error';
+        },
+        { once: true },
+      );
     }
 
     const WARP_FRAMES = 50 * 8;
@@ -2505,9 +2568,11 @@ const latest = allReleases[0];
       }
       if (btnCrtMode) {
         setAttrIfChanged(btnCrtMode, 'aria-pressed', crtEnabled ? 'true' : 'false');
-        const label = btnCrtMode.querySelector('.btn-label');
-        const nextText = crtEnabled ? 'Modo CRT' : 'Modo Píxel Nítido';
+        const label = btnCrtMode.querySelector<HTMLElement>('.btn-label');
+        const nextKey: TranslationKey = crtEnabled ? 'toolbar.crtMode' : 'toolbar.pixelCrispMode';
+        const nextText = tr(nextKey);
         if (label) {
+          label.dataset.i18n = nextKey;
           label.textContent = nextText;
         } else {
           btnCrtMode.textContent = nextText;
@@ -3059,9 +3124,11 @@ const latest = allReleases[0];
       }
       if (fullscreenBtn) {
         setAttrIfChanged(fullscreenBtn, 'aria-pressed', isFullscreen ? 'true' : 'false');
-        const label = fullscreenBtn.querySelector('.btn-label');
-        const nextText = isFullscreen ? 'Salir de Pantalla Completa' : 'Pantalla Completa';
+        const label = fullscreenBtn.querySelector<HTMLElement>('.btn-label');
+        const nextKey: TranslationKey = isFullscreen ? 'toolbar.fullscreenExit' : 'toolbar.fullscreenEnter';
+        const nextText = tr(nextKey);
         if (label) {
+          label.dataset.i18n = nextKey;
           label.textContent = nextText;
         } else {
           fullscreenBtn.textContent = nextText;
@@ -3725,8 +3792,26 @@ const latest = allReleases[0];
       }
     }
 
+    const SETTLED_SCRIPT_GRACE_MS = 100;
+
+    function hasCompletedResourceTimingEntry(url: string): boolean {
+      if (!url || typeof performance === 'undefined' || typeof performance.getEntriesByName !== 'function') {
+        return false;
+      }
+      try {
+        const entries = performance.getEntriesByName(url, 'resource');
+        return entries.some((entry) => {
+          const responseEnd = (entry as PerformanceResourceTiming).responseEnd;
+          return typeof responseEnd !== 'number' || responseEnd > 0;
+        });
+      } catch {
+        return false;
+      }
+    }
+
     function ensureRvmPlayerLoaded(timeoutMs = NETWORK_TIMEOUT_MS): Promise<boolean> {
       if (typeof getRvmPlayer() === 'function') {
+        baseRvmScriptState = 'loaded';
         return Promise.resolve(true);
       }
       if (scriptLoadPromise) {
@@ -3738,48 +3823,123 @@ const latest = allReleases[0];
       if (!src) {
         return Promise.resolve(false);
       }
+      const resolvedSrc = baseScript?.src || src;
       const integrity = baseScript?.getAttribute('integrity') ?? '';
       const crossorigin = baseScript?.getAttribute('crossorigin') ?? 'anonymous';
 
       scriptLoadPromise = new Promise<boolean>((resolve) => {
-        document.querySelectorAll('script[data-rvm-retry="1"]').forEach((el) => el.remove());
-
-        const script = document.createElement('script');
-        script.dataset.rvmRetry = '1';
-        script.src = src;
-        script.async = true;
-        if (integrity) {
-          script.integrity = integrity;
-        }
-        script.crossOrigin = crossorigin || 'anonymous';
-
+        const deadline = Date.now() + timeoutMs;
         let settled = false;
-        const finish = (ok: boolean, removeScript: boolean) => {
+
+        const finish = (ok: boolean) => {
           if (settled) return;
           settled = true;
-          window.clearTimeout(timerId);
-          script.onload = null;
-          script.onerror = null;
-          if (removeScript) {
-            script.remove();
-          }
           scriptLoadPromise = null;
           resolve(ok);
         };
 
-        const timerId = window.setTimeout(() => {
-          finish(false, true);
-        }, timeoutMs);
+        const injectRetryScript = () => {
+          if (settled) return;
+          if (typeof getRvmPlayer() === 'function') {
+            baseRvmScriptState = 'loaded';
+            finish(true);
+            return;
+          }
 
-        script.onload = () => {
-          const loaded = typeof getRvmPlayer() === 'function';
-          finish(loaded, !loaded);
-        };
-        script.onerror = () => {
-          finish(false, true);
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 0) {
+            finish(false);
+            return;
+          }
+
+          document.querySelectorAll('script[data-rvm-retry="1"]').forEach((el) => el.remove());
+
+          const script = document.createElement('script');
+          script.dataset.rvmRetry = '1';
+          script.src = src;
+          script.async = true;
+          if (integrity) {
+            script.integrity = integrity;
+          }
+          script.crossOrigin = crossorigin || 'anonymous';
+
+          const cleanupRetry = (ok: boolean, removeScript: boolean) => {
+            window.clearTimeout(retryTimerId);
+            script.onload = null;
+            script.onerror = null;
+            if (removeScript) {
+              script.remove();
+            }
+            finish(ok);
+          };
+
+          const retryTimerId = window.setTimeout(() => {
+            cleanupRetry(false, true);
+          }, remainingMs);
+
+          script.onload = () => {
+            const loaded = typeof getRvmPlayer() === 'function';
+            cleanupRetry(loaded, !loaded);
+          };
+          script.onerror = () => {
+            cleanupRetry(false, true);
+          };
+
+          document.head.appendChild(script);
         };
 
-        document.head.appendChild(script);
+        if (!baseScript || baseRvmScriptState !== 'pending') {
+          injectRetryScript();
+          return;
+        }
+
+        const alreadyCompletedFetch =
+          hasCompletedResourceTimingEntry(resolvedSrc) ||
+          (resolvedSrc !== src && hasCompletedResourceTimingEntry(src));
+        const waitMs = alreadyCompletedFetch
+          ? Math.min(timeoutMs, SETTLED_SCRIPT_GRACE_MS)
+          : timeoutMs;
+
+        const cleanupBaseListeners = () => {
+          window.clearTimeout(baseTimerId);
+          baseScript.removeEventListener('load', onBaseLoad);
+          baseScript.removeEventListener('error', onBaseError);
+        };
+
+        const onBaseLoad = () => {
+          cleanupBaseListeners();
+          if (typeof getRvmPlayer() === 'function') {
+            baseRvmScriptState = 'loaded';
+            finish(true);
+            return;
+          }
+          baseRvmScriptState = 'error';
+          injectRetryScript();
+        };
+
+        const onBaseError = () => {
+          cleanupBaseListeners();
+          baseRvmScriptState = 'error';
+          injectRetryScript();
+        };
+
+        const baseTimerId = window.setTimeout(() => {
+          cleanupBaseListeners();
+          if (typeof getRvmPlayer() === 'function') {
+            baseRvmScriptState = 'loaded';
+            finish(true);
+            return;
+          }
+          baseRvmScriptState = 'error';
+          if (alreadyCompletedFetch) {
+            injectRetryScript();
+          } else {
+            finish(false);
+          }
+        }, waitMs);
+
+        baseScript.addEventListener('load', onBaseLoad, { once: true });
+        baseScript.addEventListener('error', onBaseError, { once: true });
       });
 
       return scriptLoadPromise;
@@ -4002,8 +4162,9 @@ const latest = allReleases[0];
       });
       launchOfflinePillEl.hidden = !state.visible;
       launchOfflinePillEl.dataset.offlineMode = state.mode;
-      if (state.label) {
-        launchOfflineTextEl.textContent = state.label;
+      if (state.labelKey) {
+        launchOfflineTextEl.dataset.i18n = state.labelKey;
+        launchOfflineTextEl.textContent = tr(state.labelKey);
       }
     }
 
@@ -4221,7 +4382,7 @@ const latest = allReleases[0];
       if (applyDisplayPreferenceToEmulator(nextCrt)) {
         displayPreferenceAppliedForSession = true;
       }
-      announce(nextCrt ? 'Modo CRT activado.' : 'Modo Píxel Nítido activado.');
+      announce(tr(nextCrt ? 'toolbar.crtModeOnAnnounce' : 'toolbar.crtModeOffAnnounce'));
     });
 
     async function handleScreenshotCapture() {
@@ -4229,14 +4390,14 @@ const latest = allReleases[0];
       const canvas = screenEl?.querySelector('canvas') ?? null;
 
       if (isBooting || emulatorState === 'booting') {
-        const msg = 'Espera a que termine de arrancar el emulador antes de capturar pantalla.';
+        const msg = tr('screenshot.booting');
         showScreenshotToast(msg, 'warn');
         announce(msg);
         return;
       }
 
       if (!canvas || emulatorState === 'idle' || emulatorState === 'error') {
-        const msg = 'Inicia primero el emulador para capturar pantalla.';
+        const msg = tr('screenshot.notStarted');
         showScreenshotToast(msg, 'warn');
         announce(msg);
         if (emulatorState === 'idle') {
@@ -4253,12 +4414,12 @@ const latest = allReleases[0];
         });
         if (result.ok) {
           const msg = result.copiedToClipboard
-            ? `Captura guardada: ${result.filename} · Copiada al portapapeles`
-            : `Captura guardada: ${result.filename}`;
+            ? tr('screenshot.savedClipboard', { filename: result.filename })
+            : tr('screenshot.saved', { filename: result.filename });
           showScreenshotToast(msg, 'success');
           announce(msg);
         } else {
-          const msg = 'No se pudo capturar la pantalla del emulador.';
+          const msg = tr('screenshot.failed');
           showScreenshotToast(msg, 'warn');
           announce(msg);
         }
@@ -4567,12 +4728,13 @@ const latest = allReleases[0];
       capturingKbAction = null;
       capturingGpAction = null;
       setFeedback(null);
-      if (pendingAnnounceClose) {
-        pendingAnnounceClose = false;
+      const shouldAnnounceSaved = pendingAnnounceClose;
+      pendingAnnounceClose = false;
+      if (shouldAnnounceSaved) {
         announce(tr('modal.savedAnnounce'));
       }
       if (autoPausedByPortal === 'modal') {
-        resumeFromAutoPause({ focusCanvas: true, announceResume: !announceClose });
+        resumeFromAutoPause({ focusCanvas: true, announceResume: !shouldAnnounceSaved });
       } else {
         (lastFocusedBeforeModal ?? controlsBtn)?.focus();
         if (canPollGamepad()) {
@@ -4715,9 +4877,9 @@ const latest = allReleases[0];
       if (!guidePauseStatusEl) return;
       const isPausedRunning =
         emulatorState === 'running' && (autoPausedByPortal !== 'none' || isEmulatorPaused());
-      guidePauseStatusEl.textContent = isPausedRunning
-        ? 'Emulador en pausa · RAM intacta'
-        : 'Guía rápida · Amstrad CPC 6128';
+      const nextKey: TranslationKey = isPausedRunning ? 'guide.pauseRunning' : 'guide.pauseIdle';
+      guidePauseStatusEl.dataset.i18n = nextKey;
+      guidePauseStatusEl.textContent = tr(nextKey);
     }
 
     function handleGuideDrawerClosed() {
@@ -4760,7 +4922,7 @@ const latest = allReleases[0];
       } else {
         guideCloseBtn?.focus();
       }
-      announce('Guía de objetos y jefes abierta.');
+      announce(tr('guide.openedAnnounce'));
     }
 
     function closeGuideDrawer() {
@@ -5379,11 +5541,22 @@ const latest = allReleases[0];
       }
     }
 
+    function clearVictoryCodeErrorState() {
+      victoryCodeInput?.removeAttribute('aria-invalid');
+      victoryCodeInput?.removeAttribute('aria-describedby');
+    }
+
+    victoryCodeInput?.addEventListener('input', () => {
+      clearVictoryCodeErrorState();
+    });
+
     victoryCodeForm?.addEventListener('submit', (event) => {
       event.preventDefault();
       if (!victoryCodeInput) return;
       const result = applyUnlockedTierCode(tierProgression, victoryCodeInput.value);
       if (!result.matched) {
+        victoryCodeInput.setAttribute('aria-invalid', 'true');
+        victoryCodeInput.setAttribute('aria-describedby', 'restore-status-text');
         tierStatusOverride = { key: 'tiers.statusInvalid', tone: 'error' };
         syncTierProgressionUi();
         announce(tr('tiers.statusInvalid'));
@@ -5392,6 +5565,7 @@ const latest = allReleases[0];
         return;
       }
 
+      clearVictoryCodeErrorState();
       tierProgression = result.nextState;
       writeTierProgression(tierProgression, getLocalStorage());
       victoryCodeInput.value = '';
@@ -5480,6 +5654,10 @@ const latest = allReleases[0];
       if (nextLocale !== 'es' && nextLocale !== 'en') return;
       currentLocale = nextLocale;
       syncFullscreenState();
+      syncCrtUi(displayConfig.crtEnabled);
+      syncOfflineIndicator();
+      applyGuideFilters();
+      syncGuidePauseIndicator();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
       updateGamepadStatusUI();

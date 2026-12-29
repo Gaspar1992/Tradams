@@ -54,6 +54,10 @@ const ES_TRANSLATIONS = {
   // Virtual gamepad
   'vpad.sectionAria': 'Controles táctiles virtuales',
   'vpad.slidingDpadAria': 'Cruceta direccional deslizante de 8 direcciones WASD',
+  'vpad.dirUpAria': 'Arriba (W)',
+  'vpad.dirDownAria': 'Abajo (S)',
+  'vpad.dirLeftAria': 'Izquierda (A)',
+  'vpad.dirRightAria': 'Derecha (D)',
   'vpad.actionsAria': 'Botones de acción',
   'vpad.shootSub': 'Disparar',
   'vpad.mineSub': 'Mina',
@@ -67,6 +71,10 @@ const ES_TRANSLATIONS = {
   'vpad.audioSub': 'Audio',
   'vpad.audioDesc': 'Silenciar audio',
   'vpad.aimPadAria': 'Pad de apuntado y disparo en 4 direcciones',
+  'vpad.aimUpAria': 'Apuntar y disparar arriba',
+  'vpad.aimDownAria': 'Apuntar y disparar abajo',
+  'vpad.aimLeftAria': 'Apuntar y disparar izquierda',
+  'vpad.aimRightAria': 'Apuntar y disparar derecha',
   'vpad.aimLabel': 'AIM',
   'vpad.opacityLabel': 'Opacidad',
   'vpad.scaleLabel': 'Escala',
@@ -88,10 +96,73 @@ const ES_TRANSLATIONS = {
   'toolbar.restart': 'Reiniciar CPC',
   'toolbar.pause': 'Pausar / Minimapa (P)',
   'toolbar.fullscreenEnter': 'Pantalla Completa',
+  'toolbar.fullscreenExit': 'Salir de Pantalla Completa',
+  'toolbar.exitFullscreenAria': 'Salir de pantalla completa',
+  'toolbar.exitFullscreenShort': 'Salir',
+  'toolbar.crtMode': 'Modo CRT',
+  'toolbar.pixelCrispMode': 'Modo Píxel Nítido',
+  'toolbar.crtModeOnAnnounce': 'Modo CRT activado.',
+  'toolbar.crtModeOffAnnounce': 'Modo Píxel Nítido activado.',
+  'toolbar.screenshot': 'Capturar pantalla (F12)',
+  'toolbar.guide': 'Guía de Objetos',
   'toolbar.downloadDsk': 'Descargar .DSK',
   'toolbar.downloadCdt': 'Descargar .CDT',
   'toolbar.changelogCount': 'Ver Evolutivo ({count} Releases)',
   'toolbar.touchControls': 'Controles Táctiles',
+  'toolbar.hintPrefix': 'Atajo en pantalla completa:',
+  'toolbar.hintOr': 'o',
+  'toolbar.hintPause': 'para Pausa & minimapa',
+  'toolbar.hintRestartKey': 'reiniciar',
+  'toolbar.hintMenuKey': 'menú',
+  'toolbar.hintMute': 'para silenciar audio',
+  'toolbar.hintScreenshot': 'para capturar pantalla',
+  'toolbar.hintFooter': '«Reiniciar CPC» reinicia en frío la RAM · El foco vuelve automáticamente al juego',
+
+  // Offline status badge
+  'offline.ready': 'Listo sin conexión',
+  'offline.mode': 'Modo sin conexión',
+
+  // Screenshot capture feedback
+  'screenshot.booting': 'Espera a que termine de arrancar el emulador antes de capturar pantalla.',
+  'screenshot.notStarted': 'Inicia primero el emulador para capturar pantalla.',
+  'screenshot.savedClipboard': 'Captura guardada: {filename} · Copiada al portapapeles',
+  'screenshot.saved': 'Captura guardada: {filename}',
+  'screenshot.failed': 'No se pudo capturar la pantalla del emulador.',
+
+  // Guide drawer chrome
+  'guide.title': 'GUÍA DE OBJETOS Y JEFES',
+  'guide.openExternal': 'Abrir en nueva pestaña',
+  'guide.closeAria': 'Cerrar guía (Escape)',
+  'guide.tablistAria': 'Secciones de la guía',
+  'guide.tabItems': 'Objetos ({count})',
+  'guide.tabBosses': 'Jefes ({count})',
+  'guide.tabHud': 'Indicadores HUD',
+  'guide.searchLabel': 'Buscar objeto, reliquia o efecto',
+  'guide.searchPlaceholder': 'Buscar objeto, reliquia o efecto...',
+  'guide.filterGroupAria': 'Filtrar objetos por categoría',
+  'guide.filterAll': 'Todos ({count})',
+  'guide.filterBase': 'Base',
+  'guide.filterTier1': 'Tier 1',
+  'guide.filterTier2': 'Tier 2',
+  'guide.filterTier3': 'Tier 3',
+  'guide.filterTier4': 'Tier 4',
+  'guide.filterBossRelic': 'Reliquias de Jefe',
+  'guide.resultsStatus': 'Mostrando {visible} de {total} objetos',
+  'guide.emptyMessage': 'No hay objetos que coincidan con la búsqueda o el filtro activo.',
+  'guide.resetFilters': 'Mostrar todos los objetos',
+  'guide.hudFlagTitle': 'Indicador HUD {flag}',
+  'guide.bossesIntro':
+    'Derrotar a cualquier jefe desbloquea la sala y suelta una reliquia exclusiva sin repetición del pool de partida (IDs #25–#36).',
+  'guide.bossPattern': 'Patrón',
+  'guide.bossDamageWindow': 'Ventana de daño',
+  'guide.bossTip': 'Consejo',
+  'guide.hudPreviewAria': 'Vista previa del banner de recogida en el HUD Mode 1',
+  'guide.hudCaption':
+    'Banner centrado en fila 2 durante 1 s al recoger objetos, comprar en tienda o reclamar reliquias.',
+  'guide.pauseRunning': 'Emulador en pausa · RAM intacta',
+  'guide.pauseIdle': 'Guía rápida · Amstrad CPC 6128',
+  'guide.resumeBtn': 'Volver al juego',
+  'guide.openedAnnounce': 'Guía de objetos y jefes abierta.',
 
   // Restart dialog
   'restart.title': '¿Reiniciar el Amstrad CPC?',
@@ -117,7 +188,11 @@ const ES_TRANSLATIONS = {
   'controls.mine': ' — Colocar mina',
   'controls.dash': ' — Dash defensivo',
   'controls.pause': ' — Pausa & minimapa',
+  'controls.restartPause': ' (en pausa) — Reiniciar partida (mantiene tiers)',
+  'controls.menuPause': ' (en pausa) — Volver al menú principal',
   'controls.code': ' (en menú) — Introducir código',
+  'controls.mute': ' — Silenciar audio',
+  'controls.screenshot': ' — Capturar pantalla (PNG)',
   'tiers.heading': 'PROGRESO DE TIERS',
   'tiers.savedLabel': 'Progreso guardado:',
   'tiers.savedNone': 'Sin tiers guardados',
@@ -125,7 +200,6 @@ const ES_TRANSLATIONS = {
   'tiers.restoreBtn': 'Restaurar en CPC',
   'tiers.restoreBtnBusy': 'Enviando...',
   'tiers.recordLabel': 'Registrar código de Victoria',
-  'tiers.recordInputAria': 'Código de tier de 4 caracteres',
   'tiers.saveBtn': 'Guardar',
   'tiers.levelLabel': 'Nivel {level}',
   'tiers.statusUnlocked': 'Desbloqueado',
@@ -256,6 +330,8 @@ const ES_TRANSLATIONS = {
   'emu.fullscreenOnAnnounce': 'Pantalla completa activada.',
   'emu.fullscreenOffAnnounce': 'Pantalla completa desactivada.',
   'emu.startedAnnounce': 'Emulador Amstrad CPC 6128 iniciado.',
+  'emu.readyAnnounce':
+    'Emulador Amstrad CPC 6128 listo. Puedes jugar con teclado, mando o controles táctiles.',
   'emu.focusActiveAnnounce': 'Teclado y audio del emulador activados.',
   'emu.focusIdleAnnounce': 'Pulsa Jugar en CPC 6128 para iniciar el emulador.',
   'emu.focusBootingAnnounce': 'El emulador Amstrad CPC 6128 se está iniciando.',
@@ -308,6 +384,10 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   // Virtual gamepad
   'vpad.sectionAria': 'Virtual touch controls',
   'vpad.slidingDpadAria': '8-way sliding WASD directional pad',
+  'vpad.dirUpAria': 'Up (W)',
+  'vpad.dirDownAria': 'Down (S)',
+  'vpad.dirLeftAria': 'Left (A)',
+  'vpad.dirRightAria': 'Right (D)',
   'vpad.actionsAria': 'Action buttons',
   'vpad.shootSub': 'Shoot',
   'vpad.mineSub': 'Mine',
@@ -321,6 +401,10 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'vpad.audioSub': 'Audio',
   'vpad.audioDesc': 'Mute audio',
   'vpad.aimPadAria': '4-way directional aim and fire pad',
+  'vpad.aimUpAria': 'Aim and fire up',
+  'vpad.aimDownAria': 'Aim and fire down',
+  'vpad.aimLeftAria': 'Aim and fire left',
+  'vpad.aimRightAria': 'Aim and fire right',
   'vpad.aimLabel': 'AIM',
   'vpad.opacityLabel': 'Opacity',
   'vpad.scaleLabel': 'Scale',
@@ -342,10 +426,73 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'toolbar.restart': 'Restart CPC',
   'toolbar.pause': 'Pause / Minimap (P)',
   'toolbar.fullscreenEnter': 'Fullscreen',
+  'toolbar.fullscreenExit': 'Exit Fullscreen',
+  'toolbar.exitFullscreenAria': 'Exit fullscreen',
+  'toolbar.exitFullscreenShort': 'Exit',
+  'toolbar.crtMode': 'CRT Mode',
+  'toolbar.pixelCrispMode': 'Crisp Pixel Mode',
+  'toolbar.crtModeOnAnnounce': 'CRT Mode enabled.',
+  'toolbar.crtModeOffAnnounce': 'Crisp Pixel Mode enabled.',
+  'toolbar.screenshot': 'Take Screenshot (F12)',
+  'toolbar.guide': 'Item Guide',
   'toolbar.downloadDsk': 'Download .DSK',
   'toolbar.downloadCdt': 'Download .CDT',
   'toolbar.changelogCount': 'View Changelog ({count} Releases)',
   'toolbar.touchControls': 'Touch Controls',
+  'toolbar.hintPrefix': 'Fullscreen shortcut:',
+  'toolbar.hintOr': 'or',
+  'toolbar.hintPause': 'for Pause & minimap',
+  'toolbar.hintRestartKey': 'restart',
+  'toolbar.hintMenuKey': 'menu',
+  'toolbar.hintMute': 'to mute audio',
+  'toolbar.hintScreenshot': 'to take a screenshot',
+  'toolbar.hintFooter': '"Restart CPC" cold-reboots RAM · Focus returns to the game automatically',
+
+  // Offline status badge
+  'offline.ready': 'Ready offline',
+  'offline.mode': 'Offline mode',
+
+  // Screenshot capture feedback
+  'screenshot.booting': 'Wait for the emulator to finish booting before taking a screenshot.',
+  'screenshot.notStarted': 'Start the emulator first to take a screenshot.',
+  'screenshot.savedClipboard': 'Screenshot saved: {filename} · Copied to clipboard',
+  'screenshot.saved': 'Screenshot saved: {filename}',
+  'screenshot.failed': 'Could not capture the emulator screen.',
+
+  // Guide drawer chrome
+  'guide.title': 'ITEMS & BOSSES GUIDE',
+  'guide.openExternal': 'Open in new tab',
+  'guide.closeAria': 'Close guide (Escape)',
+  'guide.tablistAria': 'Guide sections',
+  'guide.tabItems': 'Items ({count})',
+  'guide.tabBosses': 'Bosses ({count})',
+  'guide.tabHud': 'HUD Indicators',
+  'guide.searchLabel': 'Search item, relic, or effect',
+  'guide.searchPlaceholder': 'Search item, relic, or effect...',
+  'guide.filterGroupAria': 'Filter items by category',
+  'guide.filterAll': 'All ({count})',
+  'guide.filterBase': 'Base',
+  'guide.filterTier1': 'Tier 1',
+  'guide.filterTier2': 'Tier 2',
+  'guide.filterTier3': 'Tier 3',
+  'guide.filterTier4': 'Tier 4',
+  'guide.filterBossRelic': 'Boss Relics',
+  'guide.resultsStatus': 'Showing {visible} of {total} items',
+  'guide.emptyMessage': 'No items match the current search or active filter.',
+  'guide.resetFilters': 'Show all items',
+  'guide.hudFlagTitle': 'HUD indicator {flag}',
+  'guide.bossesIntro':
+    'Defeating any boss unlocks the room and drops an exclusive non-repeating relic from the run pool (IDs #25–#36).',
+  'guide.bossPattern': 'Pattern',
+  'guide.bossDamageWindow': 'Damage window',
+  'guide.bossTip': 'Tip',
+  'guide.hudPreviewAria': 'Mode 1 HUD pickup banner preview',
+  'guide.hudCaption':
+    'Centered banner on row 2 for 1 s when picking up items, buying in the shop, or claiming relics.',
+  'guide.pauseRunning': 'Emulator paused · RAM intact',
+  'guide.pauseIdle': 'Quick guide · Amstrad CPC 6128',
+  'guide.resumeBtn': 'Back to game',
+  'guide.openedAnnounce': 'Items and bosses guide opened.',
 
   // Restart dialog
   'restart.title': 'Restart the Amstrad CPC?',
@@ -371,7 +518,11 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'controls.mine': ' — Place mine',
   'controls.dash': ' — Defensive dash',
   'controls.pause': ' — Pause & minimap',
+  'controls.restartPause': ' (while paused) — Restart run (keeps tiers)',
+  'controls.menuPause': ' (while paused) — Return to main menu',
   'controls.code': ' (in menu) — Enter code',
+  'controls.mute': ' — Mute audio',
+  'controls.screenshot': ' — Take screenshot (PNG)',
   'tiers.heading': 'TIER PROGRESSION',
   'tiers.savedLabel': 'Saved progress:',
   'tiers.savedNone': 'No tiers saved yet',
@@ -379,7 +530,6 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'tiers.restoreBtn': 'Restore in CPC',
   'tiers.restoreBtnBusy': 'Restoring...',
   'tiers.recordLabel': 'Record Victory code',
-  'tiers.recordInputAria': '4-character tier code',
   'tiers.saveBtn': 'Save',
   'tiers.levelLabel': 'Level {level}',
   'tiers.statusUnlocked': 'Unlocked',
@@ -510,6 +660,8 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'emu.fullscreenOnAnnounce': 'Fullscreen enabled.',
   'emu.fullscreenOffAnnounce': 'Fullscreen exited.',
   'emu.startedAnnounce': 'Amstrad CPC 6128 emulator started.',
+  'emu.readyAnnounce':
+    'Amstrad CPC 6128 emulator ready. You can play with keyboard, gamepad, or touch controls.',
   'emu.focusActiveAnnounce': 'Emulator keyboard and audio activated.',
   'emu.focusIdleAnnounce': 'Press Play on CPC 6128 to start the emulator.',
   'emu.focusBootingAnnounce': 'The Amstrad CPC 6128 emulator is starting.',
@@ -624,7 +776,33 @@ export function syncChromeLangAttributes(
   });
 }
 
-export function applyDocumentTranslations(root: ParentNode, locale: Locale): void {
+export function syncLangPartAttributes(root: ParentNode, pageLang: Locale): void {
+  root.querySelectorAll<HTMLElement>('[data-i18n-lang-part]').forEach((el) => {
+    const rawPart = el.dataset.i18nLangPart?.trim().toLowerCase();
+    if (!rawPart) return;
+    if (rawPart === 'page') {
+      if (pageLang !== 'es') {
+        el.setAttribute('lang', pageLang);
+      } else {
+        el.removeAttribute('lang');
+      }
+      return;
+    }
+    const partLang = normalizeLocale(rawPart);
+    if (!partLang) return;
+    if (partLang !== pageLang) {
+      el.setAttribute('lang', partLang);
+    } else {
+      el.removeAttribute('lang');
+    }
+  });
+}
+
+export function applyDocumentTranslations(
+  root: ParentNode,
+  locale: Locale,
+  pageLang: Locale = locale,
+): void {
   root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n as TranslationKey | undefined;
     if (!key || !(key in TRANSLATIONS.es)) return;
@@ -639,6 +817,20 @@ export function applyDocumentTranslations(root: ParentNode, locale: Locale): voi
     el.setAttribute('aria-label', t(key, locale));
   });
 
+  root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]').forEach((el) => {
+    const key = el.dataset.i18nPlaceholder as TranslationKey | undefined;
+    if (!key || !(key in TRANSLATIONS.es)) return;
+    el.setAttribute('placeholder', t(key, locale));
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((el) => {
+    const key = el.dataset.i18nTitle as TranslationKey | undefined;
+    if (!key || !(key in TRANSLATIONS.es)) return;
+    const params =
+      el.dataset.i18nFlag !== undefined ? { flag: el.dataset.i18nFlag } : undefined;
+    el.setAttribute('title', t(key, locale, params));
+  });
+
   root.querySelectorAll<HTMLElement>('[data-i18n-suffix]').forEach((el) => {
     const key = el.dataset.i18nSuffix as TranslationKey | undefined;
     if (!key || !(key in TRANSLATIONS.es)) return;
@@ -650,4 +842,6 @@ export function applyDocumentTranslations(root: ParentNode, locale: Locale): voi
       el.appendChild(document.createTextNode(translated));
     }
   });
+
+  syncLangPartAttributes(root, pageLang);
 }

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import { DISPLAY_STORAGE_KEY } from '../src/utils/displayConfig.ts';
+import { t } from '../src/utils/i18n.ts';
 
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
@@ -14,12 +15,14 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /id="btn-pause"/, 'Expected #btn-pause button in toolbar');
     assert.match(source, /Pausar \/ Minimapa \(P\)/, 'Expected Spanish pause button label');
     assert.match(source, /id="btn-fullscreen"[^>]*aria-pressed="false"/, 'Expected #btn-fullscreen with initial aria-pressed="false"');
-    assert.match(source, /Salir de Pantalla Completa/, 'Expected fullscreen exit label');
+    assert.match(source, /toolbar\.fullscreenExit/, 'Expected localized fullscreen exit key');
+    assert.equal(t('toolbar.fullscreenExit', 'es'), 'Salir de Pantalla Completa', 'Expected Spanish fullscreen exit label');
+    assert.equal(t('toolbar.fullscreenExit', 'en'), 'Exit Fullscreen', 'Expected English fullscreen exit label');
     assert.match(source, /document\.fullscreenElement/, 'Expected document.fullscreenElement check');
     assert.match(source, /document\.exitFullscreen/, 'Expected document.exitFullscreen() exit path');
     assert.match(source, /fullscreenchange/, 'Expected fullscreenchange listener');
     assert.match(source, /Atajo en pantalla completa:/, 'Expected fullscreen shortcut hint line');
-    assert.match(source, /<kbd>F12<\/kbd>\s*para capturar pantalla/, 'Expected F12 shortcut hint in toolbar-hint');
+    assert.match(source, /<kbd>F12<\/kbd>\s*(?:<span[^>]*>)?para capturar pantalla/, 'Expected F12 shortcut hint in toolbar-hint');
     assert.match(source, /<kbd>P<\/kbd>\s*\/\s*<kbd(?:\s+data-control-display="pause")?>ESC<\/kbd>\s*—\s*Pausa &amp; minimapa/, 'Expected P / ESC in CONTROLES card');
     assert.match(source, /<kbd>F12<\/kbd>\s*—\s*Capturar pantalla \(PNG\)/, 'Expected F12 row in CONTROLES card');
   });
@@ -50,7 +53,7 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /data-a11y-kind="mute"/, 'Expected RVMPlayer internal mute fallback selector');
     assert.match(source, /data-virtual-key="m"/, 'Expected touch virtual gamepad M mute button');
     assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*—\s*Silenciar audio/, 'Expected M mute legend in CONTROLES card');
-    assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*para silenciar audio/, 'Expected M mute hint in .toolbar-hint');
+    assert.match(source, /<kbd data-control-display="mute">M<\/kbd>\s*(?:<span[^>]*>)?para silenciar audio/, 'Expected M mute hint in .toolbar-hint');
   });
 
   it('aligns #btn-mute accessible name with visible label and enables wrapping on .audio-control-group', () => {
@@ -114,7 +117,9 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.equal(DISPLAY_STORAGE_KEY, 'tradams.display.v1');
     assert.match(source, /id="btn-crt-mode"[^>]*aria-pressed="true"/, 'Expected #btn-crt-mode with initial aria-pressed="true"');
     assert.match(source, /Modo CRT/, 'Expected Modo CRT label');
-    assert.match(source, /Modo Píxel Nítido/, 'Expected Modo Píxel Nítido label');
+    assert.match(source, /toolbar\.pixelCrispMode/, 'Expected localized pixel-crisp mode key');
+    assert.equal(t('toolbar.pixelCrispMode', 'es'), 'Modo Píxel Nítido', 'Expected Spanish Modo Píxel Nítido label');
+    assert.equal(t('toolbar.pixelCrispMode', 'en'), 'Crisp Pixel Mode', 'Expected English Crisp Pixel Mode label');
     assert.match(source, /readDisplayConfig/, 'Expected index.astro to load display preference via readDisplayConfig');
     assert.match(source, /writeDisplayConfig/, 'Expected index.astro to persist display preference via writeDisplayConfig');
     assert.match(

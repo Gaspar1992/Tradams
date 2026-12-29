@@ -115,4 +115,31 @@ describe('index.astro Tier Progression card & cold-restart dialog', () => {
     assert.match(indexSource, /id="restart-dialog-desc"[^>]*data-i18n="restart\.body"/);
     assert.match(indexSource, /restaurar tus tiers guardados en el portal tras el reinicio/);
   });
+
+  it('uses shared high-contrast palette tokens for locked rows, placeholder, and form borders', () => {
+    assert.match(indexSource, /\.tier-row\s*\{[^}]*color:\s*var\(--muted\);/);
+    assert.match(indexSource, /\.tier-code-input::placeholder\s*\{[^}]*color:\s*var\(--muted\);/);
+    assert.match(indexSource, /\.tier-code-input\s*\{[^}]*border:\s*1px solid var\(--btn-border\);/);
+    assert.match(indexSource, /\.tier-save-btn\s*\{[^}]*border:\s*1px solid var\(--btn-border\);/);
+    assert.match(
+      indexSource,
+      /\.tier-code-input\[aria-invalid='true'\]\s*\{[^}]*border-color:\s*var\(--btn-danger-border\);/,
+    );
+  });
+
+  it('derives #victory-code-input accessible name from its visible label without aria-label override', () => {
+    const inputMatch = indexSource.match(/<input[^>]*id="victory-code-input"[^>]*\/>/);
+    assert.ok(inputMatch, 'Expected #victory-code-input element in index.astro');
+    assert.doesNotMatch(inputMatch[0], /\baria-label=/);
+    assert.doesNotMatch(inputMatch[0], /\bdata-i18n-aria=/);
+    assert.match(indexSource, /<label[^>]*for="victory-code-input"[^>]*data-i18n="tiers\.recordLabel"/);
+  });
+
+  it('binds and clears aria-invalid and aria-describedby="restore-status-text" during code validation', () => {
+    assert.match(indexSource, /victoryCodeInput\.setAttribute\('aria-invalid',\s*'true'\)/);
+    assert.match(indexSource, /victoryCodeInput\.setAttribute\('aria-describedby',\s*'restore-status-text'\)/);
+    assert.match(indexSource, /victoryCodeInput\?\.removeAttribute\('aria-invalid'\)/);
+    assert.match(indexSource, /victoryCodeInput\?\.removeAttribute\('aria-describedby'\)/);
+    assert.match(indexSource, /victoryCodeInput\?\.addEventListener\('input',/);
+  });
 });

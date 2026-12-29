@@ -125,4 +125,74 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
       'Expected renderModalState() to set aria-current="true" on customPresetBadge when custom preset is active',
     );
   });
+
+  it('captures pendingAnnounceClose in handleControlsModalClosed without referencing out-of-scope announceClose', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+    const handlerMatch = indexSource.match(
+      /function handleControlsModalClosed\(\)\s*\{[\s\S]*?\n    \}/,
+    );
+    assert.ok(handlerMatch, 'Expected handleControlsModalClosed() to exist in index.astro');
+    const handlerBody = handlerMatch[0];
+
+    assert.doesNotMatch(
+      handlerBody,
+      /\bannounceClose\b/,
+      'Expected handleControlsModalClosed() not to reference out-of-scope announceClose',
+    );
+    assert.match(
+      handlerBody,
+      /const\s+shouldAnnounceSaved\s*=\s*pendingAnnounceClose;[\s\S]*?pendingAnnounceClose\s*=\s*false;/,
+      'Expected handleControlsModalClosed() to capture pendingAnnounceClose before resetting it',
+    );
+    assert.match(
+      handlerBody,
+      /resumeFromAutoPause\(\{\s*focusCanvas:\s*true,\s*announceResume:\s*!shouldAnnounceSaved\s*\}\)/,
+      'Expected handleControlsModalClosed() to pass !shouldAnnounceSaved as announceResume to resumeFromAutoPause()',
+    );
+  });
+
+  it('wraps keyboard and gamepad bindings tables in ScrollRegion without clipping overflow', () => {
+    const modalSource = readFileSync(controlsModalPath, 'utf8');
+
+    assert.match(
+      modalSource,
+      /import ScrollRegion from '\.\/ScrollRegion\.astro';/,
+      'Expected ControlsModal.astro to import ScrollRegion',
+    );
+    assert.match(
+      modalSource,
+      /id="panel-teclado"[\s\S]*?<ScrollRegion[\s\S]*?class="bindings-table-wrapper"[\s\S]*?i18nAria="modal\.tabKeyboard"[\s\S]*?<table class="bindings-table">/,
+      'Expected #panel-teclado to wrap .bindings-table with ScrollRegion',
+    );
+    assert.match(
+      modalSource,
+      /id="panel-mando"[\s\S]*?<ScrollRegion[\s\S]*?class="bindings-table-wrapper"[\s\S]*?i18nAria="modal\.tabGamepad"[\s\S]*?<table class="bindings-table">/,
+      'Expected #panel-mando to wrap .bindings-table with ScrollRegion',
+    );
+    assert.doesNotMatch(
+      modalSource,
+      /<div\s+class="bindings-table-wrapper">/,
+      'Expected legacy <div class="bindings-table-wrapper"> elements to be replaced by ScrollRegion',
+    );
+
+    const wrapperRuleMatch = modalSource.match(
+      /(?:\.bindings-panel\s+:global\(\.bindings-table-wrapper\)|\.bindings-table-wrapper)\s*\{[\s\S]*?\}/,
+    );
+    assert.ok(wrapperRuleMatch, 'Expected .bindings-table-wrapper CSS rule in ControlsModal.astro');
+    assert.doesNotMatch(
+      wrapperRuleMatch[0],
+      /\boverflow:\s*hidden\s*;/,
+      'Expected .bindings-table-wrapper not to clip horizontal content with overflow: hidden',
+    );
+    assert.match(
+      wrapperRuleMatch[0],
+      /overflow-x:\s*auto\s*;/,
+      'Expected .bindings-table-wrapper to allow horizontal scrolling via overflow-x: auto',
+    );
+    assert.match(
+      modalSource,
+      /@media\s*\(max-width:\s*400px\)[\s\S]*?\.bindings-table\s+th,\s*[\s\S]*?\.bindings-table\s+td[\s\S]*?overflow-wrap:\s*break-word;[\s\S]*?\.keycap-btn[\s\S]*?min-width:\s*min\(96px,\s*100%\);/,
+      'Expected narrow-viewport responsive rules for .bindings-table cells and .keycap-btn',
+    );
+  });
 });
