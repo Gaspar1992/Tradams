@@ -286,7 +286,7 @@ export function clampDeadzone(value: number): number {
 export function normalizeKeyboardKey(rawKey: string): string | null {
   if (typeof rawKey !== 'string' || rawKey.length === 0) return null;
   if (IGNORED_KEYS.has(rawKey)) return null;
-  if (rawKey === ' ' || rawKey === 'Spacebar' || rawKey === 'Space') return 'Space';
+  if (rawKey === ' ' || rawKey === 'Space') return 'Space';
   if (rawKey === 'Esc' || rawKey === 'Escape') return 'Escape';
   if (rawKey.length === 1) return rawKey.toUpperCase();
   return rawKey;

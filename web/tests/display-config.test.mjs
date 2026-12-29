@@ -9,19 +9,10 @@ import {
   serializeDisplayConfig,
   writeDisplayConfig,
 } from '../src/utils/displayConfig.ts';
-
-function createMemoryStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 describe('displayConfig persistence helpers', () => {
   it('uses tradams.display.v1 storage key and enables CRT by default', () => {
@@ -59,14 +50,7 @@ describe('displayConfig persistence helpers', () => {
     assert.equal(storage.map.has(DISPLAY_STORAGE_KEY), true);
     assert.deepEqual(readDisplayConfig(storage), crtOff);
 
-    const throwingStorage = {
-      getItem() {
-        throw new Error('SecurityError');
-      },
-      setItem() {
-        throw new Error('QuotaExceededError');
-      },
-    };
+    const throwingStorage = createThrowingStorage();
 
     assert.deepEqual(readDisplayConfig(throwingStorage), createDefaultDisplayConfig());
     assert.doesNotThrow(() => writeDisplayConfig(crtOff, throwingStorage));

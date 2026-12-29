@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
+  bindGuideFilterController,
   buildGuideItemSearchBlob,
   matchesGuideItem,
   shouldInterceptGuideNavClick,
@@ -95,6 +96,198 @@ describe('guideDrawer pure helpers', () => {
   });
 });
 
+function createFakeChip(dataset) {
+  const classes = new Set();
+  const attrs = new Map();
+  const listeners = new Map();
+  return {
+    dataset,
+    classList: {
+      toggle(token, force) {
+        const next = force === undefined ? !classes.has(token) : Boolean(force);
+        if (next) classes.add(token);
+        else classes.delete(token);
+        return next;
+      },
+      contains(token) {
+        return classes.has(token);
+      },
+    },
+    setAttribute(name, value) {
+      attrs.set(name, value);
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    },
+    click() {
+      listeners.get('click')?.();
+    },
+  };
+}
+
+function createFakeInput() {
+  const listeners = new Map();
+  let focusCalls = 0;
+  return {
+    value: '',
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    },
+    input(nextValue) {
+      this.value = nextValue;
+      listeners.get('input')?.();
+    },
+    focus() {
+      focusCalls += 1;
+    },
+    get focusCalls() {
+      return focusCalls;
+    },
+  };
+}
+
+function createFakeButton() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    },
+    click() {
+      listeners.get('click')?.();
+    },
+  };
+}
+
+describe('bindGuideFilterController', () => {
+  it('handles category selection, search filtering, status text, empty state, and reset', () => {
+    const searchInput = createFakeInput();
+    const resetBtn = createFakeButton();
+    const statusEl = { textContent: '' };
+    const emptyStateEl = { hidden: true };
+
+    const allChip = createFakeChip({ filter: 'all' });
+    const baseChip = createFakeChip({ filter: 'Base' });
+    const relicChip = createFakeChip({ filter: 'Reliquia de Jefe' });
+    const missingDatasetChip = createFakeChip({});
+
+    const cards = [
+      {
+        dataset: { category: 'Base', search: 'botiquín extra vida #1' },
+        hidden: false,
+      },
+      {
+        dataset: { category: 'Reliquia de Jefe', search: 'cañón railgun perforación #28' },
+        hidden: false,
+      },
+      {
+        dataset: { category: 'Reliquia de Jefe', search: 'escudo cuántico #31' },
+        hidden: false,
+      },
+    ];
+
+    const controller = bindGuideFilterController({
+      searchInput,
+      filterChips: [allChip, baseChip, relicChip, missingDatasetChip],
+      itemCards: cards,
+      statusEl,
+      emptyStateEl,
+      resetBtn,
+      chipDatasetKey: 'filter',
+    });
+
+    // Category chip selection
+    relicChip.click();
+    assert.equal(controller.getActiveCategory(), 'Reliquia de Jefe');
+    assert.equal(relicChip.classList.contains('active'), true);
+    assert.equal(relicChip.getAttribute('aria-pressed'), 'true');
+    assert.equal(allChip.classList.contains('active'), false);
+    assert.equal(allChip.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, false, false],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 2 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, true);
+
+    // Search within active category
+    searchInput.input('RAILGUN');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, false, true],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 1 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, true);
+
+    // Empty state when no items match
+    searchInput.input('inexistente');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, true, true],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 0 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, false);
+
+    // Reset button restores all cards, clears input, hides empty state, and focuses search input
+    resetBtn.click();
+    assert.equal(searchInput.value, '');
+    assert.equal(controller.getActiveCategory(), 'all');
+    assert.equal(allChip.classList.contains('active'), true);
+    assert.equal(allChip.getAttribute('aria-pressed'), 'true');
+    assert.equal(relicChip.classList.contains('active'), false);
+    assert.equal(relicChip.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [false, false, false],
+    );
+    assert.equal(statusEl.textContent, 'Mostrando 3 de 3 objetos');
+    assert.equal(emptyStateEl.hidden, true);
+    assert.equal(searchInput.focusCalls, 1);
+
+    // Missing chip dataset key defaults to 'all'
+    baseChip.click();
+    assert.equal(controller.getActiveCategory(), 'Base');
+    missingDatasetChip.click();
+    assert.equal(controller.getActiveCategory(), 'all');
+    assert.equal(missingDatasetChip.classList.contains('active'), true);
+    assert.equal(missingDatasetChip.getAttribute('aria-pressed'), 'true');
+  });
+
+  it('guards missing optional DOM nodes and supports guideFilter dataset key', () => {
+    const relicChip = createFakeChip({ guideFilter: 'Reliquia de Jefe' });
+    const cards = [
+      { dataset: { category: 'Base', search: 'item 1' }, hidden: false },
+      { dataset: { category: 'Reliquia de Jefe', search: 'item 2' }, hidden: false },
+    ];
+
+    const controller = bindGuideFilterController({
+      searchInput: null,
+      filterChips: [relicChip],
+      itemCards: cards,
+      statusEl: null,
+      emptyStateEl: null,
+      resetBtn: null,
+      chipDatasetKey: 'guideFilter',
+    });
+
+    relicChip.click();
+    assert.equal(controller.getActiveCategory(), 'Reliquia de Jefe');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [true, false],
+    );
+
+    controller.reset();
+    assert.equal(controller.getActiveCategory(), 'all');
+    assert.deepEqual(
+      cards.map((c) => c.hidden),
+      [false, false],
+    );
+  });
+});
+
 describe('GuideDrawer component and play-page modal auto-pause integration', () => {
   it('renders native <dialog> drawer with tabs, search, category chips, external link, and 44px touch targets', () => {
     const drawerSource = readFileSync(guideDrawerPath, 'utf8');
@@ -125,6 +318,41 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
     assert.match(drawerSource, /GUIDE_BOSSES\.map/, 'Expected GuideDrawer to render GUIDE_BOSSES');
     assert.match(drawerSource, /HUD_CUES\.map/, 'Expected GuideDrawer to render HUD_CUES');
     assert.match(drawerSource, /min-height:\s*44px/, 'Expected 44px minimum touch targets');
+  });
+
+  it('meets WCAG 2.2 keyboard scrolling, label-in-name, and non-text contrast requirements', () => {
+    const drawerSource = readFileSync(guideDrawerPath, 'utf8');
+
+    assert.match(
+      drawerSource,
+      /<div[^>]*id="guide-drawer-items-list"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="Lista de objetos y reliquias"[^>]*>/,
+      'Expected #guide-drawer-items-list to be a keyboard-focusable named region',
+    );
+    assert.match(
+      drawerSource,
+      /<section[^>]*id="guide-panel-bosses"[^>]*role="tabpanel"[^>]*aria-labelledby="guide-tab-bosses"[^>]*tabindex="0"[^>]*>/,
+      'Expected #guide-panel-bosses to keep role="tabpanel" and have tabindex="0"',
+    );
+    assert.match(
+      drawerSource,
+      /<section[^>]*id="guide-panel-hud"[^>]*role="tabpanel"[^>]*aria-labelledby="guide-tab-hud"[^>]*tabindex="0"[^>]*>/,
+      'Expected #guide-panel-hud to keep role="tabpanel" and have tabindex="0"',
+    );
+    assert.match(
+      drawerSource,
+      /\.guide-scroll-list:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--amber\);[\s\S]*?outline-offset:\s*-2px;[\s\S]*?\}/,
+      'Expected .guide-scroll-list:focus-visible to use an inset amber focus ring',
+    );
+    assert.match(
+      drawerSource,
+      /<button[^>]*id="guide-drawer-close-btn"[^>]*aria-label="Cerrar guía \(Esc\)"[^>]*>\s*Esc\s*<\/button>/,
+      'Expected #guide-drawer-close-btn aria-label to contain visible text "Esc"',
+    );
+    assert.match(
+      drawerSource,
+      /\.guide-filter-chip\s*\{[\s\S]*?border:\s*1px solid var\(--btn-border\);[\s\S]*?\}/,
+      'Expected .guide-filter-chip to use var(--btn-border) for >= 3:1 border contrast',
+    );
   });
 
   it('wires toolbar button, header link interception, modal auto-pause/resume, and keyboard isolation in index.astro', () => {

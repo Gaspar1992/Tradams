@@ -32,6 +32,10 @@ sfx_noise:      .db #0          ;; Reg 6 noise period (0 = unused)
 sfx_mixer:      .db #0          ;; Reg 7 mixer byte (bits 1-2 always 0)
 sfx_vol:        .db #0          ;; Current Channel A volume
 sfx_timer:      .db #0          ;; Remaining duration ticks
+sfx_init:       .db #0          ;; 1 = first tick (write all PSG regs), 0 = steady tick
+
+.globl music_last_vol_b
+.globl music_last_vol_c
 
 ;; 8-byte SFX descriptors: prio, per_lo, per_hi, delta, noise, mixer, vol, dur
 sfx_table::
@@ -114,10 +118,31 @@ _spi_load:
     ld de , #sfx_prio
     ld bc , #8
     ldir
+    ld hl , #sfx_init
+    ld (hl) , #1                ;; Write tone/noise/mixer on first active tick
     ld (sfx_active) , a         ;; Activate effect
 _spi_done:
     pop de
     pop bc
+ret
+
+;; ============================================================================
+;; sfx_stop_asm
+;;   Schedules immediate Channel A silence on the next sfx_update_asm tick
+;;   by zeroing sfx_timer under DI/EI when an SFX is active.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
+sfx_stop_asm::
+    di
+    ld a  , (sfx_active)
+    or a
+    jr z  , _ss_done
+    xor a
+    ld (sfx_timer) , a
+_ss_done:
+    ei
 ret
 
 ;; ============================================================================
@@ -132,7 +157,7 @@ ret
 sfx_update_asm::
     ld a  , (audio_muted)
     or a
-    jr nz , _sfx_muted
+    jp nz , _sfx_muted
     ld (audio_mute_silenced) , a ;; A == 0 -> re-arm mute silence latch
     ld hl , #sfx_active
     ld a  , (hl)
@@ -141,12 +166,12 @@ sfx_update_asm::
     ld hl , #sfx_timer
     ld a  , (hl)
     or a
-    jr z  , _sfx_stop
+    jp z  , _sfx_stop
     dec (hl)
     ;; Apply signed 8-bit sfx_delta to 12-bit period
     ld a  , (sfx_delta)
     or a
-    jr z  , _sfx_write_tone
+    jr z  , _sfx_no_delta
     ld e  , a
     ld d  , #0
     rla
@@ -154,6 +179,7 @@ sfx_update_asm::
     dec d                       ;; Sign-extend negative delta
 _sfx_delta_pos:
     ld hl , (sfx_period_lo)
+    ld c  , h                   ;; C = previous sfx_period_hi (preserved by ay_write_reg)
     add hl , de
     bit 7 , h
     jr z  , _sfx_per_nonneg
@@ -163,10 +189,29 @@ _sfx_per_nonneg:
     and #0x0F
     ld h  , a
     ld (sfx_period_lo) , hl
-_sfx_write_tone:
-    ld hl , (sfx_period_lo)
+    ld a  , (sfx_init)
+    or a
+    jr nz , _sfx_full_init
     ld e  , l
     xor a                       ;; Reg 0 = Channel A Tone Fine
+    call ay_write_reg
+    ld a  , h
+    cp c                        ;; Skip Reg 1 when sfx_period_hi is unchanged
+    jr z  , _sfx_write_vol
+    ld e  , h
+    ld a  , #1                  ;; Reg 1 = Channel A Tone Coarse
+    call ay_write_reg
+    jr _sfx_write_vol
+_sfx_no_delta:
+    ld a  , (sfx_init)
+    or a
+    jr z  , _sfx_write_vol      ;; Steady tick with delta == 0: skip regs 0, 1, 6, 7
+    ld hl , (sfx_period_lo)
+_sfx_full_init:
+    xor a
+    ld (sfx_init) , a
+    ld e  , l
+    ;; A == 0 -> Reg 0 = Channel A Tone Fine
     call ay_write_reg
     ld e  , h
     ld a  , #1                  ;; Reg 1 = Channel A Tone Coarse
@@ -182,6 +227,7 @@ _sfx_skip_noise:
     ld e  , a
     ld a  , #7                  ;; Reg 7 = Mixer (bits 1-2 always 0)
     call ay_write_reg
+_sfx_write_vol:
     ld hl , #sfx_vol
     ld e  , (hl)
     ld a  , e
@@ -190,8 +236,7 @@ _sfx_skip_noise:
     dec (hl)
 _sfx_vol_min:
     ld a  , #8                  ;; Reg 8 = Channel A Volume
-    call ay_write_reg
-ret
+    jp ay_write_reg
 _sfx_muted:
     ld a  , (audio_mute_silenced)
     or a
@@ -218,6 +263,9 @@ audio_silence_once_asm::
     call ay_write_reg
     ld a  , #10                 ;; Channel C Volume = 0 (E still 0)
     call ay_write_reg
+    ld a  , #0xFF
+    ld (music_last_vol_b) , a
+    ld (music_last_vol_c) , a
     ld a  , #1
     ld (audio_mute_silenced) , a
 ret

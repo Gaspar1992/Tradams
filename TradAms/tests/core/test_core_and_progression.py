@@ -980,21 +980,21 @@ def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> Non
     assert ticks >= 23
     assert vm2.read_u8(vm2.addr("music_pause_duck")) == 0
 
-    # 3. Confirmed restart: R -> Y -> returns A = 1, restores music_pause_duck
+    # 3. Confirmed restart: R -> Y -> returns A = 1, keeps music_pause_duck until teardown
     vm3 = TradAmsVM()
     vm3.call("initialize_player_asm")
     ret_a, ticks = _run_pause_script(vm3, {1: [KEY_P], 4: [KEY_R], 8: [KEY_Y]})
     assert ret_a == 1
     assert ticks >= 9
-    assert vm3.read_u8(vm3.addr("music_pause_duck")) == 0
+    assert vm3.read_u8(vm3.addr("music_pause_duck")) == 6
 
-    # 4. Confirmed title exit: X -> Y -> returns A = 2, restores music_pause_duck
+    # 4. Confirmed title exit: X -> Y -> returns A = 2, keeps music_pause_duck until teardown
     vm4 = TradAmsVM()
     vm4.call("initialize_player_asm")
     ret_a, ticks = _run_pause_script(vm4, {1: [KEY_P], 4: [KEY_X], 8: [KEY_Y]})
     assert ret_a == 2
     assert ticks >= 9
-    assert vm4.read_u8(vm4.addr("music_pause_duck")) == 0
+    assert vm4.read_u8(vm4.addr("music_pause_duck")) == 6
 
     # 5. Pressing M while paused toggles audio_muted, refreshes row-1 M badge, and renders row-2 banner
     vm5 = TradAmsVM()
@@ -1108,6 +1108,95 @@ def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm:
     assert vm2.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
     for pen, hw_color in ((0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)):
         assert (pen, hw_color) in ga_writes
+
+
+def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm and pause_exit_to_title_asm stop music/stingers and active SFX."""
+    def attach_ay_capture(target_vm: TradAmsVM) -> list[tuple[int, int]]:
+        writes: list[tuple[int, int]] = []
+        state = {"data": 0, "reg": 0}
+
+        def on_out(port: int, val: int) -> None:
+            hi = (port >> 8) & 0xFF
+            if hi == 0xF4:
+                state["data"] = val & 0xFF
+            elif hi == 0xF6:
+                if val == 0xC0:
+                    state["reg"] = state["data"]
+                elif val == 0x80:
+                    writes.append((state["reg"], state["data"]))
+
+        target_vm.cpu.set_output_callback(on_out)
+        return writes
+
+    # 1. Pause restart (pause_restart_prepare_asm): active room music + active SFX + ducked
+    vm.call("initialize_player_asm")
+    vm.call("music_set_theme_asm", a=2)
+    vm.call("music_update_asm")
+    assert vm.read_u8(vm.addr("music_on")) == 1
+    vm.call("sfx_play_id_asm", a=2)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    vm.write_u8(vm.addr("music_pause_duck"), 6)
+
+    vm.call("pause_restart_prepare_asm")
+    assert vm.read_u8(vm.addr("music_theme")) == 0xFF
+    assert vm.read_u8(vm.addr("music_on")) == 2
+    assert vm.read_u8(vm.addr("music_pause_duck")) == 0
+
+    writes = attach_ay_capture(vm)
+    vm.call("music_update_asm")
+    vm.call("sfx_update_asm")
+    assert vm.read_u8(vm.addr("music_on")) == 0
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("sfx_prio")) == 0
+    assert (8, 0) in writes
+    assert (9, 0) in writes
+    assert (10, 0) in writes
+
+    # 2. Quick-retry after Game Over (4) or Victory (5) stinger: stinger is silenced before transition
+    for stinger in (4, 5):
+        vm_st = TradAmsVM()
+        vm_st.call("initialize_player_asm")
+        vm_st.call("music_set_theme_asm", a=stinger)
+        vm_st.call("music_update_asm")
+        assert vm_st.read_u8(vm_st.addr("music_on")) == 1
+
+        vm_st.call("pause_restart_prepare_asm")
+        assert vm_st.read_u8(vm_st.addr("music_theme")) == 0xFF
+        assert vm_st.read_u8(vm_st.addr("music_on")) == 2
+        assert vm_st.read_u8(vm_st.addr("music_pause_duck")) == 0
+
+        st_writes = attach_ay_capture(vm_st)
+        vm_st.call("music_update_asm")
+        assert vm_st.read_u8(vm_st.addr("music_on")) == 0
+        assert (9, 0) in st_writes
+        assert (10, 0) in st_writes
+
+    # 3. Pause exit to title (pause_exit_to_title_asm): silences music/SFX and allows Title theme 3 to start
+    vm_title = TradAmsVM()
+    vm_title.call("music_set_theme_asm", a=0)
+    vm_title.call("music_update_asm")
+    vm_title.call("sfx_play_id_asm", a=8)
+    vm_title.write_u8(vm_title.addr("music_pause_duck"), 6)
+
+    vm_title.call("pause_exit_to_title_asm")
+    assert vm_title.read_u8(vm_title.addr("music_theme")) == 0xFF
+    assert vm_title.read_u8(vm_title.addr("music_on")) == 2
+    assert vm_title.read_u8(vm_title.addr("music_pause_duck")) == 0
+
+    title_writes = attach_ay_capture(vm_title)
+    vm_title.call("music_update_asm")
+    vm_title.call("sfx_update_asm")
+    assert vm_title.read_u8(vm_title.addr("music_on")) == 0
+    assert vm_title.read_u8(vm_title.addr("sfx_active")) == 0
+    assert (8, 0) in title_writes
+    assert (9, 0) in title_writes
+    assert (10, 0) in title_writes
+
+    # main_menu starts Title theme 3 cleanly after music_theme was reset to 0xFF
+    vm_title.call("music_set_theme_asm", a=3)
+    assert vm_title.read_u8(vm_title.addr("music_theme")) == 3
+    assert vm_title.read_u8(vm_title.addr("music_on")) == 3
 
 
 

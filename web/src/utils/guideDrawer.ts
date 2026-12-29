@@ -11,6 +11,55 @@ export interface GuideClickEventLike {
   altKey: boolean;
 }
 
+export interface GuideSearchInputLike {
+  value: string;
+  addEventListener(type: 'input', listener: () => void): void;
+  focus(): void;
+}
+
+export interface GuideFilterChipLike {
+  dataset: Record<string, string | undefined>;
+  classList: {
+    toggle(token: string, force?: boolean): boolean;
+  };
+  setAttribute(name: string, value: string): void;
+  addEventListener(type: 'click', listener: () => void): void;
+}
+
+export interface GuideItemCardLike {
+  dataset: Record<string, string | undefined>;
+  hidden: boolean;
+}
+
+export interface GuideStatusElementLike {
+  textContent: string | null;
+}
+
+export interface GuideEmptyStateElementLike {
+  hidden: boolean;
+}
+
+export interface GuideResetButtonLike {
+  addEventListener(type: 'click', listener: () => void): void;
+}
+
+export interface GuideFilterControllerOptions {
+  searchInput?: GuideSearchInputLike | null;
+  filterChips: Iterable<GuideFilterChipLike>;
+  itemCards: Iterable<GuideItemCardLike>;
+  statusEl?: GuideStatusElementLike | null;
+  emptyStateEl?: GuideEmptyStateElementLike | null;
+  resetBtn?: GuideResetButtonLike | null;
+  chipDatasetKey: string;
+}
+
+export interface GuideFilterController {
+  applyFilters: () => number;
+  setCategory: (nextCategory: GuideFilterCategory) => void;
+  reset: () => void;
+  getActiveCategory: () => GuideFilterCategory;
+}
+
 /**
  * Builds a lowercase searchable text blob for a guide item so search matches
  * item names, assembly identifiers, HUD pickup banners, categories, stat summaries,
@@ -62,4 +111,79 @@ export function shouldInterceptGuideNavClick(event: GuideClickEventLike): boolea
   if (event.button !== 0) return false;
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
   return true;
+}
+
+/**
+ * Binds shared category-chip, search-input, status-count, empty-state, and reset-button
+ * filtering behavior for both the standalone /guide page and the in-game GuideDrawer.
+ */
+export function bindGuideFilterController(
+  options: GuideFilterControllerOptions,
+): GuideFilterController {
+  const {
+    searchInput = null,
+    statusEl = null,
+    emptyStateEl = null,
+    resetBtn = null,
+    chipDatasetKey,
+  } = options;
+  const filterChips = Array.from(options.filterChips);
+  const itemCards = Array.from(options.itemCards);
+
+  let activeCategory: GuideFilterCategory = 'all';
+
+  function applyFilters(): number {
+    const query = searchInput?.value ?? '';
+    let visibleCount = 0;
+
+    for (const card of itemCards) {
+      const category = card.dataset.category ?? '';
+      const haystack = card.dataset.search ?? '';
+      const visible = matchesGuideItem(category, haystack, activeCategory, query);
+      card.hidden = !visible;
+      if (visible) visibleCount += 1;
+    }
+
+    if (statusEl) {
+      statusEl.textContent = `Mostrando ${visibleCount} de ${itemCards.length} objetos`;
+    }
+    if (emptyStateEl) {
+      emptyStateEl.hidden = visibleCount > 0;
+    }
+
+    return visibleCount;
+  }
+
+  function setCategory(nextCategory: GuideFilterCategory): void {
+    activeCategory = nextCategory;
+    for (const chip of filterChips) {
+      const isSelected = (chip.dataset[chipDatasetKey] || 'all') === activeCategory;
+      chip.classList.toggle('active', isSelected);
+      chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+    applyFilters();
+  }
+
+  function reset(): void {
+    if (searchInput) {
+      searchInput.value = '';
+    }
+    setCategory('all');
+    searchInput?.focus();
+  }
+
+  searchInput?.addEventListener('input', applyFilters);
+  for (const chip of filterChips) {
+    chip.addEventListener('click', () => {
+      setCategory((chip.dataset[chipDatasetKey] as GuideFilterCategory) || 'all');
+    });
+  }
+  resetBtn?.addEventListener('click', reset);
+
+  return {
+    applyFilters,
+    setCategory,
+    reset,
+    getActiveCategory: () => activeCategory,
+  };
 }

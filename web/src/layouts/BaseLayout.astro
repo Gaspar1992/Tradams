@@ -408,6 +408,7 @@ const jsonLd = {
         resolveInitialLocale,
         resolvePageLang,
         syncChromeLangAttributes,
+        syncLangPartAttributes,
         writeStoredLocale,
         type Locale,
       } from '../utils/i18n';
@@ -424,11 +425,12 @@ const jsonLd = {
         const pageLang = resolvePageLang(locale, supportedLocales);
         document.documentElement.lang = pageLang;
         syncChromeLangAttributes(document, locale, pageLang);
+        syncLangPartAttributes(document, pageLang);
         langButtons.forEach((btn) => {
           const isSelected = btn.dataset.localeBtn === locale;
           btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
         });
-        applyDocumentTranslations(document, locale);
+        applyDocumentTranslations(document, locale, pageLang);
         window.dispatchEvent(new CustomEvent<{ locale: Locale }>(LOCALE_CHANGE_EVENT, { detail: { locale } }));
       }
 

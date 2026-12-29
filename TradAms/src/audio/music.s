@@ -12,8 +12,8 @@
 ;;     attenuation music_fade_vol (0..15).
 ;;
 ;; Engine Integration:
-;;   - music_update_asm is invoked at 300Hz from interruption_function and
-;;     divides down by 6 to a 50Hz tick.
+;;   - music_update_asm is invoked at 50Hz from interruption_function (after
+;;     its 6-tick divider).
 ;;   - Theme changes use DI/EI around state updates shared with the ISR.
 ;; ============================================================================
 
@@ -253,13 +253,14 @@ music_track_victory:
 
 music_theme::     .db #0xFF      ;; Current theme (0xFF = none)
 music_on::        .db #0         ;; 0 = off, 1 = playing, 2 = silence request, 3 = start request
-music_div:       .db #6         ;; 300Hz interrupt -> 50Hz divider
-music_step_cnt:  .db #1
+music_step_cnt::  .db #1
 music_step_len::  .db #8
 music_ptr::       .dw #0
 music_start::     .dw #0
 music_vol_b::     .db #0
 music_vol_c::     .db #0
+music_last_vol_b:: .db #0xFF     ;; Cached AY Reg 9 value (0xFF = invalidated)
+music_last_vol_c:: .db #0xFF     ;; Cached AY Reg 10 value (0xFF = invalidated)
 music_fade_state::   .db #0     ;; 0 = idle, 1 = fading out, 2 = fading in
 music_fade_vol::     .db #0     ;; 0 = full volume .. 15 = silent
 music_pause_duck::   .db #0     ;; Extra attenuation while paused (0 or 6)
@@ -403,12 +404,13 @@ _music_load_track_di:
     ld (hl) , d
     ld hl , #music_step_cnt
     ld (hl) , #1
-    ld hl , #music_div
-    ld (hl) , #1
     ld hl , #music_vol_b
     ld (hl) , #0
     ld hl , #music_vol_c
     ld (hl) , #0
+    ld a  , #0xFF
+    ld (music_last_vol_b) , a
+    ld (music_last_vol_c) , a
     ld hl , #music_on
     ld (hl) , #3
 ret
@@ -441,9 +443,9 @@ ret
 
 ;; ============================================================================
 ;; music_update_asm
-;;   300Hz interrupt-driven music tick. Handles start/silence requests, divides
-;;   300Hz down to 50Hz via music_div, steps fade attenuation, advances track
-;;   notes, and applies per-frame volume decay down to MUSIC_VOL_FLOOR.
+;;   50Hz interrupt-driven music tick. Handles start/silence requests, steps
+;;   fade attenuation, advances track notes, and applies per-frame volume decay
+;;   down to MUSIC_VOL_FLOOR (skipping unchanged AY Reg 9/10 writes).
 ;; Inputs: None.
 ;; Outputs: None.
 ;; Preserves: IX, IY (clobbers A, BC, DE, HL).
@@ -475,10 +477,6 @@ _mu_not_muted:
     ld a  , #7
     call ay_write_reg
 _mu_run:
-    ld hl , #music_div
-    dec (hl)
-    ret nz
-    ld (hl) , #6                ;; 50Hz tick
     call _mu_fade_step
     ld hl , #music_step_cnt
     dec (hl)
@@ -533,19 +531,27 @@ _mu_decay:
     jr nc , _mu_vb_ok
     xor a
 _mu_vb_ok:
+    ld hl , #music_last_vol_b
+    cp (hl)
+    jr z  , _mu_vc
+    ld (hl) , a
     ld e  , a
     ld a  , #9                  ;; Channel B volume
     call ay_write_reg
+_mu_vc:
     ld hl , #music_vol_c
     call _mu_vol_step
     sub c
     jr nc , _mu_vc_ok
     xor a
 _mu_vc_ok:
+    ld hl , #music_last_vol_c
+    cp (hl)
+    ret z
+    ld (hl) , a
     ld e  , a
     ld a  , #10                 ;; Channel C volume
-    call ay_write_reg
-ret
+    jp ay_write_reg
 
 _mu_fade_step:
     ld a  , (music_fade_state)
@@ -568,8 +574,6 @@ _mu_fade_step:
     cp #0xFF
     jr z  , _mfs_done
     call _music_load_track_di
-    ld a  , #6
-    ld (music_div) , a
     ld a  , #1
     ld (music_on) , a
     ld a  , #2
@@ -594,13 +598,15 @@ _mu_silence:
     ld (hl) , #0
     ld hl , #music_vol_c
     ld (hl) , #0
+    ld a  , #0xFF
+    ld (music_last_vol_b) , a
+    ld (music_last_vol_c) , a
     ld e  , #0
     ld a  , #9
     call ay_write_reg
     ld e  , #0
     ld a  , #10
-    call ay_write_reg
-ret
+    jp ay_write_reg
 
 ;; Input: A = note (0 = rest), D = tone fine register, HL = volume var, B = start volume
 _mu_note:

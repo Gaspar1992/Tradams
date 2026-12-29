@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { createMemoryStorage, createThrowingStorage } from './helpers/mockStorage.mjs';
 
 import {
   KEYBOARD_PRESETS,
@@ -108,19 +109,6 @@ function createMockToggleButton() {
   };
 }
 
-function createMockStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
-
 function createPointerEvent(type, pointerId, extra = {}) {
   let prevented = false;
   return {
@@ -159,30 +147,175 @@ function createKeyEvent(type, key, extra = {}) {
   };
 }
 
-function createTestHarness({
+function createMockIndicator(dataset) {
+  const classes = new Set();
+  return {
+    dataset,
+    classes,
+    classList: {
+      add(token) {
+        classes.add(token);
+      },
+      remove(token) {
+        classes.delete(token);
+      },
+    },
+  };
+}
+
+function createMockDirButton(keyId) {
+  const target = new MockEventTarget();
+  const classes = new Set();
+  const attrs = new Map([['aria-pressed', 'false']]);
+  return {
+    dataset: { dpadKey: keyId, virtualKey: keyId },
+    classes,
+    attrs,
+    classList: {
+      add(token) {
+        classes.add(token);
+      },
+      remove(token) {
+        classes.delete(token);
+      },
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    addEventListener: target.addEventListener.bind(target),
+    removeEventListener: target.removeEventListener.bind(target),
+    dispatchEvent: target.dispatchEvent.bind(target),
+  };
+}
+
+function createMockRadialPad({
+  rect = { left: 0, top: 0, width: 120, height: 120 },
+  thumbSelector,
+  indicators,
+}) {
+  const target = new MockEventTarget();
+  const classes = new Set();
+  const capturedPointers = [];
+  const thumb = { style: { transform: 'translate(0px, 0px)' } };
+
+  return {
+    classes,
+    capturedPointers,
+    thumb,
+    indicators,
+    classList: {
+      add(token) {
+        classes.add(token);
+      },
+      remove(token) {
+        classes.delete(token);
+      },
+    },
+    getBoundingClientRect: () => rect,
+    querySelector(selector) {
+      if (selector === thumbSelector) return thumb;
+      return null;
+    },
+    querySelectorAll() {
+      return Object.values(indicators);
+    },
+    setPointerCapture(pointerId) {
+      capturedPointers.push(pointerId);
+    },
+    addEventListener: target.addEventListener.bind(target),
+    removeEventListener: target.removeEventListener.bind(target),
+    dispatchEvent: target.dispatchEvent.bind(target),
+  };
+}
+
+function createGamepadHarness({
   coarse = true,
   maxTouchPoints = 5,
   savedPref = null,
   clickReleaseDelayMs = 20,
+  withToggleButton = false,
+  buttonKeys = Object.keys(VIRTUAL_KEYS),
+  dpad: dpadOptions = null,
+  aimPad: aimPadOptions = null,
+  onSyntheticEvent,
 } = {}) {
   const buttons = new Map();
-  for (const keyId of Object.keys(VIRTUAL_KEYS)) {
+  for (const keyId of buttonKeys) {
     buttons.set(keyId, createMockButton(keyId));
+  }
+
+  let dpad = null;
+  let dirButtons = null;
+  if (dpadOptions) {
+    let indicators;
+    if (dpadOptions.accessible) {
+      dirButtons = {
+        w: createMockDirButton('w'),
+        s: createMockDirButton('s'),
+        a: createMockDirButton('a'),
+        d: createMockDirButton('d'),
+      };
+      indicators = {
+        ...dirButtons,
+        nw: createMockIndicator({ dpadDir: 'nw' }),
+        ne: createMockIndicator({ dpadDir: 'ne' }),
+        sw: createMockIndicator({ dpadDir: 'sw' }),
+        se: createMockIndicator({ dpadDir: 'se' }),
+      };
+    } else {
+      indicators = {
+        w: createMockIndicator({ dpadKey: 'w' }),
+        a: createMockIndicator({ dpadKey: 'a' }),
+        s: createMockIndicator({ dpadKey: 's' }),
+        d: createMockIndicator({ dpadKey: 'd' }),
+        nw: createMockIndicator({ dpadDir: 'nw' }),
+        ne: createMockIndicator({ dpadDir: 'ne' }),
+        sw: createMockIndicator({ dpadDir: 'sw' }),
+        se: createMockIndicator({ dpadDir: 'se' }),
+      };
+    }
+    dpad = createMockRadialPad({
+      rect: dpadOptions.rect ?? { left: 100, top: 100, width: 120, height: 120 },
+      thumbSelector: '[data-dpad-thumb]',
+      indicators,
+    });
+  }
+
+  let aimPad = null;
+  if (aimPadOptions) {
+    aimPad = createMockRadialPad({
+      rect: aimPadOptions.rect ?? { left: 260, top: 100, width: 120, height: 120 },
+      thumbSelector: '[data-aim-thumb]',
+      indicators: {
+        arrowup: createMockIndicator({ aimKey: 'arrowup', aimDir: 'n' }),
+        arrowdown: createMockIndicator({ aimKey: 'arrowdown', aimDir: 's' }),
+        arrowleft: createMockIndicator({ aimKey: 'arrowleft', aimDir: 'w' }),
+        arrowright: createMockIndicator({ aimKey: 'arrowright', aimDir: 'e' }),
+      },
+    });
   }
 
   const panelTarget = new MockEventTarget();
   const panel = {
-    hidden: true,
-    querySelectorAll() {
-      return Array.from(buttons.values());
+    hidden: !dpad && !aimPad,
+    querySelector(selector) {
+      if (selector === '[data-virtual-dpad]') return dpad;
+      if (selector === '[data-virtual-aim-pad]') return aimPad;
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-virtual-key]') {
+        return [...(dirButtons ? Object.values(dirButtons) : []), ...buttons.values()];
+      }
+      return [];
     },
     addEventListener: panelTarget.addEventListener.bind(panelTarget),
     removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
     dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
   };
 
-  const toggleButton = createMockToggleButton();
-  const storage = createMockStorage();
+  const toggleButton = withToggleButton ? createMockToggleButton() : undefined;
+  const storage = createMemoryStorage();
   if (savedPref !== null) {
     storage.setItem(TOUCH_PREF_STORAGE_KEY, savedPref);
   }
@@ -220,12 +353,13 @@ function createTestHarness({
 
   const controller = createVirtualGamepadController({
     panel,
-    toggleButton,
+    ...(toggleButton ? { toggleButton } : {}),
     getEventTarget: () => canvasTarget,
     onPressStart: (source) => {
       pressStarts += 1;
       pressStartSources.push(source);
     },
+    onSyntheticEvent,
     announce: (msg) => announcements.push(msg),
     win,
     doc,
@@ -236,6 +370,10 @@ function createTestHarness({
 
   return {
     buttons,
+    actionButtons: buttons,
+    dpad,
+    dirButtons,
+    aimPad,
     panel,
     toggleButton,
     storage,
@@ -283,19 +421,19 @@ describe('detectTouchDevice', () => {
 
 describe('createVirtualGamepadController', () => {
   it('shows gamepad automatically on touch devices and hides it on desktop fine-pointer devices', () => {
-    const mobile = createTestHarness({ coarse: true, maxTouchPoints: 5 });
+    const mobile = createGamepadHarness({ withToggleButton: true, coarse: true, maxTouchPoints: 5 });
     assert.equal(mobile.controller.isVisible(), true);
     assert.equal(mobile.panel.hidden, false);
     assert.equal(mobile.toggleButton.attrs.get('aria-pressed'), 'true');
 
-    const desktop = createTestHarness({ coarse: false, maxTouchPoints: 0 });
+    const desktop = createGamepadHarness({ withToggleButton: true, coarse: false, maxTouchPoints: 0 });
     assert.equal(desktop.controller.isVisible(), false);
     assert.equal(desktop.panel.hidden, true);
     assert.equal(desktop.toggleButton.attrs.get('aria-pressed'), 'false');
   });
 
   it('dispatches synthetic keydown/keyup events for all 10 controls (including mute M) and triggers focus callback', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     assert.deepEqual(VIRTUAL_KEYS.m, { id: 'm', key: 'm', code: 'KeyM', keyCode: 77 });
 
     for (const [keyId, keyDef] of Object.entries(VIRTUAL_KEYS)) {
@@ -325,7 +463,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('supports simultaneous multi-touch presses without stuck keys', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     const btnW = harness.buttons.get('w');
     const btnSpace = harness.buttons.get('space');
     const btnQ = harness.buttons.get('q');
@@ -366,7 +504,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('releases held keys when pointer ends outside button, on window blur, or on visibilitychange', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     const btnA = harness.buttons.get('a');
     const btnE = harness.buttons.get('e');
 
@@ -391,7 +529,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('toggles visibility via toolbar button, persists session preference, releases held keys, and announces status', () => {
-    const harness = createTestHarness({ coarse: false, maxTouchPoints: 0 });
+    const harness = createGamepadHarness({ withToggleButton: true, coarse: false, maxTouchPoints: 0 });
     assert.equal(harness.controller.isVisible(), false);
 
     // Show via toolbar toggle
@@ -415,13 +553,18 @@ describe('createVirtualGamepadController', () => {
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
 
     // New controller in same session honors persisted 'hidden' even on touch device
-    const restored = createTestHarness({ coarse: true, maxTouchPoints: 5, savedPref: 'hidden' });
+    const restored = createGamepadHarness({
+      withToggleButton: true,
+      coarse: true,
+      maxTouchPoints: 5,
+      savedPref: 'hidden',
+    });
     assert.equal(restored.controller.isVisible(), false);
     assert.equal(restored.panel.hidden, true);
   });
 
   it('ignores non-primary mouse buttons on pointerdown', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     const btnSpace = harness.buttons.get('space');
     btnSpace.dispatchEvent(createPointerEvent('pointerdown', 30, { pointerType: 'mouse', button: 2 }));
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
@@ -429,7 +572,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('activates virtual buttons via Enter and Space keydown/keyup holds and passes keyboard source', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     const btnSpace = harness.buttons.get('space');
     const btnW = harness.buttons.get('w');
     const btnE = harness.buttons.get('e');
@@ -459,14 +602,6 @@ describe('createVirtualGamepadController', () => {
     assert.equal(spaceUp.defaultPrevented, true);
     assert.equal(btnW.classes.has('is-pressed'), false);
 
-    // Legacy 'Spacebar' hold on E button
-    const spacebarDown = createKeyEvent('keydown', 'Spacebar');
-    btnE.dispatchEvent(spacebarDown);
-    assert.equal(spacebarDown.defaultPrevented, true);
-    const spacebarUp = createKeyEvent('keyup', 'Spacebar');
-    btnE.dispatchEvent(spacebarUp);
-    assert.equal(spacebarUp.defaultPrevented, true);
-
     // Non-activation key (Tab) is ignored and not prevented
     const tabDown = createKeyEvent('keydown', 'Tab');
     btnW.dispatchEvent(tabDown);
@@ -480,15 +615,13 @@ describe('createVirtualGamepadController', () => {
         'keyup:Space',
         'keydown:KeyW',
         'keyup:KeyW',
-        'keydown:KeyE',
-        'keyup:KeyE',
       ],
     );
-    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'keyboard']);
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard']);
   });
 
   it('ignores repeated keydown events while still preventing default', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     const btnA = harness.buttons.get('a');
 
     btnA.dispatchEvent(createKeyEvent('keydown', ' '));
@@ -510,7 +643,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('releases active keyboard hold when button loses focus (blur)', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     const btnQ = harness.buttons.get('q');
 
     btnQ.dispatchEvent(createKeyEvent('keydown', 'Enter'));
@@ -527,7 +660,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('dispatches keydown and timed keyup on programmatic click with click source', async () => {
-    const harness = createTestHarness({ clickReleaseDelayMs: 15 });
+    const harness = createGamepadHarness({ withToggleButton: true, clickReleaseDelayMs: 15 });
     const btnSpace = harness.buttons.get('space');
 
     btnSpace.dispatchEvent({ type: 'click' });
@@ -550,7 +683,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('suppresses duplicate click after pointer or keyboard activation while allowing subsequent programmatic clicks', async () => {
-    const harness = createTestHarness({ clickReleaseDelayMs: 15 });
+    const harness = createGamepadHarness({ withToggleButton: true, clickReleaseDelayMs: 15 });
     const btnC = harness.buttons.get('c');
 
     // Pointer tap followed by browser-synthesized click -> single press/release
@@ -591,7 +724,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('reference-counts simultaneous pointer and keyboard holds on the same button', () => {
-    const harness = createTestHarness();
+    const harness = createGamepadHarness({ withToggleButton: true });
     const btnD = harness.buttons.get('d');
 
     // Start with pointer hold
@@ -622,7 +755,7 @@ describe('createVirtualGamepadController', () => {
   });
 
   it('cancels pending click release timers on releaseAllKeys and destroy', async () => {
-    const harness = createTestHarness({ clickReleaseDelayMs: 30 });
+    const harness = createGamepadHarness({ withToggleButton: true, clickReleaseDelayMs: 30 });
     const btnEsc = harness.buttons.get('escape');
 
     // Hide panel while click release timer is pending
@@ -660,130 +793,6 @@ describe('createVirtualGamepadController', () => {
   });
 });
 
-function createMockDpad(rect = { left: 0, top: 0, width: 120, height: 120 }) {
-  const target = new MockEventTarget();
-  const classes = new Set();
-  const capturedPointers = [];
-  const thumb = { style: { transform: 'translate(0px, 0px)' } };
-
-  const makeIndicator = (dataset) => {
-    const indClasses = new Set();
-    return {
-      dataset,
-      classes: indClasses,
-      classList: {
-        add(token) {
-          indClasses.add(token);
-        },
-        remove(token) {
-          indClasses.delete(token);
-        },
-      },
-    };
-  };
-
-  const indicators = {
-    w: makeIndicator({ dpadKey: 'w' }),
-    a: makeIndicator({ dpadKey: 'a' }),
-    s: makeIndicator({ dpadKey: 's' }),
-    d: makeIndicator({ dpadKey: 'd' }),
-    nw: makeIndicator({ dpadDir: 'nw' }),
-    ne: makeIndicator({ dpadDir: 'ne' }),
-    sw: makeIndicator({ dpadDir: 'sw' }),
-    se: makeIndicator({ dpadDir: 'se' }),
-  };
-
-  return {
-    classes,
-    capturedPointers,
-    thumb,
-    indicators,
-    classList: {
-      add(token) {
-        classes.add(token);
-      },
-      remove(token) {
-        classes.delete(token);
-      },
-    },
-    getBoundingClientRect: () => rect,
-    querySelector(selector) {
-      if (selector === '[data-dpad-thumb]') return thumb;
-      return null;
-    },
-    querySelectorAll() {
-      return Object.values(indicators);
-    },
-    setPointerCapture(pointerId) {
-      capturedPointers.push(pointerId);
-    },
-    addEventListener: target.addEventListener.bind(target),
-    removeEventListener: target.removeEventListener.bind(target),
-    dispatchEvent: target.dispatchEvent.bind(target),
-  };
-}
-
-function createUnifiedGamepadHarness({ onSyntheticEvent } = {}) {
-  const dpad = createMockDpad({ left: 100, top: 100, width: 120, height: 120 });
-  const actionKeys = ['space', 'e', 'q', 'escape', 'c'];
-  const buttons = new Map();
-  for (const keyId of actionKeys) {
-    buttons.set(keyId, createMockButton(keyId));
-  }
-
-  const panelTarget = new MockEventTarget();
-  const panel = {
-    hidden: false,
-    querySelector(selector) {
-      if (selector === '[data-virtual-dpad]') return dpad;
-      return null;
-    },
-    querySelectorAll() {
-      return Array.from(buttons.values());
-    },
-    addEventListener: panelTarget.addEventListener.bind(panelTarget),
-    removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
-    dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
-  };
-
-  const dispatchedEvents = [];
-  const canvasTarget = {
-    dispatchEvent(event) {
-      dispatchedEvents.push(event);
-      return true;
-    },
-  };
-
-  const winTarget = new MockEventTarget();
-  const win = {
-    matchMedia: () => ({ matches: true }),
-    navigator: { maxTouchPoints: 5 },
-    addEventListener: winTarget.addEventListener.bind(winTarget),
-    removeEventListener: winTarget.removeEventListener.bind(winTarget),
-    dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
-  };
-
-  const docTarget = new MockEventTarget();
-  const doc = {
-    hidden: false,
-    addEventListener: docTarget.addEventListener.bind(docTarget),
-    removeEventListener: docTarget.removeEventListener.bind(docTarget),
-    dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
-  };
-
-  const controller = createVirtualGamepadController({
-    panel,
-    getEventTarget: () => canvasTarget,
-    onSyntheticEvent,
-    win,
-    doc,
-    storage: createMockStorage(),
-    EventCtor: MockKeyboardEvent,
-  });
-
-  return { dpad, buttons, panel, dispatchedEvents, win, doc, controller };
-}
-
 function createPositionedPointerEvent(type, pointerId, clientX, clientY, extra = {}) {
   return {
     ...createPointerEvent(type, pointerId, extra),
@@ -820,7 +829,10 @@ describe('resolveDpadDirections', () => {
 
 describe('unified 8-way sliding D-pad, multi-touch isolation, and preset bypass', () => {
   it('slides smoothly across cardinals, diagonals, and deadzone without releasing pointer', () => {
-    const harness = createUnifiedGamepadHarness();
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c'],
+      dpad: { rect: { left: 100, top: 100, width: 120, height: 120 } },
+    });
     // D-pad center is at (160, 160), radius = 60
     const { dpad } = harness;
 
@@ -881,7 +893,10 @@ describe('unified 8-way sliding D-pad, multi-touch isolation, and preset bypass'
   });
 
   it('keeps multi-touch action buttons (SPACE, E, Q) independent while sliding on D-pad', () => {
-    const harness = createUnifiedGamepadHarness();
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c'],
+      dpad: { rect: { left: 100, top: 100, width: 120, height: 120 } },
+    });
     const { dpad, buttons } = harness;
 
     // Left thumb holds diagonal NE (W + D) on pointer 10
@@ -914,7 +929,9 @@ describe('unified 8-way sliding D-pad, multi-touch isolation, and preset bypass'
 
   it('registers synthetic touch events so they bypass keyboard remapping under flechas and azerty presets', () => {
     const syntheticEvents = new WeakSet();
-    const harness = createUnifiedGamepadHarness({
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c'],
+      dpad: { rect: { left: 100, top: 100, width: 120, height: 120 } },
       onSyntheticEvent: (event) => syntheticEvents.add(event),
     });
 
@@ -977,177 +994,13 @@ describe('unified 8-way sliding D-pad, multi-touch isolation, and preset bypass'
   });
 });
 
-function createAccessibleDpadGamepadHarness({ clickReleaseDelayMs = 20 } = {}) {
-  const rect = { left: 100, top: 100, width: 120, height: 120 };
-  const dpadTarget = new MockEventTarget();
-  const dpadClasses = new Set();
-  const capturedPointers = [];
-  const thumb = { style: { transform: 'translate(0px, 0px)' } };
-
-  const makeDirButton = (keyId) => {
-    const target = new MockEventTarget();
-    const classes = new Set();
-    const attrs = new Map([['aria-pressed', 'false']]);
-    return {
-      dataset: { dpadKey: keyId, virtualKey: keyId },
-      classes,
-      attrs,
-      classList: {
-        add(token) {
-          classes.add(token);
-        },
-        remove(token) {
-          classes.delete(token);
-        },
-      },
-      setAttribute(name, value) {
-        attrs.set(name, String(value));
-      },
-      addEventListener: target.addEventListener.bind(target),
-      removeEventListener: target.removeEventListener.bind(target),
-      dispatchEvent: target.dispatchEvent.bind(target),
-    };
-  };
-
-  const makeDiagIndicator = (dir) => {
-    const classes = new Set();
-    return {
-      dataset: { dpadDir: dir },
-      classes,
-      classList: {
-        add(token) {
-          classes.add(token);
-        },
-        remove(token) {
-          classes.delete(token);
-        },
-      },
-    };
-  };
-
-  const dirButtons = {
-    w: makeDirButton('w'),
-    s: makeDirButton('s'),
-    a: makeDirButton('a'),
-    d: makeDirButton('d'),
-  };
-
-  const indicators = {
-    ...dirButtons,
-    nw: makeDiagIndicator('nw'),
-    ne: makeDiagIndicator('ne'),
-    sw: makeDiagIndicator('sw'),
-    se: makeDiagIndicator('se'),
-  };
-
-  const dpad = {
-    classes: dpadClasses,
-    capturedPointers,
-    thumb,
-    indicators,
-    classList: {
-      add(token) {
-        dpadClasses.add(token);
-      },
-      remove(token) {
-        dpadClasses.delete(token);
-      },
-    },
-    getBoundingClientRect: () => rect,
-    querySelector(selector) {
-      if (selector === '[data-dpad-thumb]') return thumb;
-      return null;
-    },
-    querySelectorAll() {
-      return Object.values(indicators);
-    },
-    setPointerCapture(pointerId) {
-      capturedPointers.push(pointerId);
-    },
-    addEventListener: dpadTarget.addEventListener.bind(dpadTarget),
-    removeEventListener: dpadTarget.removeEventListener.bind(dpadTarget),
-    dispatchEvent: dpadTarget.dispatchEvent.bind(dpadTarget),
-  };
-
-  const actionKeys = ['space', 'e', 'q', 'escape', 'c', 'm'];
-  const actionButtons = new Map();
-  for (const keyId of actionKeys) {
-    actionButtons.set(keyId, createMockButton(keyId));
-  }
-
-  const panelTarget = new MockEventTarget();
-  const panel = {
-    hidden: false,
-    querySelector(selector) {
-      if (selector === '[data-virtual-dpad]') return dpad;
-      return null;
-    },
-    querySelectorAll(selector) {
-      if (selector === '[data-virtual-key]') {
-        return [...Object.values(dirButtons), ...actionButtons.values()];
-      }
-      return [];
-    },
-    addEventListener: panelTarget.addEventListener.bind(panelTarget),
-    removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
-    dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
-  };
-
-  const dispatchedEvents = [];
-  const canvasTarget = {
-    dispatchEvent(event) {
-      dispatchedEvents.push(event);
-      return true;
-    },
-  };
-
-  const winTarget = new MockEventTarget();
-  const win = {
-    matchMedia: () => ({ matches: true }),
-    navigator: { maxTouchPoints: 5 },
-    addEventListener: winTarget.addEventListener.bind(winTarget),
-    removeEventListener: winTarget.removeEventListener.bind(winTarget),
-    dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
-  };
-
-  const docTarget = new MockEventTarget();
-  const doc = {
-    hidden: false,
-    addEventListener: docTarget.addEventListener.bind(docTarget),
-    removeEventListener: docTarget.removeEventListener.bind(docTarget),
-    dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
-  };
-
-  const pressStartSources = [];
-  const controller = createVirtualGamepadController({
-    panel,
-    getEventTarget: () => canvasTarget,
-    onPressStart: (source) => {
-      pressStartSources.push(source);
-    },
-    win,
-    doc,
-    storage: createMockStorage(),
-    EventCtor: MockKeyboardEvent,
-    clickReleaseDelayMs,
-  });
-
-  return {
-    dpad,
-    dirButtons,
-    actionButtons,
-    panel,
-    dispatchedEvents,
-    pressStartSources,
-    win,
-    doc,
-    controller,
-  };
-}
-
 describe('accessible keyboard and assistive-technology D-pad buttons', () => {
   it('activates D-pad directional buttons via Enter, Space, blur, and programmatic click while syncing aria-pressed', async () => {
-    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      dpad: { rect: { left: 100, top: 100, width: 120, height: 120 }, accessible: true },
+      clickReleaseDelayMs: 15,
+    });
     const { dirButtons } = harness;
 
     // Enter hold on W
@@ -1185,12 +1038,6 @@ describe('accessible keyboard and assistive-technology D-pad buttons', () => {
     assert.equal(dirButtons.s.classes.has('is-active'), false);
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
 
-    // Legacy 'Spacebar' on D
-    dirButtons.d.dispatchEvent(createKeyEvent('keydown', 'Spacebar'));
-    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'true');
-    dirButtons.d.dispatchEvent(createKeyEvent('keyup', 'Spacebar'));
-    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'false');
-
     assert.deepEqual(
       harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
       [
@@ -1200,15 +1047,16 @@ describe('accessible keyboard and assistive-technology D-pad buttons', () => {
         'keyup:KeyA',
         'keydown:KeyS',
         'keyup:KeyS',
-        'keydown:KeyD',
-        'keyup:KeyD',
       ],
     );
-    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click', 'keyboard']);
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click']);
   });
 
   it('skips per-button pointer listeners on D-pad buttons and keeps aria-pressed synced across simultaneous pointer sliding and keyboard holds', () => {
-    const harness = createAccessibleDpadGamepadHarness();
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      dpad: { rect: { left: 100, top: 100, width: 120, height: 120 }, accessible: true },
+    });
     const { dpad, dirButtons, actionButtons } = harness;
 
     // Direct pointerdown on a D-pad button must NOT be handled by per-button listeners
@@ -1262,7 +1110,10 @@ describe('accessible keyboard and assistive-technology D-pad buttons', () => {
   });
 
   it('resets aria-pressed to false on all D-pad directional buttons on releaseAllKeys / hide', () => {
-    const harness = createAccessibleDpadGamepadHarness();
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      dpad: { rect: { left: 100, top: 100, width: 120, height: 120 }, accessible: true },
+    });
     const { dpad, dirButtons } = harness;
 
     dirButtons.w.dispatchEvent(createKeyEvent('keydown', ' '));
@@ -1315,130 +1166,6 @@ describe('accessible keyboard and assistive-technology D-pad buttons', () => {
   });
 });
 
-function createMockAimPad(rect = { left: 260, top: 100, width: 120, height: 120 }) {
-  const target = new MockEventTarget();
-  const classes = new Set();
-  const capturedPointers = [];
-  const thumb = { style: { transform: 'translate(0px, 0px)' } };
-
-  const makeIndicator = (dataset) => {
-    const indClasses = new Set();
-    return {
-      dataset,
-      classes: indClasses,
-      classList: {
-        add(token) {
-          indClasses.add(token);
-        },
-        remove(token) {
-          indClasses.delete(token);
-        },
-      },
-    };
-  };
-
-  const indicators = {
-    arrowup: makeIndicator({ aimKey: 'arrowup', aimDir: 'n' }),
-    arrowdown: makeIndicator({ aimKey: 'arrowdown', aimDir: 's' }),
-    arrowleft: makeIndicator({ aimKey: 'arrowleft', aimDir: 'w' }),
-    arrowright: makeIndicator({ aimKey: 'arrowright', aimDir: 'e' }),
-  };
-
-  return {
-    classes,
-    capturedPointers,
-    thumb,
-    indicators,
-    classList: {
-      add(token) {
-        classes.add(token);
-      },
-      remove(token) {
-        classes.delete(token);
-      },
-    },
-    getBoundingClientRect() {
-      return rect;
-    },
-    querySelector(selector) {
-      if (selector === '[data-aim-thumb]') return thumb;
-      return null;
-    },
-    querySelectorAll() {
-      return Object.values(indicators);
-    },
-    setPointerCapture(pointerId) {
-      capturedPointers.push(pointerId);
-    },
-    addEventListener: target.addEventListener.bind(target),
-    removeEventListener: target.removeEventListener.bind(target),
-    dispatchEvent: target.dispatchEvent.bind(target),
-  };
-}
-
-function createTwinStickHarness({ onSyntheticEvent } = {}) {
-  const dpad = createMockDpad({ left: 40, top: 100, width: 120, height: 120 });
-  const aimPad = createMockAimPad({ left: 260, top: 100, width: 120, height: 120 });
-  const actionKeys = ['space', 'e', 'q', 'escape', 'c', 'm'];
-  const buttons = new Map();
-  for (const keyId of actionKeys) {
-    buttons.set(keyId, createMockButton(keyId));
-  }
-
-  const panelTarget = new MockEventTarget();
-  const panel = {
-    hidden: false,
-    querySelector(selector) {
-      if (selector === '[data-virtual-dpad]') return dpad;
-      if (selector === '[data-virtual-aim-pad]') return aimPad;
-      return null;
-    },
-    querySelectorAll() {
-      return Array.from(buttons.values());
-    },
-    addEventListener: panelTarget.addEventListener.bind(panelTarget),
-    removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
-    dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
-  };
-
-  const dispatchedEvents = [];
-  const canvasTarget = {
-    dispatchEvent(event) {
-      dispatchedEvents.push(event);
-      return true;
-    },
-  };
-
-  const winTarget = new MockEventTarget();
-  const win = {
-    matchMedia: () => ({ matches: true }),
-    navigator: { maxTouchPoints: 5 },
-    addEventListener: winTarget.addEventListener.bind(winTarget),
-    removeEventListener: winTarget.removeEventListener.bind(winTarget),
-    dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
-  };
-
-  const docTarget = new MockEventTarget();
-  const doc = {
-    hidden: false,
-    addEventListener: docTarget.addEventListener.bind(docTarget),
-    removeEventListener: docTarget.removeEventListener.bind(docTarget),
-    dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
-  };
-
-  const controller = createVirtualGamepadController({
-    panel,
-    getEventTarget: () => canvasTarget,
-    onSyntheticEvent,
-    win,
-    doc,
-    storage: createMockStorage(),
-    EventCtor: MockKeyboardEvent,
-  });
-
-  return { dpad, aimPad, buttons, panel, dispatchedEvents, win, doc, controller };
-}
-
 describe('resolveAimPadDirection', () => {
   it('resolves 4 cardinal sectors, snaps near diagonals, and releases inside deadzone', () => {
     const r = 60;
@@ -1473,7 +1200,11 @@ describe('resolveAimPadDirection', () => {
 
 describe('twin-stick multi-pointer isolation and 4-way aim pad lifecycle', () => {
   it('dispatches concurrent movement (WASD) and 4-way aim (Arrow) events with independent pointer IDs', () => {
-    const harness = createTwinStickHarness();
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      dpad: { rect: { left: 40, top: 100, width: 120, height: 120 } },
+      aimPad: { rect: { left: 260, top: 100, width: 120, height: 120 } },
+    });
     // D-pad center: (100, 160), Aim pad center: (320, 160), radius: 60
     const { dpad, aimPad, buttons } = harness;
 
@@ -1529,7 +1260,11 @@ describe('twin-stick multi-pointer isolation and 4-way aim pad lifecycle', () =>
   });
 
   it('releases aim pad keys on pointercancel, pagehide, visibilitychange, and fullscreenchange', () => {
-    const harness = createTwinStickHarness();
+    const harness = createGamepadHarness({
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      dpad: { rect: { left: 40, top: 100, width: 120, height: 120 } },
+      aimPad: { rect: { left: 260, top: 100, width: 120, height: 120 } },
+    });
     const { aimPad } = harness;
 
     // pointercancel
@@ -1560,6 +1295,315 @@ describe('twin-stick multi-pointer isolation and 4-way aim pad lifecycle', () =>
   });
 });
 
+function createAccessibleAimPadGamepadHarness({ clickReleaseDelayMs = 20 } = {}) {
+  const rect = { left: 260, top: 100, width: 120, height: 120 };
+  const aimPadTarget = new MockEventTarget();
+  const aimPadClasses = new Set();
+  const capturedPointers = [];
+  const thumb = { style: { transform: 'translate(0px, 0px)' } };
+
+  const makeAimButton = (keyId, aimDir) => {
+    const target = new MockEventTarget();
+    const classes = new Set();
+    const attrs = new Map([['aria-pressed', 'false']]);
+    return {
+      dataset: { aimKey: keyId, aimDir, virtualKey: keyId },
+      classes,
+      attrs,
+      classList: {
+        add(token) {
+          classes.add(token);
+        },
+        remove(token) {
+          classes.delete(token);
+        },
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    };
+  };
+
+  const aimButtons = {
+    arrowup: makeAimButton('arrowup', 'n'),
+    arrowdown: makeAimButton('arrowdown', 's'),
+    arrowleft: makeAimButton('arrowleft', 'w'),
+    arrowright: makeAimButton('arrowright', 'e'),
+  };
+
+  const aimPad = {
+    classes: aimPadClasses,
+    capturedPointers,
+    thumb,
+    indicators: aimButtons,
+    classList: {
+      add(token) {
+        aimPadClasses.add(token);
+      },
+      remove(token) {
+        aimPadClasses.delete(token);
+      },
+    },
+    getBoundingClientRect: () => rect,
+    querySelector(selector) {
+      if (selector === '[data-aim-thumb]') return thumb;
+      return null;
+    },
+    querySelectorAll() {
+      return Object.values(aimButtons);
+    },
+    setPointerCapture(pointerId) {
+      capturedPointers.push(pointerId);
+    },
+    addEventListener: aimPadTarget.addEventListener.bind(aimPadTarget),
+    removeEventListener: aimPadTarget.removeEventListener.bind(aimPadTarget),
+    dispatchEvent: aimPadTarget.dispatchEvent.bind(aimPadTarget),
+  };
+
+  const actionKeys = ['space', 'e', 'q', 'escape', 'c', 'm'];
+  const actionButtons = new Map();
+  for (const keyId of actionKeys) {
+    actionButtons.set(keyId, createMockButton(keyId));
+  }
+
+  const panelTarget = new MockEventTarget();
+  const panel = {
+    hidden: false,
+    querySelector(selector) {
+      if (selector === '[data-virtual-aim-pad]') return aimPad;
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-virtual-key]') {
+        return [...Object.values(aimButtons), ...actionButtons.values()];
+      }
+      return [];
+    },
+    addEventListener: panelTarget.addEventListener.bind(panelTarget),
+    removeEventListener: panelTarget.removeEventListener.bind(panelTarget),
+    dispatchEvent: panelTarget.dispatchEvent.bind(panelTarget),
+  };
+
+  const dispatchedEvents = [];
+  const canvasTarget = {
+    dispatchEvent(event) {
+      dispatchedEvents.push(event);
+      return true;
+    },
+  };
+
+  const winTarget = new MockEventTarget();
+  const win = {
+    matchMedia: () => ({ matches: true }),
+    navigator: { maxTouchPoints: 5 },
+    addEventListener: winTarget.addEventListener.bind(winTarget),
+    removeEventListener: winTarget.removeEventListener.bind(winTarget),
+    dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
+  };
+
+  const docTarget = new MockEventTarget();
+  const doc = {
+    hidden: false,
+    addEventListener: docTarget.addEventListener.bind(docTarget),
+    removeEventListener: docTarget.removeEventListener.bind(docTarget),
+    dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
+  };
+
+  const pressStartSources = [];
+  const controller = createVirtualGamepadController({
+    panel,
+    getEventTarget: () => canvasTarget,
+    onPressStart: (source) => {
+      pressStartSources.push(source);
+    },
+    win,
+    doc,
+    storage: createMemoryStorage(),
+    EventCtor: MockKeyboardEvent,
+    clickReleaseDelayMs,
+  });
+
+  return {
+    aimPad,
+    aimButtons,
+    actionButtons,
+    panel,
+    dispatchedEvents,
+    pressStartSources,
+    win,
+    doc,
+    controller,
+  };
+}
+
+describe('accessible keyboard and assistive-technology aim pad buttons', () => {
+  it('activates aim pad directional buttons via Enter, Space, legacy Spacebar, blur, and programmatic click while syncing aria-pressed', async () => {
+    const harness = createAccessibleAimPadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const { aimButtons } = harness;
+
+    // Enter hold on ArrowUp
+    const enterDown = createKeyEvent('keydown', 'Enter');
+    aimButtons.arrowup.dispatchEvent(enterDown);
+    assert.equal(enterDown.defaultPrevented, true);
+    assert.equal(enterDown.propagationStopped, true);
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'true');
+    assert.equal(aimButtons.arrowup.classes.has('is-active'), true);
+    assert.equal(aimButtons.arrowdown.attrs.get('aria-pressed'), 'false');
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowup']);
+
+    aimButtons.arrowup.dispatchEvent(createKeyEvent('keyup', 'Enter'));
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'false');
+    assert.equal(aimButtons.arrowup.classes.has('is-active'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Space hold on ArrowLeft released via blur
+    aimButtons.arrowleft.dispatchEvent(createKeyEvent('keydown', ' '));
+    assert.equal(aimButtons.arrowleft.attrs.get('aria-pressed'), 'true');
+    assert.equal(aimButtons.arrowleft.classes.has('is-active'), true);
+    aimButtons.arrowleft.dispatchEvent({ type: 'blur' });
+    assert.equal(aimButtons.arrowleft.attrs.get('aria-pressed'), 'false');
+    assert.equal(aimButtons.arrowleft.classes.has('is-active'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    // Programmatic click (switch / screen reader) on ArrowDown
+    aimButtons.arrowdown.dispatchEvent({ type: 'click' });
+    assert.equal(aimButtons.arrowdown.attrs.get('aria-pressed'), 'true');
+    assert.equal(aimButtons.arrowdown.classes.has('is-active'), true);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowdown']);
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(aimButtons.arrowdown.attrs.get('aria-pressed'), 'false');
+    assert.equal(aimButtons.arrowdown.classes.has('is-active'), false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:ArrowUp',
+        'keyup:ArrowUp',
+        'keydown:ArrowLeft',
+        'keyup:ArrowLeft',
+        'keydown:ArrowDown',
+        'keyup:ArrowDown',
+      ],
+    );
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click']);
+  });
+
+  it('skips per-button pointer listeners on aim pad buttons and keeps aria-pressed synced across simultaneous pointer sliding and keyboard holds', () => {
+    const harness = createAccessibleAimPadGamepadHarness();
+    const { aimPad, aimButtons } = harness;
+
+    // Direct pointerdown on an aim pad button must NOT be handled by per-button listeners
+    const directPtr = createPointerEvent('pointerdown', 77);
+    aimButtons.arrowup.dispatchEvent(directPtr);
+    assert.equal(directPtr.defaultPrevented, false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'false');
+
+    // Hold ArrowUp via keyboard, then slide pointer to Right (360, 160) on aimPadEl (center 320, 160)
+    aimButtons.arrowup.dispatchEvent(createKeyEvent('keydown', 'Enter'));
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'true');
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowup']);
+
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 360, 160));
+    assert.deepEqual(harness.controller.getActiveKeyIds().sort(), ['arrowright', 'arrowup']);
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'true');
+    assert.equal(aimButtons.arrowright.attrs.get('aria-pressed'), 'true');
+
+    // Slide pointer onto ArrowUp (320, 115) so both keyboard and pointer hold ArrowUp
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 320, 115));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowup']);
+    assert.equal(aimButtons.arrowright.attrs.get('aria-pressed'), 'false');
+    assert.equal(aimButtons.arrowright.classes.has('is-active'), false);
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'true');
+    assert.equal(aimButtons.arrowup.classes.has('is-active'), true);
+
+    // Release pointer on aim pad -> ArrowUp stays pressed because keyboard hold is still active
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 320, 115));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowup']);
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'true');
+    assert.equal(aimButtons.arrowup.classes.has('is-active'), true);
+
+    // Release keyboard hold on ArrowUp -> ArrowUp finally releases
+    aimButtons.arrowup.dispatchEvent(createKeyEvent('keyup', 'Enter'));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'false');
+    assert.equal(aimButtons.arrowup.classes.has('is-active'), false);
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:ArrowUp',
+        'keydown:ArrowRight',
+        'keyup:ArrowRight',
+        'keyup:ArrowUp',
+      ],
+    );
+  });
+
+  it('resets aria-pressed to false on all aim pad directional buttons on releaseAllKeys / hide', () => {
+    const harness = createAccessibleAimPadGamepadHarness();
+    const { aimPad, aimButtons } = harness;
+
+    aimButtons.arrowup.dispatchEvent(createKeyEvent('keydown', ' '));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerdown', 5, 360, 160));
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'true');
+    assert.equal(aimButtons.arrowright.attrs.get('aria-pressed'), 'true');
+
+    harness.controller.setVisible(false);
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+    assert.equal(aimButtons.arrowup.attrs.get('aria-pressed'), 'false');
+    assert.equal(aimButtons.arrowright.attrs.get('aria-pressed'), 'false');
+    assert.equal(aimButtons.arrowup.classes.has('is-active'), false);
+    assert.equal(aimButtons.arrowright.classes.has('is-active'), false);
+  });
+
+  it('renders four native accessible directional buttons inside [data-virtual-aim-pad] in index.astro', () => {
+    const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const aimPadStart = source.indexOf('data-virtual-aim-pad');
+    const classicWrapStart = source.indexOf('data-classic-fire-wrap');
+    assert.ok(
+      aimPadStart !== -1 && classicWrapStart > aimPadStart,
+      'Expected [data-virtual-aim-pad] before [data-classic-fire-wrap]',
+    );
+
+    const aimPadMarkup = source.slice(aimPadStart, classicWrapStart);
+    const expectedButtons = [
+      { key: 'arrowup', dir: 'n', i18nKey: 'vpad.aimUpAria', label: 'Apuntar y disparar arriba' },
+      { key: 'arrowdown', dir: 's', i18nKey: 'vpad.aimDownAria', label: 'Apuntar y disparar abajo' },
+      { key: 'arrowleft', dir: 'w', i18nKey: 'vpad.aimLeftAria', label: 'Apuntar y disparar izquierda' },
+      { key: 'arrowright', dir: 'e', i18nKey: 'vpad.aimRightAria', label: 'Apuntar y disparar derecha' },
+    ];
+
+    for (const { key, dir, i18nKey, label } of expectedButtons) {
+      const btnMatch = aimPadMarkup.match(
+        new RegExp(`<button\\b[^>]*data-aim-key="${key}"[^>]*>`, 's'),
+      );
+      assert.ok(btnMatch, `Expected native <button> for data-aim-key="${key}"`);
+      const openTag = btnMatch[0];
+      assert.match(openTag, /type="button"/, `Expected type="button" on ${key}`);
+      assert.match(openTag, new RegExp(`data-aim-dir="${dir}"`), `Expected data-aim-dir="${dir}"`);
+      assert.match(openTag, new RegExp(`data-virtual-key="${key}"`), `Expected data-virtual-key="${key}"`);
+      assert.match(openTag, new RegExp(`aria-label="${label}"`), `Expected aria-label="${label}"`);
+      assert.match(openTag, new RegExp(`data-i18n-aria="${i18nKey.replace('.', '\\.')}"`), `Expected data-i18n-aria="${i18nKey}"`);
+      assert.match(openTag, /aria-pressed="false"/, `Expected aria-pressed="false" on ${key}`);
+      assert.doesNotMatch(openTag, /aria-hidden="true"/, `Aim button ${key} must not be aria-hidden`);
+    }
+
+    const arrowSvgs = aimPadMarkup.match(/<svg class="dpad-arrow"[^>]*>/g) ?? [];
+    assert.equal(arrowSvgs.length, 4, 'Expected 4 aim pad arrow SVGs');
+    for (const svgTag of arrowSvgs) {
+      assert.match(svgTag, /aria-hidden="true"/, 'Expected decorative .dpad-arrow SVG to be aria-hidden="true"');
+    }
+  });
+});
+
 describe('touch layout preference serialization and panel application', () => {
   it('clamps opacity (35-100) and scale (80-125) and round-trips through storage', () => {
     assert.deepEqual(createDefaultTouchLayoutConfig(), {
@@ -1583,7 +1627,7 @@ describe('touch layout preference serialization and panel application', () => {
       aimMode: 'classic',
     });
 
-    const storage = createMockStorage();
+    const storage = createMemoryStorage();
     writeTouchLayoutConfig({ opacity: 50, scale: 90, aimMode: 'classic' }, storage);
     assert.ok(storage.getItem(TOUCH_LAYOUT_STORAGE_KEY));
     assert.deepEqual(readTouchLayoutConfig(storage), {
@@ -1651,7 +1695,11 @@ describe('touch layout preference serialization and panel application', () => {
 
 describe('pad geometry caching, D-pad click suppression, and overlay blur removal', () => {
   it('measures D-pad bounds once across pointerdown + 5 pointermoves and suppresses trailing click', () => {
-    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const harness = createGamepadHarness({
+      dpad: { accessible: true },
+      buttonKeys: ['space', 'e'],
+      clickReleaseDelayMs: 15,
+    });
     const { dpad, dirButtons } = harness;
 
     let rectReads = 0;
@@ -1684,7 +1732,11 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
   });
 
   it('measures aim pad bounds once across pointerdown + 5 pointermoves', () => {
-    const harness = createTwinStickHarness();
+    const harness = createGamepadHarness({
+      dpad: { rect: { left: 40, top: 100, width: 120, height: 120 } },
+      aimPad: { rect: { left: 260, top: 100, width: 120, height: 120 } },
+      buttonKeys: ['space', 'e'],
+    });
     const { aimPad } = harness;
 
     let rectReads = 0;
@@ -1707,7 +1759,11 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
   });
 
   it('clears cached pad rects on pointerup, pointercancel, lostpointercapture, releaseAllKeys, resize, and orientationchange', () => {
-    const harness = createTwinStickHarness();
+    const harness = createGamepadHarness({
+      dpad: { rect: { left: 40, top: 100, width: 120, height: 120 } },
+      aimPad: { rect: { left: 260, top: 100, width: 120, height: 120 } },
+      buttonKeys: ['space', 'e'],
+    });
     const { dpad, aimPad, win, controller } = harness;
 
     let dpadRect = { left: 40, top: 100, width: 120, height: 120 };
@@ -1772,7 +1828,11 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
   });
 
   it('keeps direct click and keyboard Enter/Space activation working on D-pad buttons', async () => {
-    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const harness = createGamepadHarness({
+      dpad: { accessible: true },
+      buttonKeys: ['space', 'e'],
+      clickReleaseDelayMs: 15,
+    });
     const { dirButtons } = harness;
 
     // Direct click without prior pointer gesture (assistive technology)

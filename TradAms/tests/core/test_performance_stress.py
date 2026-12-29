@@ -51,29 +51,28 @@ def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
 
 
 def test_perf_audio_isr_muted_50hz_overhead(vm: TradAmsVM) -> None:
-    """Verify steady-state muted 300Hz music (6x) + 50Hz SFX (1x) ISR cost stays under 750 T-states/frame."""
+    """Verify steady-state muted 50Hz music (1x) + SFX (1x) ISR cost stays under 250 T-states/frame."""
     vm.call("music_set_theme_asm", a=0)
     vm.call("music_update_asm")
     vm.call("sfx_play_explosion_asm")
     vm.write_u8(vm.addr("audio_muted"), 1)
 
-    # First muted frame latches PSG silence once
-    for _ in range(6):
-        vm.call("music_update_asm")
+    # First muted 50Hz frame latches PSG silence once
+    vm.call("music_update_asm")
     vm.call("sfx_update_asm")
     assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
 
-    # Measure steady-state muted cost across full 50Hz frames (6x 300Hz + 1x 50Hz)
+    # Measure steady-state muted cost across full 50Hz frames (1x 50Hz music + 1x 50Hz SFX)
     peak_muted = 0
     for _ in range(6):
-        t_frame = sum(vm.call("music_update_asm") for _ in range(6)) + vm.call("sfx_update_asm")
+        t_frame = vm.call("music_update_asm") + vm.call("sfx_update_asm")
         peak_muted = max(peak_muted, t_frame)
 
     print(
-        f"\n[PERF] Muted Audio 50Hz ISR (6x 300Hz music + 1x 50Hz SFX): "
+        f"\n[PERF] Muted Audio 50Hz ISR (1x 50Hz music + 1x 50Hz SFX): "
         f"steady_peak={peak_muted:,}T ({peak_muted*100/CPC_50HZ_FRAME_T:.2f}% of 50Hz)"
     )
-    assert peak_muted < 750, f"Muted 50Hz audio ISR took {peak_muted}T (expected <750T)"
+    assert peak_muted < 250, f"Muted 50Hz audio ISR took {peak_muted}T (expected <250T)"
 
 
 def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
@@ -103,27 +102,27 @@ def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_overlord_enraged_lv16(vm: TradAmsVM) -> None:
-    """Verify Lv 16 Mainframe Overlord Enraged stays within 25Hz steady-state budget."""
+    """Verify Lv 16 Mainframe Overlord Enraged stays within 50Hz steady-state budget."""
     frames = run_overlord_enraged_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv16 Mainframe Overlord Enraged (3x1 + RAGE HP bar)", frames
     )
-    assert steady_mean < CPC_25HZ_FRAME_T
-    assert steady_peak < 175_000  # 6-segment simultaneous step spike (~165k T)
+    assert steady_mean < CPC_50HZ_FRAME_T
+    assert steady_peak < CPC_50HZ_FRAME_T
     assert mean_t < CPC_25HZ_FRAME_T
     assert peak_t < 320_000
 
 
 def test_perf_stress_burrower_boss_3x1_lv14(vm: TradAmsVM) -> None:
-    """Verify Lv 14 Burrower boss (3x1 + shots + mine + HP bar) stays within 25Hz steady-state budget."""
+    """Verify Lv 14 Burrower boss (3x1 + shots + mine + HP bar) stays within 50Hz steady-state budget."""
     frames = run_burrower_boss_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv14 Burrower Boss (3x1 + shots + mine + HP bar)", frames
     )
-    assert steady_mean < CPC_25HZ_FRAME_T
-    assert steady_peak < 175_000  # 6-segment simultaneous step spike (~165k T)
+    assert steady_mean < CPC_50HZ_FRAME_T
+    assert steady_peak < CPC_50HZ_FRAME_T
     assert mean_t < CPC_25HZ_FRAME_T
     assert peak_t < 320_000
 
@@ -810,5 +809,137 @@ def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> Non
     vm.call("get_enemy_skills", c=0)
     assert vm.read_u8(vm.cpu.hl + 2) == hp_before, "Touching edges must not register as a bullet hit"
     assert vm.read_u8(vm.addr("active_attack_count")) == 4
+
+
+def test_perf_draw_attack_unrolled_blitter_and_early_exit(vm: TradAmsVM) -> None:
+    """Verify draw_attack_asm exits early after drawing active bullets and uses the unrolled width-2 blitter."""
+
+    def _measure_slots(slots: list[int]) -> int:
+        init_playfield(vm, level=1, room_type=1)
+        base_atk = vm.addr("all_attacks")
+        base_pos = vm.addr("all_attack_position")
+        for s in slots:
+            vm.write_bytes(base_atk + s * 5, [1, 2, 10, 2, 1])
+            x = 12 + (s % 5) * 12
+            y = 60 + (s // 5) * 20
+            vm.write_entity(base_pos + s * 6, x=x, w=2, y=y, h=6, lx=x, ly=y)
+        vm.write_u8(vm.addr("active_attack_count"), len(slots))
+        return vm.call("draw_attack_asm")
+
+    t_1_slot0 = _measure_slots([0])
+    t_1_slot9 = _measure_slots([9])
+    t_10 = _measure_slots(list(range(10)))
+
+    print(
+        f"\n[PERF] draw_attack_asm: 1_slot0={t_1_slot0:,}T | "
+        f"1_slot9={t_1_slot9:,}T | 10_bullets={t_10:,}T"
+    )
+    assert t_1_slot0 < t_1_slot9 - 350, (
+        f"Early exit did not skip empty slots: slot0={t_1_slot0}T vs slot9={t_1_slot9}T"
+    )
+    assert t_1_slot0 < 3_750, (
+        f"draw_attack_asm (1 bullet slot 0) too slow: {t_1_slot0}T (pre-opt baseline ~4,119T)"
+    )
+    assert t_10 < 35_800, (
+        f"draw_attack_asm (10 bullets) too slow: {t_10}T (pre-opt baseline ~36,043T)"
+    )
+def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
+    """Verify enemies_update_asm 8-enemy lookup cycle budget, Sentinel stagger, timer mask countdown, and mid-frame deactivation."""
+    init_playfield(vm, level=16, room_type=1)
+
+    # 1. Pure 8-enemy steady-state dispatch budget (timers at zero; baseline ~6,350T)
+    vm.call("reset_enemies_room_asm")
+    base = vm.addr("all_defined_enemies")
+    for slot in range(8):
+        vm.write_bytes(base + slot * 5, [1, 0, 0, 6, 0])  # ENEMY_SNAKE_BODY (ai = ret)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_timers_mask")) == 0
+
+    dispatch_t = [vm.call("enemies_update_asm") for _ in range(4)]
+    print(f"\n[PERF] enemies_update_asm 8-slot steady dispatch (timers=0): {dispatch_t}T (mean={sum(dispatch_t)/4:.1f}T)")
+    for idx, t in enumerate(dispatch_t):
+        assert t < 4_300, f"enemies_update_asm frame {idx} took {t}T (expected <4,300T, baseline ~6,350T)"
+
+    # 2. ENEMY_SENTINEL phase staggering (stagger_kind == 1 -> MINER_SLOT_PHASE / miner_ai_tick)
+    _spawn_typed_enemies(
+        vm,
+        [
+            (9, "Tradams_Sentinel_0", 4, 12),
+            (9, "Tradams_Sentinel_0", 4, 12),
+            (9, "Tradams_Sentinel_0", 4, 12),
+        ],
+    )
+    stun_addr = vm.addr("enemy_stun_timer")
+    for slot in range(3):
+        vm.write_u8(stun_addr + slot, 3)
+    # Set miner_ai_tick=2 so next 3 updates advance it through 0, 1, 2 (matching slots 0, 1, 2)
+    vm.write_u8(vm.addr("miner_ai_tick"), 2)
+
+    vm.call("enemies_update_asm")
+    assert list(vm.read_bytes(stun_addr, 3)) == [2, 3, 3], "Sentinel slot 0 must run on miner_ai_tick==0"
+    vm.call("enemies_update_asm")
+    assert list(vm.read_bytes(stun_addr, 3)) == [2, 2, 3], "Sentinel slot 1 must run on miner_ai_tick==1"
+    vm.call("enemies_update_asm")
+    assert list(vm.read_bytes(stun_addr, 3)) == [2, 2, 2], "Sentinel slot 2 must run on miner_ai_tick==2"
+
+    # 3. enemy_hit_flash & enemy_spawn_grace countdown and enemy_timers_mask lifecycle
+    flash_addr = vm.addr("enemy_hit_flash")
+    grace_addr = vm.addr("enemy_spawn_grace")
+    mask_addr = vm.addr("enemy_timers_mask")
+    dirty_addr = vm.addr("enemy_dirty_mask")
+
+    vm.write_u8(flash_addr + 1, 2)
+    vm.write_u8(grace_addr + 1, 3)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(mask_addr) == (1 << 1)
+
+    vm.write_u8(dirty_addr, 0)
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(flash_addr + 1) == 1
+    assert vm.read_u8(grace_addr + 1) == 2
+    assert (vm.read_u8(dirty_addr) & (1 << 1)) != 0
+    assert vm.read_u8(mask_addr) == (1 << 1)
+
+    vm.write_u8(dirty_addr, 0)
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(flash_addr + 1) == 0
+    assert vm.read_u8(grace_addr + 1) == 1
+    assert (vm.read_u8(dirty_addr) & (1 << 1)) != 0, "Final flash tick to 0 must still mark slot dirty"
+    assert vm.read_u8(mask_addr) == (1 << 1), "Timer mask bit must stay set while spawn_grace > 0"
+
+    vm.write_u8(dirty_addr, 0)
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(flash_addr + 1) == 0
+    assert vm.read_u8(grace_addr + 1) == 0
+    assert (vm.read_u8(dirty_addr) & (1 << 1)) == 0
+    assert vm.read_u8(mask_addr) == 0, "Timer mask bit must clear once both flash and grace reach 0"
+
+    # 4. Mid-frame slot deactivation skips timers of deactivated slots even when enemy_timers_mask has their bits set
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=160, h=16)
+    for _ in range(2):
+        vm.write_u8(vm.addr("overlord_phase"), 1)
+        vm.write_u8(vm.addr("overlord_timer"), 1)
+        vm.call("overlord_state_machine")
+    for slot in (1, 2):
+        vm.write_u8(flash_addr + slot, 5)
+        vm.write_u8(grace_addr + slot, 4)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(mask_addr) == ((1 << 1) | (1 << 2))
+
+    # Kill Overlord (slot 0 HP = 0) -> overlord_on_death_asm deactivates slots 1 and 2 mid-frame
+    vm.write_u8(vm.addr("all_enemy_skills") + 2, 0)
+    vm.call("enemies_update_asm")
+
+    for slot in (0, 1, 2):
+        assert vm.read_u8(base + slot * 5) == 0
+    for slot in (1, 2):
+        assert vm.read_u8(flash_addr + slot) == 5, f"Deactivated slot {slot} flash timer must not tick"
+        assert vm.read_u8(grace_addr + slot) == 4, f"Deactivated slot {slot} grace timer must not tick"
+
 
 

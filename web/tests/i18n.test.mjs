@@ -14,35 +14,16 @@ import {
   resolveInitialLocale,
   resolvePageLang,
   syncChromeLangAttributes,
+  syncLangPartAttributes,
   t,
   writeStoredLocale,
 } from '../src/utils/i18n.ts';
 import { ACTIONS, getActionLabel } from '../src/utils/controlsConfig.ts';
 import { createVirtualGamepadController } from '../src/utils/virtualGamepad.ts';
-
-function createMemoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
-
-function createThrowingStorage() {
-  return {
-    getItem() {
-      throw new Error('SecurityError: storage unavailable');
-    },
-    setItem() {
-      throw new Error('QuotaExceededError: storage unavailable');
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 describe('i18n locale detection and storage helpers', () => {
   it('detects Spanish for es* browser tags and English for all other locales', () => {
@@ -244,14 +225,88 @@ describe('i18n dictionary parity and interpolation', () => {
     assert.equal(t('audio.groupAria', 'en'), 'Audio controls');
     assert.equal(t('audio.muteAction', 'en'), 'Mute');
     assert.equal(t('audio.unmuteAction', 'en'), 'Unmute');
-    assert.equal(t('audio.muteAria', 'es', { key: 'M' }), 'Silenciar audio (M)');
-    assert.equal(t('audio.muteAria', 'en', { key: 'M' }), 'Mute audio (M)');
-    assert.equal(t('audio.unmuteAria', 'es', { key: 'M' }), 'Activar audio (M)');
-    assert.equal(t('audio.unmuteAria', 'en', { key: 'M' }), 'Unmute audio (M)');
     assert.equal(t('audio.volumeAria', 'en'), 'Audio volume');
     assert.equal(t('audio.mutedValueText', 'es'), 'Silenciado (0%)');
     assert.equal(t('audio.mutedValueText', 'en'), 'Muted (0%)');
     assert.match(t('audio.fallbackTitle', 'en'), /Mute button/);
+  });
+
+  it('resolves emu.readyAnnounce and newly localized toolbar, offline, screenshot, D-pad, and guide keys', () => {
+    assert.notEqual(t('emu.readyAnnounce', 'es'), 'emu.readyAnnounce');
+    assert.notEqual(t('emu.readyAnnounce', 'en'), 'emu.readyAnnounce');
+    assert.match(t('emu.readyAnnounce', 'es'), /Amstrad CPC 6128/);
+    assert.match(t('emu.readyAnnounce', 'en'), /Amstrad CPC 6128/);
+
+    assert.equal(t('toolbar.fullscreenExit', 'es'), 'Salir de Pantalla Completa');
+    assert.equal(t('toolbar.fullscreenExit', 'en'), 'Exit Fullscreen');
+    assert.equal(t('toolbar.crtMode', 'en'), 'CRT Mode');
+    assert.equal(t('toolbar.pixelCrispMode', 'en'), 'Crisp Pixel Mode');
+    assert.equal(t('toolbar.screenshot', 'en'), 'Take Screenshot (F12)');
+    assert.equal(t('toolbar.guide', 'en'), 'Item Guide');
+    assert.equal(t('offline.ready', 'en'), 'Ready offline');
+    assert.equal(t('offline.mode', 'en'), 'Offline mode');
+    assert.equal(t('vpad.dirUpAria', 'en'), 'Up (W)');
+    assert.equal(t('vpad.dirDownAria', 'en'), 'Down (S)');
+    assert.equal(t('vpad.dirLeftAria', 'en'), 'Left (A)');
+    assert.equal(t('vpad.dirRightAria', 'en'), 'Right (D)');
+    assert.equal(t('guide.resultsStatus', 'en', { visible: 12, total: 40 }), 'Showing 12 of 40 items');
+    assert.equal(
+      t('screenshot.savedClipboard', 'en', { filename: 'tradams.png' }),
+      'Screenshot saved: tradams.png · Copied to clipboard',
+    );
+  });
+
+  it('syncs data-i18n-placeholder, data-i18n-title, and data-i18n-lang-part via applyDocumentTranslations and syncLangPartAttributes', () => {
+    const createAttrEl = (dataset = {}) => {
+      const attrs = new Map();
+      return {
+        dataset,
+        textContent: '',
+        setAttribute(name, value) {
+          attrs.set(name, String(value));
+        },
+        removeAttribute(name) {
+          attrs.delete(name);
+        },
+        getAttribute(name) {
+          return attrs.has(name) ? attrs.get(name) : null;
+        },
+      };
+    };
+
+    const searchInput = createAttrEl({ i18nPlaceholder: 'guide.searchPlaceholder' });
+    const flagPill = createAttrEl({ i18nTitle: 'guide.hudFlagTitle', i18nFlag: 'P' });
+    const itemCard = createAttrEl({ i18nLangPart: 'es' });
+    const bossTerm = createAttrEl({ i18n: 'guide.bossPattern', i18nLangPart: 'page' });
+
+    const root = {
+      querySelectorAll(selector) {
+        if (selector === '[data-i18n]') return [bossTerm];
+        if (selector === '[data-i18n-placeholder]') return [searchInput];
+        if (selector === '[data-i18n-title]') return [flagPill];
+        if (selector === '[data-i18n-lang-part]') return [itemCard, bossTerm];
+        return [];
+      },
+    };
+
+    applyDocumentTranslations(root, 'en');
+    assert.equal(searchInput.getAttribute('placeholder'), 'Search item, relic, or effect...');
+    assert.equal(flagPill.getAttribute('title'), 'HUD indicator P');
+    assert.equal(bossTerm.textContent, 'Pattern');
+    assert.equal(itemCard.getAttribute('lang'), 'es');
+    assert.equal(bossTerm.getAttribute('lang'), 'en');
+
+    applyDocumentTranslations(root, 'es');
+    assert.equal(searchInput.getAttribute('placeholder'), 'Buscar objeto, reliquia o efecto...');
+    assert.equal(flagPill.getAttribute('title'), 'Indicador HUD P');
+    assert.equal(bossTerm.textContent, 'Patrón');
+    assert.equal(itemCard.getAttribute('lang'), null);
+    assert.equal(bossTerm.getAttribute('lang'), null);
+
+    // Spanish-only route in EN chrome mode keeps pageLang='es' -> no redundant lang="es"
+    syncLangPartAttributes(root, 'es');
+    assert.equal(itemCard.getAttribute('lang'), null);
+    assert.equal(bossTerm.getAttribute('lang'), null);
   });
 });
 
@@ -343,6 +398,10 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
       new URL('../src/pages/index.astro', import.meta.url).pathname,
       'utf8',
     );
+    const guideDrawerSource = readFileSync(
+      new URL('../src/components/GuideDrawer.astro', import.meta.url).pathname,
+      'utf8',
+    );
 
     assert.match(baseLayoutSource, /supportedLocales\?:\s*readonly Locale\[\]/);
     assert.match(baseLayoutSource, /supportedLocales\s*=\s*\['es'\]/);
@@ -350,6 +409,7 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.match(baseLayoutSource, /data-i18n="nav\.guide">Guía<\/a>/);
     assert.match(baseLayoutSource, /resolvePageLang\(locale,\s*supportedLocales\)/);
     assert.match(baseLayoutSource, /syncChromeLangAttributes\(document,\s*locale,\s*pageLang\)/);
+    assert.match(baseLayoutSource, /syncLangPartAttributes\(document,\s*pageLang\)/);
 
     assert.match(indexSource, /supportedLocales=\{\['es',\s*'en'\]\}/);
     assert.match(indexSource, /id="virtual-gamepad"[\s\S]*?data-i18n-aria="vpad\.sectionAria"/);
@@ -358,6 +418,18 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.match(indexSource, /id="vgp-desc-m" class="sr-only" data-i18n="vpad\.audioDesc"/);
     assert.match(indexSource, /class="audio-control-group"[\s\S]*?data-i18n-aria="audio\.groupAria"/);
     assert.match(indexSource, /id="volume-slider"[\s\S]*?data-i18n-aria="audio\.volumeAria"/);
+    assert.match(indexSource, /function syncFullscreenState[\s\S]*?tr\(nextKey\)/);
+    assert.match(indexSource, /function syncCrtUi[\s\S]*?tr\(nextKey\)/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncFullscreenState\(\)/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncCrtUi\(displayConfig\.crtEnabled\)/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncOfflineIndicator\(\)/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?applyGuideFilters\(\)/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncGuidePauseIndicator\(\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncAudioUI\(\)/);
+
+    assert.match(guideDrawerSource, /id="guide-drawer-search"[\s\S]*?data-i18n-placeholder="guide\.searchPlaceholder"/);
+    assert.match(guideDrawerSource, /class="guide-item-card"[\s\S]*?data-i18n-lang-part="es"/);
+    assert.match(guideDrawerSource, /class="guide-boss-card"[^>]*data-i18n-lang-part="es"/);
+    assert.match(guideDrawerSource, /class="guide-cue-card"[^>]*data-i18n-lang-part="es"/);
   });
 });

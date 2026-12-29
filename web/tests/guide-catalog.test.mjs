@@ -120,8 +120,16 @@ describe('guideCatalog.ts sync with TradAms/src/entities/item_pools.s', () => {
     assert.ok(guidePageSrc.includes('id="item-search"'), 'guide.astro missing search input');
     assert.ok(guidePageSrc.includes('class="items-grid"'), 'guide.astro missing items grid');
     assert.ok(
-      guidePageSrc.includes('src={`${base}/guide-filter.js`}'),
-      'guide.astro must load external same-origin guide-filter.js',
+      guidePageSrc.includes('buildGuideItemSearchBlob'),
+      'guide.astro must reuse buildGuideItemSearchBlob from guideDrawer.ts',
+    );
+    assert.ok(
+      guidePageSrc.includes('bindGuideFilterController'),
+      'guide.astro must reuse bindGuideFilterController from guideDrawer.ts',
+    );
+    assert.ok(
+      !guidePageSrc.includes('guide-filter.js'),
+      'guide.astro must not load deprecated guide-filter.js',
     );
 
     assert.ok(layoutSrc.includes('href={`${base}/guide`}'), 'BaseLayout.astro missing /guide link');

@@ -769,7 +769,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
     # 4. Mine compaction in destroy_obstacles_near_asm remaps bit 3 -> bit 0 and clears bit 3
     vm.write_u8(vm.addr("obstacle_dirty_mask"), (1 << 0) | (1 << 3))
-    mine_probe = 0x8F00
+    mine_probe = 0xB400
     vm.write_entity(mine_probe, x=18, w=2, y=64, h=8, lx=18, ly=64)
     vm.call("destroy_obstacles_near_asm", iy=mine_probe)
     assert vm.cpu.a == 1
@@ -873,6 +873,194 @@ def test_scan_enemy_aabb_overlap_has_zero_ix_and_zero_stack_traffic() -> None:
         assert not insn.startswith(("push ", "pop ")), (
             f"Unexpected stack instruction in _scan_enemy_aabb_overlap_asm: {insn}"
         )
+
+
+def test_draw_attack_and_draw_entity_blitter_vram_integrity(vm: TradAmsVM) -> None:
+    """Verify _dsa_dispatch in draw_entity_asm and early-exit draw_attack_asm produce pixel-identical VRAM."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.clear_playfield_vram()
+
+    expected_bullet = [
+        bytes([0x33, 0xCC]),
+        bytes([0x77, 0xEE]),
+        bytes([0xFF, 0xFF]),
+        bytes([0xFF, 0xFF]),
+        bytes([0x77, 0xEE]),
+        bytes([0x33, 0xCC]),
+    ]
+
+    # 1. Active 2x6 bullet crossing a CRTC character-row boundary (y=85..90 crosses 87->88)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2, 1])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_entity(vm.addr("all_attack_position"), x=24, w=2, y=85, h=6, lx=20, ly=85)
+    vm.call("draw_attack_asm")
+    assert _snapshot_box_vram(vm, 24, 85, 2, 6) == expected_bullet
+    assert vm.read_box_nonzero_count(20, 85, 2, 6) == 0
+
+    # 2. Defensive loop bound: active_attack_count > actual active slots must still draw slot 0 & slot 9 cleanly
+    vm.clear_playfield_vram()
+    vm.call("reset_attacks_asm")
+    base_atk = vm.addr("all_attacks")
+    base_pos = vm.addr("all_attack_position")
+    vm.write_bytes(base_atk + 0 * 5, [1, 2, 10, 2, 1])
+    vm.write_bytes(base_atk + 9 * 5, [1, 2, 10, 2, 1])
+    vm.write_entity(base_pos + 0 * 6, x=16, w=2, y=70, h=6, lx=16, ly=70)
+    vm.write_entity(base_pos + 9 * 6, x=48, w=2, y=101, h=6, lx=48, ly=101)
+    vm.write_u8(vm.addr("active_attack_count"), 5)  # Deliberately inflated above 2 actual active slots
+    vm.call("draw_attack_asm")
+    assert _snapshot_box_vram(vm, 16, 70, 2, 6) == expected_bullet
+    assert _snapshot_box_vram(vm, 48, 101, 2, 6) == expected_bullet
+
+    # 3. Non-width-2 draw_entity_asm callers: width-4 (_dsa_4) and width-5 (cpct_drawSprite_asm fallback)
+    scratch_ent = 0x8F00
+    scratch_spr = 0x8F20
+    for width, height, x, y in ((4, 6, 30, 77), (5, 5, 42, 78)):
+        vm.clear_playfield_vram()
+        pattern = [((r * 17 + c * 31 + 0x11) & 0xFF) for r in range(height) for c in range(width)]
+        vm.write_bytes(scratch_spr, pattern)
+        vm.write_entity(scratch_ent, x=x, w=width, y=y, h=height, lx=x, ly=y)
+        vm.call("draw_entity_asm", hl=scratch_ent, de=scratch_spr, ix=0x2345, iy=0x6789)
+        assert vm.cpu.ix == 0x2345
+        assert vm.cpu.iy == 0x6789
+        expected_rows = [bytes(pattern[r * width : (r + 1) * width]) for r in range(height)]
+        assert _snapshot_box_vram(vm, x, y, width, height) == expected_rows
+def test_enemy_masked_draw_mask_caches_pass3_overlap_and_preserves_stationary_fallback(vm: TradAmsVM) -> None:
+    """Verify clean_moved_enemies_asm caches enemy_masked_draw_mask, draw_all_enemies_asm consumes & clears it, and stationary fallback stays intact."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+
+    # Place player far away initially
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=156, h=16, lx=60, ly=156)
+
+    spr = vm.addr("Tradams_Robot_0")
+    spr_bytes = vm.read_bytes(spr, 4 * 16)
+    zero_idx = spr_bytes.index(0x00)
+    zero_dx, zero_dy = zero_idx % 4, zero_idx // 4
+
+    def_base = vm.addr("all_defined_enemies")
+    # Slot 0: enemy moving onto center floor emblem (37, 100) -> deferred with masked bit 0 cached
+    vm.write_bytes(def_base + 0, [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
+    vm.call("get_enemy_position", bc=0)
+    pos0 = vm.cpu.hl
+    vm.write_entity(pos0, x=38, w=4, y=100, h=16, lx=36, ly=100)
+    vm.call("rebuild_active_enemies_asm")
+
+    # Sentinel 0xFF under a transparent sprite byte (written after clean, like floor-art healing)
+    sentinel_addr = vm.cpc_vram_addr(38 + zero_dx, 100 + zero_dy)
+
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_masked_draw_mask")) == 0x01
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+
+    vm.write_u8(sentinel_addr, 0xFF)
+    t_cached = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_masked_draw_mask")) == 0x00
+    assert vm.read_u8(sentinel_addr) == 0xFF
+    vram_cached = _snapshot_box_vram(vm, 38, 100, 4, 16)
+
+    # Re-run draw_all_enemies_asm directly WITHOUT clean_moved_enemies_asm (stationary fallback path)
+    vm.clear_playfield_vram()
+    vm.write_u8(sentinel_addr, 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    assert vm.read_u8(vm.addr("enemy_masked_draw_mask")) == 0x00
+
+    t_fallback = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(sentinel_addr) == 0xFF
+    assert _snapshot_box_vram(vm, 38, 100, 4, 16) == vram_cached
+    assert t_cached < t_fallback, (
+        f"Cached masked draw ({t_cached}T) should beat full fallback overlap checks ({t_fallback}T)"
+    )
+
+    # Stationary enemy clear of all overlaps marked dirty externally -> fallback draws unmasked (overwrites 0xFF with 0x00)
+    vm.write_entity(pos0, x=20, w=4, y=64, h=16, lx=20, ly=64)
+    clear_sentinel = vm.cpc_vram_addr(20 + zero_dx, 64 + zero_dy)
+    vm.write_u8(clear_sentinel, 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(clear_sentinel) == 0x00
+
+
+def test_mark_objects_dirty_if_overlap_aabb_caches_price_and_respects_priced_bounds(vm: TradAmsVM) -> None:
+    """Verify mark_objects_dirty_if_overlap_aabb_asm looks up all_objects_price once and expands priced AABBs."""
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "src" / "entities" / "object.s"
+    lines = src.read_text(encoding="utf-8").splitlines()
+    in_fn = False
+    price_lookups = 0
+    for line in lines:
+        stripped = line.split(";", 1)[0].strip()
+        if stripped.startswith("mark_objects_dirty_if_overlap_aabb_asm::"):
+            in_fn = True
+            continue
+        if in_fn and "all_objects_price" in stripped:
+            price_lookups += 1
+    assert price_lookups == 1, f"Expected 1 all_objects_price lookup, found {price_lookups}"
+
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("reset_objects_asm")
+    # Spawn object at (40, 80) (w=4, h=16) and price it (price=5 -> Y height expands by +12 to 80..108)
+    vm.call("set_object_screen_asm", de=(6 << 8), bc=(80 << 8) | 40)
+    vm.write_u8(vm.addr("all_objects_price"), 5)
+
+    # Probe overlapping only the price-tag region below the sprite (y=98..104)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.set_overlap_aabb(40, 4, 98, 6)
+    vm.call("mark_objects_dirty_if_overlap_aabb_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) != 0
+
+    # Same probe when unpriced (price=0) must NOT mark dirty
+    vm.write_u8(vm.addr("all_objects_price"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.set_overlap_aabb(40, 4, 98, 6)
+    vm.call("mark_objects_dirty_if_overlap_aabb_asm")
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x02) == 0
+
+
+def test_floor_art_fast_helpers_and_width6_blitter_vram_integrity(vm: TradAmsVM) -> None:
+    """Verify floor_art.s uses fast LUT helpers and heals corners, traces, and 6x12 emblem pixel-identically."""
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "src" / "world" / "floor_art.s"
+    text = src.read_text(encoding="utf-8")
+    assert "draw_solid_box_at_asm" in text
+    assert "draw_sprite_at_asm" in text
+    assert "cpct_getScreenPtr_asm" not in text
+    assert "cpct_drawSprite_asm" not in text
+
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.write_u8(vm.addr("set_stairs"), 0)
+
+    # Render with mask_lut_ready=0 (fallback) vs mask_lut_ready=1 (fast LUT + _dsa_6)
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("mask_lut_ready"), 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    t_fallback = vm.call("redraw_room_floor_art_asm")
+    vram_emblem_fb = _snapshot_box_vram(vm, 37, 100, 6, 12)
+    vram_corner_fb = _snapshot_box_vram(vm, 6, 44, 4, 8)
+    vram_trace_fb = _snapshot_box_vram(vm, 10, 108, 10, 1)
+
+    vm.call("init_mask_lut_asm")
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    t_fast = vm.call("redraw_room_floor_art_asm")
+
+    assert _snapshot_box_vram(vm, 37, 100, 6, 12) == vram_emblem_fb
+    assert _snapshot_box_vram(vm, 6, 44, 4, 8) == vram_corner_fb
+    assert _snapshot_box_vram(vm, 10, 108, 10, 1) == vram_trace_fb
+    assert any(any(row) for row in vram_emblem_fb)
+    assert t_fast < t_fallback, f"Fast LUT floor heal ({t_fast}T) should beat fallback ({t_fallback}T)"
+
 
 
 

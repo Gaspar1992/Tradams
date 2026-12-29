@@ -763,3 +763,187 @@ def test_check_spike_collision_early_exit_and_preserves_registers(vm: TradAmsVM)
     )
 
 
+def test_draw_merged_box_specialized_widths_and_tstate_ceilings(vm: TradAmsVM) -> None:
+    """Verify width-1, width-2 (crossing 256-byte page boundary & 0xC050 wrap), and width-10
+    paths in draw_merged_box_asm produce exact merged pixels, preserve IX/IY, handle lazy LUT
+    init, and meet T-state regression ceilings."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    def expected_merge(screen_byte: int, fill_byte: int) -> int:
+        ror4 = ((screen_byte >> 4) | (screen_byte << 4)) & 0xFF
+        inv_mask = (~(screen_byte | ror4)) & 0xFF
+        return screen_byte | (inv_mask & fill_byte)
+
+    fill_byte = 0xF2
+    guard_l, guard_r = 0xAA, 0x55
+
+    # 1. Width-1 fast path (1x28 spanning multiple 0xC050 character-row wraps) + lazy LUT init
+    x1, y1, h1 = 15, 60, 28
+    seeds_w1 = [(i * 0x17) & 0xFF for i in range(h1)]
+    vm.write_u8(vm.addr("mask_lut_ready"), 0)
+    vm.write_bytes(0x9700, b"\x00" * 256)
+    for dy, s in enumerate(seeds_w1):
+        addr = cpc_vram_addr(x1, y1 + dy)
+        vm.write_bytes(addr - 1, bytes([guard_l, s, guard_r]))
+
+    vm.call(
+        "draw_merged_box_asm",
+        de=cpc_vram_addr(x1, y1),
+        a=fill_byte,
+        bc=(h1 << 8) | 1,
+        ix=0x1357,
+        iy=0x2468,
+    )
+    assert vm.cpu.ix == 0x1357
+    assert vm.cpu.iy == 0x2468
+    assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
+    for dy, s in enumerate(seeds_w1):
+        addr = cpc_vram_addr(x1, y1 + dy)
+        assert vm.read_bytes(addr - 1, 3) == bytes([guard_l, expected_merge(s, fill_byte), guard_r])
+
+    # T-state ceiling check on width-1 (1x28, LUT ready: ~2,072T vs 4,213T generic baseline)
+    for dy, s in enumerate(seeds_w1):
+        vm.write_u8(cpc_vram_addr(x1, y1 + dy), s)
+    t_w1 = vm.call(
+        "draw_merged_box_asm",
+        de=cpc_vram_addr(x1, y1),
+        a=fill_byte,
+        bc=(h1 << 8) | 1,
+    )
+    assert t_w1 < 2_500, f"width-1 1x28 regression: {t_w1}T (expected < 2,500T)"
+
+    # 2. Width-2 fast path (2x6) crossing BOTH a 256-byte VRAM page boundary (0xE8FF -> 0xE900)
+    #    and a 0xC050 character-row wrap (y=31 -> y=32), plus lazy LUT init
+    x2, y2, h2 = 15, 29, 6
+    assert (cpc_vram_addr(x2, y2) & 0xFF) == 0xFF
+    assert (y2 // 8) != ((y2 + h2 - 1) // 8)
+    seeds_w2 = [(0x00, 0x80), (0x08, 0x5A), (0x40, 0x00), (0x12, 0x34), (0xFF, 0x00), (0x01, 0x10)]
+    vm.write_u8(vm.addr("mask_lut_ready"), 0)
+    vm.write_bytes(0x9700, b"\x00" * 256)
+    for dy, (s0, s1) in enumerate(seeds_w2):
+        addr = cpc_vram_addr(x2, y2 + dy)
+        vm.write_bytes(addr - 1, bytes([guard_l, s0, s1, guard_r]))
+
+    vm.call(
+        "draw_merged_box_asm",
+        de=cpc_vram_addr(x2, y2),
+        a=fill_byte,
+        bc=(h2 << 8) | 2,
+        ix=0x369C,
+        iy=0x48BF,
+    )
+    assert vm.cpu.ix == 0x369C
+    assert vm.cpu.iy == 0x48BF
+    assert vm.read_u8(vm.addr("mask_lut_ready")) == 1
+    for dy, (s0, s1) in enumerate(seeds_w2):
+        addr = cpc_vram_addr(x2, y2 + dy)
+        assert vm.read_bytes(addr - 1, 4) == bytes(
+            [guard_l, expected_merge(s0, fill_byte), expected_merge(s1, fill_byte), guard_r]
+        )
+
+    # T-state ceiling check on width-2 (2x6, LUT ready: ~742T vs 1,220T generic baseline)
+    for dy, (s0, s1) in enumerate(seeds_w2):
+        vm.write_bytes(cpc_vram_addr(x2, y2 + dy), bytes([s0, s1]))
+    t_w2 = vm.call(
+        "draw_merged_box_asm",
+        de=cpc_vram_addr(x2, y2),
+        a=fill_byte,
+        bc=(h2 << 8) | 2,
+    )
+    assert t_w2 < 1_000, f"width-2 2x6 regression: {t_w2}T (expected < 1,000T)"
+
+    # 3. Width-10 generic path (10x2 crossing 0xC050 wrap at y=63 -> y=64)
+    x10, y10, w10, h10 = 20, 63, 10, 2
+    row_seed = [0x00, 0x80, 0x08, 0x5A, 0x40, 0x04, 0xFF, 0x11, 0x22, 0x00]
+    for dy in range(h10):
+        addr = cpc_vram_addr(x10, y10 + dy)
+        vm.write_bytes(addr - 1, bytes([guard_l, *row_seed, guard_r]))
+
+    t_w10 = vm.call(
+        "draw_merged_box_asm",
+        de=cpc_vram_addr(x10, y10),
+        a=fill_byte,
+        bc=(h10 << 8) | w10,
+        ix=0xAAAA,
+        iy=0x5555,
+    )
+    assert vm.cpu.ix == 0xAAAA
+    assert vm.cpu.iy == 0x5555
+    expected_w10 = bytes([guard_l, *(expected_merge(b, fill_byte) for b in row_seed), guard_r])
+    for dy in range(h10):
+        addr = cpc_vram_addr(x10, y10 + dy)
+        assert vm.read_bytes(addr - 1, w10 + 2) == expected_w10
+    assert t_w10 < 1_600, f"width-10 10x2 regression: {t_w10}T (expected < 1,600T)"
+
+
+def test_same_frame_dual_mine_detonation_coalesces_blast_fx_and_skips_same_coord_redraw(
+    vm: TradAmsVM,
+) -> None:
+    """Verify multiple same-frame player mine detonations only render the final blast octagon once,
+    and re-triggering an active blast at identical coordinates refreshes the timer without redrawing."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_blast_fx_asm")
+    vm.clear_playfield_vram()
+
+    # Keep player far from both mines so player damage is not triggered
+    vm.write_entity(vm.addr("player_position"), x=8, w=4, y=160, h=16, lx=8, ly=160)
+
+    # Baseline single detonation for comparison
+    pm = vm.addr("player_mines")
+    vm.write_bytes(pm + 0, [1, 1, 52, 2, 52, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    t_single = vm.call("update_player_mines_asm")
+
+    # 1. Dual same-frame detonation at non-overlapping coordinates (24, 96) and (52, 96)
+    vm.call("reset_blast_fx_asm")
+    vm.clear_playfield_vram()
+    vm.write_bytes(pm + 0, [1, 1, 24, 2, 24, 96, 8, 96])
+    vm.write_bytes(pm + 8, [1, 1, 52, 2, 52, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 2)
+
+    t_dual = vm.call("update_player_mines_asm")
+    assert vm.read_u8(vm.addr("player_mines_active")) == 0
+    assert vm.read_u8(pm + 0) == 0
+    assert vm.read_u8(pm + 8) == 0
+    assert vm.read_u8(vm.addr("blast_fx_x")) == 52
+    assert vm.read_u8(vm.addr("blast_fx_y")) == 96
+    assert vm.read_u8(vm.addr("blast_fx_x") - 1) == 10  # blast_fx_timer == 10
+
+    # Mine 0's octagon top bar (x=20..29, y=74..75) was never blitted; mine 1's (x=48..57, y=74..75) was
+    for dy in range(2):
+        assert vm.read_bytes(cpc_vram_addr(20, 74 + dy), 10) == b"\x00" * 10
+        assert vm.read_bytes(cpc_vram_addr(48, 74 + dy), 10) == b"\xF2" * 10
+    # Coalesced dual detonation adds only per-mine logic (~3k T), not a second octagon draw+erase (>30k T)
+    assert t_dual < t_single + 6_000, (
+        f"dual same-frame detonation not coalesced: t_dual={t_dual}T vs t_single={t_single}T"
+    )
+
+    # 2. Detonating another mine at the exact same (52, 96) while blast is active skips erase+redraw
+    vm.write_u8(vm.addr("blast_fx_x") - 1, 3)  # blast_fx_timer = 3
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_bytes(pm + 0, [1, 1, 52, 2, 52, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+
+    t_same = vm.call("update_player_mines_asm")
+    assert vm.read_u8(vm.addr("blast_fx_x") - 1) == 10  # timer refreshed
+    assert vm.read_u8(vm.addr("blast_fx_x")) == 52
+    assert vm.read_u8(vm.addr("blast_fx_y")) == 96
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 0
+    assert vm.read_u8(vm.addr("dirty_groups")) == 0
+    assert t_same < 5_000, f"same-coord active blast did not skip erase+redraw: {t_same}T"
+
+
+

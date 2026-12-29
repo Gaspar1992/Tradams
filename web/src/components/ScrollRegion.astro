@@ -3,9 +3,10 @@ interface Props {
   label: string;
   as?: 'div' | 'pre';
   class?: string;
+  i18nAria?: string;
 }
 
-const { label, as = 'div', class: className } = Astro.props;
+const { label, as = 'div', class: className, i18nAria } = Astro.props;
 const Tag = as;
 ---
 
@@ -14,4 +15,5 @@ const Tag = as;
   tabindex="0"
   role="region"
   aria-label={label}
+  data-i18n-aria={i18nAria}
 ><slot /></Tag>
