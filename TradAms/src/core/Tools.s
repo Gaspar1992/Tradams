@@ -57,6 +57,8 @@ _ovl_ent_ly2::   .db #0
 .globl mark_objects_dirty_if_overlap_aabb_asm
 .globl mark_enemies_dirty_if_overlap_aabb_asm
 .globl mark_mines_dirty_if_overlap_aabb_asm
+.globl enemy_mines_active
+.globl player_mines_active
 .globl player_position
 .globl set_stairs
 .globl exit_position
@@ -200,6 +202,34 @@ mark_overlap_dirty_entity_asm::
     pop de
     pop bc
     pop af
+ret
+
+;; ============================================================================
+;; mark_snake_interior_overlap_asm
+;;   Lightweight overlap dirty check for interior Snake body segments:
+;;   marks floor decor, player_dirty_after, and active mines dirty for a
+;;   TEntity's (last_x, last_y, width, height) rect while skipping stairs,
+;;   special rooms, objects, and enemy-to-enemy scans.
+;; Inputs: HL = TEntity ptr.
+;; Outputs: None.
+;; Preserves: HL, IX, IY (clobbers AF, BC, DE).
+;; ============================================================================
+mark_snake_interior_overlap_asm::
+    push hl
+    call _extract_last_aabb         ;; D=lx, E=lx+w, C=ly, B=ly+h, HL=orig+5
+    call _mark_floor_heal_aabb      ;; preserves BC, DE, HL, IX, IY
+    call _mark_player_dirty_aabb    ;; preserves BC, DE, IX, IY
+    ld a  , (enemy_mines_active)
+    ld hl , #player_mines_active
+    or (hl)
+    jr z  , _msio_done
+    push ix
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , bc
+    call mark_mines_dirty_if_overlap_aabb_asm
+    pop ix
+_msio_done:
+    pop hl
 ret
 
 ;; ============================================================================

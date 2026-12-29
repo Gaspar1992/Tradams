@@ -47,6 +47,9 @@ enemy_draw_y_cache: .ds 8
 .globl get_indexed_ptr_asm
 .globl check_sprite_draw
 .globl clean_last_position_entity
+.globl clean_last_position_vram_only_asm
+.globl mark_snake_interior_overlap_asm
+.globl snake_tail_slot
 .globl update_entity_position
 .globl ai_is_slot_hidden_asm
 .globl check_floor_decor_overlap_asm
@@ -152,10 +155,24 @@ _loop_clean_moved_e:
 _cme_do_clean:
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
+	call get_enemy_def_ptr_asm
+	push hl
+	pop ix								;; IX = all_defined_enemies[c]
 	push bc
 	push iy
 	pop hl
+	ld a  , 3(ix)
+	cp #ENEMY_SNAKE_BODY
+	jr nz , _cme_clean_full
+	ld a  , (snake_tail_slot)
+	cp c
+	jr z  , _cme_clean_full
+	call mark_snake_interior_overlap_asm
+	call clean_last_position_vram_only_asm
+	jr _cme_after_clean
+_cme_clean_full:
 	call clean_last_position_entity
+_cme_after_clean:
 	pop bc
 	push iy
 	pop hl
@@ -163,9 +180,6 @@ _cme_do_clean:
 	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
 	call ai_is_slot_hidden_asm
 	jp nz , _next_clean_moved_e
-	call get_enemy_def_ptr_asm
-	push hl
-	pop ix								;; IX = all_defined_enemies[c]
 	ld  a , 3(ix)
 	cp #ENEMY_BURROWER
 	jr nz , _cme_chk_flash

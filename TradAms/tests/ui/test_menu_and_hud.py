@@ -1406,3 +1406,55 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     assert read_heart_bar(6) == reference_heart_bar(11, 12)
 
 
+def test_boss_hp_bar_snake_direct_hp_changes_and_saturation_at_255(vm: TradAmsVM) -> None:
+    """Verify Snake boss HP bar reflects direct all_enemy_skills writes across 1..snake_tail_slot and saturates at 255."""
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_snake_boss_asm")
+
+    # Initial draw caches full HP (5 * 36 = 180)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_max_hp")) == 180
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 180
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+
+    # Cached Snake call skips _hdb_div_loop and runs fast (< 700 T)
+    div_loop_addr = vm.addr("_hdb_div_loop")
+    vm.cpu.set_breakpoint(div_loop_addr)
+    try:
+        t_cached = vm.call("hud_draw_boss_bar_asm", max_ticks=50_000)
+    finally:
+        vm.cpu.clear_breakpoint(div_loop_addr)
+    assert t_cached < 700, f"Expected fast Snake boss-bar early return, took {t_cached}T"
+
+    # Direct HP writes to individual slots 1..5 in all_enemy_skills (stride 8, +2 = HP)
+    skills_base = vm.addr("all_enemy_skills")
+    for slot, hp in ((1, 10), (2, 20), (3, 15), (4, 25), (5, 20)):
+        vm.write_u8(skills_base + slot * 8 + 2, hp)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 90  # 10+20+15+25+20 = 90 (50% of 180)
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 16
+
+    # Shrinking snake_tail_slot bounds the direct walk to 1..snake_tail_slot
+    vm.write_u8(vm.addr("snake_tail_slot"), 3)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 45  # 10+20+15 = 45 (25% of 180)
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 8
+
+    # Sum exceeding 255 must saturate at 255 (never wrap around 8-bit)
+    vm.write_u8(vm.addr("snake_tail_slot"), 5)
+    vm.write_u8(vm.addr("boss_bar_max_hp"), 255)
+    for slot in range(1, 6):
+        vm.write_u8(skills_base + slot * 8 + 2, 80)  # 5 * 80 = 400 -> must clamp to 255
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 255
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+
+    # snake_tail_slot == 0 yields 0 HP and 0 fill
+    vm.write_u8(vm.addr("snake_tail_slot"), 0)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0
+
+
+
