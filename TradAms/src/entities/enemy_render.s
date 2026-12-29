@@ -546,7 +546,12 @@ _ovl_hit:
 	ld (_ovl_exclude) , a
 	jr _ovl_skip_4
 _ovl_skip_0:
-	inc hl
+	ld a  , l
+	add #6
+	ld l  , a
+	jr nc , _ovl_adv_next
+	inc h
+	jr _ovl_adv_next
 _ovl_skip_1:
 	inc hl
 	inc hl
@@ -555,6 +560,7 @@ _ovl_skip_3:
 _ovl_skip_4:
 	inc hl
 	inc hl
+_ovl_adv_next:
 	sla c
 	srl b                       ;; Carry = next slot active, Z = (remaining B == 0)
 	jr c  , _ovl_check
@@ -706,11 +712,15 @@ ret
 ;; Clobbers: AF, BC, DE, HL, IX (preserves IY).
 ;;===============================================================================
 mark_enemies_dirty_if_overlap_aabb_asm::
+	ld a  , (dirty_groups)
+	and #0x04
+	jr z  , _med_no_excl
+	ld a  , (enemy_dirty_mask)
+_med_no_excl:
+	ld (_ovl_exclude) , a
 	ld de , (_ovl_ent_lx2)
 	ld hl , (_ovl_ent_ly)
 	ld (_ovl_ly) , hl
-	xor a
-	ld (_ovl_exclude) , a
 	call _scan_enemy_aabb_overlap_asm
 	jp _commit_enemy_dirty_mask_asm
 

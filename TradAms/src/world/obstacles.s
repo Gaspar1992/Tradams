@@ -534,14 +534,12 @@ ret
 
 ;; Input: IY = entity TEntity | Output: A = 1..8 (1-based colliding obstacle index) if collision, 0 otherwise (preserves BC, DE, HL, IX, IY)
 check_obstacle_collision_asm::
+	ld a  , (room_obstacles_count)
+	or a
+	ret z
 	push bc
 	push de
 	push hl
-	push ix
-	push iy
-	ld a  , (room_obstacles_count)
-	or a
-	jr z  , _obs_no_collision
 	ld b  , a
 	;; Precompute entity AABB: [D=x, E=x+w, _obs_y1=y, _obs_y2=y+h]
 	ld d  , 0(iy)
@@ -581,7 +579,14 @@ _loop_chk_obs:
 	jr z  , _obs_skip_4
 	jr _obs_collided
 _obs_skip_0:
-	inc hl
+	ld a  , l
+	add #6
+	ld l  , a
+	jr nc , _obs_next
+	inc h
+_obs_next:
+	djnz _loop_chk_obs
+	jr _obs_no_collision
 _obs_skip_1:
 	inc hl
 	inc hl
@@ -600,8 +605,6 @@ _obs_collided:
 	inc a
 	or a
 _obs_ret:
-	pop iy
-	pop ix
 	pop hl
 	pop de
 	pop bc

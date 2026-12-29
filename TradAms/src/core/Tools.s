@@ -182,6 +182,11 @@ mark_overlap_dirty_entity_asm::
     call _mark_floor_heal_aabb
     ;; 2. Player overlap (reads HL=orig+5, D, E, B, C; preserves BC, DE)
     call _mark_player_dirty_aabb
+    ;; 3-5. Stairs (bit 3), Special room (bit 0), Objects (bit 1)
+    ld a  , (dirty_groups)
+    and #0x0B
+    cp #0x0B
+    jr z  , _mode_skip_dgroups
     ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE)
     ld a  , (set_stairs)
     or a
@@ -190,6 +195,7 @@ mark_overlap_dirty_entity_asm::
     call mark_special_dirty_if_overlap_aabb_asm
     ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
     call mark_objects_dirty_if_overlap_aabb_asm
+_mode_skip_dgroups:
     ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
     call mark_enemies_dirty_if_overlap_aabb_asm
     ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
@@ -201,6 +207,39 @@ mark_overlap_dirty_entity_asm::
     pop bc
     pop af
 ret
+
+;; ============================================================================
+;; mark_overlap_dirty_aabb_asm
+;;   Lightweight overlap-dirtying fast-path for non-player rects whose AABB
+;;   bounds are already in registers, skipping _extract_last_aabb, player
+;;   self-clean pointer comparison, and full register saves.
+;; Inputs: D = lx, E = lx + w, C = ly, B = ly + h.
+;; Outputs: None.
+;; Clobbers: AF, BC, DE, HL, IX, IY.
+;; ============================================================================
+mark_overlap_dirty_aabb_asm::
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , bc
+    ;; 1. Floor decor (reads D, E, B, C; preserves BC, DE, HL)
+    call _mark_floor_heal_aabb
+    ;; 2. Player overlap (reads D, E, B, C; preserves BC, DE)
+    ld a  , (player_dirty_after)
+    or a
+    call z , _mpd_aabb_test
+    ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE)
+    ld a  , (set_stairs)
+    or a
+    call nz , _mark_stairs_dirty_aabb
+    ;; 4. Special room / spikes overlap (reads C=ly, B=ly+h; preserves BC, DE)
+    ld a  , (dirty_groups)
+    bit 0 , a
+    call z , mark_special_dirty_if_overlap_aabb_asm
+    ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_objects_dirty_if_overlap_aabb_asm
+    ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_enemies_dirty_if_overlap_aabb_asm
+    ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    jp mark_mines_dirty_if_overlap_aabb_asm
 
 ;; ============================================================================
 ;; clean_last_position_entity
@@ -495,6 +534,14 @@ _mark_floor_heal_aabb:
     cp  #0x7F
     ret z
 _mark_floor_heal_body:
+    ;; Band 1 (top): y in [44, 60) -> rects 0, 1, 6
+    ld  a , c
+    cp  #60
+    jr  nc , _mfh_band2
+    ld  a , #44
+    cp  b
+    jr  nc , _mfh_band2
+    ;; Rect 0: x=[6,10), y=[44,52)
     ld  a , #6
     cp  e
     jr  nc , _mfh_n0
@@ -511,6 +558,7 @@ _mark_floor_heal_body:
     or  #1
     ld  (floor_heal_needed) , a
 _mfh_n0:
+    ;; Rect 1: x=[70,74), y=[44,52)
     ld  a , #70
     cp  e
     jr  nc , _mfh_n1
@@ -527,38 +575,31 @@ _mfh_n0:
     or  #2
     ld  (floor_heal_needed) , a
 _mfh_n1:
-    ld  a , #6
+    ;; Rect 6: x=[39,40), y=[46,60)
+    ld  a , #39
     cp  e
-    jr  nc , _mfh_n2
+    jr  nc , _mfh_band2
     ld  a , d
-    cp  #10
-    jr  nc , _mfh_n2
-    ld  a , #170
+    cp  #40
+    jr  nc , _mfh_band2
+    ld  a , #46
     cp  b
-    jr  nc , _mfh_n2
+    jr  nc , _mfh_band2
     ld  a , c
-    cp  #178
-    jr  nc , _mfh_n2
+    cp  #60
+    jr  nc , _mfh_band2
     ld  a , (floor_heal_needed)
-    or  #4
+    or  #32
     ld  (floor_heal_needed) , a
-_mfh_n2:
-    ld  a , #70
-    cp  e
-    jr  nc , _mfh_n3
-    ld  a , d
-    cp  #74
-    jr  nc , _mfh_n3
-    ld  a , #170
+_mfh_band2:
+    ;; Band 2 (middle): y in [86, 114) -> rects 4, 5, 8
+    ld  a , c
+    cp  #114
+    jr  nc , _mfh_band3
+    ld  a , #86
     cp  b
-    jr  nc , _mfh_n3
-    ld  a , c
-    cp  #178
-    jr  nc , _mfh_n3
-    ld  a , (floor_heal_needed)
-    or  #8
-    ld  (floor_heal_needed) , a
-_mfh_n3:
+    jr  nc , _mfh_band3
+    ;; Rect 4: x=[10,20), y=[108,109)
     ld  a , #10
     cp  e
     jr  nc , _mfh_n4
@@ -575,6 +616,7 @@ _mfh_n3:
     or  #16
     ld  (floor_heal_needed) , a
 _mfh_n4:
+    ;; Rect 5: x=[60,70), y=[108,109)
     ld  a , #60
     cp  e
     jr  nc , _mfh_n5
@@ -591,54 +633,80 @@ _mfh_n4:
     or  #16
     ld  (floor_heal_needed) , a
 _mfh_n5:
-    ld  a , #39
-    cp  e
-    jr  nc , _mfh_n6
-    ld  a , d
-    cp  #40
-    jr  nc , _mfh_n6
-    ld  a , #46
-    cp  b
-    jr  nc , _mfh_n6
-    ld  a , c
-    cp  #60
-    jr  nc , _mfh_n6
-    ld  a , (floor_heal_needed)
-    or  #32
-    ld  (floor_heal_needed) , a
-_mfh_n6:
-    ld  a , #39
-    cp  e
-    jr  nc , _mfh_n7
-    ld  a , d
-    cp  #40
-    jr  nc , _mfh_n7
-    ld  a , #154
-    cp  b
-    jr  nc , _mfh_n7
-    ld  a , c
-    cp  #168
-    jr  nc , _mfh_n7
-    ld  a , (floor_heal_needed)
-    or  #32
-    ld  (floor_heal_needed) , a
-_mfh_n7:
+    ;; Rect 8: x=[35,45), y=[86,114)
     ld  a , #35
     cp  e
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , d
     cp  #45
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , #86
     cp  b
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , c
     cp  #114
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , (floor_heal_needed)
     or  #64
     ld  (floor_heal_needed) , a
-_mfh_n8:
+_mfh_band3:
+    ;; Band 3 (bottom): y in [154, 178) -> rects 2, 3, 7
+    ld  a , #154
+    cp  b
+    ret nc
+    ld  a , c
+    cp  #178
+    ret nc
+    ;; Rect 2: x=[6,10), y=[170,178)
+    ld  a , #6
+    cp  e
+    jr  nc , _mfh_n2
+    ld  a , d
+    cp  #10
+    jr  nc , _mfh_n2
+    ld  a , #170
+    cp  b
+    jr  nc , _mfh_n2
+    ld  a , c
+    cp  #178
+    jr  nc , _mfh_n2
+    ld  a , (floor_heal_needed)
+    or  #4
+    ld  (floor_heal_needed) , a
+_mfh_n2:
+    ;; Rect 3: x=[70,74), y=[170,178)
+    ld  a , #70
+    cp  e
+    jr  nc , _mfh_n3
+    ld  a , d
+    cp  #74
+    jr  nc , _mfh_n3
+    ld  a , #170
+    cp  b
+    jr  nc , _mfh_n3
+    ld  a , c
+    cp  #178
+    jr  nc , _mfh_n3
+    ld  a , (floor_heal_needed)
+    or  #8
+    ld  (floor_heal_needed) , a
+_mfh_n3:
+    ;; Rect 7: x=[39,40), y=[154,168)
+    ld  a , #39
+    cp  e
+    ret nc
+    ld  a , d
+    cp  #40
+    ret nc
+    ld  a , #154
+    cp  b
+    ret nc
+    ld  a , c
+    cp  #168
+    ret nc
+    ld  a , (floor_heal_needed)
+    or  #32
+    ld  (floor_heal_needed) , a
 ret
 ;;===============================================================================
 ;; FUNCTION POSITION_ENTITY
