@@ -127,6 +127,25 @@ _spi_done:
 ret
 
 ;; ============================================================================
+;; sfx_stop_asm
+;;   Schedules immediate Channel A silence on the next sfx_update_asm tick
+;;   by zeroing sfx_timer under DI/EI when an SFX is active.
+;; Inputs: None.
+;; Outputs: None.
+;; Preserves: BC, DE, HL, IX, IY (clobbers A).
+;; ============================================================================
+sfx_stop_asm::
+    di
+    ld a  , (sfx_active)
+    or a
+    jr z  , _ss_done
+    xor a
+    ld (sfx_timer) , a
+_ss_done:
+    ei
+ret
+
+;; ============================================================================
 ;; sfx_update_asm
 ;;   Advances the active Channel A sound effect by one tick, updating pitch
 ;;   sweep, noise period, mixer register 7, and volume decay. Forces Reg 8 = 0

@@ -179,6 +179,27 @@ def test_object_variants_discount_and_double_effect(vm: TradAmsVM) -> None:
     vm.call("use_object_asm", d=7, c=0, hl=vm.addr("all_position_objects"))
     assert vm.read_u8(vm.addr("player_skills") + 4) == dmg_before + 2
 
+    # OVAR_DOUBLE_EFFECT also doubles negative fire-rate cooldown deltas
+    # (more_frrt -3 -> -6, turbo_bus -4 -> -8, zerowait_bus -5 -> -10, sync_crystal -4 -> -8)
+    frrt_addr = vm.addr("player_skills") + 5
+    pos_hl = vm.addr("all_position_objects")
+    for obj_id, expected_drop in ((8, 6), (18, 8), (30, 10), (37, 8)):
+        vm.call("reset_objects_asm")
+        vm.write_u8(frrt_addr, 20)
+        vm.write_u8(vm.addr("object_room_variant"), 0x01)  # OVAR_DOUBLE_EFFECT
+        vm.call("set_object_screen_asm", d=obj_id, bc=(92 << 8) | 22)
+        vm.call("use_object_asm", d=obj_id, c=0, hl=pos_hl)
+        assert vm.read_u8(frrt_addr) == 20 - expected_drop
+
+    # Doubled negative deltas must clamp safely to minimum cooldown 2 (both underflow and < 2)
+    for start_cd, obj_id in ((8, 30), (7, 8)):
+        vm.call("reset_objects_asm")
+        vm.write_u8(frrt_addr, start_cd)
+        vm.write_u8(vm.addr("object_room_variant"), 0x01)  # OVAR_DOUBLE_EFFECT
+        vm.call("set_object_screen_asm", d=obj_id, bc=(92 << 8) | 22)
+        vm.call("use_object_asm", d=obj_id, c=0, hl=pos_hl)
+        assert vm.read_u8(frrt_addr) == 2
+
 
 def test_rebuild_active_enemies_tracks_count(vm: TradAmsVM) -> None:
     """Verify rebuild_active_enemies_asm updates active_enemy_count when enemies are added/removed."""
@@ -1390,18 +1411,17 @@ def test_active_enemy_mask_sparse_slots_self_exclude_midframe_death_and_knockbac
     assert vm.read_u8(vm.addr("active_enemy_count")) == 3
 
     # Touching edges around slot 5 (40..44, 100..116) must NOT overlap; 1-unit overlap MUST hit
-    probe = 0x9000
     for px, py in ((36, 100), (44, 100), (40, 84), (40, 116)):
         vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
-        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        vm.set_overlap_aabb(px, 4, py, 16)
+        vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
         assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0, f"touching edge ({px},{py}) should not hit"
 
     # Both ey > _ovl_ly (probe above) and ey <= _ovl_ly (probe below) must hit slot 5 only
     for px, py in ((40, 92), (40, 108)):
         vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
-        vm.write_entity(probe, x=px, w=4, y=py, h=16, lx=px, ly=py)
-        vm.call("mark_enemies_dirty_if_overlap_asm", hl=probe)
+        vm.set_overlap_aabb(px, 4, py, 16)
+        vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
         assert vm.read_u8(vm.addr("enemy_dirty_mask")) == (1 << 5)
 
     # 2. Single active enemy excluded via _ovl_exclude exits immediately without entering slot loop
