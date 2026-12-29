@@ -33,7 +33,6 @@ _ovl_exclude: .db #0
 enemy_draw_y_cache: .ds 8
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
-.globl collision_entities_asm
 .globl enemy_hidden_mask
 .globl burrower_hidden
 .globl dirty_groups
@@ -183,25 +182,17 @@ _cme_chk_flash:
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
-	jr z  , _cme_chk_player
+	jr z  , _cme_chk_snake
 	and #0xBF
 	jr nz , _cme_defer_masked
 	ld  a , 3(ix)
 	cp #ENEMY_OVERLORD
-	jr z  , _cme_chk_player
+	jr z  , _cme_chk_snake
 	cp #ENEMY_BURROWER
-	jr z  , _cme_chk_player
+	jr z  , _cme_chk_snake
 	cp #ENEMY_JUMPER
 	jr nz , _cme_defer_masked
-_cme_chk_player:
-	push ix
-	push iy
-	ld ix , #player_position
-	call collision_entities_asm
-	pop iy
-	pop ix
-	or a
-	jr nz , _cme_defer_masked
+_cme_chk_snake:
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
 	jr z  , _cme_defer_masked
@@ -422,17 +413,8 @@ _draw_sorted_sprite_e:
 	ex de , hl
 _dse_fallback_chk:
 	call check_floor_decor_overlap_asm
-	jr z  , _dse_chk_player
+	jr z  , _dse_chk_snake
 	and #0xBF
-	jr nz , _use_masked_e
-_dse_chk_player:
-	push ix
-	push iy
-	ld ix , #player_position
-	call collision_entities_asm
-	pop iy
-	pop ix
-	or a
 	jr nz , _use_masked_e
 	ld a  , 3(ix)
 	cp #ENEMY_OVERLORD

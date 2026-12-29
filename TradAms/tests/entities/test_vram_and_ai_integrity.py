@@ -1031,7 +1031,7 @@ def test_floor_art_fast_helpers_and_width6_blitter_vram_integrity(vm: TradAmsVM)
 
     src = Path(__file__).resolve().parents[2] / "src" / "world" / "floor_art.s"
     text = src.read_text(encoding="utf-8")
-    assert "fast_get_screen_ptr_asm" in text
+    assert "draw_solid_box_at_asm" in text
     assert "draw_sprite_at_asm" in text
     assert "cpct_getScreenPtr_asm" not in text
     assert "cpct_drawSprite_asm" not in text
