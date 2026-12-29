@@ -22,7 +22,7 @@ const latest = allReleases[0];
     src="https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js"
     integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS"
     crossorigin="anonymous"
-    defer
+    async
     is:inline
   ></script>
 
@@ -2458,11 +2458,32 @@ const latest = allReleases[0];
 
     let isBooting = false;
     let scriptLoadPromise: Promise<boolean> | null = null;
+    let baseRvmScriptState: 'pending' | 'loaded' | 'error' = 'pending';
     let activeRecovery: RecoveryState | null = null;
     let activeBootPhaseKey: TranslationKey | null = null;
 
     function getRvmPlayer(): RvmPlayerFn | undefined {
       return (window as Window & { rvmPlayer_cpc6128?: RvmPlayerFn }).rvmPlayer_cpc6128;
+    }
+
+    const initialRvmScript = document.getElementById('rvmplayer-script') as HTMLScriptElement | null;
+    if (typeof getRvmPlayer() === 'function') {
+      baseRvmScriptState = 'loaded';
+    } else if (initialRvmScript) {
+      initialRvmScript.addEventListener(
+        'load',
+        () => {
+          baseRvmScriptState = typeof getRvmPlayer() === 'function' ? 'loaded' : 'error';
+        },
+        { once: true },
+      );
+      initialRvmScript.addEventListener(
+        'error',
+        () => {
+          baseRvmScriptState = 'error';
+        },
+        { once: true },
+      );
     }
 
     const WARP_FRAMES = 50 * 8;
@@ -3729,8 +3750,26 @@ const latest = allReleases[0];
       }
     }
 
+    const SETTLED_SCRIPT_GRACE_MS = 100;
+
+    function hasCompletedResourceTimingEntry(url: string): boolean {
+      if (!url || typeof performance === 'undefined' || typeof performance.getEntriesByName !== 'function') {
+        return false;
+      }
+      try {
+        const entries = performance.getEntriesByName(url, 'resource');
+        return entries.some((entry) => {
+          const responseEnd = (entry as PerformanceResourceTiming).responseEnd;
+          return typeof responseEnd !== 'number' || responseEnd > 0;
+        });
+      } catch {
+        return false;
+      }
+    }
+
     function ensureRvmPlayerLoaded(timeoutMs = NETWORK_TIMEOUT_MS): Promise<boolean> {
       if (typeof getRvmPlayer() === 'function') {
+        baseRvmScriptState = 'loaded';
         return Promise.resolve(true);
       }
       if (scriptLoadPromise) {
@@ -3742,48 +3781,123 @@ const latest = allReleases[0];
       if (!src) {
         return Promise.resolve(false);
       }
+      const resolvedSrc = baseScript?.src || src;
       const integrity = baseScript?.getAttribute('integrity') ?? '';
       const crossorigin = baseScript?.getAttribute('crossorigin') ?? 'anonymous';
 
       scriptLoadPromise = new Promise<boolean>((resolve) => {
-        document.querySelectorAll('script[data-rvm-retry="1"]').forEach((el) => el.remove());
-
-        const script = document.createElement('script');
-        script.dataset.rvmRetry = '1';
-        script.src = src;
-        script.async = true;
-        if (integrity) {
-          script.integrity = integrity;
-        }
-        script.crossOrigin = crossorigin || 'anonymous';
-
+        const deadline = Date.now() + timeoutMs;
         let settled = false;
-        const finish = (ok: boolean, removeScript: boolean) => {
+
+        const finish = (ok: boolean) => {
           if (settled) return;
           settled = true;
-          window.clearTimeout(timerId);
-          script.onload = null;
-          script.onerror = null;
-          if (removeScript) {
-            script.remove();
-          }
           scriptLoadPromise = null;
           resolve(ok);
         };
 
-        const timerId = window.setTimeout(() => {
-          finish(false, true);
-        }, timeoutMs);
+        const injectRetryScript = () => {
+          if (settled) return;
+          if (typeof getRvmPlayer() === 'function') {
+            baseRvmScriptState = 'loaded';
+            finish(true);
+            return;
+          }
 
-        script.onload = () => {
-          const loaded = typeof getRvmPlayer() === 'function';
-          finish(loaded, !loaded);
-        };
-        script.onerror = () => {
-          finish(false, true);
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 0) {
+            finish(false);
+            return;
+          }
+
+          document.querySelectorAll('script[data-rvm-retry="1"]').forEach((el) => el.remove());
+
+          const script = document.createElement('script');
+          script.dataset.rvmRetry = '1';
+          script.src = src;
+          script.async = true;
+          if (integrity) {
+            script.integrity = integrity;
+          }
+          script.crossOrigin = crossorigin || 'anonymous';
+
+          const cleanupRetry = (ok: boolean, removeScript: boolean) => {
+            window.clearTimeout(retryTimerId);
+            script.onload = null;
+            script.onerror = null;
+            if (removeScript) {
+              script.remove();
+            }
+            finish(ok);
+          };
+
+          const retryTimerId = window.setTimeout(() => {
+            cleanupRetry(false, true);
+          }, remainingMs);
+
+          script.onload = () => {
+            const loaded = typeof getRvmPlayer() === 'function';
+            cleanupRetry(loaded, !loaded);
+          };
+          script.onerror = () => {
+            cleanupRetry(false, true);
+          };
+
+          document.head.appendChild(script);
         };
 
-        document.head.appendChild(script);
+        if (!baseScript || baseRvmScriptState !== 'pending') {
+          injectRetryScript();
+          return;
+        }
+
+        const alreadyCompletedFetch =
+          hasCompletedResourceTimingEntry(resolvedSrc) ||
+          (resolvedSrc !== src && hasCompletedResourceTimingEntry(src));
+        const waitMs = alreadyCompletedFetch
+          ? Math.min(timeoutMs, SETTLED_SCRIPT_GRACE_MS)
+          : timeoutMs;
+
+        const cleanupBaseListeners = () => {
+          window.clearTimeout(baseTimerId);
+          baseScript.removeEventListener('load', onBaseLoad);
+          baseScript.removeEventListener('error', onBaseError);
+        };
+
+        const onBaseLoad = () => {
+          cleanupBaseListeners();
+          if (typeof getRvmPlayer() === 'function') {
+            baseRvmScriptState = 'loaded';
+            finish(true);
+            return;
+          }
+          baseRvmScriptState = 'error';
+          injectRetryScript();
+        };
+
+        const onBaseError = () => {
+          cleanupBaseListeners();
+          baseRvmScriptState = 'error';
+          injectRetryScript();
+        };
+
+        const baseTimerId = window.setTimeout(() => {
+          cleanupBaseListeners();
+          if (typeof getRvmPlayer() === 'function') {
+            baseRvmScriptState = 'loaded';
+            finish(true);
+            return;
+          }
+          baseRvmScriptState = 'error';
+          if (alreadyCompletedFetch) {
+            injectRetryScript();
+          } else {
+            finish(false);
+          }
+        }, waitMs);
+
+        baseScript.addEventListener('load', onBaseLoad, { once: true });
+        baseScript.addEventListener('error', onBaseError, { once: true });
       });
 
       return scriptLoadPromise;
