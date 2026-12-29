@@ -1338,6 +1338,7 @@ def test_for_each_active_enemy_sparse_slots_empty_and_dirty_rebuild(vm: TradAmsV
     vm.call("rebuild_active_enemies_asm")
     assert vm.read_u8(vm.addr("active_enemy_count")) == 2
     assert list(vm.read_bytes(vm.addr("active_enemy_list"), 2)) == [3, 7]
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0x80
 
     # mine_check_enemy_contact_asm hits both sparse slots and misses elsewhere, preserving IY
     vm.write_entity(probe, x=52, w=2, y=120, h=8)
@@ -1386,6 +1387,110 @@ def test_for_each_active_enemy_sparse_slots_empty_and_dirty_rebuild(vm: TradAmsV
     assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
     assert vm.read_u8(vm.addr("active_enemy_count")) == 3
     assert list(vm.read_bytes(vm.addr("active_enemy_list"), 3)) == [3, 5, 7]
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0x80
+
+
+def test_solid_enemy_mask_lifecycle_and_inlined_aabb_ceilings(vm: TradAmsVM) -> None:
+    """Verify solid_enemy_mask across reset/spawn/kill/dirty rebuild, strict AABB edges,
+    fast non-solid early exit, and T-state ceilings on mine_check_enemy_contact_asm and
+    check_solid_enemy_collision_asm."""
+    def_base = vm.addr("all_defined_enemies")
+    probe = 0x9000
+
+    # 1. Reset clears solid_enemy_mask
+    vm.call("reset_enemies_room_asm")
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0
+
+    # 2. Spawn 8 non-solid enemies (Robots/Chargers/Moles) -> solid_enemy_mask == 0,
+    #    rebuild_active_enemies_asm preserves BC/DE/HL/IX/IY
+    non_solid_types = [1, 8, 9, 10, 11, 1, 8, 9]
+    for i, etype in enumerate(non_solid_types):
+        vm.write_bytes(def_base + i * 5, [1, 0, 0, etype, 0])
+        vm.call("get_enemy_position", c=i)
+        vm.write_entity(vm.cpu.hl, x=10 + i * 8, w=4, y=60, h=16)
+
+    vm.call(
+        "rebuild_active_enemies_asm",
+        bc=0x1234,
+        de=0x5678,
+        hl=0x9ABC,
+        ix=0xA1B2,
+        iy=probe,
+    )
+    assert vm.cpu.a == 8 and (vm.cpu.f & 0x40) == 0
+    assert vm.cpu.bc == 0x1234
+    assert vm.cpu.de == 0x5678
+    assert vm.cpu.hl == 0x9ABC
+    assert vm.cpu.ix == 0xA1B2
+    assert vm.cpu.iy == probe
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0xFF
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0x00
+
+    # 3. Fast early exit when only non-solid enemies are active (< 180 T vs ~3,661 T baseline)
+    vm.write_entity(probe, x=40, w=4, y=140, h=16)
+    t_solid_early = vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+    assert t_solid_early < 180, (
+        f"check_solid_enemy_collision_asm did not early-exit with solid_enemy_mask == 0: {t_solid_early}T"
+    )
+
+    # 4. Inlined mine_check_enemy_contact_asm T-state ceiling across 8 active enemies (miss)
+    t_mine_8 = vm.call("mine_check_enemy_contact_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+    assert t_mine_8 < 1600, (
+        f"mine_check_enemy_contact_asm regressed across 8 active enemies: {t_mine_8}T"
+    )
+
+    # 5. Dirty rebuild via check_solid_enemy_collision_asm: spawn Turret (slot 2) & Bomber (slot 6)
+    vm.write_bytes(def_base + 2 * 5, [1, 0, 0, 2, 0])  # Turret (EFLAG_SOLID)
+    vm.write_bytes(def_base + 6 * 5, [1, 0, 0, 0, 0])  # Bomber (EFLAG_SOLID)
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+
+    # Miss against 2 solid + 6 non-solid enemies triggers dirty rebuild and stays under ceiling
+    vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0x44
+
+    t_solid_2 = vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+    assert t_solid_2 < 1200, (
+        f"check_solid_enemy_collision_asm regressed with 2 solid + 6 non-solid enemies: {t_solid_2}T"
+    )
+
+    # 6. Kill slot 2 (Turret) and dirty rebuild -> solid_enemy_mask drops to 0x40 (slot 6 only)
+    vm.write_u8(def_base + 2 * 5, 0)
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+    vm.call("get_enemy_position", c=2)
+    vm.write_entity(probe, x=vm.read_u8(vm.cpu.hl), w=4, y=vm.read_u8(vm.cpu.hl + 3), h=16)
+    vm.call("check_solid_enemy_collision_asm", iy=probe)
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0x40
+
+    # 7. Exact strict unsigned 4-edge AABB semantics against remaining solid slot 6 at (40, 120, 4x16)
+    vm.call("get_enemy_position", c=6)
+    vm.write_entity(vm.cpu.hl, x=40, w=4, y=120, h=16)
+    for fn in ("mine_check_enemy_contact_asm", "check_solid_enemy_collision_asm"):
+        # Touching each edge without overlap -> miss (A == 0, Z)
+        for tx, ty in ((36, 120), (44, 120), (40, 104), (40, 136)):
+            vm.write_entity(probe, x=tx, w=4, y=ty, h=16)
+            vm.call(fn, iy=probe)
+            assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0 and vm.cpu.iy == probe, (
+                f"{fn} falsely collided on touching edge ({tx}, {ty})"
+            )
+        # Overlapping by 1 unit on each side -> hit (A == 1, NZ)
+        for tx, ty in ((37, 120), (43, 120), (40, 105), (40, 135)):
+            vm.write_entity(probe, x=tx, w=4, y=ty, h=16)
+            vm.call(fn, iy=probe)
+            assert vm.cpu.a == 1 and (vm.cpu.f & 0x40) == 0 and vm.cpu.iy == probe, (
+                f"{fn} missed 1-unit overlap at ({tx}, {ty})"
+            )
+
+    # 8. Kill remaining solid slot 6 -> solid_enemy_mask returns to 0x00
+    vm.write_u8(def_base + 6 * 5, 0)
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+    vm.call("ensure_active_enemies_asm")
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0x00
 def test_active_enemy_mask_sparse_slots_self_exclude_midframe_death_and_knockback_revert(
     vm: TradAmsVM,
 ) -> None:

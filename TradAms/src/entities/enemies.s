@@ -122,6 +122,7 @@ defineEnemy h
 active_enemy_count:: .db #0
 active_enemy_list::  .ds 8
 active_enemy_mask::  .db #0
+solid_enemy_mask::   .db #0
 active_enemies_dirty:: .db #1
 
 enemy_ai_tick::       .db #0
@@ -828,6 +829,7 @@ _loop_reset_ai_mod:
 	ld (enemy_masked_draw_mask) , a
 	ld (active_enemy_count) , a
 	ld (active_enemy_mask) , a
+	ld (solid_enemy_mask) , a
 	ld a  , #1
 	ld (active_enemies_dirty) , a
 ret
@@ -848,12 +850,13 @@ ret
 ;;===============================================================================
 ;; FUNCTION REBUILD_ACTIVE_ENEMIES_ASM
 ;; Scans all_defined_enemies once and populates active_enemy_list,
-;; active_enemy_count, and active_enemy_mask.
+;; active_enemy_count, active_enemy_mask, and solid_enemy_mask.
 ;; Output: A = active_enemy_count (Z flag set if 0). Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 rebuild_active_enemies_asm::
 	xor a
 	ld (active_enemies_dirty) , a
+	ld (solid_enemy_mask) , a
 	push bc
 	push de
 	push hl
@@ -869,6 +872,28 @@ _loop_rae:
 	sub b								;; A = slot index (0..7)
 	ld (de) , a
 	inc de
+	;; Set matching bit in solid_enemy_mask if archetype has EFLAG_SOLID (bit 1)
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)						;; A = enemy type
+	add a
+	add a
+	add a								;; A = type * 8
+	ld hl , #ENEMY_ARCHETYPES + 4
+	call get_indexed_ptr_asm			;; HL = &ENEMY_ARCHETYPES[type].flags (preserves BC, DE)
+	bit 1 , (hl)						;; EFLAG_SOLID
+	jr z  , _rae_not_solid
+	ld a  , #max_enemies_by_room
+	sub b								;; A = slot index (0..7)
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm			;; HL = &ENEMY_BIT_MASKS[slot]
+	ld a  , (solid_enemy_mask)
+	or (hl)
+	ld (solid_enemy_mask) , a
+_rae_not_solid:
+	pop hl
 	scf									;; Carry = 1 for active slot
 _next_rae:
 	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
