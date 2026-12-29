@@ -4836,7 +4836,7 @@ const latest = allReleases[0];
     let lastFocusedBeforeGuide: HTMLElement | null = null;
     let activeGuideTab: 'items' | 'bosses' | 'hud' = 'items';
 
-    bindGuideFilterController({
+    const guideFilterController = bindGuideFilterController({
       searchInput: guideSearchInput,
       filterChips: guideFilterChips,
       itemCards: guideItemCards,
@@ -4844,7 +4844,9 @@ const latest = allReleases[0];
       emptyStateEl: guideEmptyEl,
       resetBtn: guideResetBtn,
       chipDatasetKey: 'guideFilter',
+      formatStatus: (visible, total) => tr('guide.resultsStatus', { visible, total }),
     });
+    guideFilterController.applyFilters();
 
     function switchGuideTab(nextTab: 'items' | 'bosses' | 'hud', focusTab = false) {
       activeGuideTab = nextTab;
@@ -5649,7 +5651,7 @@ const latest = allReleases[0];
       syncFullscreenState();
       syncCrtUi(displayConfig.crtEnabled);
       syncOfflineIndicator();
-      applyGuideFilters();
+      guideFilterController.applyFilters();
       syncGuidePauseIndicator();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
