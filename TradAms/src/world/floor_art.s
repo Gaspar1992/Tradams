@@ -39,6 +39,7 @@
 .globl set_stairs
 .globl actual_room
 .globl all_defined_enemies
+.globl burrower_hidden
 
 ;;===============================================================================
 ;; MOTHERBOARD 2.5D FLOOR ART (DROP-SHADOWS, PCB TRACES & ROOM EMBLEMS)
@@ -162,20 +163,30 @@ redraw_room_floor_art_asm::
 	or a
 	ret z
 	ld (hl) , #0
-	;; Suppress center-emblem (bit 6) heals while Overlord patrols over it
+	;; Suppress center-emblem (bit 6) heals while a 12x48 boss is active and visible
 	bit 6 , a
 	jr z  , _rrfa_mask_ok
 	ld c  , a
 	ld a  , (all_defined_enemies)
 	or a
-	ld a  , c
-	jr z  , _rrfa_mask_ok
+	jr z  , _rrfa_restore_c
 	ld a  , (all_defined_enemies + 3)
 	cp #ENEMY_OVERLORD
+	jr z  , _rrfa_suppress_emblem
+	cp #ENEMY_JUMPER
+	jr z  , _rrfa_suppress_emblem
+	cp #ENEMY_BURROWER
+	jr nz , _rrfa_restore_c
+	ld a  , (burrower_hidden)
+	or a
+	jr nz , _rrfa_restore_c
+_rrfa_suppress_emblem:
 	ld a  , c
-	jr nz , _rrfa_mask_ok
 	and #0xBF
 	ret z
+	jr _rrfa_mask_ok
+_rrfa_restore_c:
+	ld a  , c
 _rrfa_mask_ok:
 	ld (floor_heal_cur) , a
 	ld hl , #dirty_groups
@@ -252,32 +263,28 @@ _fa_corner_tl_top:
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TL
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_corner_tr_top:
 	ld c  , #70
 	ld b  , #44
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TR
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_corner_bl:
 	ld c  , #6
 	ld b  , #170
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TL
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_corner_br:
 	ld c  , #70
 	ld b  , #170
 	ld e  , #4
 	ld d  , #8
 	ld hl , #PCB_CORNER_TR
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_traces_h:
 	ld c  , #10
 	ld b  , #108
@@ -320,24 +327,21 @@ _fa_emblem:
 	ld e  , #6
 	ld d  , #12
 	ld hl , #EMBLEM_CPU_SOCKET
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_object:
 	ld c  , #39
 	ld b  , #88
 	ld e  , #6
 	ld d  , #6
 	ld hl , #EMBLEM_PEDESTAL
-	call _dr_spr
-ret
+	jp _dr_spr
 _fa_boss:
 	ld c  , #38
 	ld b  , #100
 	ld e  , #4
 	ld d  , #12
 	ld hl , #EMBLEM_BOSS_SKULL
-	call _dr_spr
-ret
+	jp _dr_spr
 
 _dr_spr:
 	jp draw_sprite_at_asm
