@@ -2359,7 +2359,6 @@ const latest = allReleases[0];
     } from '../utils/emulatorBoot';
     import {
       captureWebGLScreenshot,
-      withPreservedWebGLDrawingBuffer,
     } from '../utils/screenshotCapture';
     import {
       LOCALE_CHANGE_EVENT,
@@ -2374,7 +2373,7 @@ const latest = allReleases[0];
       app?: { gl?: WebGLRenderingContext | WebGL2RenderingContext | null };
       audioContext?: AudioContext;
       port?: MessagePort;
-      render?: () => void;
+      render?: (...args: unknown[]) => unknown;
       initAudio?: () => void;
     }
 
@@ -2543,6 +2542,7 @@ const latest = allReleases[0];
     const screenshotToastTextEl = document.getElementById('screenshot-toast-text') as HTMLElement | null;
     let screenshotToastTimer: number | undefined;
     let isCapturingScreenshot = false;
+    let activeScreenshotAbortController: AbortController | null = null;
     let pauseReleaseTimer: number | undefined;
     let lastFullscreenState = Boolean(document.fullscreenElement);
 
@@ -3568,6 +3568,10 @@ const latest = allReleases[0];
     });
 
     function teardownEmulator() {
+      if (activeScreenshotAbortController) {
+        activeScreenshotAbortController.abort();
+        activeScreenshotAbortController = null;
+      }
       clearAutoPauseState();
       setSessionActive(false);
       stopObservingScreen();
@@ -4022,7 +4026,7 @@ const latest = allReleases[0];
           activeRecovery = null;
           displayPreferenceAppliedForSession = false;
           try {
-            withPreservedWebGLDrawingBuffer(() => launchRvmSession(rvmPlayer, diskCheck.diskUrl));
+            launchRvmSession(rvmPlayer, diskCheck.diskUrl);
           } catch (blobErr) {
             if (!diskCheck.isBlobUrl) {
               throw blobErr;
@@ -4030,7 +4034,7 @@ const latest = allReleases[0];
             // Fall back to the original disk URL if RVMPlayer rejects a blob: URL.
             teardownEmulator();
             diskBlobCache.invalidate(dskUrl);
-            withPreservedWebGLDrawingBuffer(() => launchRvmSession(rvmPlayer, dskUrl));
+            launchRvmSession(rvmPlayer, dskUrl);
           }
         } catch {
           teardownEmulator();
@@ -4399,11 +4403,17 @@ const latest = allReleases[0];
       }
 
       isCapturingScreenshot = true;
+      const abortController = new AbortController();
+      activeScreenshotAbortController = abortController;
       try {
         const result = await captureWebGLScreenshot({
           canvas,
           controller: activeController,
+          signal: abortController.signal,
         });
+        if (abortController.signal.aborted) {
+          return;
+        }
         if (result.ok) {
           const msg = result.copiedToClipboard
             ? tr('screenshot.savedClipboard', { filename: result.filename })
@@ -4416,6 +4426,9 @@ const latest = allReleases[0];
           announce(msg);
         }
       } finally {
+        if (activeScreenshotAbortController === abortController) {
+          activeScreenshotAbortController = null;
+        }
         isCapturingScreenshot = false;
         focusEmulatorCanvas();
       }

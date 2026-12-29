@@ -27,7 +27,7 @@ describe('emulator toolbar and fullscreen controls', () => {
     assert.match(source, /<kbd>F12<\/kbd>\s*—\s*Capturar pantalla \(PNG\)/, 'Expected F12 row in CONTROLES card');
   });
 
-  it('renders screenshot toolbar button, status toast, WebGL buffer preservation, and F12 shortcut', () => {
+  it('renders screenshot toolbar button, status toast, one-shot screenshot capture without WebGL buffer preservation, and F12 shortcut', () => {
     const source = readFileSync(indexAstroPath, 'utf8');
 
     assert.match(source, /id="btn-screenshot"/, 'Expected #btn-screenshot button in toolbar');
@@ -37,7 +37,11 @@ describe('emulator toolbar and fullscreen controls', () => {
       /id="screenshot-toast"[^>]*role="status"[^>]*aria-live="polite"/,
       'Expected #screenshot-toast live status banner',
     );
-    assert.match(source, /withPreservedWebGLDrawingBuffer/, 'Expected WebGL buffer preservation in bootEmulator');
+    assert.doesNotMatch(
+      source,
+      /withPreservedWebGLDrawingBuffer/,
+      'Expected bootEmulator not to force preserveDrawingBuffer via withPreservedWebGLDrawingBuffer',
+    );
     assert.match(source, /captureWebGLScreenshot/, 'Expected captureWebGLScreenshot usage');
     assert.match(source, /e\.key === 'F12'/, 'Expected F12 capture-phase keyboard shortcut');
   });
