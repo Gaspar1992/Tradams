@@ -156,4 +156,82 @@ describe('emulator toolbar and fullscreen controls', () => {
       'Expected Spanish label for auto-pause toggle in ControlsModal.astro',
     );
   });
+
+  it('guards F12 screenshot capture against non-null fullscreen stageEl and screenEl', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(
+      source,
+      /const fullscreenEl = document\.fullscreenElement;\s*const isEmulatorFullscreen =\s*fullscreenEl != null && \(fullscreenEl === stageEl \|\| fullscreenEl === screenEl\);\s*if \(\s*e\.key === 'F12' &&\s*!e\.shiftKey &&\s*!restartDialog\?\.open &&\s*\(isEmulatorStageFocused\(e\.target\) \|\| isEmulatorFullscreen\)\s*\)/,
+      'Expected F12 capture-phase guard to check non-null document.fullscreenElement against both stageEl and screenEl while preserving shift/dialog guards',
+    );
+  });
+
+  it('removes backdrop-filter from .exit-fullscreen-btn while keeping readable opacity and dialog backdrop blur', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const exitFullscreenBtnRule = source.match(/\.exit-fullscreen-btn\s*\{[^}]*\}/);
+    assert.ok(exitFullscreenBtnRule, 'Expected .exit-fullscreen-btn CSS rule');
+    assert.doesNotMatch(
+      exitFullscreenBtnRule[0],
+      /backdrop-filter/i,
+      'Expected .exit-fullscreen-btn not to apply backdrop-filter blur over the WebGL canvas',
+    );
+    assert.match(
+      exitFullscreenBtnRule[0],
+      /background:\s*rgba\(5,\s*10,\s*7,\s*0\.88\);/,
+      'Expected .exit-fullscreen-btn to use higher-opacity background rgba(5, 10, 7, 0.88)',
+    );
+    assert.match(
+      source,
+      /\.restart-dialog::backdrop\s*\{[^}]*backdrop-filter:\s*blur\(2px\);/s,
+      'Expected .restart-dialog::backdrop blur to remain intact',
+    );
+  });
+
+  it('routes #btn-pause synthetic events through syntheticEvents and preserves pauseReleaseTimer cancellation', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const syntheticEventsIdx = source.indexOf('const syntheticEvents = new WeakSet<Event>();');
+    const dispatchHelperIdx = source.indexOf('function dispatchEmulatorKey(');
+    const btnPauseIdx = source.indexOf("btnPause?.addEventListener('click',");
+
+    assert.ok(syntheticEventsIdx !== -1, 'Expected syntheticEvents declaration');
+    assert.ok(dispatchHelperIdx !== -1, 'Expected dispatchEmulatorKey helper');
+    assert.ok(btnPauseIdx !== -1, 'Expected btnPause click listener');
+    assert.ok(
+      syntheticEventsIdx < btnPauseIdx,
+      'Expected syntheticEvents to be declared before btnPause click listener',
+    );
+    assert.ok(
+      dispatchHelperIdx < btnPauseIdx,
+      'Expected dispatchEmulatorKey to be declared before btnPause click listener',
+    );
+
+    const dispatchHelperBlock = source.match(
+      /function dispatchEmulatorKey\([^)]*\)\s*\{[\s\S]*?syntheticEvents\.add\(event\);[\s\S]*?\.dispatchEvent\(event\);\s*\}/,
+    );
+    assert.ok(
+      dispatchHelperBlock,
+      'Expected dispatchEmulatorKey to register events in syntheticEvents before dispatch',
+    );
+
+    const btnPauseBlock = source.match(/btnPause\?\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n\s*\}\);/);
+    assert.ok(btnPauseBlock, 'Expected btnPause click handler block');
+    assert.match(
+      btnPauseBlock[0],
+      /if \(pauseReleaseTimer !== undefined\)\s*\{\s*window\.clearTimeout\(pauseReleaseTimer\);\s*\}/,
+      'Expected btnPause to cancel pending pauseReleaseTimer on rapid clicks',
+    );
+    assert.match(
+      btnPauseBlock[0],
+      /dispatchEmulatorKey\('keydown',\s*CPC_KEYS\.p\);/,
+      'Expected btnPause to dispatch keydown CPC_KEYS.p via dispatchEmulatorKey',
+    );
+    assert.match(
+      btnPauseBlock[0],
+      /dispatchEmulatorKey\('keyup',\s*CPC_KEYS\.p\);/,
+      'Expected btnPause to dispatch delayed keyup CPC_KEYS.p via dispatchEmulatorKey',
+    );
+  });
 });
