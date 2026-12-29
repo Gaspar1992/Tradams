@@ -1695,7 +1695,11 @@ describe('touch layout preference serialization and panel application', () => {
 
 describe('pad geometry caching, D-pad click suppression, and overlay blur removal', () => {
   it('measures D-pad bounds once across pointerdown + 5 pointermoves and suppresses trailing click', () => {
-    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const harness = createGamepadHarness({
+      clickReleaseDelayMs: 15,
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      dpad: { accessible: true, rect: { left: 100, top: 100, width: 120, height: 120 } },
+    });
     const { dpad, dirButtons } = harness;
 
     let rectReads = 0;
@@ -1728,7 +1732,10 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
   });
 
   it('measures aim pad bounds once across pointerdown + 5 pointermoves', () => {
-    const harness = createTwinStickHarness();
+    const harness = createGamepadHarness({
+      dpad: { rect: { left: 0, top: 0, width: 120, height: 120 } },
+      aimPad: { rect: { left: 260, top: 100, width: 120, height: 120 } },
+    });
     const { aimPad } = harness;
 
     let rectReads = 0;
@@ -1751,7 +1758,10 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
   });
 
   it('clears cached pad rects on pointerup, pointercancel, lostpointercapture, releaseAllKeys, resize, and orientationchange', () => {
-    const harness = createTwinStickHarness();
+    const harness = createGamepadHarness({
+      dpad: { rect: { left: 0, top: 0, width: 120, height: 120 } },
+      aimPad: { rect: { left: 260, top: 100, width: 120, height: 120 } },
+    });
     const { dpad, aimPad, win, controller } = harness;
 
     let dpadRect = { left: 40, top: 100, width: 120, height: 120 };
@@ -1816,7 +1826,11 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
   });
 
   it('keeps direct click and keyboard Enter/Space activation working on D-pad buttons', async () => {
-    const harness = createAccessibleDpadGamepadHarness({ clickReleaseDelayMs: 15 });
+    const harness = createGamepadHarness({
+      clickReleaseDelayMs: 15,
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      dpad: { accessible: true, rect: { left: 100, top: 100, width: 120, height: 120 } },
+    });
     const { dirButtons } = harness;
 
     // Direct click without prior pointer gesture (assistive technology)
