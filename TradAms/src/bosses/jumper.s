@@ -28,6 +28,7 @@
 .globl sfx_play_shot_asm
 .globl sfx_play_explosion_asm
 .globl enemy_hit_flash
+.globl mark_enemy_c_timers_asm
 .globl mark_enemy_c_dirty_asm
 
 ;;===============================================================================
@@ -111,6 +112,7 @@ _js_crouch:
     ld a  , #6
     ld (enemy_hit_flash) , a
     ld c  , #0
+    call mark_enemy_c_timers_asm
     jp mark_enemy_c_dirty_asm
 _js_start_jump:
     ld a  , (player_position)       ;; Target = player position, centred

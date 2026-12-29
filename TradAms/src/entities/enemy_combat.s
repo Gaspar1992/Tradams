@@ -53,6 +53,7 @@ _aabb_y2: .db #0
 .globl enemy_phase
 
 .globl enemy_hit_flash
+.globl mark_enemy_c_timers_asm
 .globl enemy_stun_timer
 .globl enemy_ai_timer
 .globl enemy_spawn_grace
@@ -189,6 +190,7 @@ _bec_hp_ok:
 	ld hl , #enemy_hit_flash
 	call simple_loop_inc_hl
 	ld (hl) , #10
+	call mark_enemy_c_timers_asm
 	ld a  , #5
 	call sfx_play_id_asm
 _next_enemy_to_evaluate:
@@ -744,6 +746,7 @@ _mine_hp_ok:
 	ld hl , #enemy_hit_flash
 	call simple_loop_inc_hl
 	ld (hl) , #10
+	call mark_enemy_c_timers_asm
 	jr _mine_dmg_ret
 _mine_dmg_pop_ret:
 	pop hl
