@@ -464,6 +464,7 @@ export function createVirtualGamepadController(
     { timer: ReturnType<typeof setTimeout>; keyDef: VirtualKeyDefinition }
   >();
   const suppressNextClick = new Map<VirtualButtonElement, number>();
+  const dpadButtons: VirtualButtonElement[] = [];
   const keyPressCounts = new Map<string, number>();
   const buttonPressCounts = new Map<VirtualButtonElement, number>();
   const cleanupFns: Array<() => void> = [];
@@ -482,8 +483,10 @@ export function createVirtualGamepadController(
 
   let activeDpadPointerId: number | null = null;
   let activeDpadKeys = new Set<DpadKeyId>();
+  let cachedDpadRect: ReturnType<VirtualDpadElement['getBoundingClientRect']> | null = null;
   let activeAimPointerId: number | null = null;
   let activeAimKey: AimPadKeyId | null = null;
+  let cachedAimRect: ReturnType<VirtualDpadElement['getBoundingClientRect']> | null = null;
   let visible = false;
 
   function dispatchKey(type: 'keydown' | 'keyup', keyDef: VirtualKeyDefinition): void {
@@ -529,11 +532,12 @@ export function createVirtualGamepadController(
   function getRadialPadPointerOffsets(
     padEl: VirtualDpadElement | null,
     e: PointerLikeEvent,
+    cachedRect?: { left: number; top: number; width: number; height: number } | null,
   ): { dx: number; dy: number; radius: number } | null {
     if (!padEl || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') {
       return null;
     }
-    const rect = padEl.getBoundingClientRect();
+    const rect = cachedRect ?? padEl.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const radius = Math.min(rect.width, rect.height) / 2;
@@ -615,7 +619,11 @@ export function createVirtualGamepadController(
   }
 
   function resolveDpadFromEvent(e: PointerLikeEvent): DpadResolution {
-    const offsets = getRadialPadPointerOffsets(dpadEl, e);
+    const offsets = getRadialPadPointerOffsets(
+      dpadEl,
+      e,
+      cachedDpadRect ?? (dpadEl ? (cachedDpadRect = dpadEl.getBoundingClientRect()) : null),
+    );
     if (!offsets) {
       return { keys: [], direction: 'neutral', thumbX: 0, thumbY: 0, active: false };
     }
@@ -623,6 +631,7 @@ export function createVirtualGamepadController(
   }
 
   function releaseDpadPointer(): void {
+    cachedDpadRect = null;
     if (activeDpadPointerId === null && activeDpadKeys.size === 0) return;
     activeDpadPointerId = null;
     applyDpadResolution(
@@ -669,7 +678,11 @@ export function createVirtualGamepadController(
   }
 
   function resolveAimFromEvent(e: PointerLikeEvent): AimPadResolution {
-    const offsets = getRadialPadPointerOffsets(aimPadEl, e);
+    const offsets = getRadialPadPointerOffsets(
+      aimPadEl,
+      e,
+      cachedAimRect ?? (aimPadEl ? (cachedAimRect = aimPadEl.getBoundingClientRect()) : null),
+    );
     if (!offsets) {
       return { key: null, direction: 'neutral', thumbX: 0, thumbY: 0, active: false };
     }
@@ -677,6 +690,7 @@ export function createVirtualGamepadController(
   }
 
   function releaseAimPointer(): void {
+    cachedAimRect = null;
     if (activeAimPointerId === null && activeAimKey === null) return;
     activeAimPointerId = null;
     applyAimResolution(
@@ -818,6 +832,8 @@ export function createVirtualGamepadController(
   }
 
   function releaseAllKeys(): void {
+    cachedDpadRect = null;
+    cachedAimRect = null;
     for (const { timer } of activeClickReleases.values()) {
       clearTimeout(timer);
     }
@@ -911,6 +927,8 @@ export function createVirtualGamepadController(
     handlers: {
       getActivePointerId: () => number | null;
       setActivePointerId: (pointerId: number) => void;
+      onPointerDown?: () => void;
+      onPointerEnd?: (eventType: string) => void;
       onUpdate: (e: PointerLikeEvent) => void;
       onRelease: () => void;
     },
@@ -930,6 +948,7 @@ export function createVirtualGamepadController(
         // Synthetic events or unsupported environments may reject capture.
       }
       handlers.setActivePointerId(e.pointerId);
+      handlers.onPointerDown?.();
       onPressStart?.('pointer');
       handlers.onUpdate(e);
     };
@@ -943,6 +962,7 @@ export function createVirtualGamepadController(
     const onPointerEnd = (e: PointerLikeEvent) => {
       if (e.pointerId !== handlers.getActivePointerId()) return;
       e.preventDefault();
+      handlers.onPointerEnd?.(e.type);
       handlers.onRelease();
     };
 
@@ -968,6 +988,20 @@ export function createVirtualGamepadController(
         setActivePointerId: (pointerId) => {
           activeDpadPointerId = pointerId;
         },
+        onPointerDown: () => {
+          cachedDpadRect = dpadEl.getBoundingClientRect();
+        },
+        onPointerEnd: (eventType) => {
+          if (eventType === 'pointerup') {
+            for (const button of dpadButtons) {
+              armClickSuppression(button);
+            }
+          } else if (eventType === 'pointercancel') {
+            for (const button of dpadButtons) {
+              suppressNextClick.delete(button);
+            }
+          }
+        },
         onUpdate: (e) => applyDpadResolution(resolveDpadFromEvent(e), true),
         onRelease: releaseDpadPointer,
       }),
@@ -981,6 +1015,9 @@ export function createVirtualGamepadController(
         setActivePointerId: (pointerId) => {
           activeAimPointerId = pointerId;
         },
+        onPointerDown: () => {
+          cachedAimRect = aimPadEl.getBoundingClientRect();
+        },
         onUpdate: (e) => applyAimResolution(resolveAimFromEvent(e), true),
         onRelease: releaseAimPointer,
       }),
@@ -993,6 +1030,9 @@ export function createVirtualGamepadController(
     if (!keyDef) continue;
 
     const isPadButton = Boolean(button.dataset.dpadKey || button.dataset.aimKey);
+    if (button.dataset.dpadKey) {
+      dpadButtons.push(button);
+    }
 
     const onPointerDown = (e: PointerLikeEvent) => {
       if (e.pointerType === 'mouse' && typeof e.button === 'number' && e.button !== 0) {
@@ -1096,11 +1136,17 @@ export function createVirtualGamepadController(
     }
   };
   const onFullscreenChange = () => releaseAllKeys();
+  const onViewportGeometryChange = () => {
+    cachedDpadRect = null;
+    cachedAimRect = null;
+  };
 
   win.addEventListener('pointerup', onWindowPointerEnd);
   win.addEventListener('pointercancel', onWindowPointerEnd);
   win.addEventListener('blur', onWindowBlur);
   win.addEventListener('pagehide', onPageHide);
+  win.addEventListener('resize', onViewportGeometryChange);
+  win.addEventListener('orientationchange', onViewportGeometryChange);
   doc.addEventListener('visibilitychange', onVisibilityChange);
   doc.addEventListener('fullscreenchange', onFullscreenChange);
 
@@ -1109,6 +1155,8 @@ export function createVirtualGamepadController(
     win.removeEventListener('pointercancel', onWindowPointerEnd);
     win.removeEventListener('blur', onWindowBlur);
     win.removeEventListener('pagehide', onPageHide);
+    win.removeEventListener('resize', onViewportGeometryChange);
+    win.removeEventListener('orientationchange', onViewportGeometryChange);
     doc.removeEventListener('visibilitychange', onVisibilityChange);
     doc.removeEventListener('fullscreenchange', onFullscreenChange);
   });
