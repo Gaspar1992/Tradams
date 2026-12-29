@@ -1,9 +1,11 @@
 export const SW_READY_EVENT = 'tradams:sw-ready';
 
+export type OfflineBadgeLabelKey = '' | 'offline.ready' | 'offline.mode';
+
 export interface OfflineBadgeState {
   visible: boolean;
   mode: 'hidden' | 'ready' | 'offline';
-  label: string;
+  labelKey: OfflineBadgeLabelKey;
 }
 
 export function normalizeSwBasePath(baseUrl = '/Tradams/'): string {
@@ -25,20 +27,20 @@ export function resolveOfflineBadgeState(input: {
     return {
       visible: true,
       mode: 'offline',
-      label: 'Modo sin conexión',
+      labelKey: 'offline.mode',
     };
   }
   if (input.swReady) {
     return {
       visible: true,
       mode: 'ready',
-      label: 'Listo sin conexión',
+      labelKey: 'offline.ready',
     };
   }
   return {
     visible: false,
     mode: 'hidden',
-    label: '',
+    labelKey: '',
   };
 }
 

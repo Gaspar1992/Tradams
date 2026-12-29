@@ -8,6 +8,7 @@ export {
 import {
   LAYOUT_TRANSLATIONS,
   applyTranslations,
+  syncLangPartAttributes,
   translateFromDictionary,
   type LayoutTranslationKey,
   type Locale,
@@ -35,6 +36,11 @@ export function t(
   return translateFromDictionary(TRANSLATIONS, key, locale, params);
 }
 
-export function applyDocumentTranslations(root: ParentNode, locale: Locale): void {
+export function applyDocumentTranslations(
+  root: ParentNode,
+  locale: Locale,
+  pageLang: Locale = locale,
+): void {
   applyTranslations(root, locale, TRANSLATIONS);
+  syncLangPartAttributes(root, pageLang);
 }

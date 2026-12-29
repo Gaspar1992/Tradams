@@ -1,6 +1,7 @@
 ---
 import { ACTIONS, DEFAULT_GAMEPAD_BINDINGS, KEYBOARD_PRESETS, formatGamepadButton, formatKeyLabel } from '../utils/controlsConfig';
 import { buildKeycapAccessibleName } from '../utils/controlsA11y';
+import ScrollRegion from './ScrollRegion.astro';
 ---
 
 <dialog
@@ -112,7 +113,11 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
         role="tabpanel"
         aria-labelledby="tab-teclado"
       >
-        <div class="bindings-table-wrapper">
+        <ScrollRegion
+          class="bindings-table-wrapper"
+          label="Teclado"
+          i18nAria="modal.tabKeyboard"
+        >
           <table class="bindings-table">
             <thead>
               <tr>
@@ -146,7 +151,7 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       </div>
 
       <div
@@ -171,7 +176,11 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
           </div>
         </div>
 
-        <div class="bindings-table-wrapper">
+        <ScrollRegion
+          class="bindings-table-wrapper"
+          label="Mando (Gamepad)"
+          i18nAria="modal.tabGamepad"
+        >
           <table class="bindings-table">
             <thead>
               <tr>
@@ -205,7 +214,7 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
         <p class="gamepad-note" data-i18n="modal.gamepadNote">
           El stick izquierdo y la cruceta (D-Pad) controlan el movimiento automáticamente.
         </p>
@@ -557,10 +566,11 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
     color: #6ee7b7;
     font-weight: 700;
   }
-  .bindings-table-wrapper {
+  .bindings-panel :global(.bindings-table-wrapper) {
     border: 1px solid #334155;
     border-radius: 6px;
-    overflow: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
   }
   .bindings-table {
     width: 100%;
@@ -696,5 +706,15 @@ import { buildKeycapAccessibleName } from '../utils/controlsA11y';
   .modal-btn.save:hover {
     background: #34d399;
     border-color: #34d399;
+  }
+  @media (max-width: 400px) {
+    .bindings-table th,
+    .bindings-table td {
+      padding: 6px 8px;
+      overflow-wrap: break-word;
+    }
+    .keycap-btn {
+      min-width: min(96px, 100%);
+    }
   }
 </style>

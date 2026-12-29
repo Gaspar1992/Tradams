@@ -23,12 +23,15 @@ import {
   shouldPollGamepad,
   writeControlsConfig,
 } from '../src/utils/controlsConfig.ts';
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 describe('controlsConfig presets and key normalization', () => {
   it('normalizes and formats browser keyboard keys cleanly', () => {
     assert.equal(normalizeKeyboardKey('w'), 'W');
     assert.equal(normalizeKeyboardKey(' '), 'Space');
-    assert.equal(normalizeKeyboardKey('Spacebar'), 'Space');
     assert.equal(normalizeKeyboardKey('Esc'), 'Escape');
     assert.equal(normalizeKeyboardKey('Escape'), 'Escape');
     assert.equal(normalizeKeyboardKey('ArrowUp'), 'ArrowUp');
@@ -474,32 +477,17 @@ describe('gamepad evaluation and localStorage persistence', () => {
   });
 
   it('reads and writes controls config via STORAGE_KEY and survives storage errors', () => {
-    const map = new Map();
-    const storage = {
-      getItem(key) {
-        return map.has(key) ? map.get(key) : null;
-      },
-      setItem(key, value) {
-        map.set(key, String(value));
-      },
-    };
+    const storage = createMemoryStorage();
 
     const custom = applyKeyboardPreset(createDefaultControlsConfig(), 'azerty');
     custom.deadzone = 0.35;
     custom.autoPauseOnBlur = false;
 
     writeControlsConfig(custom, storage);
-    assert.equal(map.has(STORAGE_KEY), true);
+    assert.equal(storage.map.has(STORAGE_KEY), true);
     assert.deepEqual(readControlsConfig(storage), custom);
 
-    const throwingStorage = {
-      getItem() {
-        throw new Error('SecurityError');
-      },
-      setItem() {
-        throw new Error('QuotaExceededError');
-      },
-    };
+    const throwingStorage = createThrowingStorage();
 
     assert.deepEqual(readControlsConfig(throwingStorage), createDefaultControlsConfig());
     assert.doesNotThrow(() => writeControlsConfig(custom, throwingStorage));

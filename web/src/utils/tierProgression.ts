@@ -1,4 +1,8 @@
-import { type StorageLike } from './storage.ts';
+import {
+  readStorageItem,
+  writeStorageItem,
+  type StorageLike,
+} from './storage.ts';
 
 export type { StorageLike };
 
@@ -107,22 +111,12 @@ export function parseTierProgression(raw: string | null | undefined): TierProgre
 }
 
 export function readTierProgression(storage?: StorageLike | null): TierProgressionState {
-  if (!storage) return createDefaultTierProgression();
-  try {
-    return parseTierProgression(storage.getItem(TIER_PROGRESSION_STORAGE_KEY));
-  } catch {
-    return createDefaultTierProgression();
-  }
+  return parseTierProgression(readStorageItem(TIER_PROGRESSION_STORAGE_KEY, storage));
 }
 
 export function writeTierProgression(
   state: Readonly<TierProgressionState>,
   storage?: StorageLike | null,
 ): void {
-  if (!storage) return;
-  try {
-    storage.setItem(TIER_PROGRESSION_STORAGE_KEY, serializeTierProgression(state));
-  } catch {
-    // Ignore storage quota or private-browsing errors.
-  }
+  writeStorageItem(TIER_PROGRESSION_STORAGE_KEY, serializeTierProgression(state), storage);
 }

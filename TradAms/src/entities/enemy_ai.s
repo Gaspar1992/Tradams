@@ -27,6 +27,8 @@
 .globl miner_ai_tick
 .globl _ai_stagger_mask
 .globl enemy_hit_flash
+.globl enemy_timers_mask
+.globl ENEMY_BIT_MASKS
 .globl enemy_ai_timer
 .globl enemy_stun_timer
 .globl enemy_attack_timer
@@ -127,58 +129,55 @@ _loop_enemies_update:
 	ld a  , (hl)						;; A = active flag
 	or a
 	jr z  , _check_next_enemy			;; Skip slot deactivated earlier this frame
-	ld a  , c
-	ld hl , #enemy_hit_flash
-	call get_indexed_ptr_asm
-	ld a  , (hl)
+	ex de , hl							;; DE = &all_defined_enemies[c] (preserved across calls)
+	ld a  , (enemy_timers_mask)
 	or a
-	jr z , _no_flash_dec
-	dec (hl)
-	call mark_enemy_c_dirty_asm
-_no_flash_dec:
-	ld a  , c
-	ld hl , #enemy_spawn_grace
-	call get_indexed_ptr_asm
-	ld a  , (hl)
+	call nz , _eu_tick_slot_timers		;; Preserves C, DE
+	call get_enemy_skills				;; HL = &all_enemy_skills[c] (preserves BC, DE)
+	inc hl
+	inc hl
+	ld a  , (hl)						;; A = Enemy Life
 	or a
-	jr z , _no_grace_dec
-	dec (hl)
-_no_grace_dec:
-	call get_enemy_skills
-	push hl
-	pop ix
-	ld a , 2(ix)						;; A = Enemy Life
-	or a
-	jr z , disable_enemy
-	jp m , disable_enemy
+	jr z  , disable_enemy
+	jp m  , disable_enemy
 _check_next_enemy_state:
-	call get_enemy_def_ptr_asm
-	push hl
-	pop ix								;; IX = all_defined_enemies[c]
-	ld a , 3(ix)
-	call get_enemy_archetype_asm
-	push hl
-	pop iy								;; IY = archetype descriptor
-	ld a , 5(iy)						;; stagger_kind: 1 = miner, 0 = normal
-	or a
-	jr nz , _call_miner_sm
-	ld  a , (enemy_ai_tick)
+	ld hl , #3
+	add hl , de							;; HL = &all_defined_enemies[c].type (DE preserved)
+	ld a  , (hl)						;; A = enemy type
+	cp #ENEMY_BOMBER
+	jr z  , _call_miner_sm
+	cp #ENEMY_SENTINEL
+	jr z  , _call_miner_sm
+	ld b  , a							;; B = enemy type (saved across stagger check)
+	ld a  , (enemy_ai_tick)
 	add c
 	ld hl , #_ai_stagger_mask
 	and (hl)
 	jr nz , _check_next_enemy
+	ld a  , b							;; A = enemy type
 	jr _call_archetype_ai
 _call_miner_sm:
-	ld a  , (miner_ai_tick)
+	ld b  , a							;; B = enemy type (saved across phase check)
 	ld hl , #MINER_SLOT_PHASE
-	ld d  , #0
-	ld e  , c
-	add hl , de
+	ld a  , c
+	add l
+	ld l  , a
+	jr nc , _cms_ptr_ok
+	inc h
+_cms_ptr_ok:
+	ld a  , (miner_ai_tick)
 	cp (hl)
 	jr nz , _check_next_enemy
+	ld a  , b							;; A = enemy type
 _call_archetype_ai:
-	ld e , 2(iy)
-	ld d , 3(iy)
+	push de
+	pop ix								;; IX = &all_defined_enemies[c]
+	call get_enemy_archetype_asm		;; HL = &ENEMY_ARCHETYPES[type * 8]
+	inc hl
+	inc hl
+	ld e  , (hl)						;; E = lo(ai_fn_ptr)
+	inc hl
+	ld d  , (hl)						;; D = hi(ai_fn_ptr)
 	call _call_de
 _check_next_enemy:
 	pop hl								;; Recover active_enemy_list ptr ---(1)
@@ -228,6 +227,59 @@ _de_not_overlord:
 	call set_object_screen_asm			;; Set Object
 
 	jr _check_next_enemy
+
+;;===============================================================================
+;; _EU_TICK_SLOT_TIMERS
+;; Decrements enemy_hit_flash[C] (marking dirty) and enemy_spawn_grace[C] when
+;; slot C's bit is set in enemy_timers_mask, clearing the bit once both reach 0.
+;; Input:  A = enemy_timers_mask (non-zero), C = slot index (0..7)
+;; Output: None. Preserves: C, DE, IX, IY (clobbers AF, B, HL)
+;;===============================================================================
+_eu_tick_slot_timers:
+	ld b  , a							;; B = enemy_timers_mask
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm			;; HL = &ENEMY_BIT_MASKS[c] (preserves BC, DE)
+	ld a  , (hl)
+	and b
+	ret z								;; This slot has no active timers
+	ld b  , #0							;; B = OR of remaining flash/grace for slot C
+	ld a  , c
+	ld hl , #enemy_hit_flash
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _no_flash_dec
+	dec a
+	ld (hl) , a
+	or b
+	ld b  , a
+	call mark_enemy_c_dirty_asm
+_no_flash_dec:
+	ld a  , c
+	ld hl , #enemy_spawn_grace
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _no_grace_dec
+	dec a
+	ld (hl) , a
+	or b
+	ld b  , a
+_no_grace_dec:
+	ld a  , b
+	or a
+	ret nz
+	;; Both timers reached zero for slot C: clear bit C in enemy_timers_mask
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	cpl
+	ld hl , #enemy_timers_mask
+	and (hl)
+	ld (hl) , a
+ret
 ;;===============================================================================
 ;; FUNCTION ROBOT_STATE_MACHINE
 ;;===============================================================================

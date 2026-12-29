@@ -8,30 +8,10 @@ import {
   readStorageItem,
   writeStorageItem,
 } from '../src/utils/storage.ts';
-
-function createMemoryStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
-
-function createThrowingStorage() {
-  return {
-    getItem() {
-      throw new Error('SecurityError');
-    },
-    setItem() {
-      throw new Error('QuotaExceededError');
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 function collectFiles(dir) {
   const results = [];
@@ -120,6 +100,19 @@ describe('shared storage helper', () => {
     assert.ok(
       declarations[0].endsWith('/utils/storage.ts'),
       `Expected sole StorageLike declaration in utils/storage.ts, found: ${declarations.join(', ')}`,
+    );
+  });
+
+  it('prevents direct window.localStorage access outside web/src/utils/storage.ts', () => {
+    const srcDir = new URL('../src', import.meta.url).pathname;
+    const directAccesses = collectFiles(srcDir).filter((filePath) =>
+      /\bwindow\.localStorage\b/.test(readFileSync(filePath, 'utf8')),
+    );
+
+    assert.equal(directAccesses.length, 1);
+    assert.ok(
+      directAccesses[0].endsWith('/utils/storage.ts'),
+      `Expected sole window.localStorage access in utils/storage.ts, found: ${directAccesses.join(', ')}`,
     );
   });
 });

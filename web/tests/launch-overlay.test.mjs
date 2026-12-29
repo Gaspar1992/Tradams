@@ -19,6 +19,207 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(source, /crossorigin="anonymous"/);
   });
 
+  it('loads #rvmplayer-script with async instead of defer and without inline event handlers', () => {
+    const rvmScriptMatch = source.match(/<script[\s\S]*?id="rvmplayer-script"[\s\S]*?>/);
+    assert.ok(rvmScriptMatch, 'Expected #rvmplayer-script tag in index.astro');
+    const tag = rvmScriptMatch[0];
+
+    assert.match(tag, /\basync\b/);
+    assert.doesNotMatch(tag, /\bdefer\b/);
+    assert.doesNotMatch(tag, /\bonload\s*=/i);
+    assert.doesNotMatch(tag, /\bonerror\s*=/i);
+    assert.match(tag, /\bis:inline\b/);
+    assert.match(source, /<link\s+slot="head"\s+rel="preconnect"\s+href="https:\/\/cdn\.rvmplayer\.org"\s+crossorigin\s*\/>/);
+  });
+
+  it('coordinates with an in-flight #rvmplayer-script, deduplicates concurrent calls, and falls back on settled failure', async () => {
+    const helperMatch = source.match(
+      /const SETTLED_SCRIPT_GRACE_MS = \d+;[\s\S]*?function ensureRvmPlayerLoaded\([\s\S]*?\n    \}/,
+    );
+    assert.ok(helperMatch, 'Expected ensureRvmPlayerLoaded() and resource timing helper in index.astro');
+
+    const jsSnippet = helperMatch[0]
+      .replace(/:\s*string/g, '')
+      .replace(/:\s*boolean/g, '')
+      .replace(/:\s*Promise<boolean>/g, '')
+      .replace(/new Promise<boolean>/g, 'new Promise')
+      .replace(/\s+as PerformanceResourceTiming/g, '')
+      .replace(/\s+as HTMLScriptElement \| null/g, '');
+
+    const createLoaderHarness = ({
+      initialPlayer = undefined,
+      resourceEntries = [],
+      initialState = 'pending',
+      timeoutMs = 200,
+    } = {}) => {
+      const baseListeners = { load: new Set(), error: new Set() };
+      const appendedScripts = [];
+      let rvmPlayer = initialPlayer;
+
+      const baseAttrs = new Map([
+        ['src', 'https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js'],
+        ['integrity', 'sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS'],
+        ['crossorigin', 'anonymous'],
+      ]);
+      const baseScript = {
+        src: baseAttrs.get('src'),
+        getAttribute: (name) => baseAttrs.get(name) ?? null,
+        addEventListener(type, fn) {
+          baseListeners[type]?.add(fn);
+        },
+        removeEventListener(type, fn) {
+          baseListeners[type]?.delete(fn);
+        },
+        emit(type) {
+          for (const fn of [...(baseListeners[type] ?? [])]) {
+            baseListeners[type].delete(fn);
+            fn();
+          }
+        },
+      };
+
+      const doc = {
+        getElementById: (id) => (id === 'rvmplayer-script' ? baseScript : null),
+        querySelectorAll: (sel) => {
+          if (sel === 'script[data-rvm-retry="1"]') {
+            return appendedScripts.filter((s) => !s.removed);
+          }
+          return [];
+        },
+        createElement(tag) {
+          assert.equal(tag, 'script');
+          const el = {
+            dataset: {},
+            src: '',
+            async: false,
+            integrity: '',
+            crossOrigin: '',
+            onload: null,
+            onerror: null,
+            removed: false,
+            remove() {
+              this.removed = true;
+            },
+          };
+          return el;
+        },
+        head: {
+          appendChild(el) {
+            appendedScripts.push(el);
+            return el;
+          },
+        },
+      };
+
+      const perf = {
+        getEntriesByName(url, type) {
+          assert.equal(type, 'resource');
+          return resourceEntries.filter((entry) => entry.name === url);
+        },
+      };
+
+      const win = {
+        setTimeout: (cb, ms) => globalThis.setTimeout(cb, ms),
+        clearTimeout: (id) => globalThis.clearTimeout(id),
+      };
+
+      const factory = new Function(
+        'window',
+        'document',
+        'performance',
+        'getRvmPlayer',
+        'NETWORK_TIMEOUT_MS',
+        'initialState',
+        `
+        let scriptLoadPromise = null;
+        let baseRvmScriptState = initialState;
+        ${jsSnippet}
+        return {
+          ensureRvmPlayerLoaded,
+          getState: () => ({ baseRvmScriptState, hasActivePromise: scriptLoadPromise !== null }),
+        };
+        `,
+      );
+
+      const api = factory(win, doc, perf, () => rvmPlayer, timeoutMs, initialState);
+      return {
+        ...api,
+        baseScript,
+        baseListeners,
+        appendedScripts,
+        setRvmPlayer(fn) {
+          rvmPlayer = fn;
+        },
+      };
+    };
+
+    // 1. Already loaded: resolves true immediately without listeners or retry scripts
+    const alreadyLoaded = createLoaderHarness({ initialPlayer: () => {} });
+    assert.equal(await alreadyLoaded.ensureRvmPlayerLoaded(), true);
+    assert.equal(alreadyLoaded.appendedScripts.length, 0);
+    assert.equal(alreadyLoaded.baseListeners.load.size, 0);
+
+    // 2. In-flight #rvmplayer-script: reuses existing request, deduplicates concurrent calls, 0 duplicate fetches
+    const inFlight = createLoaderHarness({ timeoutMs: 500 });
+    const p1 = inFlight.ensureRvmPlayerLoaded();
+    const p2 = inFlight.ensureRvmPlayerLoaded();
+    assert.equal(p1, p2, 'Expected concurrent ensureRvmPlayerLoaded calls to share scriptLoadPromise');
+    assert.equal(inFlight.appendedScripts.length, 0, 'Must not inject retry script while #rvmplayer-script is in flight');
+    assert.equal(inFlight.baseListeners.load.size, 1);
+
+    inFlight.setRvmPlayer(() => {});
+    inFlight.baseScript.emit('load');
+    assert.deepEqual(await Promise.all([p1, p2]), [true, true]);
+    assert.equal(inFlight.appendedScripts.length, 0);
+    assert.equal(inFlight.getState().hasActivePromise, false);
+
+    // 3. In-flight #rvmplayer-script errors: falls back to <script data-rvm-retry="1"> with SRI and crossorigin
+    const onErrorFallback = createLoaderHarness({ timeoutMs: 500 });
+    const errPromise = onErrorFallback.ensureRvmPlayerLoaded();
+    assert.equal(onErrorFallback.appendedScripts.length, 0);
+    onErrorFallback.baseScript.emit('error');
+    assert.equal(onErrorFallback.appendedScripts.length, 1);
+    const retryScript = onErrorFallback.appendedScripts[0];
+    assert.equal(retryScript.dataset.rvmRetry, '1');
+    assert.equal(retryScript.async, true);
+    assert.equal(retryScript.src, 'https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js');
+    assert.equal(retryScript.integrity, 'sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp+P/3qRyEyf0mAE3tc1Esp/Zt3I8ADpO4LS');
+    assert.equal(retryScript.crossOrigin, 'anonymous');
+
+    onErrorFallback.setRvmPlayer(() => {});
+    retryScript.onload();
+    assert.equal(await errPromise, true);
+
+    // 4. Already failed before listeners attached (detected via Resource Timing entry): falls back to retry script
+    const preFailed = createLoaderHarness({
+      timeoutMs: 500,
+      resourceEntries: [
+        {
+          name: 'https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js',
+          responseEnd: 42.5,
+        },
+      ],
+    });
+    const preFailedPromise = preFailed.ensureRvmPlayerLoaded();
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    assert.equal(preFailed.appendedScripts.length, 1, 'Expected fallback retry script after settled resource timing grace period');
+    preFailed.setRvmPlayer(() => {});
+    preFailed.appendedScripts[0].onload();
+    assert.equal(await preFailedPromise, true);
+
+    // 5. Stalled in-flight #rvmplayer-script times out cleanly; subsequent Retry injects retry script
+    const stalled = createLoaderHarness({ timeoutMs: 40 });
+    assert.equal(await stalled.ensureRvmPlayerLoaded(40), false);
+    assert.equal(stalled.appendedScripts.length, 0);
+    assert.equal(stalled.getState().baseRvmScriptState, 'error');
+
+    const retryAfterTimeout = stalled.ensureRvmPlayerLoaded(300);
+    assert.equal(stalled.appendedScripts.length, 1);
+    stalled.setRvmPlayer(() => {});
+    stalled.appendedScripts[0].onload();
+    assert.equal(await retryAfterTimeout, true);
+  });
+
   it('renders Spanish click-to-play launch overlay with key hints and boot progressbar', () => {
     assert.match(source, /id="launch-overlay"/);
     assert.match(source, /id="btn-launch-cpc"/);
@@ -197,7 +398,7 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.equal(blockedGpu.getCounts().fallbackCalls, 0);
     assert.equal(blockedGpu.hasWebGL(), false);
     const probesAfterFirstPlay = blockedGpu.getCounts().getContextCalls;
-    assert.equal(probesAfterFirstPlay, 3);
+    assert.equal(probesAfterFirstPlay, 2);
     assert.equal(blockedGpu.hasWebGL(), false);
     assert.equal(blockedGpu.getCounts().getContextCalls, probesAfterFirstPlay);
   });
@@ -450,9 +651,22 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.doesNotMatch(executeRestartMatch[0], /focusEmulatorCanvas\(/);
   });
 
-  it('passes security verification on built dist directory when present', () => {
+  it('passes security verification and renders async #rvmplayer-script on built dist directory when present', () => {
     if (!existsSync(distDirPath)) return;
     const result = verifyDistDirectory(distDirPath);
     assert.equal(result.ok, true, `Security verification failed: ${result.errors.join('; ')}`);
+
+    const builtIndexPath = new URL('../dist/index.html', import.meta.url).pathname;
+    if (!existsSync(builtIndexPath)) return;
+    const builtHtml = readFileSync(builtIndexPath, 'utf8');
+    const builtRvmScript = builtHtml.match(/<script\b[^>]*id="rvmplayer-script"[^>]*>/);
+    assert.ok(builtRvmScript, 'Expected #rvmplayer-script tag in built dist/index.html');
+    assert.match(builtRvmScript[0], /\basync\b/);
+    assert.doesNotMatch(builtRvmScript[0], /\bdefer\b/);
+    assert.match(
+      builtRvmScript[0],
+      /integrity="sha384-ER0dSKLmwUDvv9BG7ahNkpKukQFsRp\+P\/3qRyEyf0mAE3tc1Esp\/Zt3I8ADpO4LS"/,
+    );
+    assert.match(builtRvmScript[0], /crossorigin="anonymous"/);
   });
 });

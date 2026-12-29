@@ -140,6 +140,28 @@ export function syncChromeLangAttributes(
   });
 }
 
+export function syncLangPartAttributes(root: ParentNode, pageLang: Locale): void {
+  root.querySelectorAll<HTMLElement>('[data-i18n-lang-part]').forEach((el) => {
+    const rawPart = el.dataset.i18nLangPart?.trim().toLowerCase();
+    if (!rawPart) return;
+    if (rawPart === 'page') {
+      if (pageLang !== 'es') {
+        el.setAttribute('lang', pageLang);
+      } else {
+        el.removeAttribute('lang');
+      }
+      return;
+    }
+    const partLang = normalizeLocale(rawPart);
+    if (!partLang) return;
+    if (partLang !== pageLang) {
+      el.setAttribute('lang', partLang);
+    } else {
+      el.removeAttribute('lang');
+    }
+  });
+}
+
 export function translateFromDictionary<K extends string>(
   dictionary: TranslationDictionary<K>,
   key: K,
@@ -173,6 +195,20 @@ export function applyTranslations<K extends string>(
     const key = el.dataset.i18nAria as K | undefined;
     if (!key || !(key in dictionary.es)) return;
     el.setAttribute('aria-label', translateFromDictionary(dictionary, key, locale));
+  });
+
+  root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]').forEach((el) => {
+    const key = el.dataset.i18nPlaceholder as K | undefined;
+    if (!key || !(key in dictionary.es)) return;
+    el.setAttribute('placeholder', translateFromDictionary(dictionary, key, locale));
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((el) => {
+    const key = el.dataset.i18nTitle as K | undefined;
+    if (!key || !(key in dictionary.es)) return;
+    const params =
+      el.dataset.i18nFlag !== undefined ? { flag: el.dataset.i18nFlag } : undefined;
+    el.setAttribute('title', translateFromDictionary(dictionary, key, locale, params));
   });
 
   root.querySelectorAll<HTMLElement>('[data-i18n-suffix]').forEach((el) => {

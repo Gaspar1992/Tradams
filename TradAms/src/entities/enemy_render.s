@@ -23,6 +23,7 @@
 .globl enemy_hit_flash
 .globl enemy_dirty_mask
 .globl enemy_clean_mask
+.globl enemy_masked_draw_mask
 
 ;; Scratch bytes for fast inline AABB overlap checks (non-reentrant, single-threaded)
 ;; _ovl_ly and _ovl_ly2 must stay adjacent for 16-bit ld (_ovl_ly), hl stores
@@ -49,7 +50,6 @@ enemy_draw_y_cache: .ds 8
 .globl update_entity_position
 .globl ai_is_slot_hidden_asm
 .globl check_floor_decor_overlap_asm
-.globl collision_entities_asm
 .globl draw_sprite_at_asm
 .globl draw_sprite_masked_at_asm
 .globl active_enemy_count
@@ -121,6 +121,8 @@ _rpo_do_draw:
 ;; Output: None
 ;;===============================================================================
 clean_moved_enemies_asm::
+	xor a
+	ld (enemy_masked_draw_mask) , a
 	call ensure_active_enemies_asm
 	ret z
 	ld  b , a
@@ -134,10 +136,12 @@ _loop_clean_moved_e:
 	pop iy								;; IY = enemy TEntity (cached for entire iteration)
 	call check_sprite_draw
 	jr nz , _cme_do_clean
+	ld  a , (enemy_clean_mask)
+	or a
+	jp z  , _next_clean_moved_e
 	ld  b , #0
 	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
-	ld  a , (enemy_clean_mask)
 	and (hl)
 	jp z  , _next_clean_moved_e
 	ld  a , (hl)
@@ -167,33 +171,31 @@ _cme_do_clean:
 	jr nz , _cme_chk_flash
 	ld  a , (burrower_hidden)
 	or a
-	jr nz , _next_clean_moved_e
+	jp nz , _next_clean_moved_e
 _cme_chk_flash:
 	ld  a , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld  a , (hl)
 	or a
-	jr nz , _cme_defer_dirty
-	ld  a , 3(ix)
-	cp #ENEMY_OVERLORD
-	jr z  , _cme_chk_player
+	jp nz , _cme_defer_dirty
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
-	jr nz , _cme_defer_dirty
-_cme_chk_player:
-	push ix
-	push iy
-	ld ix , #player_position
-	call collision_entities_asm
-	pop iy
-	pop ix
-	or a
-	jr nz , _cme_defer_dirty
+	jr z  , _cme_chk_snake
+	and #0xBF
+	jr nz , _cme_defer_masked
+	ld  a , 3(ix)
+	cp #ENEMY_OVERLORD
+	jr z  , _cme_chk_snake
+	cp #ENEMY_BURROWER
+	jr z  , _cme_chk_snake
+	cp #ENEMY_JUMPER
+	jr nz , _cme_defer_masked
+_cme_chk_snake:
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
-	jr z  , _cme_defer_dirty
+	jr z  , _cme_defer_masked
 	cp #ENEMY_SNAKE_BODY
 	jr nz , _cme_chk_other
 	ld a  , c
@@ -210,7 +212,10 @@ _cme_chk_other:
 	call _check_and_dirty_other_enemies_asm
 	or a
 	jr z  , _cme_fast_draw
-	jr _cme_defer_dirty
+	ld hl , #enemy_masked_draw_mask
+	or (hl)
+	ld (hl) , a
+	jr _cme_defer_masked
 _cme_fast_draw:
 	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
 	ld b  , #0
@@ -229,6 +234,14 @@ _cme_fast_draw:
 	ld l  , 2(ix)
 	call draw_sprite_at_asm
 	jr _next_clean_moved_e
+_cme_defer_masked:
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+	ld hl , #enemy_masked_draw_mask
+	or (hl)
+	ld (hl) , a
 _cme_defer_dirty:
 	call _mark_enemy_c_dirty
 _next_clean_moved_e:
@@ -323,7 +336,7 @@ _dae_col_next:
 	djnz _dae_collect
 	ld a  , (_dae_draw_count)
 	or a
-	ret z
+	jp z  , _dae_done_clear
 	cp #2
 	jr c  , _dae_sort_done
 	dec a
@@ -388,19 +401,29 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
-	push ix
-	push iy
-	ld ix , #player_position
-	call collision_entities_asm
-	pop iy
-	pop ix
+	ld a  , (enemy_masked_draw_mask)
 	or a
+	jr z  , _dse_fallback_chk
+	ld b  , #0
+	ld de , #ENEMY_BIT_MASKS
+	ex de , hl
+	add hl , bc
+	and (hl)
+	jr nz , _use_masked_e
+	ex de , hl
+_dse_fallback_chk:
+	call check_floor_decor_overlap_asm
+	jr z  , _dse_chk_snake
+	and #0xBF
 	jr nz , _use_masked_e
 	ld a  , 3(ix)
 	cp #ENEMY_OVERLORD
-	jr z  , _dse_fast_draw
-	call check_floor_decor_overlap_asm
+	jr z  , _dse_chk_snake
+	cp #ENEMY_BURROWER
+	jr z  , _dse_chk_snake
+	cp #ENEMY_JUMPER
 	jr nz , _use_masked_e
+_dse_chk_snake:
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
 	jr z  , _use_masked_e
@@ -432,6 +455,9 @@ _next_sorted_draw_e:
 	pop bc
 	dec b
 	jp nz , _draw_sorted_enemies
+_dae_done_clear:
+	xor a
+	ld (enemy_masked_draw_mask) , a
 ret
 
 ;;===============================================================================
@@ -669,28 +695,6 @@ _mark_enemy_c_dirty:
 	ld hl , #dirty_groups
 	set 2 , (hl)
 	pop hl
-	pop bc
-	pop af
-ret
-
-;;===============================================================================
-;; MARK_ENEMIES_DIRTY_IF_OVERLAP_ASM
-;; Input: HL = cleaned TEntity (x, w, lx, y, h, ly). Preserves AF, BC, DE, HL, IX, IY.
-;;===============================================================================
-mark_enemies_dirty_if_overlap_asm::
-	push af
-	push bc
-	push de
-	push hl
-	;; Precompute cleaned entity's last-pos AABB: [D=lx, E=lx+w, _ovl_ly=ly, _ovl_ly2=ly+h]
-	call extract_entity_last_aabb_asm
-	ld (_ovl_ly) , hl
-	xor a
-	ld (_ovl_exclude) , a
-	call _scan_enemy_aabb_overlap_asm
-	call _commit_enemy_dirty_mask_asm
-	pop hl
-	pop de
 	pop bc
 	pop af
 ret

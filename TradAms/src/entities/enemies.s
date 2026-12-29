@@ -88,10 +88,8 @@ MOLE_HEIGHT = #12
 ;;===============================================================================
 .include "src/entities/enemy_constants.inc"
 
-ENEMY_BOMBER     = #0
 ENEMY_TURRET     = #2
 ENEMY_CHARGER    = #8
-ENEMY_SENTINEL   = #9
 ENEMY_HOPPER     = #10
 
 X_ENEMIES_POS = #0x3C
@@ -122,6 +120,7 @@ defineEnemy h
 active_enemy_count:: .db #0
 active_enemy_list::  .ds 8
 active_enemy_mask::  .db #0
+solid_enemy_mask::   .db #0
 active_enemies_dirty:: .db #1
 
 enemy_ai_tick::       .db #0
@@ -137,6 +136,8 @@ enemy_attack_timer::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_spawn_grace::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_dirty_mask:: .db #0xFF
 enemy_clean_mask:: .db #0
+enemy_masked_draw_mask:: .db #0
+enemy_timers_mask::.db #0
 ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask::    .db #0
 DIR_TO_ROBOT_STATE::.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
@@ -146,8 +147,9 @@ EFLAG_SOLID         = #0x02
 
 EVAR_BREACHED  = #0x06
 
-;; Flyweight enemy archetype contract (8 bytes per type: 0..3)
+;; Flyweight enemy archetype contract (8 bytes per type: 0..11)
 ;; [0] width, [1] height, [2..3] ai_fn_ptr, [4] flags, [5] stagger_kind, [6..7] sprite_ptr
+;; Note: enemy_ai.s inlines the stagger_kind == 1 check for ENEMY_BOMBER and ENEMY_SENTINEL.
 ENEMY_ARCHETYPES::
 	.db #MINER_WIDTH  , #MINER_HEIGHT
 	.dw miner_state_machine
@@ -309,35 +311,7 @@ _set_enemies_init:
 _loop_enemies_room:
 	push bc 							;; Save BC Values -------------------(0)
 	push hl 							;; Save HL Values -------------------(1)
-	call _pick_tier_common_enemy
-	ld d  , a							;; D = Enemy Type (0..2, 8..11)
-	add a
-	add a
-	add a								;; A = Type * 8
-	ld hl , #ENEMY_ARCHETYPES + 6
-	call get_indexed_ptr_asm
-	ld e  , (hl)
-	inc hl
-	ld b  , (hl)
-	ld c  , e
-	push bc
-	pop ix								;; IX = ENEMY_*_SPRITE table
-	pop hl								;; HL = Defined Enemy Pointer
-	push hl								;; Re-save HL -----------------------(1)
-	inc(hl)								;; Active Enemy
-	inc hl 								;; Next Pointer Position (SpriteA)
-	ld a , 1(ix)						;; A = First Part of Sprite Pointer
-	ld (hl) , a							;; HL = A
-	inc hl 								;; Next Pointer Position (SpriteB)
-	ld a , 0(ix)						;; A = Second Part of Sprite Pointer
-	ld (hl) , a							;; HL = A
-	inc hl 								;; Next pointer Position (Type Enemy)
-	ld (hl) , d							;; HL = Enemy Type
-	inc hl  							;; Next Pointer Position (State Enemy)
-	pop ix								;; IX = Defined Enemy Pointer
-	pop bc								;; BC = Loop + Array Pos
-	push bc								;; Re-save BC -----------------------(0)
-	push ix								;; Re-save HL -----------------------(1)
+	call _init_tier_enemy_header		;; Init header & advance HL to state (preserves BC, IX, IY)
 	push bc 							;; Save BC Values -------------------(A)
 	push hl 							;; Save HL Values -------------------(B)
 	call cpct_getRandom_lcg_u8_asm 		;; A = Random Number
@@ -376,19 +350,7 @@ _next_enemy_setting:
 	ld 5(iy) , a 						;; Enemy Y Last Pos = A 
 	dec 5(iy)							;; Enemy Y Last Pos--
 	pop ix 								;; Recover HL into IX Values --------(1)
-	ld a , 3(ix)						;; A = Enemy Type
-	add a
-	add a
-	add a								;; A = Type * 8
-	ld hl , #ENEMY_ARCHETYPES
-	push ix 							;; Save IX Values -------------------(3)
-	call get_indexed_ptr_asm
-	ld a , (hl)							;; A = Enemy Width
-	inc hl 								;; Next Enemy Size Value
-	ld 1(iy) , a 						;; Enemy Width = A
-	ld a , (hl)							;; A = Enemy Height
-	ld 4(iy) , a 						;; Enemy Height = A
-	pop ix 								;; Recover HL Values INTO IX --------(3)
+	call _apply_enemy_archetype_size	;; Set 1(iy)=width, 4(iy)=height (preserves BC, DE, IX, IY)
 	push ix
 	call _pick_precalc_spawn_slot
 	call nz , _ensure_enemy_clear_of_map
@@ -864,8 +826,11 @@ _loop_reset_ai_mod:
 	ld (enemy_hidden_mask) , a
 	ld (enemy_dirty_mask) , a
 	ld (enemy_clean_mask) , a
+	ld (enemy_masked_draw_mask) , a
+	ld (enemy_timers_mask) , a
 	ld (active_enemy_count) , a
 	ld (active_enemy_mask) , a
+	ld (solid_enemy_mask) , a
 	ld a  , #1
 	ld (active_enemies_dirty) , a
 ret
@@ -886,12 +851,13 @@ ret
 ;;===============================================================================
 ;; FUNCTION REBUILD_ACTIVE_ENEMIES_ASM
 ;; Scans all_defined_enemies once and populates active_enemy_list,
-;; active_enemy_count, and active_enemy_mask.
+;; active_enemy_count, active_enemy_mask, and solid_enemy_mask.
 ;; Output: A = active_enemy_count (Z flag set if 0). Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 rebuild_active_enemies_asm::
 	xor a
 	ld (active_enemies_dirty) , a
+	ld (solid_enemy_mask) , a
 	push bc
 	push de
 	push hl
@@ -907,6 +873,28 @@ _loop_rae:
 	sub b								;; A = slot index (0..7)
 	ld (de) , a
 	inc de
+	;; Set matching bit in solid_enemy_mask if archetype has EFLAG_SOLID (bit 1)
+	push hl
+	inc hl
+	inc hl
+	inc hl
+	ld a  , (hl)						;; A = enemy type
+	add a
+	add a
+	add a								;; A = type * 8
+	ld hl , #ENEMY_ARCHETYPES + 4
+	call get_indexed_ptr_asm			;; HL = &ENEMY_ARCHETYPES[type].flags (preserves BC, DE)
+	bit 1 , (hl)						;; EFLAG_SOLID
+	jr z  , _rae_not_solid
+	ld a  , #max_enemies_by_room
+	sub b								;; A = slot index (0..7)
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm			;; HL = &ENEMY_BIT_MASKS[slot]
+	ld a  , (solid_enemy_mask)
+	or (hl)
+	ld (solid_enemy_mask) , a
+_rae_not_solid:
+	pop hl
 	scf									;; Carry = 1 for active slot
 _next_rae:
 	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
@@ -921,6 +909,22 @@ _next_rae:
 	ld a  , e
 	sub #<active_enemy_list
 	ld (active_enemy_count) , a
+	ld hl , #enemy_hit_flash
+	ld de , #enemy_spawn_grace
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_loop_rae_timers:
+	ld a  , (de)
+	or (hl)
+	cp #1								;; Carry = 1 iff both timers == 0
+	ccf									;; Carry = 1 iff either timer != 0
+	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
+	inc hl
+	inc de
+	djnz _loop_rae_timers
+	ld a  , c
+	ld (enemy_timers_mask) , a
+	ld a  , (active_enemy_count)
 	or a
 	pop hl
 	pop de
@@ -1009,31 +1013,8 @@ _loop_spw:
 	push bc
 	push de
 	push hl
-	call _pick_tier_common_enemy
-	ld d  , a					;; D = enemy type
-	add a
-	add a
-	add a
-	ld hl , #ENEMY_ARCHETYPES + 6
-	call get_indexed_ptr_asm
-	ld e  , (hl)
-	inc hl
-	ld h  , (hl)
-	ld l  , e
-	ld e  , (hl)
-	inc hl
-	ld a  , (hl)
-	pop hl						;; HL = all_defined_enemies[c]
-	push hl
-	ld (hl) , #1				;; active = 1
-	inc hl
-	ld (hl) , a					;; sprite hi
-	inc hl
-	ld (hl) , e					;; sprite lo
-	inc hl
-	ld (hl) , d					;; type
-	inc hl
-	ld (hl) , #0				;; state = 0
+	call _init_tier_enemy_header		;; Init header & advance HL to state (preserves BC, IX, IY)
+	ld (hl) , #0						;; state = 0
 	;; Position from base + _PUZ_WAVE_OFFSETS[c]
 	ld a  , c
 	add a
@@ -1074,17 +1055,7 @@ _spw_y_ok:
 	ld 2(iy) , e
 	ld 3(iy) , d
 	ld 5(iy) , d
-	ld a  , 3(ix)
-	add a
-	add a
-	add a
-	ld hl , #ENEMY_ARCHETYPES
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld 1(iy) , a
-	inc hl
-	ld a  , (hl)
-	ld 4(iy) , a
+	call _apply_enemy_archetype_size	;; Set 1(iy)=width, 4(iy)=height (preserves BC, DE, IX, IY)
 	call _ensure_enemy_clear_of_map
 	pop ix
 	pop de
@@ -1105,6 +1076,7 @@ _spw_placed_ok:
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld (hl) , #18
+	call mark_enemy_c_timers_asm
 _spw_next:
 	pop hl
 	ld de , #defined_enemy_params
@@ -1136,6 +1108,58 @@ get_enemy_archetype_asm::
 	jp get_indexed_ptr_asm
 
 ;;===============================================================================
+;; _INIT_TIER_ENEMY_HEADER
+;; Picks a tier common enemy, resolves its sprite pointer from ENEMY_ARCHETYPES,
+;; and writes [active=1, sprite_hi, sprite_lo, type] into the record at HL.
+;; Input:  HL = &all_defined_enemies[c]
+;; Output: HL = &all_defined_enemies[c] + 4 (state byte)
+;; Preserves: BC, IX, IY (clobbers A, DE)
+;;===============================================================================
+_init_tier_enemy_header:
+	push hl								;; Save record pointer
+	call _pick_tier_common_enemy		;; A = enemy type (preserves BC, DE, IX, IY)
+	ld d  , a							;; D = enemy type
+	add a
+	add a
+	add a								;; A = type * 8
+	ld hl , #ENEMY_ARCHETYPES + 6
+	call get_indexed_ptr_asm			;; HL = &ENEMY_ARCHETYPES[type].sprite_tbl_ptr
+	ld e  , (hl)
+	inc hl
+	ld h  , (hl)
+	ld l  , e							;; HL = ENEMY_*_SPRITE table
+	ld e  , (hl)						;; E = sprite lo
+	inc hl
+	ld a  , (hl)						;; A = sprite hi
+	pop hl								;; HL = &all_defined_enemies[c]
+	ld (hl) , #1						;; active = 1
+	inc hl
+	ld (hl) , a							;; sprite hi
+	inc hl
+	ld (hl) , e							;; sprite lo
+	inc hl
+	ld (hl) , d							;; type
+	inc hl								;; HL = &state
+	ret
+
+;;===============================================================================
+;; _APPLY_ENEMY_ARCHETYPE_SIZE
+;; Copies width and height from ENEMY_ARCHETYPES[3(IX)] into 1(IY) and 4(IY).
+;; Input:  IX = &all_defined_enemies[c], IY = &all_enemies_position[c]
+;; Output: None
+;; Preserves: BC, DE, IX, IY (clobbers A, HL)
+;;===============================================================================
+_apply_enemy_archetype_size:
+	ld a  , 3(ix)						;; A = enemy type
+	call get_enemy_archetype_asm		;; HL = &ENEMY_ARCHETYPES[A * 8] (preserves BC, DE, IX, IY)
+	ld a  , (hl)						;; A = enemy width
+	ld 1(iy) , a						;; Enemy Width = A
+	inc hl
+	ld a  , (hl)						;; A = enemy height
+	ld 4(iy) , a						;; Enemy Height = A
+	ret
+
+;;===============================================================================
 ;; GET_ENEMY_DEF_PTR_ASM
 ;; Input: C = slot index (0..7) | Output: HL = &all_defined_enemies[c]
 ;; Preserves: BC, DE, IX, IY
@@ -1147,6 +1171,21 @@ get_enemy_def_ptr_asm::
 	add c
 	ld hl , #all_defined_enemies
 	jp get_indexed_ptr_asm
+
+;;===============================================================================
+;; MARK_ENEMY_C_TIMERS_ASM
+;; Sets enemy slot C's bit in enemy_timers_mask.
+;; Input: C = slot index (0..7) | Preserves: BC, DE, IX, IY (clobbers AF, HL)
+;;===============================================================================
+mark_enemy_c_timers_asm::
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld hl , #enemy_timers_mask
+	or (hl)
+	ld (hl) , a
+ret
 
 ;;===============================================================================
 ;; APPLY_ENEMY_VARIANT_ASM
