@@ -26,7 +26,7 @@
 .globl actual_room
 .globl count_active_enemies_asm
 .globl room_combat_locked
-.globl Sentences_values
+.globl draw_text_at_asm
 .globl draw_sentence
 .globl int_to_string_asm
 .globl max_unlocked_tier
@@ -154,13 +154,8 @@ ret
 ;; Input: C = X pos, HL = label sentence, DE = pointer to 8-bit value
 _dbg_draw_pair:
 	push de
-	push hl
-	ld ix , #Sentences_values
-	ld 0(ix) , c
-	ld 1(ix) , #12
-	ld 2(ix) , #0
-	pop hl
-	call draw_sentence
+	ld b  , #12
+	call draw_text_at_asm
 	pop hl
 	call int_to_string_asm
 	call draw_sentence
@@ -175,12 +170,10 @@ ret
 ;; Preserves: None (clobbers A, HL, IX).
 ;; ============================================================================
 debug_menu_draw_asm::
-	ld ix , #Sentences_values
-	ld 0(ix) , #10
-	ld 1(ix) , #184
-	ld 2(ix) , #0
+	ld c  , #10
+	ld b  , #184
 	ld hl , #DBG_MENU_HDR
-	call draw_sentence
+	call draw_text_at_asm
 	ld hl , #max_unlocked_tier
 	call int_to_string_asm
 	call draw_sentence
