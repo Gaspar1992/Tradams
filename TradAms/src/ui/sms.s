@@ -207,7 +207,6 @@ CharSet::
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
-.globl cpct_drawSolidBox_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
 .globl fast_get_screen_ptr_asm
@@ -278,6 +277,22 @@ _draw_sentence_loop:
     add hl , bc                     ;; HL = &CharSet[6 * (char - 1)]
     ;; Specialized 1x6 Mode 1 VRAM blitter (+0x0800/line, +0xC050 on carry)
     push de                         ;; Preserve top-of-column VRAM pointer
+    ld a  , d
+    cp #0xD8                        ;; Y%8 <= 2 -> all 6 lines stay within 8-line band
+    jr nc , _ds_blit_wrap
+    .rept 5
+    ld a  , (hl)
+    ld (de) , a
+    inc hl
+    ld a  , d
+    add #0x08
+    ld d  , a
+    .endm
+    ld a  , (hl)
+    ld (de) , a
+    pop de
+    jr _ds_space_char
+_ds_blit_wrap:
     ld b  , #Chars_Height - 1       ;; 5 stepped lines + 1 peeled final line
 _ds_blit_loop:
     ld a  , (hl)
@@ -340,40 +355,33 @@ reset_values:
 ret
 ;;======================================================
 ;;  CLEAR SENTENCE
+;;  Scans a 99-terminated string once, advances Sentences_values X by its
+;;  length, and clears the combined span via clear_solid_box_at_asm.
 ;; INPUT : HL = SENTENCE
 ;;======================================================
-clear_sentence:
-    ld ix , #First_sentence_x_pos    ;; First Sentence X Pos
-    ld iy , #Sentences_values        ;; Sentence Values
-    ld a , (iy)
-    ld (ix) , a
-_clear_sentence_loop:
-    ld a , (hl)                     ;; A = No Letter
-    cp #99                          ;; End of the line
-    ret z                           ;; Return if CP is true
-    inc hl                          ;; Next HL Value
-    
-
-    push hl                         ;; Save HL Values
-
-    ld c , 0(iy)                    ;; C  = X Pos
-    ld b , 1(iy)                    ;; B  = Y Pos
-    ld  de , #pvideomem             ;; Video Memory Position
-    call cpct_getScreenPtr_asm      ;; Get Screen Pointer
-
-    ex  de , hl                     ;; Exchange Values DE <-> HL
-    ld b , #Chars_Height
-    ld c , #Chars_Width
-    ld a , #0x00                    ;; A = Black Pixel
-    call cpct_drawSolidBox_asm
-
-    ld a , (iy)                     ;; A = X pos
-    add #Chars_Width
-    ld (iy) , a                     ;; Update X pos
-
-    pop hl                          ;; Recover HL
-
-    jp _clear_sentence_loop
+clear_sentence::
+    ld a  , (Sentences_values)
+    ld (First_sentence_x_pos) , a
+    ld e  , #0                      ;; E = string length
+_clear_sentence_len:
+    ld a  , (hl)
+    cp #99
+    jr z  , _clear_sentence_draw
+    inc hl
+    inc e
+    jr _clear_sentence_len
+_clear_sentence_draw:
+    ld a  , e
+    or a
+    ret z                           ;; Empty string: nothing to clear
+    ld hl , #Sentences_values
+    ld c  , (hl)                    ;; C = initial X Pos
+    add c                           ;; A = initial X + length
+    ld (hl) , a                     ;; Advance Sentences_values X by length
+    inc hl
+    ld b  , (hl)                    ;; B = Y Pos
+    ld d  , #Chars_Height           ;; D = height, E = width (length)
+    jp clear_solid_box_at_asm
 ;;======================================================
 ;;  CLEAR_MAIN_MENU_SENTENCES
 ;;  Erases the "PRESS ANY KEY" prompt and the keycap controls panel.

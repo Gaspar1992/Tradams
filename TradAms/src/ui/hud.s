@@ -152,15 +152,13 @@ hud_changes::.db #1	;; Life Change
 			 .db #1 ;; Bits
 			 .db #1 ;; Keys
 			 .db #1 ;; Bombs
-			 .db #1 ;; Skills Damage
-			 .db #1 ;; Skills Fire Rate
+			 .db #1 ;; Player Stats (DMG, FireRate, SPD, LV)
+			 .db #1 ;; Static HUD Chrome (icons + LV label)
 
 number_of_hud_flags = #6
 
 number_consumable_obj = #3
 
-objects: .dw #bit_coin , #TradamsKeys , #TradamsMina_0 
-objects_size	: .dw #bit_coin_size , #keys_size , #mina_size
 objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 
 .globl draw_solid_box_at_asm
@@ -227,21 +225,20 @@ draw_player_hud_asm::
 	ld hl , #hud_changes			;; HL = Pointer to HUD Changes
 	push hl 						;; Save Pointer to HUD Changes
 	call draw_player_life_hud
-	ld de , #player_bag				;; Get Player Bag Pointer
-	ld  a , (de)					;; A = Player bag First Value
-	ld bc , #player_bag_value		;; BC = Pointer a Aux Player Bag Value
-	ld (bc) , a 					;; BC = A
 	pop  hl 						;; Recover Pointer to HUD Changes
 	xor a 							;; A = 0
 	ld (hl) , a						;; HUD LIFE CHANGES = 0
-	inc hl 							;; Next Pointer Position (Bit Change)
-	ld ix , #Sentences_values
-	ld 1(ix) , #0
-	ld 2(ix) , #0
-	ld ix , #objects				;; Pointer to Objects Sprite
-	ld iy , #objects_size			;; Pointer to Objects Size
-	ld de , #objects_position		;; Pointer to Objects Position
-	ld b , #number_consumable_obj	;; B = Number of Consumbles Objects
+	ld a  , (hud_changes + 5)
+	or a
+	call nz , _hud_draw_static_chrome
+	ld hl , #Sentences_values + 1
+	xor a
+	ld (hl) , a
+	inc hl
+	ld (hl) , a
+	ld hl , #hud_changes + 1		;; Pointer to Consumable Dirty Flags
+	ld de , #objects_position		;; Pointer to Objects X Position
+	ld b  , #number_consumable_obj	;; B = Number of Consumable Objects
 	call consumable_objects_hud
 	call draw_player_combat_cues_hud
 	call draw_player_stats_hud
@@ -249,6 +246,43 @@ draw_player_hud_asm::
 	ld (X_hud_position) , a
 	ld (hud_dirty_mask) , a
 ret
+
+;;===============================================================================
+;; _HUD_DRAW_STATIC_CHROME
+;; Draws all static HUD icons (coin, key, mine, DMG, FireRate, SPD) and the
+;; "LV" label once when hud_changes + 5 is non-zero, then clears it to 0.
+;;===============================================================================
+_hud_draw_static_chrome:
+	ld c  , #bit_coin_pos
+	ld b  , #0
+	ld de , #bit_coin_size
+	ld hl , #bit_coin
+	call draw_sprite_at_asm
+	ld c  , #keys_position
+	ld hl , #TradamsKeys
+	call _hud_draw_icon
+	ld c  , #mina_position
+	ld hl , #TradamsMina_0
+	call _hud_draw_icon
+	call _hud_draw_stat_chrome
+	xor a
+	ld (hud_changes + 5) , a
+ret
+
+_hud_draw_stat_chrome:
+	ld c  , #50
+	ld hl , #TradamsDMG
+	call _hud_draw_icon
+	ld c  , #58
+	ld hl , #TradamsFireRate
+	call _hud_draw_icon
+	ld c  , #66
+	ld hl , #TradamsSPD
+	call _hud_draw_icon
+	ld c  , #74
+	ld b  , #0
+	ld hl , #HUD_LBL_LV
+	jp draw_text_at_asm
 
 ;;===============================================================================
 ;; DRAW_PLAYER_STATS_HUD (Row 1 right: DMG, FireRate, SPD, LV at Y=0)
@@ -259,40 +293,25 @@ draw_player_stats_hud::
 	or a
 	ret z
 	ld (hl) , #0
-	;; DMG: icon at (50,0), val at (53,0)
-	ld c  , #50
-	ld hl , #TradamsDMG
-	call _hud_draw_icon
-	ld hl , #player_skills + 4
-	ld a  , (hl)
+	ld a  , (hud_changes + 5)
+	or a
+	call nz , _hud_draw_stat_chrome
+	;; DMG: val at (53,0)
+	ld a  , (player_skills + 4)
 	ld c  , #53
 	call _hud_draw_2dig
-	;; FireRate: icon at (58,0), val at (61,0)
-	ld c  , #58
-	ld hl , #TradamsFireRate
-	call _hud_draw_icon
-	ld hl , #player_skills + 5
-	ld a  , (hl)
+	;; FireRate: val at (61,0)
+	ld a  , (player_skills + 5)
 	ld c  , #61
 	call _hud_draw_2dig
-	;; SPD: icon at (66,0), val at (69,0)
-	ld c  , #66
-	ld hl , #TradamsSPD
-	call _hud_draw_icon
-	ld hl , #player_skills
-	ld a  , (hl)
+	;; SPD: val at (69,0)
+	ld a  , (player_skills)
 	ld c  , #69
 	call _hud_draw_2dig
-	;; LV: "LV" at (74,0), val at (76,0)
-	ld c  , #74
-	ld b  , #0
-	ld hl , #HUD_LBL_LV
-	call draw_text_at_asm
-	ld hl , #actual_level
-	ld a  , (hl)
+	;; LV: val at (76,0)
+	ld a  , (actual_level)
 	ld c  , #76
-	call _hud_draw_2dig
-ret
+	jp _hud_draw_2dig
 
 _hud_draw_icon:
 	ld b  , #0
@@ -830,70 +849,46 @@ ret
 
 ;;===============================================================================
 ;; FUNCTION CONSUMABLE_OBJECTS_HUD
-;;
-;;	Input Parameters : HL = HUD changes
-;;					   IX = Pointer to Skills Array
-;;					   IY = Pointer to Skills Size Array
-;;					   DE = Pointer to Skills Position Array
-;;						B = Number of Skills
+;;   Flat iterative loop over player_bag[0..2]. Draws only dirty 2-digit counts
+;;   (static icons are drawn once by _hud_draw_static_chrome).
+;;   Input Parameters : HL = Pointer to HUD changes (hud_changes + 1)
+;;                      DE = Pointer to objects_position array
+;;                       B = Number of Consumable Objects (3)
 ;;===============================================================================
 consumable_objects_hud::
-	push bc								;; Save Iterator B
-	push hl 							;; Save Pointer to HUD Changes
-	push ix 							;; Save Pointer to Objects Array
-	push iy 							;; Save Pointer to Objects Size Array
-	push de 							;; Save Pointer to Objects Position Array
-	ld  a , (hl)						;; A = Hud Changes(2 - Bit)
-	or a 								;; Active Flags
-	jr z , _next_iteration_1			;; Jump IF A == 0
-	ld a  , (de)						;; A = Actual Object X Position
-	ld c  , a							;; C = X
-	ld b  , #0							;; B = Y = 0
-	ld e  , 0(iy)						;; E = width
-	ld d  , 1(iy)						;; D = height
-	ld l  , 0(ix)						;; L = sprite ptr lo
-	ld h  , 1(ix)						;; H = sprite ptr hi
-	call draw_sprite_at_asm				;; Draw Sprite (preserves IX, IY)
-	pop de 								;; Recover DE
-	push de 							;; Save Pointer to Objects Position Array
-	ld a , (de)							;; A = Actual Object X Position
-	add #string_separator				;; String Separator
-	ld hl , #X_hud_position				;; Get HUD Pos
-	ld (hl) , a							;; Update HUD Position
-	ld hl , #Sentences_values			;; Sentence Value
-	ld (hl) , a							;; Update Sentence Position
-	ld hl , #player_bag_value			;; Pointer to Player Bag
-	call int_to_string_asm				;; Int to String
-	call draw_sentence
-_next_iteration_1:
-	pop de 								;; Recover DE
-	pop iy 								;; Recover IY
-	pop ix 								;; Recover IX
-	pop hl 								;; Recover HL
-	pop bc								;; Recover Iterator
-	inc de 								;; Next DE Value
-	inc ix								;; -
-	inc ix								;; -
-	inc iy								;; -
-	inc iy								;; Next Position in IX , IY
-	xor a 								;; A = 0
-	ld (hl) , a							;; HUD CHANGES = 0
-	inc hl								;; Next Pointer Position (Next Change)
-	dec b
-	jr z , _coh_done
+	ld iy , #player_bag
+	xor a
+	ld (player_bag_it) , a
+_coh_loop:
+	ld a  , (hl)						;; A = Hud Changes[1..3]
+	or a
+	jr z  , _coh_next
+	ld (hl) , #0						;; Clear dirty flag
+	ld a  , (iy)						;; A = player_bag[i]
+	ld (player_bag_value) , a
+	push bc
 	push hl
 	push de
-	ld hl , #player_bag_it				;; Player Bag Iterator
-	inc (hl)							;; Player Bag Iterator++
-	ld e  , (hl)						;; E = PB Iterator (1..2)
-	ld d  , #0
-	ld hl , #player_bag					;; Player Bag Base
-	add hl , de							;; HL = &player_bag[it]
-	ld a  , (hl)
-	ld (player_bag_value) , a
+	ld a  , (de)						;; A = Object X Position
+	add #string_separator
+	ld (X_hud_position) , a
+	ld (Sentences_values) , a
+	ld hl , #player_bag_value
+	call int_to_string_asm				;; Clobbers IX, preserves IY
+	call draw_sentence					;; Preserves IY
 	pop de
 	pop hl
-	jp consumable_objects_hud
+	pop bc
+_coh_next:
+	inc hl
+	inc de
+	inc iy
+	dec b
+	jr z  , _coh_done
+	ld a  , (player_bag_it)
+	inc a
+	ld (player_bag_it) , a
+	jr _coh_loop
 _coh_done:
 	xor a
 	ld (player_bag_it) , a

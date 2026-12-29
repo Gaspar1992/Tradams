@@ -772,14 +772,107 @@ ret
 clear_solid_box_at_asm::
     xor a
 draw_solid_box_at_asm::
-    push af
-    push de
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
+    push af                     ;; save color
+    push de                     ;; save D = height, E = width
+    call fast_get_screen_ptr_asm ;; HL = VRAM ptr (fallback-safe)
     pop bc                      ;; B = height, C = width
-    pop af
-    jp cpct_drawSolidBox_asm
+    pop af                      ;; A = color
+    ld e  , a                   ;; E = color
+    ld a  , c                   ;; A = width
+    cp #1
+    jp z  , _dsb_w1
+    cp #2
+    jp z  , _dsb_w2
+    cp #65
+    jp nc , _dsb_wide
+    ld a  , #128
+    sub c
+    sub c                       ;; A = (64 - width) * 2 (0..126)
+    ld (_dsb_jr_off) , a
+    ld c  , e                   ;; C = color
+    ld d  , h                   ;; DE = HL (row start)
+    ld e  , l
+_dsb_row:
+    .db #0x18                   ;; jr +rel8 (skips 64 - width pairs)
+_dsb_jr_off:
+    .db #0x00
+    .rept 64
+    ld (hl) , c
+    inc hl
+    .endm
+    dec b
+    ret z
+    ld a  , d
+    add #0x08
+    ld d  , a
+    ld h  , a
+    ld l  , e
+    jp nc , _dsb_row
+    ld a  , e
+    add #0x50
+    ld e  , a
+    ld l  , a
+    ld a  , d
+    adc #0xC0
+    ld d  , a
+    ld h  , a
+    jp _dsb_row
+_dsb_w1:
+    ld (hl) , e
+    dec b
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsb_w1
+    ld a  , l
+    add #0x50
+    ld l  , a
+    ld a  , h
+    adc #0xC0
+    ld h  , a
+    jr _dsb_w1
+_dsb_w2:
+    ld (hl) , e
+    inc hl
+    ld (hl) , e
+    dec hl
+    dec b
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsb_w2
+    ld a  , l
+    add #0x50
+    ld l  , a
+    ld a  , h
+    adc #0xC0
+    ld h  , a
+    jr _dsb_w2
+_dsb_wide:
+    push bc
+    ld b  , c
+    push hl
+_dsbw_col:
+    ld (hl) , e
+    inc hl
+    djnz _dsbw_col
+    pop hl
+    pop bc
+    dec b
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsb_wide
+    ld a  , l
+    add #0x50
+    ld l  , a
+    ld a  , h
+    adc #0xC0
+    ld h  , a
+    jr _dsb_wide
 
 ;; ============================================================================
 ;; draw_sprite_at_asm
@@ -950,38 +1043,19 @@ ret
 first_number = #27
 
 int_to_string_asm::
-    ld a , (hl)                     ;; E = INT(HL)
-    ld hl , #0
-    ld l , a                
-    ld c , #0x0A                    ;; C = Division Value
-    call Bit_division
-    ld ix , #StringBuffer           ;; HL = Pointer to String Value
-    ld a , l                        ;;  A = Result of Division
-    add #first_number               ;;  A += First Number of Charset
-    ld (ix) , a                     ;; First String Value
-    ld a , h                        ;;  A = Division MOD
-    add #first_number               ;;  A += First Number of Charset
-    ld 1(ix) , a                     ;; Second String Value
+    ld a  , (hl)                    ;; A = unsigned 8-bit value
+    ld b  , #first_number - 1       ;; B = tens tile index (pre-biased)
+_its_div10:
+    inc b
+    sub #10
+    jr nc , _its_div10
+    add #10 + first_number          ;; A = ones tile index
     ld hl , #StringBuffer
+    ld (hl) , b
+    inc hl
+    ld (hl) , a
+    dec hl
 ret
-;;===============================================================================
-;; FUNCTION Bit_division - (http://www.cpcwiki.eu/index.php/Programming:Integer_Division)
-;;
-;; Input parameters:   HL = Value 1 && C = Value 2
-;; Return parameters:  H  = Value 1 MOD Value 2 && L = Value 1 / 2
-;;===============================================================================
-Bit_division:
-        LD B , #8
-Div_Next:
-        ADD     HL,HL
-        LD      A,H
-        SUB     C
-        JR      C,Div_NXTB
-        LD      H,A
-        INC     L
-Div_NXTB:
-        DJNZ    Div_Next
-RET
 ;; ============================================================================
 ;; clear_screen_asm
 ;;   Zeroes the entire 16 KiB Amstrad CPC VRAM (0xC000..0xFFFF) directly
