@@ -320,6 +320,41 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
     assert.match(drawerSource, /min-height:\s*44px/, 'Expected 44px minimum touch targets');
   });
 
+  it('meets WCAG 2.2 keyboard scrolling, label-in-name, and non-text contrast requirements', () => {
+    const drawerSource = readFileSync(guideDrawerPath, 'utf8');
+
+    assert.match(
+      drawerSource,
+      /<div[^>]*id="guide-drawer-items-list"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="Lista de objetos y reliquias"[^>]*>/,
+      'Expected #guide-drawer-items-list to be a keyboard-focusable named region',
+    );
+    assert.match(
+      drawerSource,
+      /<section[^>]*id="guide-panel-bosses"[^>]*role="tabpanel"[^>]*aria-labelledby="guide-tab-bosses"[^>]*tabindex="0"[^>]*>/,
+      'Expected #guide-panel-bosses to keep role="tabpanel" and have tabindex="0"',
+    );
+    assert.match(
+      drawerSource,
+      /<section[^>]*id="guide-panel-hud"[^>]*role="tabpanel"[^>]*aria-labelledby="guide-tab-hud"[^>]*tabindex="0"[^>]*>/,
+      'Expected #guide-panel-hud to keep role="tabpanel" and have tabindex="0"',
+    );
+    assert.match(
+      drawerSource,
+      /\.guide-scroll-list:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--amber\);[\s\S]*?outline-offset:\s*-2px;[\s\S]*?\}/,
+      'Expected .guide-scroll-list:focus-visible to use an inset amber focus ring',
+    );
+    assert.match(
+      drawerSource,
+      /<button[^>]*id="guide-drawer-close-btn"[^>]*aria-label="Cerrar guía \(Esc\)"[^>]*>\s*Esc\s*<\/button>/,
+      'Expected #guide-drawer-close-btn aria-label to contain visible text "Esc"',
+    );
+    assert.match(
+      drawerSource,
+      /\.guide-filter-chip\s*\{[\s\S]*?border:\s*1px solid var\(--btn-border\);[\s\S]*?\}/,
+      'Expected .guide-filter-chip to use var(--btn-border) for >= 3:1 border contrast',
+    );
+  });
+
   it('wires toolbar button, header link interception, modal auto-pause/resume, and keyboard isolation in index.astro', () => {
     const indexSource = readFileSync(indexAstroPath, 'utf8');
     const layoutSource = readFileSync(baseLayoutPath, 'utf8');
