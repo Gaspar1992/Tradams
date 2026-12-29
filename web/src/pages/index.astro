@@ -4567,12 +4567,13 @@ const latest = allReleases[0];
       capturingKbAction = null;
       capturingGpAction = null;
       setFeedback(null);
-      if (pendingAnnounceClose) {
-        pendingAnnounceClose = false;
+      const shouldAnnounceSaved = pendingAnnounceClose;
+      pendingAnnounceClose = false;
+      if (shouldAnnounceSaved) {
         announce(tr('modal.savedAnnounce'));
       }
       if (autoPausedByPortal === 'modal') {
-        resumeFromAutoPause({ focusCanvas: true, announceResume: !announceClose });
+        resumeFromAutoPause({ focusCanvas: true, announceResume: !shouldAnnounceSaved });
       } else {
         (lastFocusedBeforeModal ?? controlsBtn)?.focus();
         if (canPollGamepad()) {
