@@ -27,6 +27,7 @@
 .globl clean_last_position_entity
 .globl player_position
 .globl enemy_hit_flash
+.globl mark_enemy_c_timers_asm
 .globl frame_redraw_dirty
 .globl active_enemies_dirty
 .globl sfx_play_id_asm
@@ -624,6 +625,7 @@ snake_damage_tail_asm::
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld (hl) , #10
+	call mark_enemy_c_timers_asm
 	call mark_enemy_c_dirty_asm
 	ld a  , #5                      ;; SFX ID 5 (Enemy hit, priority 2)
 	jp sfx_play_id_asm

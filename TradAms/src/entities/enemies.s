@@ -88,10 +88,8 @@ MOLE_HEIGHT = #12
 ;;===============================================================================
 .include "src/entities/enemy_constants.inc"
 
-ENEMY_BOMBER     = #0
 ENEMY_TURRET     = #2
 ENEMY_CHARGER    = #8
-ENEMY_SENTINEL   = #9
 ENEMY_HOPPER     = #10
 
 X_ENEMIES_POS = #0x3C
@@ -137,6 +135,7 @@ enemy_attack_timer::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_spawn_grace::.db #0 , #0 , #0 , #0 , #0 , #0 , #0 , #0
 enemy_dirty_mask:: .db #0xFF
 enemy_clean_mask:: .db #0
+enemy_timers_mask::.db #0
 ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask::    .db #0
 DIR_TO_ROBOT_STATE::.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
@@ -146,8 +145,9 @@ EFLAG_SOLID         = #0x02
 
 EVAR_BREACHED  = #0x06
 
-;; Flyweight enemy archetype contract (8 bytes per type: 0..3)
+;; Flyweight enemy archetype contract (8 bytes per type: 0..11)
 ;; [0] width, [1] height, [2..3] ai_fn_ptr, [4] flags, [5] stagger_kind, [6..7] sprite_ptr
+;; Note: enemy_ai.s inlines the stagger_kind == 1 check for ENEMY_BOMBER and ENEMY_SENTINEL.
 ENEMY_ARCHETYPES::
 	.db #MINER_WIDTH  , #MINER_HEIGHT
 	.dw miner_state_machine
@@ -864,6 +864,7 @@ _loop_reset_ai_mod:
 	ld (enemy_hidden_mask) , a
 	ld (enemy_dirty_mask) , a
 	ld (enemy_clean_mask) , a
+	ld (enemy_timers_mask) , a
 	ld (active_enemy_count) , a
 	ld (active_enemy_mask) , a
 	ld a  , #1
@@ -921,6 +922,22 @@ _next_rae:
 	ld a  , e
 	sub #<active_enemy_list
 	ld (active_enemy_count) , a
+	ld hl , #enemy_hit_flash
+	ld de , #enemy_spawn_grace
+	ld b  , #max_enemies_by_room
+	ld c  , #0
+_loop_rae_timers:
+	ld a  , (de)
+	or (hl)
+	cp #1								;; Carry = 1 iff both timers == 0
+	ccf									;; Carry = 1 iff either timer != 0
+	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
+	inc hl
+	inc de
+	djnz _loop_rae_timers
+	ld a  , c
+	ld (enemy_timers_mask) , a
+	ld a  , (active_enemy_count)
 	or a
 	pop hl
 	pop de
@@ -1105,6 +1122,7 @@ _spw_placed_ok:
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld (hl) , #18
+	call mark_enemy_c_timers_asm
 _spw_next:
 	pop hl
 	ld de , #defined_enemy_params
@@ -1147,6 +1165,21 @@ get_enemy_def_ptr_asm::
 	add c
 	ld hl , #all_defined_enemies
 	jp get_indexed_ptr_asm
+
+;;===============================================================================
+;; MARK_ENEMY_C_TIMERS_ASM
+;; Sets enemy slot C's bit in enemy_timers_mask.
+;; Input: C = slot index (0..7) | Preserves: BC, DE, IX, IY (clobbers AF, HL)
+;;===============================================================================
+mark_enemy_c_timers_asm::
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	ld hl , #enemy_timers_mask
+	or (hl)
+	ld (hl) , a
+ret
 
 ;;===============================================================================
 ;; APPLY_ENEMY_VARIANT_ASM
