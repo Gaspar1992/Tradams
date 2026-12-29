@@ -528,6 +528,20 @@ export function createVirtualGamepadController(
     }
   }
 
+  function syncAimKeyIndicators(): void {
+    for (const indicator of aimIndicators) {
+      const keyAttr = indicator.dataset.aimKey?.toLowerCase();
+      if (!keyAttr) continue;
+      const isLit = (keyPressCounts.get(keyAttr) ?? 0) > 0;
+      if (isLit) {
+        indicator.classList.add('is-active');
+      } else {
+        indicator.classList.remove('is-active');
+      }
+      indicator.setAttribute?.('aria-pressed', isLit ? 'true' : 'false');
+    }
+  }
+
   function updateDpadVisuals(resolution: DpadResolution, pressed: boolean): void {
     if (!dpadEl) return;
 
@@ -613,20 +627,19 @@ export function createVirtualGamepadController(
       aimThumbEl.style.transform = `translate(${tx}px, ${ty}px)`;
     }
 
-    const activeKey = pressed ? resolution.key : null;
     const activeDir = pressed ? resolution.direction : 'neutral';
     for (const indicator of aimIndicators) {
-      const keyAttr = indicator.dataset.aimKey?.toLowerCase();
+      if (indicator.dataset.aimKey) continue;
       const dirAttr = indicator.dataset.aimDir?.toLowerCase();
-      const isLit = keyAttr
-        ? Boolean(activeKey && keyAttr === activeKey)
-        : Boolean(dirAttr && dirAttr === activeDir);
-      if (isLit) {
+      if (!dirAttr) continue;
+      if (dirAttr === activeDir) {
         indicator.classList.add('is-active');
       } else {
         indicator.classList.remove('is-active');
       }
     }
+
+    syncAimKeyIndicators();
   }
 
   function applyAimResolution(resolution: AimPadResolution, pressed: boolean): void {
@@ -681,6 +694,7 @@ export function createVirtualGamepadController(
 
     acquireKey(keyDef);
     syncDpadKeyIndicators();
+    syncAimKeyIndicators();
   }
 
   function decrementPress(button: VirtualButtonElement, keyDef: VirtualKeyDefinition): void {
@@ -694,6 +708,7 @@ export function createVirtualGamepadController(
 
     releaseKey(keyDef);
     syncDpadKeyIndicators();
+    syncAimKeyIndicators();
   }
 
   function hasActivePointerForButton(button: VirtualButtonElement): boolean {
@@ -982,7 +997,7 @@ export function createVirtualGamepadController(
     const keyDef = keyId ? VIRTUAL_KEYS[keyId] : undefined;
     if (!keyDef) continue;
 
-    const isDpadButton = Boolean(button.dataset.dpadKey);
+    const isPadButton = Boolean(button.dataset.dpadKey || button.dataset.aimKey);
 
     const onPointerDown = (e: PointerLikeEvent) => {
       if (e.pointerType === 'mouse' && typeof e.button === 'number' && e.button !== 0) {
@@ -1042,7 +1057,7 @@ export function createVirtualGamepadController(
       pressClick(button, keyDef);
     };
 
-    if (!isDpadButton) {
+    if (!isPadButton) {
       button.addEventListener('pointerdown', onPointerDown);
       button.addEventListener('pointerup', onPointerEnd);
       button.addEventListener('pointercancel', onPointerEnd);
@@ -1054,7 +1069,7 @@ export function createVirtualGamepadController(
     button.addEventListener('click', onClick);
 
     cleanupFns.push(() => {
-      if (!isDpadButton) {
+      if (!isPadButton) {
         button.removeEventListener('pointerdown', onPointerDown);
         button.removeEventListener('pointerup', onPointerEnd);
         button.removeEventListener('pointercancel', onPointerEnd);

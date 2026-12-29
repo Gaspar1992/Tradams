@@ -270,29 +270,65 @@ const latest = allReleases[0];
             >
               <div class="dpad-ring" aria-hidden="true"></div>
 
-              <div class="dpad-dir aim-dir aim-dir-n" data-aim-key="arrowup" data-aim-dir="n" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-n"
+                data-aim-key="arrowup"
+                data-aim-dir="n"
+                data-virtual-key="arrowup"
+                aria-label="Apuntar y disparar arriba"
+                data-i18n-aria="vpad.aimUpAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M8 3l5 6H3l5-6z" />
                 </svg>
-              </div>
+              </button>
 
-              <div class="dpad-dir aim-dir aim-dir-s" data-aim-key="arrowdown" data-aim-dir="s" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-s"
+                data-aim-key="arrowdown"
+                data-aim-dir="s"
+                data-virtual-key="arrowdown"
+                aria-label="Apuntar y disparar abajo"
+                data-i18n-aria="vpad.aimDownAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M8 13L3 7h10l-5 6z" />
                 </svg>
-              </div>
+              </button>
 
-              <div class="dpad-dir aim-dir aim-dir-w" data-aim-key="arrowleft" data-aim-dir="w" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-w"
+                data-aim-key="arrowleft"
+                data-aim-dir="w"
+                data-virtual-key="arrowleft"
+                aria-label="Apuntar y disparar izquierda"
+                data-i18n-aria="vpad.aimLeftAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M3 8l6-5v10L3 8z" />
                 </svg>
-              </div>
+              </button>
 
-              <div class="dpad-dir aim-dir aim-dir-e" data-aim-key="arrowright" data-aim-dir="e" aria-hidden="true">
-                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor">
+              <button
+                type="button"
+                class="dpad-dir aim-dir aim-dir-e"
+                data-aim-key="arrowright"
+                data-aim-dir="e"
+                data-virtual-key="arrowright"
+                aria-label="Apuntar y disparar derecha"
+                data-i18n-aria="vpad.aimRightAria"
+                aria-pressed="false"
+              >
+                <svg class="dpad-arrow" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M13 8l-6 5V3l6 5z" />
                 </svg>
-              </div>
+              </button>
 
               <div class="dpad-thumb aim-thumb" data-aim-thumb aria-hidden="true">
                 <span class="aim-thumb-label" data-i18n="vpad.aimLabel">AIM</span>
