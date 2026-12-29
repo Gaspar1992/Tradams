@@ -267,6 +267,8 @@ player_add_skills_values_asm::
 	jp m , _life_damage
 _life_heal:
 	ld a , (ix)
+	or a
+	ret z
 	add e
 	jr c , _life_clamp_max
 	cp 1(ix)
@@ -283,6 +285,8 @@ _life_store:
 _life_damage:
 	ld a , (ix)
 	add e
+	jr c , _life_store
+	xor a
 	jr _life_store
 _non_life_skill:
 	bit 7 , e							;; Negative delta (e.g. fire_rate reduction)?
