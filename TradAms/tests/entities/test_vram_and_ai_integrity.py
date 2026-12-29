@@ -979,10 +979,16 @@ def test_floor_art_fast_helpers_and_width6_blitter_vram_integrity(vm: TradAmsVM)
 
     src = Path(__file__).resolve().parents[2] / "src" / "world" / "floor_art.s"
     text = src.read_text(encoding="utf-8")
-    assert "fast_get_screen_ptr_asm" in text
+    assert "draw_solid_box_at_asm" in text
+    assert "clear_solid_box_at_asm" in text
     assert "draw_sprite_at_asm" in text
     assert "cpct_getScreenPtr_asm" not in text
     assert "cpct_drawSprite_asm" not in text
+
+    tools_src = Path(__file__).resolve().parents[2] / "src" / "core" / "Tools.s"
+    tools_text = tools_src.read_text(encoding="utf-8")
+    box_fn = tools_text.split("draw_solid_box_at_asm::", 1)[1].split("jp cpct_drawSolidBox_asm", 1)[0]
+    assert "fast_get_screen_ptr_asm" in box_fn
 
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")

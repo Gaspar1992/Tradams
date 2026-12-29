@@ -310,35 +310,7 @@ _set_enemies_init:
 _loop_enemies_room:
 	push bc 							;; Save BC Values -------------------(0)
 	push hl 							;; Save HL Values -------------------(1)
-	call _pick_tier_common_enemy
-	ld d  , a							;; D = Enemy Type (0..2, 8..11)
-	add a
-	add a
-	add a								;; A = Type * 8
-	ld hl , #ENEMY_ARCHETYPES + 6
-	call get_indexed_ptr_asm
-	ld e  , (hl)
-	inc hl
-	ld b  , (hl)
-	ld c  , e
-	push bc
-	pop ix								;; IX = ENEMY_*_SPRITE table
-	pop hl								;; HL = Defined Enemy Pointer
-	push hl								;; Re-save HL -----------------------(1)
-	inc(hl)								;; Active Enemy
-	inc hl 								;; Next Pointer Position (SpriteA)
-	ld a , 1(ix)						;; A = First Part of Sprite Pointer
-	ld (hl) , a							;; HL = A
-	inc hl 								;; Next Pointer Position (SpriteB)
-	ld a , 0(ix)						;; A = Second Part of Sprite Pointer
-	ld (hl) , a							;; HL = A
-	inc hl 								;; Next pointer Position (Type Enemy)
-	ld (hl) , d							;; HL = Enemy Type
-	inc hl  							;; Next Pointer Position (State Enemy)
-	pop ix								;; IX = Defined Enemy Pointer
-	pop bc								;; BC = Loop + Array Pos
-	push bc								;; Re-save BC -----------------------(0)
-	push ix								;; Re-save HL -----------------------(1)
+	call _init_tier_enemy_header		;; Init header & advance HL to state (preserves BC, IX, IY)
 	push bc 							;; Save BC Values -------------------(A)
 	push hl 							;; Save HL Values -------------------(B)
 	call cpct_getRandom_lcg_u8_asm 		;; A = Random Number
@@ -377,19 +349,7 @@ _next_enemy_setting:
 	ld 5(iy) , a 						;; Enemy Y Last Pos = A 
 	dec 5(iy)							;; Enemy Y Last Pos--
 	pop ix 								;; Recover HL into IX Values --------(1)
-	ld a , 3(ix)						;; A = Enemy Type
-	add a
-	add a
-	add a								;; A = Type * 8
-	ld hl , #ENEMY_ARCHETYPES
-	push ix 							;; Save IX Values -------------------(3)
-	call get_indexed_ptr_asm
-	ld a , (hl)							;; A = Enemy Width
-	inc hl 								;; Next Enemy Size Value
-	ld 1(iy) , a 						;; Enemy Width = A
-	ld a , (hl)							;; A = Enemy Height
-	ld 4(iy) , a 						;; Enemy Height = A
-	pop ix 								;; Recover HL Values INTO IX --------(3)
+	call _apply_enemy_archetype_size	;; Set 1(iy)=width, 4(iy)=height (preserves BC, DE, IX, IY)
 	push ix
 	call _pick_precalc_spawn_slot
 	call nz , _ensure_enemy_clear_of_map
@@ -1011,31 +971,8 @@ _loop_spw:
 	push bc
 	push de
 	push hl
-	call _pick_tier_common_enemy
-	ld d  , a					;; D = enemy type
-	add a
-	add a
-	add a
-	ld hl , #ENEMY_ARCHETYPES + 6
-	call get_indexed_ptr_asm
-	ld e  , (hl)
-	inc hl
-	ld h  , (hl)
-	ld l  , e
-	ld e  , (hl)
-	inc hl
-	ld a  , (hl)
-	pop hl						;; HL = all_defined_enemies[c]
-	push hl
-	ld (hl) , #1				;; active = 1
-	inc hl
-	ld (hl) , a					;; sprite hi
-	inc hl
-	ld (hl) , e					;; sprite lo
-	inc hl
-	ld (hl) , d					;; type
-	inc hl
-	ld (hl) , #0				;; state = 0
+	call _init_tier_enemy_header		;; Init header & advance HL to state (preserves BC, IX, IY)
+	ld (hl) , #0						;; state = 0
 	;; Position from base + _PUZ_WAVE_OFFSETS[c]
 	ld a  , c
 	add a
@@ -1076,17 +1013,7 @@ _spw_y_ok:
 	ld 2(iy) , e
 	ld 3(iy) , d
 	ld 5(iy) , d
-	ld a  , 3(ix)
-	add a
-	add a
-	add a
-	ld hl , #ENEMY_ARCHETYPES
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	ld 1(iy) , a
-	inc hl
-	ld a  , (hl)
-	ld 4(iy) , a
+	call _apply_enemy_archetype_size	;; Set 1(iy)=width, 4(iy)=height (preserves BC, DE, IX, IY)
 	call _ensure_enemy_clear_of_map
 	pop ix
 	pop de
@@ -1136,6 +1063,58 @@ get_enemy_archetype_asm::
 	add a
 	ld hl , #ENEMY_ARCHETYPES
 	jp get_indexed_ptr_asm
+
+;;===============================================================================
+;; _INIT_TIER_ENEMY_HEADER
+;; Picks a tier common enemy, resolves its sprite pointer from ENEMY_ARCHETYPES,
+;; and writes [active=1, sprite_hi, sprite_lo, type] into the record at HL.
+;; Input:  HL = &all_defined_enemies[c]
+;; Output: HL = &all_defined_enemies[c] + 4 (state byte)
+;; Preserves: BC, IX, IY (clobbers A, DE)
+;;===============================================================================
+_init_tier_enemy_header:
+	push hl								;; Save record pointer
+	call _pick_tier_common_enemy		;; A = enemy type (preserves BC, DE, IX, IY)
+	ld d  , a							;; D = enemy type
+	add a
+	add a
+	add a								;; A = type * 8
+	ld hl , #ENEMY_ARCHETYPES + 6
+	call get_indexed_ptr_asm			;; HL = &ENEMY_ARCHETYPES[type].sprite_tbl_ptr
+	ld e  , (hl)
+	inc hl
+	ld h  , (hl)
+	ld l  , e							;; HL = ENEMY_*_SPRITE table
+	ld e  , (hl)						;; E = sprite lo
+	inc hl
+	ld a  , (hl)						;; A = sprite hi
+	pop hl								;; HL = &all_defined_enemies[c]
+	ld (hl) , #1						;; active = 1
+	inc hl
+	ld (hl) , a							;; sprite hi
+	inc hl
+	ld (hl) , e							;; sprite lo
+	inc hl
+	ld (hl) , d							;; type
+	inc hl								;; HL = &state
+	ret
+
+;;===============================================================================
+;; _APPLY_ENEMY_ARCHETYPE_SIZE
+;; Copies width and height from ENEMY_ARCHETYPES[3(IX)] into 1(IY) and 4(IY).
+;; Input:  IX = &all_defined_enemies[c], IY = &all_enemies_position[c]
+;; Output: None
+;; Preserves: BC, DE, IX, IY (clobbers A, HL)
+;;===============================================================================
+_apply_enemy_archetype_size:
+	ld a  , 3(ix)						;; A = enemy type
+	call get_enemy_archetype_asm		;; HL = &ENEMY_ARCHETYPES[A * 8] (preserves BC, DE, IX, IY)
+	ld a  , (hl)						;; A = enemy width
+	ld 1(iy) , a						;; Enemy Width = A
+	inc hl
+	ld a  , (hl)						;; A = enemy height
+	ld 4(iy) , a						;; Enemy Height = A
+	ret
 
 ;;===============================================================================
 ;; GET_ENEMY_DEF_PTR_ASM
