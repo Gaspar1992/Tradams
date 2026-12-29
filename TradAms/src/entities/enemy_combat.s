@@ -21,6 +21,8 @@
 .globl ensure_active_enemies_asm
 .globl active_enemy_count
 .globl active_enemy_list
+.globl active_enemy_mask
+.globl solid_enemy_mask
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
 .globl get_enemy_skills
@@ -30,8 +32,9 @@
 
 _pec_y1: .db #0
 _pec_y2: .db #0
+_aabb_y1: .db #0
+_aabb_y2: .db #0
 .globl simple_loop_inc_hl
-.globl collision_entities_asm
 .globl move_entity_safe_asm
 .globl check_other_enemy_collision_asm
 .globl all_attacks
@@ -517,53 +520,154 @@ _pec_hit_cleanup:
 
 ;;===============================================================================
 ;; FUNCTION MINE_CHECK_ENEMY_CONTACT_ASM
-;; Checks if any active enemy overlaps the given mine entity.
+;; Checks if any tangible active enemy overlaps the given mine entity.
+;; Uses an inlined HL-only bitmask scan over active_enemy_mask and hoisted mine
+;; AABB bounds, deferring intangibility checks until an overlap passes.
 ;; Input:  IY = Mine entity position pointer
-;; Output: A = 1 if contact, 0 otherwise
+;; Output: A = 1 (NZ) if contact, 0 (Z) otherwise
+;; Preserves: IY
 ;;===============================================================================
 mine_check_enemy_contact_asm::
-	ld de , #_mine_contact_cb
-	jp _for_each_active_enemy
-
-_mine_contact_cb:
-	call _is_burrower_intangible
-	jr nz , _solid_cb_miss
-	call get_enemy_position
-	push hl
-	pop ix
-	call collision_entities_asm
+	call ensure_active_enemies_asm
+	ret z
+	ld a  , (active_enemy_mask)
 	or a
 	ret z
+	ld b  , a							;; B = active_enemy_mask (non-zero)
+	;; Hoist mine AABB once: D = mx1, E = mx1+mw, (_aabb_y1) = my1, (_aabb_y2) = my1+mh
+	ld d  , 0(iy)
+	ld a  , d
+	add 1(iy)
+	ld e  , a
+	ld a  , 3(iy)
+	ld (_aabb_y1) , a
+	add 4(iy)
+	ld (_aabb_y2) , a
+	ld c  , #0							;; C = current slot index (0..7)
+	ld hl , #all_enemy_position
+	srl b								;; Carry = slot 0 active, B = higher slots
+	jr nc , _mc_skip_0
+_mc_check:
+	;; Strict unsigned 4-edge AABB overlap (equivalent to collision_entities_asm)
+	;; X overlap: ex < E && ex+ew > D
+	ld a  , (hl)						;; A = ex
+	cp e								;; ex < mx2 ?
+	jr nc , _mc_skip_0
+	inc hl								;; HL -> ew (+1)
+	add (hl)							;; A = ex + ew
+	cp d								;; ex + ew > mx1 ?
+	jr c  , _mc_skip_1
+	jr z  , _mc_skip_1
+	;; Y overlap: _aabb_y2 > ey && ey+eh > _aabb_y1
+	inc hl								;; HL -> elx (+2)
+	inc hl								;; HL -> ey (+3)
+	ld a  , (_aabb_y2)
+	cp (hl)								;; my2 > ey ?
+	jr c  , _mc_skip_3
+	jr z  , _mc_skip_3
+	ld a  , (_aabb_y1)
+	sub (hl)							;; Carry iff my1 < ey => ey + eh > my1
+	inc hl								;; HL -> eh (+4), preserves Carry
+	jr c  , _mc_overlap
+	cp (hl)								;; Carry iff (my1 - ey) < eh => ey + eh > my1
+	jr nc , _mc_skip_4
+_mc_overlap:
+	;; Defer intangibility check until AABB overlap passes
+	push hl								;; Save &all_enemy_position[C]+4
+	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC, DE, IX, IY)
+	call _is_burrower_intangible		;; NZ if intangible (preserves BC, DE, HL, IX, IY)
+	pop hl								;; Restore &all_enemy_position[C]+4 (preserves flags)
+	jr nz , _mc_skip_4					;; Intangible -> continue scanning remaining active bits
 	ld a  , #1
+	or a								;; NZ
+	ret
+_mc_skip_0:
+	inc hl
+_mc_skip_1:
+	inc hl
+	inc hl
+_mc_skip_3:
+	inc hl
+_mc_skip_4:
+	inc hl
+	inc hl
+	inc c								;; Next slot index
+	srl b								;; Carry = next slot active, Z = (remaining B == 0)
+	jr c  , _mc_check
+	jr nz , _mc_skip_0
+	xor a								;; A = 0 (Z)
 	ret
 
 ;;===============================================================================
 ;; FUNCTION CHECK_SOLID_ENEMY_COLLISION_ASM
 ;; Tests whether an entity collides with any active enemy marked EFLAG_SOLID.
+;; Early-exits immediately when solid_enemy_mask == 0; otherwise hoists entity
+;; AABB bounds once and walks only set bits of solid_enemy_mask.
 ;; Input:  IY = Entity position pointer
 ;; Output: A = 1 (NZ) if colliding with a solid enemy, 0 (Z) otherwise
 ;; Preserves: IY
 ;;===============================================================================
 check_solid_enemy_collision_asm::
-	ld de , #_solid_enemy_cb
-	jp _for_each_active_enemy
-
-_solid_enemy_cb:
-	call _get_enemy_archetype_flags
-	bit 1 , a							;; EFLAG_SOLID
-	jr z  , _solid_cb_miss
-	call get_enemy_position
-	push hl
-	pop ix
-	push iy
-	call collision_entities_asm
-	pop iy
+	call ensure_active_enemies_asm
+	ret z
+	ld a  , (solid_enemy_mask)
 	or a
 	ret z
+	ld b  , a							;; B = solid_enemy_mask (non-zero)
+	;; Hoist entity AABB once: D = x1, E = x1+w1, (_aabb_y1) = y1, C = y1+h1
+	ld d  , 0(iy)
+	ld a  , d
+	add 1(iy)
+	ld e  , a
+	ld a  , 3(iy)
+	ld (_aabb_y1) , a
+	add 4(iy)
+	ld c  , a							;; C = y2
+	ld hl , #all_enemy_position
+	srl b								;; Carry = slot 0 solid, B = higher slots
+	jr nc , _sec_skip_0
+_sec_check:
+	;; Strict unsigned 4-edge AABB overlap (equivalent to collision_entities_asm)
+	;; X overlap: ex < E && ex+ew > D
+	ld a  , (hl)						;; A = ex
+	cp e								;; ex < x2 ?
+	jr nc , _sec_skip_0
+	inc hl								;; HL -> ew (+1)
+	add (hl)							;; A = ex + ew
+	cp d								;; ex + ew > x1 ?
+	jr c  , _sec_skip_1
+	jr z  , _sec_skip_1
+	;; Y overlap: C (y2) > ey && ey+eh > _aabb_y1
+	inc hl								;; HL -> elx (+2)
+	inc hl								;; HL -> ey (+3)
+	ld a  , c
+	cp (hl)								;; y2 > ey ?
+	jr c  , _sec_skip_3
+	jr z  , _sec_skip_3
+	ld a  , (_aabb_y1)
+	sub (hl)							;; Carry iff y1 < ey => ey + eh > y1
+	inc hl								;; HL -> eh (+4), preserves Carry
+	jr c  , _sec_hit
+	cp (hl)								;; Carry iff (y1 - ey) < eh => ey + eh > y1
+	jr nc , _sec_skip_4
+_sec_hit:
 	ld a  , #1
+	or a								;; NZ
 	ret
-_solid_cb_miss:
-	xor a
+_sec_skip_0:
+	inc hl
+_sec_skip_1:
+	inc hl
+	inc hl
+_sec_skip_3:
+	inc hl
+_sec_skip_4:
+	inc hl
+	inc hl
+	srl b								;; Carry = next slot solid, Z = (remaining B == 0)
+	jr c  , _sec_check
+	jr nz , _sec_skip_0
+	xor a								;; A = 0 (Z)
 	ret
 
 ;;===============================================================================
