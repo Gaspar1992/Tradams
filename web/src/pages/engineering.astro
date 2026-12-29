@@ -5,74 +5,99 @@ import benchmarks from '../data/benchmarks.json';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const scenarios = benchmarks.hardScenarios ?? [];
+const beforeAfter = benchmarks.beforeAfterOptimization ?? [];
+const microOpts = benchmarks.microOptimizations ?? [];
+const bulletHell = scenarios.find((s) => s.name.includes('Bullet Hell'));
 ---
 
 <BaseLayout
   title="Ingeniería Z80 y Optimización CPC — TradAms"
-  description="Estrategias reales de optimización en ensamblador Z80 para Amstrad CPC 6128 aplicadas en TradAms: mapa de High-RAM, ZX7B, LUTs alineadas, dirty-flags y lazos desenrollados."
+  description="Estrategias reales de optimización en ensamblador Z80 para Amstrad CPC 6128 aplicadas en TradAms v1.8.0: mapa de High-RAM, ZX7B, LUTs alineadas, dirty-flags, bitmasks, blitters ancho 2/6/12, PSG 50 Hz, concurrencia DI/EI, testing headless y portal web."
 >
   <section class="hero">
-    <span class="eyebrow">AMSTRAD CPC 6128 · Z80A @ 4 MHz · 64 KB RAM</span>
+    <span class="eyebrow">AMSTRAD CPC 6128 · Z80A @ 4 MHz · 64 KB RAM · v1.8.0</span>
     <h1>Ingeniería Z80 y Estrategias de Optimización</h1>
     <p class="lead">
       En un Z80 a 4 MHz (79,872 T-states por frame PAL a 50 Hz) y con 64 KB de RAM compartida con la VRAM
       (<code>0xC000–0xFFFF</code>), cada ciclo y cada byte cuentan. Esta guía documenta las técnicas reales
-      usadas dentro de <strong>TradAms</strong> para ganar margen de memoria, eliminar trabajo redundante
-      y mantener la fluidez incluso con 8 enemigos y proyectiles en pantalla.
+      estudiables en <strong>TradAms</strong> — desde el mapa de memoria y la algorítmica Z80 hasta la concurrencia
+      con el hardware PPI 8255, la verificación automatizada en emulador y la arquitectura del portal web.
     </p>
   </section>
 
   <section class="summary-grid" aria-label="Métricas actuales del binario">
     <article class="stat-card">
-      <span class="stat-label">Techo del binario</span>
-      <strong class="stat-value">0x9100</strong>
-      <span class="stat-sub">~4.1 KB libres tras reubicar High-RAM</span>
+      <span class="stat-label">Techo Low-RAM (v1.8.0)</span>
+      <strong class="stat-value">0x9480 / 0x9700</strong>
+      <span class="stat-sub">639 B libres Release · 334 B Debug</span>
     </article>
     <article class="stat-card">
-      <span class="stat-label">Suite Z80 verificada</span>
-      <strong class="stat-value">{benchmarks.totalTests ?? 259} tests</strong>
-      <span class="stat-sub">Alineación VRAM, registros, IA y estrés</span>
+      <span class="stat-label">Suite Z80 + Web</span>
+      <strong class="stat-value">{benchmarks.totalTests ?? 566} Z80 + 209 Web</strong>
+      <span class="stat-sub">Verificados en CI en cada PR</span>
     </article>
     <article class="stat-card">
-      <span class="stat-label">Caos táctico Lv 16</span>
-      <strong class="stat-value">~50 FPS</strong>
-      <span class="stat-sub">73,994T de media (92.6% del frame PAL)</span>
+      <span class="stat-label">Bullet Hell (v1.8.0)</span>
+      <strong class="stat-value">{bulletHell ? `${bulletHell.estFps} FPS` : '50.0 FPS'}</strong>
+      <span class="stat-sub">
+        {bulletHell
+          ? `${bulletHell.steadyMeanT?.toLocaleString('en-US')}T (${bulletHell.pct50Hz}% del frame PAL · antes 154,882T / 25.8 FPS)`
+          : '75,533T de media (94.6% del frame PAL)'}
+      </span>
     </article>
   </section>
 
+  <nav class="toc" aria-label="Índice de temas de ingeniería">
+    <a href="#mem">01 Memoria</a>
+    <a href="#zx7b">02 ZX7B</a>
+    <a href="#luts">03 LUTs</a>
+    <a href="#aabb">04 AABB (HL)</a>
+    <a href="#dirty">05 Dirty Flags</a>
+    <a href="#blitters">06 Desenrollados</a>
+    <a href="#bitmasks">07 Bitmasks</a>
+    <a href="#boss-blit">08 Blitters 2/6/12</a>
+    <a href="#audio-di">09 Audio &amp; DI/EI</a>
+    <a href="#rng-seeds">10 Seeds SDXX</a>
+    <a href="#z80-tests">11 Testing Z80</a>
+    <a href="#web-portal">12 Portal Web</a>
+  </nav>
+
   <section class="techniques">
-    <article class="tech-card">
+    <article class="tech-card" id="mem">
       <div class="tech-header">
         <span class="badge">01 · MEMORIA</span>
         <h2>Mapa de memoria y reubicación de High-RAM</h2>
       </div>
       <p>
-        <strong>Problema:</strong> Con el crecimiento del código y tablas, el binario alcanzó <code>0x7D4D</code>
-        dejando apenas <strong>434 bytes</strong> libres antes de chocar con la tabla de máscaras en <code>0x7F00</code>,
-        mientras que entre <code>0x9CA4</code> y <code>0xBBFF</code> había ~8 KB de High-RAM contigua sin usar.
+        <strong>Problema:</strong> Con el crecimiento del código, la IA modular y los 40 ítems, el binario llegó a
+        rozar el límite de Low-RAM una y otra vez. Reubicar tablas y sprites extendidos desde <code>0x9100–0x96FF</code>
+        hacia High-RAM alta liberó <strong>+1.5 KB</strong> contiguos para código y datos sin sacrificar estabilidad.
       </p>
       <p>
-        <strong>Estrategia:</strong> Reubicar los buffers temporales y LUTs hacia High-RAM alta dejando 1 KB de margen
-        para el stack bajo <code>0xC000</code>:
+        <strong>Estrategia:</strong> Separar el binario estático (<code>0x0100–0x9480</code>) de los buffers de
+        High-RAM, manteniendo un techo duro en <code>0x9700</code> (verificado automáticamente por
+        <code>make check-ceiling</code> en CI tanto en Release como en Debug) y reserva de stack bajo
+        <code>SP = 0xC000</code>:
       </p>
-      <ScrollRegion as="pre" label="Mapa de memoria High-RAM del Amstrad CPC 6128"><code>0x0100 – 0x807A  Binario (_CODE + _DATA) · ~32.6 KB
-0x807B – 0x90FF  Margen libre para código y datos (~4,229 B)
-0x9100 – 0x96FF  Sprites extendidos de ítems 17..40 (ZX7B -&gt; RAM)
+      <ScrollRegion as="pre" label="Mapa de memoria High-RAM del Amstrad CPC 6128 en v1.8.0"><code>0x0100 – 0x9480  Binario Release (_CODE + _DATA) · 37,761 B (Debug: 0x95B1 · 38,066 B)
+0x9481 – 0x96FF  Margen libre Low-RAM (639 B Release · 334 B Debug)
 0x9700 – 0x97FF  MASK_LUT alineada a página de 256 B (antes 0x7F00)
 0x9800 – 0x99C7  VRAM_ROW_LUT (direcciones de las 200 líneas)
 0x9A00 – 0x9CA3  Sprites comunes de enemigos (ZX7B -&gt; RAM)
 0x9D00 – 0xA529  Scratch compartido Menú Principal / Bosses (antes 0x8000)
-0xA600 – 0xAD7F  Sprites de puertas (antes 0x8900)
-0xAD80 – 0xBBFF  Libre + Stack bajo 0xC000</code></ScrollRegion>
+0xA600 – 0xAD7F  Sprites de puertas (15 × 128 B = 1,920 B)
+0xAD80 – 0xB37F  Sprites extendidos de ítems 17..40 (24 × 64 B = 1,536 B, reubicados)
+0xB380 – 0xBEFF  Espacio libre en High-RAM
+0xBF00 – 0xBFFF  Reserva de stack (256 B) bajo SP = 0xC000</code></ScrollRegion>
       <p class="note">
-        <strong>Reserva hardware CPC:</strong> En modo estándar 80×200 sin scroll CRTC, los 8 bancos de VRAM
-        tienen 48 bytes finales invisibles cada uno (<code>0xC7D0..0xC7FF</code>, etc., <strong>384 B</strong> en total)
-        que quedan disponibles como reserva para buffers de runtime de 48 B (<code>room_obstacles</code>,
-        <code>all_enemy_position</code>).
+        <strong>Ahorro real por refactors (Block G, #217):</strong> Centralizar <code>draw_solid_box_at_asm</code> y
+        <code>draw_text_at_asm</code> en <code>Tools.s</code>, extraer helpers de inicialización de arquetipos en
+        <code>enemies.s</code> y eliminar símbolos muertos recuperó <strong>334 B en Release</strong> y
+        <strong>361 B en Debug</strong> antes de aplicar el pase de desenrollado de <code>v1.8.0</code>.
       </p>
     </article>
 
-    <article class="tech-card">
+    <article class="tech-card" id="zx7b">
       <div class="tech-header">
         <span class="badge">02 · COMPRESIÓN</span>
         <h2>Descompresión ZX7B bajo demanda en High-RAM</h2>
@@ -87,9 +112,13 @@ const scenarios = benchmarks.hardScenarios ?? [];
         comparten la misma zona scratch (<code>0x9D00–0xA529</code>) porque nunca coexisten en pantalla, mientras que
         puertas, enemigos e ítems se descomprimen una sola vez al iniciar.
       </p>
+      <p class="impact">
+        <strong>Coste medido:</strong> Descomprimir un jefe 3×1 (Jumper hacia <code>0xA17F</code>) toma
+        <strong>91,950T</strong> (~1.15 frames PAL) una única vez al entrar en la sala del jefe.
+      </p>
     </article>
 
-    <article class="tech-card">
+    <article class="tech-card" id="luts">
       <div class="tech-header">
         <span class="badge">03 · LOOKUP TABLES</span>
         <h2>Tablas LUT alineadas a página de 256 bytes</h2>
@@ -115,82 +144,294 @@ add c                   ; + X</code></ScrollRegion>
       </p>
     </article>
 
-    <article class="tech-card">
+    <article class="tech-card" id="aabb">
       <div class="tech-header">
         <span class="badge">04 · ALGORITMIA Z80</span>
         <h2>Eliminación de recorridos O(N²) y bucles AABB con punteros (HL)</h2>
       </div>
       <p>
-        <strong>Problema:</strong> Los bucles calientes de colisión y solapamiento (<code>clean_moved_enemies_asm</code>,
-        <code>check_obstacle_collision_asm</code>, <code>player_enemies_collision_asm</code> y
-        <code>redraw_player_if_enemy_overlap_asm</code>) llamaban en cada iteración a <code>get_enemy_position</code> y
-        <code>collision_entities_asm</code> usando registros indexados (<code>IX</code>/<code>IY</code> a 19T por
-        lectura) y recalculando los mismos límites del jugador o entidad hasta 8 veces por llamada.
+        <strong>Problema:</strong> Los bucles calientes de colisión y solapamiento llamaban en cada iteración a
+        <code>get_enemy_position</code> y <code>collision_entities_asm</code> usando registros indexados
+        (<code>IX</code>/<code>IY</code> a 19T por lectura) y recalculando los mismos límites del jugador o entidad
+        hasta 8 veces por llamada.
       </p>
       <p>
-        <strong>Estrategia:</strong> Precalcular <code>[x, x+w, y, y+h]</code> una sola vez antes del bucle,
-        recorrer las tablas paralelas (+5 / +6) con puntero directo <code>(HL)</code> (7T), fusionar detección y dirty
-        bits en una única pasada (<code>_check_and_dirty_other_enemies_asm</code>) y rechazar por AABB antes de
-        consultar arquetipos o intangibilidad.
+        <strong>Estrategia:</strong> Precalcular <code>[x, x+w, y, y+h]</code> una sola vez antes del bucle
+        (hoisting), recorrer las tablas paralelas (+5 / +6) con puntero directo <code>(HL)</code> (7T), fusionar
+        detección y dirty bits en una única pasada y rechazar por AABB antes de consultar arquetipos o intangibilidad.
       </p>
       <p class="impact">
-        <strong>Impacto medido:</strong> <code>mark_enemies_dirty_if_overlap_asm</code> bajó a <strong>1,855T</strong>,
-        <code>check_obstacle_collision_asm</code> (8 obstáculos) de <code>3,412T</code> a <strong>&lt; 1,300T</strong>,
-        <code>player_enemies_collision_asm</code> de <code>5,388T</code> a <strong>&lt; 2,000T</strong> y
-        <code>redraw_player_if_enemy_overlap_asm</code> de <code>5,040T</code> a <strong>&lt; 2,000T</strong>.
-        El escenario <em>Bloque C+ Chaos</em> (8 enemigos modulares) alcanzó <strong>79,840T (~50.0 FPS)</strong>.
+        <strong>Impacto medido:</strong> En <code>enemy_combat.s</code>, hacer hoisting de los límites AABB de balas y
+        enemigos junto con los bucles inline de <code>enemies.s</code> llevó el escenario de <strong>6 enemigos + 4
+        obstáculos + balas</strong> de <code>135,789T</code> (29.4 FPS) a <strong>72,952T (50.0 FPS)</strong>.
       </p>
     </article>
 
-    <article class="tech-card">
+    <article class="tech-card" id="dirty">
       <div class="tech-header">
         <span class="badge">05 · DIRTY FLAGS</span>
         <h2>Render selectivo por Dirty-Flags (Minas, Suelo y HUD)</h2>
       </div>
       <p>
         <strong>Problema:</strong> Dibujar cada frame elementos estáticos (minas activas, decorado PCB del suelo, barra
-        de vida del boss cuando no cambia, objetos de tienda) desperdiciaba más de <strong>20,000T</strong> por frame.
+        de vida del boss cuando no cambia, corazones del HUD) desperdiciaba más de <strong>20,000T</strong> por frame.
       </p>
       <p>
         <strong>Estrategia:</strong>
       </p>
       <ul>
-        <li><strong>Minas estáticas (<code>hazards.s</code>):</strong> Se dibujan al nacer y se omiten en frames ociosos
-          (<code>draw_player_mines_asm</code> sale en <strong>~28T</strong>). Si otra entidad borra encima,
-          <code>mark_mines_dirty_if_overlap_asm</code> las re-marca sucias para repintarse en el mismo frame.</li>
+        <li><strong>Minas estáticas (<code>hazards.s</code>):</strong> Se dibujan al nacer y se omiten en frames ociosos.
+          Si otra entidad borra encima, <code>mark_mines_dirty_if_overlap_asm</code> las re-marca sucias para
+          repintarse en el mismo frame.</li>
         <li><strong>Curado de suelo (<code>floor_art.s</code>):</strong> Máscara de 7 bits (<code>floor_heal_needed</code>);
-          si es 0 sale en <strong>32T</strong> en lugar de <code>2,634T</code>.</li>
-        <li><strong>Grupos y barra de boss (<code>dirty_groups</code>, <code>hud.s</code>):</strong> La barra de HP del
-          jefe cachea ancho y estado <em>enrage</em>, bajando de <code>9,379T</code> a <strong>1,915T</strong> cuando no cambia.</li>
+          si es 0 sale en <strong>32T</strong> en lugar de <code>2,409T</code> (<strong>75×</strong> más rápido).</li>
+        <li><strong>HUD y barra de boss (<code>dirty_groups</code>, <code>hud.s</code>):</strong> La barra de HP del
+          jefe cachea ancho y estado <em>enrage</em>, bajando de <code>6,534T</code> a <strong>296T</strong>
+          (<strong>22.1×</strong>), y los corazones aplican actualización diferencial.</li>
       </ul>
       <p class="impact">
-        <strong>Impacto medido:</strong> En escenario <em>Bullet Hell</em> (6 balas + 3 minas + 4 enemigos), junto con
-        los bucles AABB rápidos el coste medio bajó de <code>133,700T</code> a <strong>98,208T (~40.7 FPS)</strong>.
+        <strong>Impacto medido:</strong> El escenario <em>Bullet Hell</em> (6 balas enemigas + 3 minas + 4 enemigos +
+        dash) cayó de <code>154,882T</code> (25.8 FPS) a <strong>75,533T (50.0 FPS)</strong>.
       </p>
     </article>
 
-    <article class="tech-card">
+    <article class="tech-card" id="blitters">
       <div class="tech-header">
         <span class="badge">06 · LAZOS DESENROLLADOS</span>
-        <h2>Borrado y blit desenrollado para anchos 2, 3 y 4 bytes</h2>
+        <h2>Borrado y blit desenrollado para anchos fijos (2, 3 y 4 bytes)</h2>
       </div>
       <p>
         <strong>Problema:</strong> Las rutinas genéricas de librería (<code>cpct_drawSolidBox_asm</code> y
         <code>cpct_drawSprite_asm</code>) recalculan contadores por fila en cada scanline, aunque la gran mayoría de
-        sprites de TradAms miden exactamente 2×8, 3×12 o 4×16 bytes.
+        entidades de TradAms miden exactamente 2×6, 2×8, 3×12 o 4×16 bytes.
       </p>
       <p>
         <strong>Estrategia:</strong> En <code>Tools.s</code>, <code>clean_last_position_entity</code> y
-        <code>draw_sprite_at_asm</code> despachan por ancho (2, 3 o 4 bytes) a lazos desenrollados con
-        <code>ld (hl), a</code> y <code>ldi</code> continuos, avanzando de scanline con suma de 16 bits
-        (<code>+0x07FD..0x07FF</code>) y corrección de banco por acarreo (<code>+0xC050</code>).
-      </p>
-      <p class="impact">
-        <strong>Impacto medido:</strong> El blit 4×16 bajó de <code>2,479T</code> a <strong>2,147T</strong>, llevando
-        el escenario de Caos Táctico Lv 16 a <strong>73,994T (~50.0 FPS)</strong>.
+        <code>draw_sprite_at_asm</code> despachan por ancho a lazos desenrollados con <code>ld (hl), a</code> y
+        <code>ldi</code> continuos, avanzando de scanline con suma de 16 bits (<code>+0x07FD..0x07FF</code>) y
+        corrección de banco por acarreo (<code>+0xC050</code>).
       </p>
     </article>
+
+    <article class="tech-card" id="bitmasks">
+      <div class="tech-header">
+        <span class="badge">07 · BITMASKS</span>
+        <h2>Bitmasks de 1 byte, listas compactas y timer gating</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Escanear siempre los 8 slots posibles de enemigos en cada fase del frame (colisión,
+        IA, temporizadores de <em>hit-flash</em> y gracia de spawn, solapamiento con balas o minas) paga el coste del
+        peor caso incluso en salas con 1 o 2 enemigos.
+      </p>
+      <p>
+        <strong>Estrategia:</strong> Combinar <strong>máscaras de 8 bits</strong> con una lista compacta de índices
+        activos reconstruida de forma diferida solo cuando cambia la composición de la sala
+        (<code>active_enemies_dirty</code>):
+      </p>
+      <ul>
+        <li><code>active_enemy_list</code> / <code>active_enemy_mask</code>: itera únicamente sobre slots vivos,
+          cortando de raíz los recorridos vacíos en <code>enemy_combat.s</code>, <code>enemy_render.s</code> y
+          <code>hazards.s</code>.</li>
+        <li><code>solid_enemy_mask</code>: prefiltra qué slots son sólidos en bucles AABB hoisted, evitando consultar
+          arquetipos e intangibilidad en cada comprobación.</li>
+        <li><code>enemy_timers_mask</code>: en <code>enemies_update_asm</code>, si ningún enemigo tiene
+          <code>enemy_hit_flash</code> ni <code>enemy_spawn_grace</code> activos, omite el bloque de temporizadores por
+          completo.</li>
+      </ul>
+      <p class="impact">
+        <strong>Impacto medido:</strong> El escenario de <strong>8 enemigos</strong> (tope del motor) bajó de
+        <code>163,867T</code> (24.4 FPS) a <strong>86,406T (46.2 FPS)</strong> — casi el doble de velocidad en el
+        peor caso.
+      </p>
+    </article>
+
+    <article class="tech-card" id="boss-blit">
+      <div class="tech-header">
+        <span class="badge">08 · BLITTERS AVANZADOS</span>
+        <h2>Blitters ancho 2/6/12, fusión de explosiones y fast-draw de jefes</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> En salas de jefes 3×1 (12 bytes de ancho en Mode 1) o explosiones de mina con
+        varios obstáculos, el coste de dibujo enmascarado dominaba el frame entero.
+      </p>
+      <p>
+        <strong>Estrategia:</strong>
+      </p>
+      <ul>
+        <li><strong>Despacho <code>_dsa_dispatch</code> (<code>Tools.s</code>):</strong> La camino rápido se amplió a
+          <strong>ancho 2</strong> (proyectiles en <code>attack.s</code> con salida temprana al dibujar el último
+          disparo activo), <strong>ancho 6</strong> (emblemas centrales de <code>floor_art.s</code>) y
+          <strong>ancho 12</strong> (jefes 3×1 sin overhead de bucle interno por fila).</li>
+        <li><strong>Fast-draw de jefes y caché de máscara (<code>enemy_render.s</code>):</strong> El pass 3 de
+          limpieza cachea <code>enemy_masked_draw_mask</code> para reutilizarlo en <code>draw_all_enemies_asm</code>,
+          y los jefes (Overlord, Burrower, Jumper) usan dibujo rápido no enmascarado sobre el emblema central (que
+          suprime su propio curado bit 6 mientras el jefe es visible), preservando la transparencia con minions.</li>
+        <li><strong>Coalescencia en explosiones (<code>hazards.s</code>):</strong> Las cajas fusionadas de anchos 1 y
+          2 se especializan y el render de explosiones se agrupa para evitar sobre-dibujos repetidos en el mismo frame.</li>
+      </ul>
+      <p class="impact">
+        <strong>Impacto medido:</strong> <em>Lv14 Burrower Boss</em> cayó de <code>83,215T</code> (48.0 FPS) a
+        <strong>37,141T (50.0 FPS)</strong> y <em>Lv16 Mainframe Overlord Enraged</em> de <code>79,835T</code> a
+        <strong>39,746T (50.0 FPS)</strong>.
+      </p>
+    </article>
+
+    <article class="tech-card" id="audio-di">
+      <div class="tech-header">
+        <span class="badge">09 · AUDIO &amp; HARDWARE</span>
+        <h2>Audio AY-3-8912 a 50 Hz y caso real de concurrencia DI/EI</h2>
+      </div>
+      <p>
+        <strong>Optimización PSG:</strong> El despachador de música pasó a ejecutarse a <strong>50 Hz</strong> (un tick
+        cada 6 interrupciones de 300 Hz) y mantiene un caché sombra de registros del AY-3-8912 para omitir escrituras
+        <code>OUT</code> cuando el valor no cambió, manteniendo el presupuesto de ISR mínimo incluso en combate intenso.
+      </p>
+      <p>
+        <strong>Caso real de concurrencia hardware (#128):</strong> El juego se congelaba en la pantalla
+        <code>GAME PAUSED</code> porque <code>_pause_poll_frame</code> era el único llamador fuera de ISR de
+        <code>keyboard_function</code> (que invoca <code>cpct_scanKeyboard_i_asm</code> sin deshabilitar
+        interrupciones). En un CPC real (y en RVMPlayer), la ISR de 300 Hz interrumpía el escaneo de teclado y
+        corrompía el estado del chip <strong>PPI 8255</strong>. Proteger la llamada con <code>di / ei</code> y añadir
+        el <code>ret</code> faltante en <code>_pause_wait_all_rel</code> eliminó el bloqueo por completo.
+      </p>
+    </article>
+
+    <article class="tech-card" id="rng-seeds">
+      <div class="tech-header">
+        <span class="badge">10 · DETERMINISMO</span>
+        <h2>PRNG de 8 bits, seeds hexadecimales SDXX y variantes de sala</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> Para depurar bugs de generación procedural, compartir retos o grabar pruebas
+        reproducibles, hacía falta fijar toda la partida a partir de un único código corto.
+      </p>
+      <p>
+        <strong>Estrategia:</strong> Cada run registra una semilla de 1 byte (<code>run_seed</code>) mostrada como
+        <code>SEED XX</code> en pausa, Game Over y Victoria. Desde el menú de códigos (<code>C</code>), el formato
+        <code>SD00–SDFF</code> fija la semilla (<code>seed_locked = 1</code>) para reproducir el mismo grafo de salas,
+        pool de jefes y variantes deterministas de sala (<code>object_room_variant</code> recalculado en cada entrada).
+        En el caso borde <code>SD00</code>, el inicializador expande a un estado distinto de cero para evitar que el
+        generador <code>xsp40</code> quede degenerado.
+      </p>
+    </article>
+
+    <article class="tech-card" id="z80-tests">
+      <div class="tech-header">
+        <span class="badge">11 · VERIFICACIÓN Z80</span>
+        <h2>Suite headless en emulador Z80 con presupuestos de ciclos</h2>
+      </div>
+      <p>
+        <strong>Problema:</strong> En ensamblador Z80 un solo <code>push/pop</code> desbalanceado, una corrupción de
+        <code>IX/IY</code> o un símbolo huérfano puede romper una sala de formas difíciles de reproducir manualmente.
+      </p>
+      <p>
+        <strong>Estrategia:</strong> El harness Python (<code>TradAmsVM</code>) carga el binario enlazado real y su
+        tabla de símbolos <code>.noi</code> para ejecutar <strong>{benchmarks.totalTests ?? 566} tests</strong> en
+        ~3 segundos en CI:
+      </p>
+      <ul>
+        <li><strong>Presupuestos de ciclos:</strong> Cada rutina caliente tiene aserciones explícitas de T-states.</li>
+        <li><strong>Integridad VRAM píxel a píxel:</strong> Compara salidas de blitters rápidos frente a la referencia
+          y verifica que las sombras y máscaras no sobrescriban bytes transparentes.</li>
+        <li><strong>Higiene de binario y símbolos:</strong> <code>test_globl_hygiene.py</code> bloquea directivas
+          <code>.globl</code> duplicadas o sin referencia, <code>test_memory_layout.py</code> valida los límites de
+          High-RAM y <code>make check-ceiling</code> impide superar <code>0x9700</code>.</li>
+      </ul>
+    </article>
+
+    <article class="tech-card" id="web-portal">
+      <div class="tech-header">
+        <span class="badge">12 · PORTAL WEB</span>
+        <h2>Arquitectura del portal Astro, RVMPlayer y seguridad</h2>
+      </div>
+      <p>
+        <strong>Carga y estabilidad del emulador:</strong> El portal carga <strong>RVMPlayer</strong> de forma asíncrona
+        con coordinación <em>in-flight</em>. Tras un bug real donde <code>waitForEmulatorReady()</code> limpiaba una
+        referencia mutable mientras un callback <code>requestAnimationFrame</code> seguía en vuelo (congelando el vídeo
+        en estática TV, <code>#126</code>), el wrapper captura <code>originalRender</code> como <code>const</code> en su
+        closure y rastrea <code>hadOwnRender</code>.
+      </p>
+      <p>
+        <strong>Offline, rendimiento y verificación:</strong>
+      </p>
+      <ul>
+        <li><strong>Service Worker paralelo (<code>generate-sw.mjs</code>):</strong> Precaché concurrente con
+          aislamiento de errores de CDN y registro diferido para no bloquear el primer render.</li>
+        <li><strong>Controles táctiles sin jank:</strong> Twin-stick (D-pad 8-way + aim-pad 4-way) con botones nativos
+          de teclado, caché de geometría por gesto (evitando <em>forced reflow</em> en cada <code>pointermove</code>) y
+          eliminación de <code>backdrop-filter: blur</code> en overlays.</li>
+        <li><strong>Puerta de seguridad y tests:</strong> <code>verify-security.mjs</code> valida SRI, CSP estricta,
+          <code>JSON-LD</code> y esquemas de enlace sobre las <strong>23 páginas estáticas</strong>, acompañado de
+          <strong>209 tests web</strong> en Node.</li>
+      </ul>
+    </article>
   </section>
+
+  {beforeAfter.length > 0 && (
+    <section class="bench-section">
+      <div class="section-head">
+        <h2>Impacto acumulado: Antes vs. Después (v1.8.0)</h2>
+        <a href={`${base}/testing`} class="link-more">Ver metodología completa →</a>
+      </div>
+      <ScrollRegion class="table-wrap" label="Comparativa antes y después de optimizaciones Z80">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Escenario</th>
+              <th scope="col">Antes</th>
+              <th scope="col">v1.8.0</th>
+              <th scope="col">Ahorro</th>
+              <th scope="col">FPS est.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {beforeAfter.map((row) => {
+              const deltaPct = row.beforeT > 0 ? Math.round(((row.beforeT - row.afterT) / row.beforeT) * 100) : 0;
+              return (
+                <tr>
+                  <th scope="row">{row.scenario}</th>
+                  <td><code>{row.beforeT.toLocaleString('en-US')}T</code></td>
+                  <td><code>{row.afterT.toLocaleString('en-US')}T</code></td>
+                  <td><strong>−{deltaPct}%</strong></td>
+                  <td>{row.beforeFps} → <strong>{row.afterFps}</strong></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </ScrollRegion>
+    </section>
+  )}
+
+  {microOpts.length > 0 && (
+    <section class="bench-section">
+      <div class="section-head">
+        <h2>Micro-optimizaciones medidas</h2>
+      </div>
+      <ScrollRegion class="table-wrap" label="Micro-optimizaciones Z80 medidas">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Rutina</th>
+              <th scope="col">Base</th>
+              <th scope="col">Optimizado</th>
+              <th scope="col">Mejora</th>
+            </tr>
+          </thead>
+          <tbody>
+            {microOpts.map((item) => (
+              <tr>
+                <th scope="row">{item.name}</th>
+                <td>{item.baselineT !== null ? <code>{item.baselineT.toLocaleString('en-US')}T</code> : '—'}</td>
+                <td><code>{item.optimizedT.toLocaleString('en-US')}T</code></td>
+                <td><strong>{item.speedup}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </ScrollRegion>
+    </section>
+  )}
 
   {scenarios.length > 0 && (
     <section class="bench-section">
@@ -253,7 +494,7 @@ add c                   ; + X</code></ScrollRegion>
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 14px;
-    margin-bottom: 24px;
+    margin-bottom: 18px;
   }
   .stat-card {
     background: var(--panel);
@@ -271,12 +512,33 @@ add c                   ; + X</code></ScrollRegion>
     letter-spacing: 0.05em;
   }
   .stat-value {
-    font-size: 1.45rem;
+    font-size: 1.4rem;
     color: var(--accent);
   }
   .stat-sub {
     font-size: 0.82rem;
     color: var(--muted);
+  }
+  .toc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 22px;
+  }
+  .toc a {
+    font-size: 0.78rem;
+    color: var(--cyan);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px 11px;
+    text-decoration: none;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+  .toc a:hover,
+  .toc a:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .techniques {
     display: flex;
@@ -289,6 +551,7 @@ add c                   ; + X</code></ScrollRegion>
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 20px 22px;
+    scroll-margin-top: 16px;
   }
   .tech-header {
     display: flex;
@@ -346,6 +609,7 @@ add c                   ; + X</code></ScrollRegion>
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 20px;
+    margin-bottom: 18px;
   }
   .section-head {
     display: flex;
