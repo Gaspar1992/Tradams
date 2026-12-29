@@ -47,10 +47,6 @@ player_life_3::
 	.db #0x23, #0x4c
 	.db #0x11, #0x88
 
-player_lifes_sprites:
-	.dw player_life_1 , player_life_2
-	.dw player_life_3
-
 player_life_size   = #0x0802
 player_life_width  = #2
 
@@ -140,6 +136,8 @@ boss_bar_last_enrage:: .db #0xFF
 hud_last_dash_ready::  .db #0xFF
 hud_last_shot_flags::  .db #0xFF
 hud_last_audio_muted:: .db #0xFF
+hud_last_life::        .db #0xFF
+hud_last_max_life::    .db #0xFF
 hud_msg_timer:: .db #0
 hud_sticky_msg_ptr:: .dw #0
 hud_tmp_val:   .db #0
@@ -165,10 +163,9 @@ objects: .dw #bit_coin , #TradamsKeys , #TradamsMina_0
 objects_size	: .dw #bit_coin_size , #keys_size , #mina_size
 objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 
-.globl cpct_drawSprite_asm
-.globl cpct_getScreenPtr_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
+.globl draw_sprite_at_asm
 .globl actual_level
 .globl actual_room
 .globl room_combat_locked
@@ -211,6 +208,8 @@ _init_hud_loop:
 	ld (hud_last_dash_ready) , a
 	ld (hud_last_shot_flags) , a
 	ld (hud_last_audio_muted) , a
+	ld (hud_last_life) , a
+	ld (hud_last_max_life) , a
 	xor a
 	ld (audio_mute_hud_pending) , a
 ret
@@ -296,15 +295,9 @@ draw_player_stats_hud::
 ret
 
 _hud_draw_icon:
-	push hl
 	ld b  , #0
-	ld de , #0xC000
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop hl
-	ld bc , #0x0802
-	call cpct_drawSprite_asm
-ret
+	ld de , #0x0802
+	jp draw_sprite_at_asm
 
 _hud_draw_2dig:
 	ld hl , #hud_tmp_val
@@ -751,66 +744,87 @@ _hdb_draw_track:
 	ld a  , #0x0F                   ;; dark track pen 1
 	jp draw_solid_box_at_asm
 ;;===============================================================================
-;; FUNCTION GET_SCREEN_HUD_POINTER
-;;===============================================================================
-get_screen_hud_pointer:
-	ld hl , #X_hud_position				;; HL = Pointer to X HUD Position
-	ld c , (hl)							;; C = Initial X
-	ld b , #0							;; B = Initial Y
-	ld de , #0xC000						;; Memory Screen Pointer
-	call cpct_getScreenPtr_asm
-ret
-;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_LIFES_HUD
 ;; 	Input Parameters HL = HUD Changes
 ;;===============================================================================
 draw_player_life_hud::
-	ld  a , (hl)						;; A = Hud Changes(1 - Life)
+	ld a  , (hl)						;; A = Hud Changes(1 - Life)
 	or a 								;; Active Flags
 	ret z 								;; Return IF A == 0
-	ld hl , #X_hud_position
-	ld (hl) , #0
-	ld hl , #player_skills				;; Pointer to Player Skills
-	inc hl 								;; Next Pointer Position Speed Y
-	inc hl 								;; Next Pointer Position Life
-	ld c , (hl) 						;; C = Actual Player Life
-	inc hl 								;; Next Pointer Position MaxLife
-	ld b , (hl)							;; B = Max Life Value
-_loop_draw_player_hud:
-	push bc 							;; Save Iterator Value(B) and Actual Player Life (C)
-	call get_screen_hud_pointer
-	ex de , hl
-	pop bc 								;; Recover Iterator Value(B) and Actual Player Life (C)
-	ld a  , c 							;; A = Actual Player Life(C)
-	ld hl , #player_lifes_sprites		;; HL = Player Life Sprites Pointer
-	or a 								;; Active Flags
-	jr z , _draw_life_sprite			;; IF A == 0 THEN JUMP
-	inc hl 								;; Next Pointer Position
-	inc hl 								;; Next Pointer Position
-	dec a 								;; A--
-	jr z , _draw_life_sprite			;; IF A == 0 THEN JUMP
-	inc hl 								;; Next Pointer Position
-	inc hl 								;; Next Pointer Position
-	dec a 								;; A--	
-_draw_life_sprite:
-	ld c , a 							;; C = A
-	push de 							;; Save DE Values
-	ld e , (hl)							;; First Part of Sprite Pointer
-	inc hl 								;; Next Pointer Position
-	ld d , (hl)							;; Second Part of Sprite Pointer
-	ex de , hl							;; Exchange DE<->HL
-	pop de 								;; Recover DE Values
-	push bc 							;; Save BC
-	ld bc , #player_life_size			;; Player Life Size
-	call cpct_drawSprite_asm			;; Draw Sprite
-	ld hl , #X_hud_position				;; HL = Pointer to X Hud Position
-	ld  a , (hl)						;; A  = X Hud Position
-	add #player_life_width				;; A  = X HUD Position + Player Life Width
-	ld (hl) , a 						;; (HL) = X HUD Position + Player Life Width
-	pop bc 								;; Recover BC
-	ld a , c 							;; A = C
-	dec b 								;; Decrement B
-	djnz _loop_draw_player_hud
+	ld hl , #player_skills + 2			;; HL = &player_skills[2] (Life)
+	ld c  , (hl) 						;; C = cur_life
+	inc hl 								;; HL = &player_skills[3] (MaxLife)
+	ld b  , (hl)						;; B = cur_max
+	ld a  , b
+	srl a								;; A = num_hearts = cur_max / 2
+	ret z								;; Guard against cur_max < 2
+	ld d  , a							;; D = num_hearts
+	ld a  , (hud_last_max_life)
+	cp b								;; cur_max == hud_last_max_life?
+	jr nz , _dplh_full
+	ld a  , (hud_last_life)
+	cp c								;; cur_life == hud_last_life?
+	ret z								;; Unchanged -> nothing to draw
+	ld e  , a							;; E = prev_life
+	ld a  , c
+	ld (hud_last_life) , a
+	cp e								;; cur_life < prev_life?
+	jr c  , _dplh_lo_hi_ok
+	ld a  , e							;; lo = prev_life
+	ld e  , c							;; hi = cur_life
+_dplh_lo_hi_ok:
+	srl a								;; A = start_slot = lo >> 1
+	ld b  , a							;; B = start_slot
+	ld a  , e
+	dec a								;; A = hi - 1
+	srl a								;; A = end_slot = (hi - 1) >> 1
+	dec d								;; D = num_hearts - 1
+	cp d								;; end_slot < num_hearts - 1?
+	jr c  , _dplh_end_ok
+	ld a  , d							;; clamp end_slot to num_hearts - 1
+_dplh_end_ok:
+	sub b								;; A = end_slot - start_slot
+	ret c								;; start_slot > end_slot -> nothing visible changed
+	inc a								;; A = count = end_slot - start_slot + 1
+	ld d  , a							;; D = count
+	ld a  , b							;; A = start_slot
+	add a								;; A = start_x = start_slot * 2
+	ld e  , a							;; E = current X
+	ld a  , c							;; A = cur_life
+	sub e								;; A = remaining_life = cur_life - start_slot * 2
+	ld c  , a							;; C = remaining_life
+	ld b  , d							;; B = count
+	jr _dplh_loop
+_dplh_full:
+	ld a  , b
+	ld (hud_last_max_life) , a
+	ld a  , c
+	ld (hud_last_life) , a
+	ld b  , d							;; B = num_hearts
+	ld e  , #0							;; E = current X = 0
+_dplh_loop:
+	ld a  , c
+	ld hl , #player_life_1
+	or a
+	jr z  , _dplh_draw
+	ld hl , #player_life_2
+	dec a
+	jr z  , _dplh_draw
+	ld hl , #player_life_3
+	dec a
+_dplh_draw:
+	ld c  , a							;; C = updated remaining_life
+	push bc								;; Save B = loop count, C = remaining_life
+	push de								;; Save E = current X
+	ld c  , e							;; C = X
+	ld b  , #0							;; B = Y = 0
+	ld de , #player_life_size			;; E = 2 (width), D = 8 (height)
+	call draw_sprite_at_asm
+	pop de								;; Restore E = current X
+	pop bc								;; Restore B = loop count, C = remaining_life
+	inc e
+	inc e								;; E += player_life_width (2)
+	djnz _dplh_loop
 ret
 
 
@@ -832,16 +846,14 @@ consumable_objects_hud::
 	ld  a , (hl)						;; A = Hud Changes(2 - Bit)
 	or a 								;; Active Flags
 	jr z , _next_iteration_1			;; Jump IF A == 0
-	ld hl , #X_hud_position				;; HUD Position
-	ld a , (de)							;; A = Actual Object X Position
-	ld (hl) , a							;; New HUD Position
-	call get_screen_hud_pointer			
-	ex de , hl 							;; Exchange DE<->HL
-	ld  l , 0(ix)						;; First Part of Object Pointer
-	ld  h , 1(ix)						;; Second Part of Object Pointer
-	ld  c , 0(iy) 						;; First Part of Size Pointer
-	ld  b , 1(iy) 						;; Second Part of Size Pointer
-	call cpct_drawSprite_asm			;; Draw Sprite
+	ld a  , (de)						;; A = Actual Object X Position
+	ld c  , a							;; C = X
+	ld b  , #0							;; B = Y = 0
+	ld e  , 0(iy)						;; E = width
+	ld d  , 1(iy)						;; D = height
+	ld l  , 0(ix)						;; L = sprite ptr lo
+	ld h  , 1(ix)						;; H = sprite ptr hi
+	call draw_sprite_at_asm				;; Draw Sprite (preserves IX, IY)
 	pop de 								;; Recover DE
 	push de 							;; Save Pointer to Objects Position Array
 	ld a , (de)							;; A = Actual Object X Position

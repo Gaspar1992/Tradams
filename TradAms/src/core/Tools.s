@@ -156,8 +156,7 @@ draw_entity_asm::
     inc hl                              ;; Next Position Height
     ld b , (hl)                         ;; B = Height (HL)
     pop hl                              ;; Recover Memory Sprite Pointer
-    call cpct_drawSprite_asm            ;; Draw Sprite            
-ret
+    jp _dsa_dispatch                    ;; Width-specialized blit (fallback: cpct_drawSprite_asm)
 ;; ============================================================================
 ;; mark_overlap_dirty_entity_asm
 ;;   Marks overlapping floor decor, special rooms, objects, enemies, player,
@@ -796,6 +795,7 @@ draw_sprite_at_asm::
     ex de , hl
     pop hl
     pop bc
+_dsa_dispatch:
     ld a , c
     cp #4
     jr z , _dsa_4
@@ -803,6 +803,8 @@ draw_sprite_at_asm::
     jr z , _dsa_3
     cp #2
     jr z , _dsa_2
+    cp #6
+    jr z , _dsa_6
     cp #12
     jr z , _dsa_12
     jp cpct_drawSprite_asm
@@ -857,6 +859,26 @@ _dsa2_loop:
 _dsa2_nowrap:
     ex de , hl
     jr _dsa2_loop
+_dsa_6:
+    ld a , b
+_dsa6_loop:
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    dec a
+    ret z
+    ex de , hl
+    ld bc , #0x07FA
+    add hl , bc
+    jr nc , _dsa6_nowrap
+    ld bc , #0xC050
+    add hl , bc
+_dsa6_nowrap:
+    ex de , hl
+    jr _dsa6_loop
 _dsa_12:
     ld a , b
 _dsa12_loop:
@@ -986,11 +1008,18 @@ ret
 ;; ============================================================================
 draw_merged_box_asm::
     ex de , hl              ;; HL = screen ptr
-    ld (_dmb_fill) , a      ;; save fill_byte
+    ld e  , a               ;; E = fill_byte (preserved by init_mask_lut_asm)
     ld a  , (mask_lut_ready)
     or a
     call z , init_mask_lut_asm
     ld d  , #MODE1_MASK_LUT_HI
+    ld a  , c
+    dec a
+    jr z  , _dmb_w1
+    dec a
+    jr z  , _dmb_w2
+    ld a  , e
+    ld (_dmb_fill) , a      ;; save fill_byte for generic loop
 _dmb_row_loop:
     push bc                 ;; Save B = height, C = width
     push hl                 ;; Save start-of-row video ptr
@@ -1016,6 +1045,51 @@ _dmb_col_loop:
 _dmb_next_row:
     pop bc                  ;; Restore B = remaining height, C = width
     djnz _dmb_row_loop
+ret
+
+_dmb_w1:
+    ld c  , e               ;; C = fill_byte
+_dmb_w1_loop:
+    ld e  , (hl)            ;; E = screen byte S
+    ld a  , (de)            ;; A = ~mask(S) from 0x9700 LUT
+    and c                   ;; A = (~mask) & fill_byte
+    or e                    ;; A = S | ((~mask) & fill_byte)
+    ld (hl) , a
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dmb_w1_next
+    ld de , #0xC050
+    add hl , de
+    ld d  , #MODE1_MASK_LUT_HI
+_dmb_w1_next:
+    djnz _dmb_w1_loop
+ret
+
+_dmb_w2:
+    ld c  , e               ;; C = fill_byte
+_dmb_w2_loop:
+    ld e  , (hl)            ;; Byte 0: E = screen byte S0
+    ld a  , (de)            ;; A = ~mask(S0) from 0x9700 LUT
+    and c
+    or e
+    ld (hl) , a
+    inc hl                  ;; Safe across 256-byte VRAM page boundaries
+    ld e  , (hl)            ;; Byte 1: E = screen byte S1
+    ld a  , (de)            ;; A = ~mask(S1) from 0x9700 LUT
+    and c
+    or e
+    ld (hl) , a
+    dec hl                  ;; Restore start-of-row video ptr
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dmb_w2_next
+    ld de , #0xC050
+    add hl , de
+    ld d  , #MODE1_MASK_LUT_HI
+_dmb_w2_next:
+    djnz _dmb_w2_loop
 ret
 
 ;; ============================================================================

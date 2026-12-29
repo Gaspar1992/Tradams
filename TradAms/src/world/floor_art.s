@@ -23,10 +23,9 @@
 .include "src/world/room_constants.inc"
 .include "src/entities/enemy_constants.inc"
 
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSprite_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
+.globl draw_sprite_at_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl draw_room_tile
 .globl floor_heal_needed
@@ -341,15 +340,7 @@ _fa_boss:
 ret
 
 _dr_spr:
-	push hl
-	push de
-	ld de , #Screen_Start
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop bc
-	pop hl
-	call cpct_drawSprite_asm
-ret
+	jp draw_sprite_at_asm
 
 ;;===============================================================================
 ;; UPDATE_WALL_HARDWARE_ASM
