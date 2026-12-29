@@ -25,7 +25,8 @@
 
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
-.globl cpct_drawSolidBox_asm
+.globl draw_solid_box_at_asm
+.globl clear_solid_box_at_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl draw_room_tile
 .globl floor_heal_needed
@@ -224,21 +225,20 @@ draw_room_floor_art::
 	ld b  , #86
 	ld e  , #10
 	ld d  , #28
-	ld a  , #0
-	call _dr_box
+	call clear_solid_box_at_asm
 	;; 2. 2.5D Inner wall drop-shadows (top & left) - unreachable by entities, room entry only
 	ld c  , #4
 	ld b  , #40
 	ld e  , #72
 	ld d  , #2
 	ld a  , #0xA0
-	call _dr_box
+	call draw_solid_box_at_asm
 	ld c  , #4
 	ld b  , #42
 	ld e  , #1
 	ld d  , #141
 	ld a  , #0x80
-	call _dr_box
+	call draw_solid_box_at_asm
 	call _fa_corner_tl_top
 	call _fa_corner_tr_top
 	call _fa_corner_bl
@@ -285,28 +285,26 @@ _fa_traces_h:
 	ld e  , #10
 	ld d  , #1
 	ld a  , #0xF0
-	call _dr_box
+	call draw_solid_box_at_asm
 	ld c  , #60
 	ld b  , #108
 	ld e  , #10
 	ld d  , #1
 	ld a  , #0xF0
-	call _dr_box
-ret
+	jp draw_solid_box_at_asm
 _fa_traces_v:
 	ld c  , #39
 	ld b  , #46
 	ld e  , #1
 	ld d  , #14
 	ld a  , #0x80
-	call _dr_box
+	call draw_solid_box_at_asm
 	ld c  , #39
 	ld b  , #154
 	ld e  , #1
 	ld d  , #14
 	ld a  , #0x80
-	call _dr_box
-ret
+	jp draw_solid_box_at_asm
 
 _fa_emblem:
 	ld a  , (set_stairs)
@@ -340,17 +338,6 @@ _fa_boss:
 	ld d  , #12
 	ld hl , #EMBLEM_BOSS_SKULL
 	call _dr_spr
-ret
-
-_dr_box:
-	push af
-	push de
-	ld de , #Screen_Start
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop bc
-	pop af
-	call cpct_drawSolidBox_asm
 ret
 
 _dr_spr:

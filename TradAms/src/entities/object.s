@@ -247,12 +247,10 @@ object_room_variant:: .db #0
 .globl room_combat_locked
 .globl draw_sprite_at_asm
 .globl actual_room
-.globl Sentences_values
 .globl int_to_string_asm
-.globl draw_sentence
+.globl draw_text_at_asm
 .globl _ovl_ent_lx2
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSolidBox_asm
+.globl clear_solid_box_at_asm
 .globl check_obstacle_collision_asm
 
 shop_deny_cd::      .db #0
@@ -429,13 +427,8 @@ _sos_evict_slot:
     add 4(iy)
     add #2
     ld b  , a
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    xor a
-    ld c  , #4
-    ld b  , #8
-    call cpct_drawSolidBox_asm
+    ld de , #0x0804                 ;; D = height (8), E = width (4)
+    call clear_solid_box_at_asm
 _sos_evict_offroom:
     pop de
     pop hl
@@ -640,13 +633,8 @@ erase_object_price_tag:
     add 4(iy)
     add #2
     ld b  , a
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    xor a
-    ld c  , #4
-    ld b  , #8
-    jp cpct_drawSolidBox_asm
+    ld de , #0x0804                 ;; D = height (8), E = width (4)
+    jp clear_solid_box_at_asm
 
 ;;=============================================================
 ;; FUNCTION IS_SLOT_IN_ACTUAL_ROOM
@@ -865,18 +853,13 @@ draw_single_object:
     ld a  , (hl)
     or a
     jr z  , _draw_obj_no_price
-    push hl
-    ld ix , #Sentences_values
-    ld a  , 0(iy)
-    ld 0(ix) , a
+    call int_to_string_asm
+    ld c  , 0(iy)
     ld a  , 3(iy)
     add 4(iy)
     add #2
-    ld 1(ix) , a
-    ld 2(ix) , #0
-    pop hl
-    call int_to_string_asm
-    call draw_sentence
+    ld b  , a
+    call draw_text_at_asm
 _draw_obj_no_price:
     pop  bc
     pop  hl                                     ;; Recover HL Values
