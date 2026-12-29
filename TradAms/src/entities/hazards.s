@@ -457,7 +457,6 @@ _eh_b_draw:
     call _eh_draw_1x4_at
     jr _eh_draw_done
 _draw_eh_mine:
-_draw_eh_mine_sprite:
     ld a  , 1(ix)
     or a
     jr z  , _eh_draw_done

@@ -91,8 +91,8 @@ SAFE_SPIKE_SLOTS:
 ;;===============================================================================
 ;; EXTERNAL SYMBOLS
 ;;===============================================================================
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSolidBox_asm
+.globl draw_solid_box_at_asm
+.globl clear_solid_box_at_asm
 .globl cpct_getRandom_lcg_u8_asm
 .globl collision_entities_asm
 .globl set_object_screen_asm
@@ -106,8 +106,7 @@ SAFE_SPIKE_SLOTS:
 .globl player_life
 .globl player_bag
 .globl actual_room
-.globl Sentences_values
-.globl draw_sentence
+.globl draw_text_at_asm
 .globl draw_sprite_masked_at_asm
 .globl actual_level
 .globl player_damage_cooldown
@@ -623,7 +622,7 @@ _draw_bet:
     ld c  , #36
     ld b  , #82
     ld hl , #SR_LBL_BET
-    call _sr_draw_label
+    call draw_text_at_asm
 ret
 _draw_store:
     ld c  , #20
@@ -631,8 +630,7 @@ _draw_store:
     ld e  , #40
     ld d  , #2
     ld a  , #0xF2
-    call _sr_draw_box
-ret
+    jp draw_solid_box_at_asm
 _draw_temple:
     ld c  , #38
     ld b  , #92
@@ -643,7 +641,7 @@ _draw_temple:
     ld c  , #36
     ld b  , #82
     ld hl , #SR_LBL_HP
-    call _sr_draw_label
+    call draw_text_at_asm
 ret
 _draw_puzzle:
     call count_active_enemies_asm
@@ -676,7 +674,7 @@ _puz_draw_locked:
     ld e  , #4
     ld d  , #8
     ld a  , #0xF0               ;; Dim blue locked border
-    call _sr_draw_box
+    call draw_solid_box_at_asm
     pop bc
     inc c
     inc b
@@ -684,7 +682,7 @@ _puz_draw_locked:
     ld e  , #2
     ld d  , #4
     ld a  , #0xF2               ;; Hatched locked core
-    call _sr_draw_box
+    call draw_solid_box_at_asm
     jr _puz_draw_next
 _puz_draw_lit:
     ld e  , #4
@@ -726,43 +724,17 @@ _sr_set_box:
     ld (hl) , b
 ret
 
-;; Input: C = x, B = y, E = w, D = h, A = fill
-_sr_draw_box:
-    push af
-    push de
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop bc                      ;; B = h, C = w
-    pop af
-    call cpct_drawSolidBox_asm
-ret
-
-;; Input: C = x, B = y, HL = string ptr
-_sr_draw_label:
-    push hl
-    ld ix , #Sentences_values
-    ld 0(ix) , c
-    ld 1(ix) , b
-    ld 2(ix) , #0
-    pop hl
-    call draw_sentence
-ret
-
 _sr_erase_center_pad:
     ld c  , #38
     ld b  , #92
     ld e  , #4
     ld d  , #12
-    xor a
-    call _sr_draw_box
+    call clear_solid_box_at_asm
     ld c  , #36
     ld b  , #82
     ld e  , #8
     ld d  , #6
-    xor a
-    call _sr_draw_box
-ret
+    jp clear_solid_box_at_asm
 
 ;; Input: C = x, B = y, E = w, D = h, A = inner color
 _sr_draw_framed_pad:
@@ -770,7 +742,7 @@ _sr_draw_framed_pad:
     push bc
     push de
     ld a  , #0xFF
-    call _sr_draw_box
+    call draw_solid_box_at_asm
     pop de
     pop bc
     pop af
@@ -783,8 +755,7 @@ _sr_draw_framed_pad:
     dec d
     dec d
     dec d
-    call _sr_draw_box
-ret
+    jp draw_solid_box_at_asm
 
 _sr_erase_puzzle_plates:
     ld hl , #PUZZLE_PLATES
@@ -798,8 +769,7 @@ _loop_erase_puz:
     push hl
     ld e  , #4
     ld d  , #8
-    xor a
-    call _sr_draw_box
+    call clear_solid_box_at_asm
     pop hl
     pop bc
     djnz _loop_erase_puz
@@ -810,9 +780,7 @@ _sr_erase_store_banner:
     ld b  , #74
     ld e  , #40
     ld d  , #2
-    xor a
-    call _sr_draw_box
-ret
+    jp clear_solid_box_at_asm
 
 _sr_erase_room_spikes:
     ld hl , #room_spikes_count
@@ -829,8 +797,7 @@ _loop_ers_spk:
     ld b  , 3(ix)
     ld e  , #4
     ld d  , #12
-    xor a
-    call _sr_draw_box
+    call clear_solid_box_at_asm
     pop ix
     ld de , #6
     add ix , de

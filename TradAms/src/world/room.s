@@ -335,7 +335,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 
 .globl cpct_drawSprite_asm
 .globl cpct_getScreenPtr_asm
-.globl cpct_drawSolidBox_asm
+.globl draw_solid_box_at_asm
 
 .globl draw_door_room
 .globl simple_loop_inc_hl
@@ -653,14 +653,8 @@ _dr_done:
 ret
 
 _dr_glitch_bar:
-	push af
-	ld de , #0xC000
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	pop af
-	ld c  , #4
-	ld b  , #6
-	jp cpct_drawSolidBox_asm
+	ld de , #0x0604                 ;; D = height (6), E = width (4)
+	jp draw_solid_box_at_asm
 
 ;;===============================================================================
 ;; FUNCTION ERASE_GLITCH_BARS_ASM
