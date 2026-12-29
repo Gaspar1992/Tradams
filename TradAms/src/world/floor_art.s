@@ -23,13 +23,9 @@
 .include "src/world/room_constants.inc"
 .include "src/entities/enemy_constants.inc"
 
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSprite_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
-.globl fast_get_screen_ptr_asm
 .globl draw_sprite_at_asm
-.globl cpct_drawSolidBox_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl draw_room_tile
 .globl floor_heal_needed

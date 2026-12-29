@@ -163,13 +163,9 @@ objects: .dw #bit_coin , #TradamsKeys , #TradamsMina_0
 objects_size	: .dw #bit_coin_size , #keys_size , #mina_size
 objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 
-.globl cpct_drawSprite_asm
-.globl cpct_getScreenPtr_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
 .globl draw_sprite_at_asm
-.globl fast_get_screen_ptr_asm
-.globl cpct_drawSolidBox_asm
 .globl actual_level
 .globl actual_room
 .globl room_combat_locked
