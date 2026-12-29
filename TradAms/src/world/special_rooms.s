@@ -75,7 +75,7 @@ Tradams_Spikes::
     .db #0x0F, #0x0F, #0x0F, #0x0F
 
 MAX_ROOM_SPIKES   = #2
-room_spikes_count: .db #0
+room_spikes_count:: .db #0
 room_spikes:       .ds MAX_ROOM_SPIKES * 6
 
 SAFE_SPIKE_SLOTS:
@@ -920,6 +920,7 @@ mark_special_dirty_if_overlap_aabb_asm::
     ld a  , (room_spikes_count)
     or a
     ret z
+mark_special_dirty_aabb_body_asm::
 _msd_aabb_chk:
     ld a  , c               ;; A = ly
     cp #156

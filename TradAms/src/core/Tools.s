@@ -53,10 +53,17 @@ _ovl_ent_ly2::   .db #0
 .globl StringBuffer
 .globl check_obstacle_collision_asm
 
-.globl mark_special_dirty_if_overlap_aabb_asm
-.globl mark_objects_dirty_if_overlap_aabb_asm
+.globl mark_special_dirty_aabb_body_asm
+.globl mark_objects_dirty_aabb_body_asm
 .globl mark_enemies_dirty_if_overlap_aabb_asm
 .globl mark_mines_dirty_if_overlap_aabb_asm
+.globl sr_mode
+.globl room_spikes_count
+.globl active_objects_count
+.globl active_enemy_count
+.globl active_enemies_dirty
+.globl enemy_mines_active
+.globl player_mines_active
 .globl player_position
 .globl set_stairs
 .globl exit_position
@@ -170,32 +177,56 @@ mark_overlap_dirty_entity_asm::
     push bc
     push de
     push hl
-    push ix
-    push iy
     ;; Extract last-position AABB once: D = lx, E = lx + w, C = ly, B = ly + h.
     ;; HL advances by +5 to (orig_TEntity + 5) for the player self-clean check.
     call _extract_last_aabb
     ;; Publish shared AABB scratch for object / enemy / mine fast-paths
     ld (_ovl_ent_lx2) , de
     ld (_ovl_ent_ly)  , bc
-    ;; 1. Floor decor (reads D, E, B, C; preserves BC, DE, HL)
+    ;; 1. Floor decor (reads D, E, B, C; preserves BC, DE, HL, IX, IY)
     call _mark_floor_heal_aabb
-    ;; 2. Player overlap (reads HL=orig+5, D, E, B, C; preserves BC, DE)
+    ;; 2. Player overlap (reads HL=orig+5, D, E, B, C; preserves BC, DE, IX, IY)
     call _mark_player_dirty_aabb
-    ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE)
+    ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE, IX, IY)
     ld a  , (set_stairs)
     or a
     call nz , _mark_stairs_dirty_aabb
-    ;; 4. Special room / spikes overlap (reads C=ly, B=ly+h; preserves BC, DE)
-    call mark_special_dirty_if_overlap_aabb_asm
-    ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
-    call mark_objects_dirty_if_overlap_aabb_asm
-    ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
-    call mark_enemies_dirty_if_overlap_aabb_asm
-    ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
-    call mark_mines_dirty_if_overlap_aabb_asm
+    ;; 4. Special room / spikes overlap (reads C=ly, B=ly+h; preserves BC, DE, IX, IY)
+    ld a  , (sr_mode)
+    ld hl , #room_spikes_count
+    or (hl)
+    jr z  , _mode_chk_obj
+    ld a  , (dirty_groups)
+    rra
+    call nc , mark_special_dirty_aabb_body_asm
+_mode_chk_obj:
+    ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2; clobbers IX, IY)
+    ld a  , (active_objects_count)
+    or a
+    jr z  , _mode_chk_enm
+    ld a  , (dirty_groups)
+    and #2
+    jr nz , _mode_chk_enm
+    push ix
+    push iy
+    call mark_objects_dirty_aabb_body_asm
     pop iy
     pop ix
+_mode_chk_enm:
+    ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2; preserves IX, IY)
+    ld a  , (active_enemy_count)
+    ld hl , #active_enemies_dirty
+    or (hl)
+    call nz , mark_enemies_dirty_if_overlap_aabb_asm
+    ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2; clobbers IX, preserves IY)
+    ld a  , (enemy_mines_active)
+    ld hl , #player_mines_active
+    or (hl)
+    jr z  , _mode_done
+    push ix
+    call mark_mines_dirty_if_overlap_aabb_asm
+    pop ix
+_mode_done:
     pop hl
     pop de
     pop bc

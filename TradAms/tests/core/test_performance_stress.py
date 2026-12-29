@@ -942,4 +942,161 @@ def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
         assert vm.read_u8(grace_addr + slot) == 4, f"Deactivated slot {slot} grace timer must not tick"
 
 
+def test_bitmask_gated_enemy_render_and_overlap_early_outs(vm: TradAmsVM) -> None:
+    """Verify overlap early-outs and enemy_render.s bitmask gates preserve active-layer behavior."""
+    init_playfield(vm, level=8, room_type=1)
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
+    vm.call("rebuild_active_enemies_asm")  # Ensure active_enemy_count == 0, active_enemies_dirty == 0
+
+    probe = 0xB400
+    vm.write_entity(probe, x=20, w=4, y=80, h=16, lx=20, ly=80)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=150, h=16, lx=60, ly=150)
+
+    # 1. Empty-layer early-out in mark_overlap_dirty_entity_asm preserves all 6 register pairs
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+    vm.write_u8(vm.addr("set_stairs"), 0)
+    t_empty = vm.call(
+        "mark_overlap_dirty_entity_asm",
+        af=0x4231,
+        bc=0x1357,
+        de=0x2468,
+        hl=probe,
+        ix=0xAAAA,
+        iy=0x5555,
+    )
+    assert vm.cpu.af == 0x4231
+    assert vm.cpu.bc == 0x1357
+    assert vm.cpu.de == 0x2468
+    assert vm.cpu.hl == probe
+    assert vm.cpu.ix == 0xAAAA
+    assert vm.cpu.iy == 0x5555
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x0F) == 0
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
+
+    # 2. Active spikes (room_spikes_count > 0 with sr_mode == 0), objects, enemies, and mines still dirty
+    vm.write_u8(vm.addr("sr_mode"), 0)
+    vm.write_u8(vm.addr("room_spikes_count"), 1)
+    vm.call("set_object_screen_asm", de=(6 << 8), bc=(80 << 8) | 20)
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+    vm.write_bytes(vm.addr("enemy_hazards"), [2, 0, 0, 0, 20, 2, 20, 82, 8, 82])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.write_bytes(vm.addr("player_mines"), [1, 30, 21, 2, 21, 82, 8, 82])
+    base_def = vm.addr("all_defined_enemies")
+    spr = vm.addr("ENEMY_BOMBER_SPRITE")
+    vm.write_bytes(base_def, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
+    vm.call("get_enemy_position", c=0)
+    vm.write_entity(vm.cpu.hl, x=20, w=4, y=80, h=16, lx=20, ly=80)
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("player_mine_dirty_mask"), 0)
+    vm.write_u8(vm.addr("enemy_hazards") + 1, 0)
+    t_active = vm.call(
+        "mark_overlap_dirty_entity_asm",
+        af=0x4231,
+        bc=0x1357,
+        de=0x2468,
+        hl=probe,
+        ix=0xAAAA,
+        iy=0x5555,
+    )
+    assert vm.cpu.ix == 0xAAAA
+    assert vm.cpu.iy == 0x5555
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x07) == 0x07
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01
+    assert vm.read_u8(vm.addr("enemy_hazards") + 1) == 1
+    assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0x01
+    assert t_empty < t_active, f"Empty-layer early-out ({t_empty}T) should beat active scan ({t_active}T)"
+
+    # 3. clean_moved_enemies_asm: enemy_hidden_mask and enemy_timers_mask + enemy_hit_flash gating
+    init_playfield(vm, level=8, room_type=1)
+    spawn_n_active_enemies(vm, 2)
+    vm.call("get_enemy_position", c=0)
+    e0 = vm.cpu.hl
+    vm.call("get_enemy_position", c=1)
+    e1 = vm.cpu.hl
+    vm.write_entity(e0, x=20, w=4, y=64, h=16, lx=18, ly=64)  # moved, no floor decor
+    vm.write_entity(e1, x=56, w=4, y=128, h=16, lx=54, ly=128)  # moved, no floor decor
+
+    # Hidden slot 0 is erased and skipped (draw_all_enemies_asm draws 0), while visible slot 1 fast-draws
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x01)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(e0 + 2) == 20  # last_x updated
+    assert vm.read_u8(e1 + 2) == 56
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x02) == 0  # visible slot 1 fast-drew
+    vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(vm.addr("_dae_draw_count")) == 0  # hidden slot 0 not drawn
+
+    # Active hit-flash on slot 0 defers to draw_all_enemies_asm; slot 1 fast-draws
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x00)
+    vm.write_entity(e0, x=22, w=4, y=64, h=16, lx=20, ly=64)
+    vm.write_entity(e1, x=58, w=4, y=128, h=16, lx=56, ly=128)
+    vm.write_u8(vm.addr("enemy_hit_flash"), 2)  # flash-off phase (bit 1 set)
+    vm.write_u8(vm.addr("enemy_timers_mask"), 0x01)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+
+    # Floor decor overlap on slot 0 defers to masked draw even when timers_mask == 0
+    vm.write_u8(vm.addr("enemy_hit_flash"), 0)
+    vm.write_u8(vm.addr("enemy_timers_mask"), 0x00)
+    vm.write_entity(e0, x=36, w=4, y=92, h=16, lx=34, ly=92)  # overlaps center floor emblem
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    vm.call("clean_moved_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("enemy_masked_draw_mask")) & 0x01) != 0
+
+    # 4. draw_all_enemies_asm: _cme_checked_mask skips fallback overlap scans on clean-checked slots
+    vm.write_entity(e0, x=20, w=4, y=64, h=16, lx=18, ly=64)
+    vm.write_entity(e1, x=56, w=4, y=128, h=16, lx=56, ly=128)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.call("clean_moved_enemies_asm")
+    # Simulate slot 0 dirtied after fast-draw (e.g., by another entity's clean_last_position_entity)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_checked_skip = vm.call("draw_all_enemies_asm")
+
+    # Direct draw_all_enemies_asm without clean_moved_enemies_asm must run full fallback checks
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_fallback = vm.call("draw_all_enemies_asm")
+    assert t_checked_skip < t_fallback, (
+        f"Expected _cme_checked_mask fast-path ({t_checked_skip}T) < fallback ({t_fallback}T)"
+    )
+
+    # 5. _dae_sort_outer early-exit: already-sorted vs reverse-sorted 6-enemy dirty list
+    init_playfield(vm, level=8, room_type=1)
+    spawn_n_active_enemies(vm, 6)
+    ys_sorted = (52, 68, 84, 100, 116, 132)
+    for slot, y in enumerate(ys_sorted):
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=14 + slot * 8, w=4, y=y, h=16, lx=14 + slot * 8, ly=y)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x3F)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_sorted = vm.call("draw_all_enemies_asm")
+    assert list(vm.read_bytes(vm.addr("enemy_draw_order"), 6)) == [0, 1, 2, 3, 4, 5]
+
+    for slot, y in enumerate(reversed(ys_sorted)):
+        vm.call("get_enemy_position", c=slot)
+        vm.write_entity(vm.cpu.hl, x=14 + slot * 8, w=4, y=y, h=16, lx=14 + slot * 8, ly=y)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x3F)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_reversed = vm.call("draw_all_enemies_asm")
+    assert list(vm.read_bytes(vm.addr("enemy_draw_order"), 6)) == [5, 4, 3, 2, 1, 0]
+    assert t_sorted < t_reversed, (
+        f"Expected sorted early-exit ({t_sorted}T) < reverse-sorted ({t_reversed}T)"
+    )
+
+
+
 

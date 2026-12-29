@@ -813,13 +813,11 @@ ret
 ;;===============================================================================
 ;; MARK_MINES_DIRTY_IF_OVERLAP_AABB_ASM
 ;; Fast-path reading precomputed AABB from _ovl_ent_lx2.._ovl_ent_ly2.
+;; Caller (mark_overlap_dirty_entity_asm) pre-gates on enemy_mines_active |
+;; player_mines_active; each sub-loop still guards its own active flag.
 ;; Clobbers: AF, BC, DE, HL, IX (preserves IY).
 ;;===============================================================================
 mark_mines_dirty_if_overlap_aabb_asm::
-    ld a  , (enemy_mines_active)
-    ld hl , #player_mines_active
-    or (hl)
-    ret z
     ld de , (_ovl_ent_lx2)
     ld hl , (_ovl_ent_ly)
     ld (_mh_ly) , hl

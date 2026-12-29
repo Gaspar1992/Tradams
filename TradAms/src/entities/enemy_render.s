@@ -24,12 +24,14 @@
 .globl enemy_dirty_mask
 .globl enemy_clean_mask
 .globl enemy_masked_draw_mask
+.globl enemy_timers_mask
 
 ;; Scratch bytes for fast inline AABB overlap checks (non-reentrant, single-threaded)
 ;; _ovl_ly and _ovl_ly2 must stay adjacent for 16-bit ld (_ovl_ly), hl stores
 _ovl_ly:      .db #0
 _ovl_ly2:     .db #0
 _ovl_exclude: .db #0
+_cme_checked_mask: .db #0
 enemy_draw_y_cache: .ds 8
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
@@ -123,6 +125,7 @@ _rpo_do_draw:
 clean_moved_enemies_asm::
 	xor a
 	ld (enemy_masked_draw_mask) , a
+	ld (_cme_checked_mask) , a
 	call ensure_active_enemies_asm
 	ret z
 	ld  b , a
@@ -161,8 +164,12 @@ _cme_do_clean:
 	pop hl
 	call update_entity_position
 	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
+	ld  a , (enemy_hidden_mask)
+	or a
+	jr z  , _cme_not_hidden
 	call ai_is_slot_hidden_asm
 	jp nz , _next_clean_moved_e
+_cme_not_hidden:
 	call get_enemy_def_ptr_asm
 	push hl
 	pop ix								;; IX = all_defined_enemies[c]
@@ -173,12 +180,16 @@ _cme_do_clean:
 	or a
 	jp nz , _next_clean_moved_e
 _cme_chk_flash:
+	ld  a , (enemy_timers_mask)
+	or a
+	jr z  , _cme_no_flash
 	ld  a , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld  a , (hl)
 	or a
 	jp nz , _cme_defer_dirty
+_cme_no_flash:
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
@@ -222,6 +233,11 @@ _cme_fast_draw:
 	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
 	ld a  , (hl)
+	ld d  , a
+	ld hl , #_cme_checked_mask
+	or (hl)
+	ld (hl) , a
+	ld a  , d
 	cpl
 	ld hl , #enemy_dirty_mask
 	and (hl)
@@ -264,7 +280,9 @@ draw_all_enemies_asm::
 	bit 2 , (hl)
 	jr nz , _dae_has_dirty
 	xor a
+_dae_ret_empty:
 	ld (_dae_draw_count) , a
+	ld (_cme_checked_mask) , a
 	ret
 _dae_has_dirty:
 	res 2 , (hl)
@@ -272,16 +290,14 @@ _dae_has_dirty:
 	ld a  , (hl)
 	ld (hl) , #0
 	or a
-	jr nz , _dae_has_mask
-	ld (_dae_draw_count) , a
-	ret
+	jr z  , _dae_ret_empty
 _dae_has_mask:
 	ld (_dae_draw_mask) , a
 _dae_do_draw:
 	xor a
 	ld (_dae_draw_count) , a
 	call ensure_active_enemies_asm
-	ret z
+	jp z  , _dae_done_clear
 	ld b  , a
 	ld hl , #active_enemy_list
 	ld de , #enemy_draw_order
@@ -343,6 +359,8 @@ _dae_col_next:
 	ld b  , a
 _dae_sort_outer:
 	push bc
+	xor a
+	ld (_ovl_exclude) , a				;; swapped = 0 (reuses dead scratch)
 	ld hl , #enemy_draw_y_cache
 	ld de , #enemy_draw_order
 _dae_sort_inner:
@@ -367,6 +385,8 @@ _dae_sort_inner:
 	inc de
 	ld a  , c
 	ld (de) , a
+	ld a  , #1
+	ld (_ovl_exclude) , a				;; swapped = 1
 	djnz _dae_sort_inner
 	jr _dae_sort_outer_next
 _dae_no_swap:
@@ -374,6 +394,9 @@ _dae_no_swap:
 	djnz _dae_sort_inner
 _dae_sort_outer_next:
 	pop bc
+	ld a  , (_ovl_exclude)
+	or a
+	jr z  , _dae_sort_done
 	djnz _dae_sort_outer
 _dae_sort_done:
 	ld a  , (_dae_draw_count)
@@ -386,6 +409,9 @@ _draw_sorted_enemies:
 	call get_enemy_def_ptr_asm
 	push hl
 	pop ix
+	ld a  , (enemy_timers_mask)
+	or a
+	jr z  , _draw_sorted_sprite_e
 	ld a  , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
@@ -401,16 +427,24 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
+	ld a  , (_cme_checked_mask)
+	ld e  , a
 	ld a  , (enemy_masked_draw_mask)
-	or a
+	ld d  , a
+	or e
 	jr z  , _dse_fallback_chk
 	ld b  , #0
-	ld de , #ENEMY_BIT_MASKS
-	ex de , hl
+	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
-	and (hl)
+	ld a  , (hl)
+	ld b  , a
+	and d
 	jr nz , _use_masked_e
-	ex de , hl
+	ld a  , b
+	and e
+	jr nz , _dse_fast_draw
+	push iy
+	pop hl
 _dse_fallback_chk:
 	call check_floor_decor_overlap_asm
 	jr z  , _dse_chk_snake
@@ -458,6 +492,7 @@ _next_sorted_draw_e:
 _dae_done_clear:
 	xor a
 	ld (enemy_masked_draw_mask) , a
+	ld (_cme_checked_mask) , a
 ret
 
 ;;===============================================================================

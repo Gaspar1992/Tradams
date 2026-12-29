@@ -1057,6 +1057,7 @@ mark_objects_dirty_if_overlap_aabb_asm::
     ld a  , (active_objects_count)
     or a
     ret z
+mark_objects_dirty_aabb_body_asm::
 _mod_scan_aabb:
     ld ix , #_ovl_ent_lx2       ;; IX -> [lx+w, lx, ly, ly+h]
     ld hl , #all_objects
