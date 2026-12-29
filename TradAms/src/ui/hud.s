@@ -141,6 +141,7 @@ hud_last_dash_ready::  .db #0xFF
 hud_last_shot_flags::  .db #0xFF
 hud_last_audio_muted:: .db #0xFF
 hud_msg_timer:: .db #0
+hud_sticky_msg_ptr:: .dw #0
 hud_tmp_val:   .db #0
 
 string_separator = #3
@@ -440,7 +441,7 @@ _hd_draw_cue_char:
 ;;===============================================================================
 hud_show_msg_asm::
 	push hl
-	call hud_clear_msg_asm
+	call _hud_clear_row2_asm
 	pop hl
 	push hl
 	ld c  , #0
@@ -473,6 +474,7 @@ ret
 ;; Output: None
 ;;===============================================================================
 hud_show_sticky_msg_asm::
+	ld (hud_sticky_msg_ptr) , hl
 	call hud_show_msg_asm
 	ld hl , #hud_msg_timer
 	ld (hl) , #0xFF
@@ -510,13 +512,21 @@ _hum_tick_timer:
 	ld a  , (sr_mode)
 	cp #4
 	jp z  , restore_shop_hud_msg_asm
+	ld hl , (hud_sticky_msg_ptr)
+	ld a  , h
+	or l
+	jp nz , hud_show_sticky_msg_asm
 ;;===============================================================================
 ;; HUD_CLEAR_MSG_ASM
-;; Resets hud_msg_timer to 0 and erases the row-2 banner (Y=12, height=6).
+;; Clears hud_sticky_msg_ptr, resets hud_msg_timer to 0, and erases the row-2
+;; banner (Y=12, height=6).
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 hud_clear_msg_asm::
+	ld hl , #0
+	ld (hud_sticky_msg_ptr) , hl
+_hud_clear_row2_asm:
 	ld hl , #hud_msg_timer
 	ld (hl) , #0
 	call _hud_invalidate_boss_bar_cache

@@ -1302,4 +1302,111 @@ def test_breached_room_id_cleared_on_floor_and_game_reset(vm: TradAmsVM) -> None
     assert vm.cpu.a == 0
 
 
+def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradAmsVM) -> None:
+    """Verify discounted STORE_ROOM recomputes OVAR_STORE_DISCOUNT on re-entry and keeps SR_LBL_SHOP_SALE across hover/toast restore."""
+    def _expected_row2(label: str) -> list[bytes]:
+        ref = TradAmsVM()
+        ref.call("hud_show_sticky_msg_asm", hl=ref.addr(label))
+        return [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    expected_sale = _expected_row2("SR_LBL_SHOP_SALE")
+    expected_shop = _expected_row2("SR_LBL_SHOP")
+
+    # 1. Discounted store: room_id=11, actual_level=2 -> (11 + 2) & 1 == 1
+    _setup_two_room_floor(vm, 6)  # STORE_ROOM
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0x02
+    assert vm.read_u8(vm.addr("active_objects_count")) == 3
+    assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [1, 2, 4]
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+
+    # Exit to INITIAL_ROOM -> clears object_room_variant
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+
+    # Re-enter visited STORE_ROOM -> recomputes bit 1, keeps prices [1, 2, 4] (no respawn/re-discount), shows SHOP SALE
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0x02
+    assert vm.read_u8(vm.addr("active_objects_count")) == 3
+    assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [1, 2, 4]
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+
+    # Hover slot 0 then step off -> restores SR_LBL_SHOP_SALE
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+
+    # Timed NEED BITS toast expiry calls restore_shop_hud_msg_asm -> restores SR_LBL_SHOP_SALE
+    vm.write_u8(vm.addr("player_bag"), 0)
+    vm.write_entity(vm.addr("player_position"), x=22, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    vm.write_u8(vm.addr("actual_action"), 0x10)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
+    vm.write_u8(vm.addr("actual_action"), 0)
+    vm.call("objects_collision_asm")
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+
+    # 2. Non-discounted store: room_id=11, actual_level=1 -> (11 + 1) & 1 == 0
+    _setup_two_room_floor(vm, 6)  # STORE_ROOM
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+    assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [2, 3, 5]
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_shop
+
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+    assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [2, 3, 5]
+    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_shop
+
+
+def test_glitch_room_entry_and_reentry_keep_object_room_variant_zero(vm: TradAmsVM) -> None:
+    """Verify glitch rooms (glitch_room_active != 0) leave object_room_variant == 0 even when parity is odd."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("glitch_room_active"), 1)
+    vm.write_u8(vm.addr("glitch_room_cleared"), 0)
+
+    # First entry into glitch room: room_id=0xFE + level=1 -> odd parity, HIDDEN_ROOM (5)
+    vm.write_u8(vm.addr("object_room_variant"), 0x03)
+    vm.write_bytes(vm.addr("actual_room"), [0xFE, 0x11, 5, 0])
+    vm.call("set_specific_setting_room", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+
+    # Re-entry into cleared glitch room (actual_room[3] == 1)
+    vm.write_u8(vm.addr("object_room_variant"), 0x03)
+    vm.write_bytes(vm.addr("actual_room"), [0xFE, 0x11, 5, 1])
+    vm.call("set_specific_setting_room", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("object_room_variant")) == 0
+
+
+
 

@@ -1248,3 +1248,85 @@ def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm
     assert vm.call("draw_victory_screen") < 350_000
     assert vm.read_box_nonzero_count(33, 122, 13, 6) > 0
 
+
+def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_clear(vm: TradAmsVM) -> None:
+    """Verify timed toasts restore saved sticky banners on expiry, while hud_clear_msg_asm clears the pointer."""
+    def read_row2() -> list[bytes]:
+        return [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    def read_sticky_ptr() -> int:
+        addr = vm.addr("hud_sticky_msg_ptr")
+        return vm.read_u8(addr) | (vm.read_u8(addr + 1) << 8)
+
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.write_u8(vm.addr("sr_mode"), 0)
+
+    sticky_addr = vm.addr("GLITCH_ROOM_BANNER")
+    vm.call("hud_show_sticky_msg_asm", hl=sticky_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_sticky_ptr() == sticky_addr
+    sticky_vram = read_row2()
+    assert any(any(row) for row in sticky_vram)
+
+    # 1. Timed toast overwrites row 2 for 50 ticks, then restores sticky banner
+    toast_addr = 0x9400
+    vm.write_bytes(toast_addr, [16, 9, 3, 11, 21, 16, 99])  # "PICKUP"
+    vm.call("hud_show_msg_asm", hl=toast_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert read_sticky_ptr() == sticky_addr
+    assert read_row2() != sticky_vram
+
+    for _ in range(49):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 1
+    assert read_row2() != sticky_vram
+
+    vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_sticky_ptr() == sticky_addr
+    assert read_row2() == sticky_vram
+
+    # 2. Audio mute toast via hud_update_msg_asm also restores sticky banner after 50 ticks
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.write_u8(vm.addr("audio_mute_hud_pending"), 1)
+    vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert read_sticky_ptr() == sticky_addr
+    assert read_row2() != sticky_vram
+
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_row2() == sticky_vram
+
+    # 3. Explicit hud_clear_msg_asm zeroes hud_sticky_msg_ptr so future timed toasts clear cleanly
+    vm.call("hud_clear_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert read_sticky_ptr() == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+    vm.call("hud_show_msg_asm", hl=toast_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert read_sticky_ptr() == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+    # 4. Shop mode (sr_mode == 4) continues to restore store banner via restore_shop_hud_msg_asm
+    vm.write_u8(vm.addr("shop_hover_slot"), 0xFF)
+    vm.write_u8(vm.addr("object_room_variant"), 0)
+    vm.call("enter_store_banner_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 4
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    shop_vram = read_row2()
+
+    vm.call("hud_show_msg_asm", hl=toast_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_row2() == shop_vram
+
+

@@ -722,3 +722,61 @@ def test_sfx_clink_and_deny_ids_9_and_10_play_decay_and_respect_priority(vm: Tra
     vm.write_u8(vm.addr("sfx_prio"), 0)
     vm.call("sfx_play_id_asm", a=11)
     assert vm.read_u8(vm.addr("sfx_active")) == 0
+
+
+def test_sfx_stop_asm_silences_active_sfx_on_next_tick_and_is_safe_when_idle_or_muted(
+    vm: TradAmsVM,
+) -> None:
+    """Verify sfx_stop_asm schedules Channel A silence on the next sfx_update_asm tick and is safe when idle/muted."""
+    writes = _attach_ay_capture(vm)
+
+    # 1. Active SFX: sfx_stop_asm preserves BC/DE/HL/IX/IY and next sfx_update_asm silences Channel A
+    vm.call("sfx_play_id_asm", a=2)
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    assert vm.read_u8(vm.addr("sfx_prio")) == 4
+    vm.call("sfx_update_asm")
+    assert any(r == 8 and v > 0 for r, v in writes)
+    writes.clear()
+
+    vm.call("sfx_stop_asm", bc=0x1122, de=0x3344, hl=0x5566, ix=0x7788, iy=0x99AA)
+    assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+        0x1122,
+        0x3344,
+        0x5566,
+        0x7788,
+        0x99AA,
+    )
+    assert vm.read_u8(vm.addr("sfx_active")) == 2
+    assert writes == []  # No direct PSG I/O outside ISR
+
+    vm.call("sfx_update_asm")
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("sfx_prio")) == 0
+    assert (8, 0) in writes
+    assert (7, 0x39) in writes
+
+    # 2. Idle SFX and idle music: sfx_stop_asm and music_stop_asm are safe no-ops
+    writes.clear()
+    vm.write_u8(vm.addr("music_on"), 0)
+    vm.call("sfx_stop_asm")
+    vm.call("music_stop_asm")
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("music_on")) == 0
+    assert vm.read_u8(vm.addr("music_theme")) == 0xFF
+    vm.call("music_update_asm")
+    vm.call("sfx_update_asm")
+    assert writes == []
+
+    # 3. Muted mode: sfx_stop_asm and music_stop_asm remain safe
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.write_u8(vm.addr("audio_mute_silenced"), 1)
+    vm.write_u8(vm.addr("music_on"), 0)
+    vm.call("sfx_stop_asm")
+    vm.call("music_stop_asm")
+    assert vm.read_u8(vm.addr("sfx_active")) == 0
+    assert vm.read_u8(vm.addr("music_on")) == 0
+    assert vm.read_u8(vm.addr("music_theme")) == 0xFF
+    vm.call("music_update_asm")
+    vm.call("sfx_update_asm")
+    assert writes == []
+

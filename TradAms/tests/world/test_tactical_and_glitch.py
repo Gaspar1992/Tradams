@@ -520,3 +520,97 @@ def test_room_variants_hud_badges_and_reset_on_entry(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("object_room_variant")) == 0
 
 
+def test_glitch_room_banner_persists_across_pickup_and_restores_on_reentry(vm: TradAmsVM) -> None:
+    """Verify Glitch Room banner survives pickup toasts, does not leak on exit, and restores on re-entry without respawning items."""
+    def read_row2(m: TradAmsVM) -> list[bytes]:
+        return [m.read_bytes(m.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    def read_sticky_ptr(m: TradAmsVM) -> int:
+        addr = m.addr("hud_sticky_msg_ptr")
+        return m.read_u8(addr) | (m.read_u8(addr + 1) << 8)
+
+    ref_vm = TradAmsVM()
+    ref_vm.call("hud_show_sticky_msg_asm", hl=ref_vm.addr("GLITCH_ROOM_BANNER"))
+    glitch_banner_vram = read_row2(ref_vm)
+
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.call("reset_objects_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("generate_new_level_asm")
+
+    sw_room = vm.read_u8(vm.addr("secret_wall_room"))
+    assert sw_room != 0xFF
+
+    # 1. First entry into Glitch Room shows GLITCH_ROOM_BANNER and spawns 1 reward item
+    vm.write_bytes(vm.addr("actual_room"), [sw_room, 0x0F, 1, 1])
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("secret_wall_opened"), 1)
+    vm.write_u8(vm.addr("change_room"), 0x7F)  # CHANGE_ROOM_GLITCH
+    vm.call("change_room_asm")
+
+    assert vm.read_u8(vm.addr("glitch_room_active")) == 1
+    assert vm.read_u8(vm.addr("glitch_room_cleared")) == 1
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
+    assert read_row2(vm) == glitch_banner_vram
+    assert vm.read_u8(vm.addr("active_objects_count")) == 1
+    shot_flags_after_first = vm.read_u8(vm.addr("player_shot_flags"))
+    assert shot_flags_after_first != 0
+
+    # 2. Collecting the Glitch Room item triggers a timed pickup toast that restores GLITCH_ROOM_BANNER after 50 ticks
+    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=72, h=16)
+    vm.call("objects_collision_asm")
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
+    assert read_row2(vm) != glitch_banner_vram
+
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
+    assert read_row2(vm) == glitch_banner_vram
+
+    # 3. Leaving Glitch Room during an active timed toast clears hud_sticky_msg_ptr so banner never leaks
+    vm.call("hud_show_msg_asm", hl=vm.addr("HUD_MSG_AUDIO_OFF"))
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    vm.write_u8(vm.addr("change_room"), 0x7F)
+    vm.call("change_room_asm")
+    assert vm.read_u8(vm.addr("glitch_room_active")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert read_sticky_ptr(vm) == 0
+
+    # A timed toast in the host room clears row 2 cleanly upon expiry
+    vm.call("hud_show_msg_asm", hl=vm.addr("HUD_MSG_AUDIO_ON"))
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+    # 4. Re-entering the cleared Glitch Room restores GLITCH_ROOM_BANNER without respawning items
+    vm.write_u8(vm.addr("change_room"), 0x7F)
+    vm.call("change_room_asm")
+    assert vm.read_u8(vm.addr("glitch_room_active")) == 1
+    assert vm.read_u8(vm.addr("glitch_room_cleared")) == 1
+    assert vm.read_u8(vm.addr("actual_room") + 2) == 5  # HIDDEN_ROOM
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1  # finished
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
+    assert read_row2(vm) == glitch_banner_vram
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+    assert vm.read_u8(vm.addr("player_shot_flags")) == shot_flags_after_first
+
+    # 5. Re-entering a cleared normal HIDDEN_ROOM (glitch_room_active == 0) does not respawn items or show Glitch banner
+    vm.call("hud_clear_msg_asm")
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_bytes(vm.addr("actual_room"), [3, 0x0F, 5, 1])  # cleared normal HIDDEN_ROOM
+    vm.call("set_specific_setting_room")
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert read_sticky_ptr(vm) == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+
+
