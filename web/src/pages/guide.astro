@@ -6,6 +6,7 @@ import {
   GUIDE_ITEMS,
   HUD_CUES,
 } from '../data/guideCatalog';
+import { buildGuideItemSearchBlob } from '../utils/guideDrawer';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 ---
@@ -91,18 +92,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       {GUIDE_ITEMS.map((item) => {
         const isBossRelic = item.category === 'Reliquia de Jefe';
         const isTier = item.category.startsWith('Tier ');
-        const searchBlob = [
-          item.name,
-          item.asmName,
-          item.banner,
-          item.category,
-          item.statSummary,
-          item.shotFlags.join(' '),
-          item.description,
-          `#${item.id}`,
-        ]
-          .join(' ')
-          .toLowerCase();
+        const searchBlob = buildGuideItemSearchBlob(item);
 
         return (
           <article
@@ -178,7 +168,19 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     </div>
   </section>
 
-  <script src={`${base}/guide-filter.js`} defer is:inline></script>
+  <script>
+    import { bindGuideFilterController } from '../utils/guideDrawer';
+
+    bindGuideFilterController({
+      searchInput: document.getElementById('item-search') as HTMLInputElement | null,
+      filterChips: document.querySelectorAll<HTMLButtonElement>('.filter-chip'),
+      itemCards: document.querySelectorAll<HTMLElement>('.item-card'),
+      statusEl: document.getElementById('guide-results-status'),
+      emptyStateEl: document.getElementById('guide-empty-state'),
+      resetBtn: document.getElementById('btn-reset-filters') as HTMLButtonElement | null,
+      chipDatasetKey: 'filter',
+    });
+  </script>
 
   <style>
     .guide-hero {

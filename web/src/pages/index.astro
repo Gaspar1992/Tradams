@@ -2379,10 +2379,10 @@ const latest = allReleases[0];
       type DisplayConfig,
     } from '../utils/displayConfig';
     import {
-      matchesGuideItem,
+      bindGuideFilterController,
       shouldInterceptGuideNavClick,
-      type GuideFilterCategory,
     } from '../utils/guideDrawer';
+    import { getLocalStorage } from '../utils/storage';
 
     let currentLocale: Locale = resolveInitialLocale();
 
@@ -2480,7 +2480,7 @@ const latest = allReleases[0];
     const btnMute = document.getElementById('btn-mute') as HTMLButtonElement | null;
     const volumeSlider = document.getElementById('volume-slider') as HTMLInputElement | null;
     const volumeReadout = document.getElementById('volume-readout') as HTMLElement | null;
-    let audioConfig: AudioConfig = readAudioConfig(typeof window !== 'undefined' ? window.localStorage : null);
+    let audioConfig: AudioConfig = readAudioConfig(getLocalStorage());
     let syncingInternalMute = false;
     let isSliderPointerActive = false;
     const btnScreenshot = document.getElementById('btn-screenshot') as HTMLButtonElement | null;
@@ -2640,10 +2640,7 @@ const latest = allReleases[0];
 
     function isAudioFallbackActive(): boolean {
       if (activeSession?.audioMode === 'fallback') return true;
-      if (
-        typeof AudioContext === 'undefined' &&
-        typeof (window as Window & { webkitAudioContext?: unknown }).webkitAudioContext === 'undefined'
-      ) {
+      if (typeof AudioContext === 'undefined') {
         return true;
       }
       return false;
@@ -2735,7 +2732,7 @@ const latest = allReleases[0];
 
     function persistAndApplyAudio(next: AudioConfig, options: { announceText?: string; smooth?: boolean } = {}) {
       audioConfig = next;
-      writeAudioConfig(audioConfig, window.localStorage);
+      writeAudioConfig(audioConfig, getLocalStorage());
       syncAudioUI();
       applyAudioToSession(activeSession, options.smooth ?? true);
       if (options.announceText) {
@@ -2761,8 +2758,7 @@ const latest = allReleases[0];
         const c = document.createElement('canvas');
         const gl =
           (c.getContext('webgl2') as WebGL2RenderingContext | null) ||
-          (c.getContext('webgl') as WebGLRenderingContext | null) ||
-          (c.getContext('experimental-webgl') as WebGLRenderingContext | null);
+          (c.getContext('webgl') as WebGLRenderingContext | null);
         if (gl) {
           gl.getExtension('WEBGL_lose_context')?.loseContext();
           cachedWebGLSupport = true;
@@ -2978,7 +2974,7 @@ const latest = allReleases[0];
             announce(tr('emu.logoActivated'));
           });
           logo.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               logo.click();
             }
@@ -3019,7 +3015,7 @@ const latest = allReleases[0];
                 const muted = link.getAttribute('aria-pressed') === 'true';
                 if (!syncingInternalMute && activeSession?.audioMode === 'fallback') {
                   audioConfig = { ...audioConfig, muted };
-                  writeAudioConfig(audioConfig, window.localStorage);
+                  writeAudioConfig(audioConfig, getLocalStorage());
                   syncAudioUI();
                 }
                 announce(muted ? tr('emu.mutedAnnounce') : tr('emu.unmutedAnnounce'));
@@ -3045,7 +3041,7 @@ const latest = allReleases[0];
             }
           });
           link.addEventListener('keydown', (e) => {
-            if (e.key === ' ' || e.key === 'Spacebar') {
+            if (e.key === ' ') {
               e.preventDefault();
               link.click();
             }
@@ -4345,9 +4341,7 @@ const latest = allReleases[0];
     }
 
     let config: ControlsConfig = readControlsConfig();
-    let touchLayout: TouchLayoutConfig = readTouchLayoutConfig(
-      typeof window !== 'undefined' ? window.localStorage : null,
-    );
+    let touchLayout: TouchLayoutConfig = readTouchLayoutConfig(getLocalStorage());
     let isModalOpen = false;
     let pendingAnnounceClose = false;
     let suppressNextDialogCancel = false;
@@ -4500,7 +4494,7 @@ const latest = allReleases[0];
       }
       syncTouchLayoutUI();
       if (persist) {
-        writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
+        writeTouchLayoutConfig(touchLayout, getLocalStorage());
       }
     }
 
@@ -4637,7 +4631,7 @@ const latest = allReleases[0];
         };
       }
       saveControlsConfig(config);
-      writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
+      writeTouchLayoutConfig(touchLayout, getLocalStorage());
       updateControlsCard();
       closeControlsModal(true);
     });
@@ -4687,37 +4681,16 @@ const latest = allReleases[0];
     let isGuideDrawerOpen = false;
     let lastFocusedBeforeGuide: HTMLElement | null = null;
     let activeGuideTab: 'items' | 'bosses' | 'hud' = 'items';
-    let activeGuideCategory: GuideFilterCategory = 'all';
 
-    function applyGuideFilters() {
-      const query = guideSearchInput?.value ?? '';
-      let visibleCount = 0;
-
-      for (const card of guideItemCards) {
-        const category = card.dataset.category ?? '';
-        const haystack = card.dataset.search ?? '';
-        const visible = matchesGuideItem(category, haystack, activeGuideCategory, query);
-        card.hidden = !visible;
-        if (visible) visibleCount += 1;
-      }
-
-      if (guideStatusEl) {
-        guideStatusEl.textContent = `Mostrando ${visibleCount} de ${guideItemCards.length} objetos`;
-      }
-      if (guideEmptyEl) {
-        guideEmptyEl.hidden = visibleCount > 0;
-      }
-    }
-
-    function setGuideCategory(nextCategory: GuideFilterCategory) {
-      activeGuideCategory = nextCategory;
-      for (const chip of guideFilterChips) {
-        const isSelected = (chip.dataset.guideFilter ?? 'all') === activeGuideCategory;
-        chip.classList.toggle('active', isSelected);
-        chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-      }
-      applyGuideFilters();
-    }
+    bindGuideFilterController({
+      searchInput: guideSearchInput,
+      filterChips: guideFilterChips,
+      itemCards: guideItemCards,
+      statusEl: guideStatusEl,
+      emptyStateEl: guideEmptyEl,
+      resetBtn: guideResetBtn,
+      chipDatasetKey: 'guideFilter',
+    });
 
     function switchGuideTab(nextTab: 'items' | 'bosses' | 'hud', focusTab = false) {
       activeGuideTab = nextTab;
@@ -4815,20 +4788,6 @@ const latest = allReleases[0];
       }
     });
 
-    guideSearchInput?.addEventListener('input', applyGuideFilters);
-    for (const chip of guideFilterChips) {
-      chip.addEventListener('click', () => {
-        setGuideCategory((chip.dataset.guideFilter as GuideFilterCategory) || 'all');
-      });
-    }
-    guideResetBtn?.addEventListener('click', () => {
-      if (guideSearchInput) {
-        guideSearchInput.value = '';
-      }
-      setGuideCategory('all');
-      guideSearchInput?.focus();
-    });
-
     for (const tabBtn of guideTabBtns) {
       tabBtn.addEventListener('click', () => {
         const tab = tabBtn.dataset.guideTab;
@@ -4865,7 +4824,7 @@ const latest = allReleases[0];
       stopGamepadLoop();
       virtualGamepadController?.releaseAllKeys();
       saveControlsConfig(config);
-      writeTouchLayoutConfig(touchLayout, typeof window !== 'undefined' ? window.localStorage : null);
+      writeTouchLayoutConfig(touchLayout, getLocalStorage());
       updateControlsCard();
       renderModalState();
       setFeedback(tr('modal.resetFeedback'));
@@ -5335,9 +5294,7 @@ const latest = allReleases[0];
     const victoryCodeInput = document.getElementById('victory-code-input') as HTMLInputElement | null;
     const tierRowEls = Array.from(document.querySelectorAll<HTMLLIElement>('#tier-progression-list .tier-row'));
 
-    let tierProgression: TierProgressionState = readTierProgression(
-      typeof window !== 'undefined' ? window.localStorage : null,
-    );
+    let tierProgression: TierProgressionState = readTierProgression(getLocalStorage());
     let isInjectingTierCode = false;
     let tierRestoreAbortController: AbortController | null = null;
     let tierStatusOverride: {
@@ -5436,7 +5393,7 @@ const latest = allReleases[0];
       }
 
       tierProgression = result.nextState;
-      writeTierProgression(tierProgression, typeof window !== 'undefined' ? window.localStorage : null);
+      writeTierProgression(tierProgression, getLocalStorage());
       victoryCodeInput.value = '';
 
       if (result.upgraded) {

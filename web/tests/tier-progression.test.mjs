@@ -17,30 +17,10 @@ import {
   serializeTierProgression,
   writeTierProgression,
 } from '../src/utils/tierProgression.ts';
-
-function createMemoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-  };
-}
-
-function createThrowingStorage() {
-  return {
-    getItem() {
-      throw new Error('SecurityError: storage unavailable');
-    },
-    setItem() {
-      throw new Error('QuotaExceededError: storage unavailable');
-    },
-  };
-}
+import {
+  createMemoryStorage,
+  createThrowingStorage,
+} from './helpers/mockStorage.mjs';
 
 describe('tierProgression storage and code helpers', () => {
   it('defines all 4 canonical CPC tier codes in order', () => {
