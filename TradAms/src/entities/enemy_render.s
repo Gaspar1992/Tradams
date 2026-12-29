@@ -33,6 +33,7 @@ _ovl_exclude: .db #0
 enemy_draw_y_cache: .ds 8
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
+.globl collision_entities_asm
 .globl enemy_hidden_mask
 .globl burrower_hidden
 .globl dirty_groups
