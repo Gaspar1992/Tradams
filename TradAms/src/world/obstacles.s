@@ -534,16 +534,14 @@ ret
 
 ;; Input: IY = entity TEntity | Output: A = 1..8 (1-based colliding obstacle index) if collision, 0 otherwise (preserves BC, DE, HL, IX, IY)
 check_obstacle_collision_asm::
+	ld a  , (room_obstacles_count)
+	or a
+	ret z
 	push bc
 	push de
 	push hl
-	push ix
-	push iy
-	ld a  , (room_obstacles_count)
-	or a
-	jr z  , _obs_no_collision
 	ld b  , a
-	;; Precompute entity AABB: [D=x, E=x+w, _obs_y1=y, _obs_y2=y+h]
+	;; Precompute entity AABB: [D=x, E=x+w, _obs_y1=y, C=y+h]
 	ld d  , 0(iy)
 	ld a  , d
 	add 1(iy)
@@ -551,7 +549,7 @@ check_obstacle_collision_asm::
 	ld a  , 3(iy)
 	ld (_obs_y1) , a
 	add 4(iy)
-	ld (_obs_y2) , a
+	ld c  , a
 	ld hl , #room_obstacles
 _loop_chk_obs:
 	;; X overlap: ox < x+w && ox+ow > x
@@ -563,22 +561,19 @@ _loop_chk_obs:
 	cp d
 	jr c  , _obs_skip_1
 	jr z  , _obs_skip_1
-	;; Y overlap: y+h > oy && oy+oh > y
+	;; Y overlap: C (y+h) > oy && oy+oh > _obs_y1
 	inc hl
 	inc hl
-	ld a  , (_obs_y2)
+	ld a  , c
 	cp (hl)
 	jr c  , _obs_skip_3
 	jr z  , _obs_skip_3
-	ld a  , (hl)
-	inc hl
-	add (hl)
-	push hl
-	ld hl , #_obs_y1
-	cp (hl)
-	pop hl
-	jr c  , _obs_skip_4
-	jr z  , _obs_skip_4
+	ld a  , (_obs_y1)
+	sub (hl)							;; Carry iff y1 < oy => oy + oh > y1
+	inc hl								;; HL -> oh (+4), preserves Carry
+	jr c  , _obs_collided
+	cp (hl)								;; Carry iff (y1 - oy) < oh => oy + oh > y1
+	jr nc , _obs_skip_4
 	jr _obs_collided
 _obs_skip_0:
 	inc hl
@@ -600,8 +595,6 @@ _obs_collided:
 	inc a
 	or a
 _obs_ret:
-	pop iy
-	pop ix
 	pop hl
 	pop de
 	pop bc

@@ -19,6 +19,8 @@
 
 .include "src/entities/enemy_constants.inc"
 
+.globl all_defined_enemies
+.globl all_enemy_skills
 .globl active_enemy_count
 .globl active_enemy_list
 .globl active_enemies_dirty
@@ -57,8 +59,6 @@
 .globl get_indexed_ptr_asm
 .globl simple_loop_inc_hl
 .globl get_enemy_position
-.globl get_enemy_skills
-.globl get_enemy_def_ptr_asm
 .globl get_enemy_archetype_asm
 .globl clean_last_position_entity
 .globl revert_entity_pos_asm
@@ -125,7 +125,16 @@ _loop_enemies_update:
 	ld c  , (hl)						;; C = active slot index
 	push bc 							;; Save (B=rem, C=slot) -----------(0)
 	push hl 							;; Save active_enemy_list ptr ------(1)
-	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[c]
+	ld a  , c
+	add a
+	add a
+	add c								;; A = c * 5
+	ld hl , #all_defined_enemies
+	add l
+	ld l  , a
+	jr nc , _eu_def_ok
+	inc h
+_eu_def_ok:
 	ld a  , (hl)						;; A = active flag
 	or a
 	jr z  , _check_next_enemy			;; Skip slot deactivated earlier this frame
@@ -133,9 +142,16 @@ _loop_enemies_update:
 	ld a  , (enemy_timers_mask)
 	or a
 	call nz , _eu_tick_slot_timers		;; Preserves C, DE
-	call get_enemy_skills				;; HL = &all_enemy_skills[c] (preserves BC, DE)
-	inc hl
-	inc hl
+	ld a  , c
+	add a
+	add a
+	add a								;; A = c * 8
+	ld hl , #all_enemy_skills + 2
+	add l
+	ld l  , a
+	jr nc , _eu_hp_ok
+	inc h
+_eu_hp_ok:
 	ld a  , (hl)						;; A = Enemy Life
 	or a
 	jr z  , disable_enemy
@@ -188,11 +204,11 @@ _check_next_enemy:
 	jp ensure_active_enemies_asm
 ;;===============================================================================
 ;; FUNCTION DISABLE_ENEMY
-;; Input Parameters: C = slot index (stack has list_ptr, BC)
+;; Input Parameters: C = slot index, DE = &all_defined_enemies[c] (stack has list_ptr, BC)
 ;;===============================================================================
 disable_enemy:
-	call ai_clear_hidden_slot_asm
-	call get_enemy_def_ptr_asm
+	call ai_clear_hidden_slot_asm		;; Preserves C, DE
+	ex de , hl							;; HL = &all_defined_enemies[c]
 	ld (hl) , #0						;; active = 0
 	ld a  , #1
 	ld (active_enemies_dirty) , a
