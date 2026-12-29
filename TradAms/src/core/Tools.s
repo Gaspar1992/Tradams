@@ -804,9 +804,9 @@ _dsa_dispatch:
     cp #2
     jr z , _dsa_2
     cp #6
-    jr z , _dsa_6
+    jp z , _dsa_6
     cp #12
-    jr z , _dsa_12
+    jp z , _dsa_12
     jp cpct_drawSprite_asm
 _dsa_4:
     ld a , b
@@ -905,26 +905,6 @@ _dsa12_loop:
 _dsa12_nowrap:
     ex de , hl
     jr _dsa12_loop
-_dsa_6:
-    ld a , b
-_dsa6_loop:
-    ldi
-    ldi
-    ldi
-    ldi
-    ldi
-    ldi
-    dec a
-    ret z
-    ex de , hl
-    ld bc , #0x07FA
-    add hl , bc
-    jr nc , _dsa6_nowrap
-    ld bc , #0xC050
-    add hl , bc
-_dsa6_nowrap:
-    ex de , hl
-    jr _dsa6_loop
 
 ;; ============================================================================
 ;; move_entity_safe_asm
