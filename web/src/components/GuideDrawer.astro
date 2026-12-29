@@ -56,7 +56,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         type="button"
         id="guide-drawer-close-btn"
         class="guide-esc-btn"
-        aria-label="Cerrar guía (Escape)"
+        aria-label="Cerrar guía (Esc)"
       >
         Esc
       </button>
@@ -157,7 +157,13 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
           </p>
         </div>
 
-        <div id="guide-drawer-items-list" class="guide-scroll-list">
+        <div
+          id="guide-drawer-items-list"
+          class="guide-scroll-list"
+          tabindex="0"
+          role="region"
+          aria-label="Lista de objetos y reliquias"
+        >
           {GUIDE_ITEMS.map((item) => {
             const isBossRelic = item.category === 'Reliquia de Jefe';
             const isTier = item.category.startsWith('Tier ');
@@ -239,6 +245,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         class="guide-tabpanel guide-scroll-list"
         role="tabpanel"
         aria-labelledby="guide-tab-bosses"
+        tabindex="0"
         hidden
       >
         <p class="guide-section-intro">
@@ -276,6 +283,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         class="guide-tabpanel guide-scroll-list"
         role="tabpanel"
         aria-labelledby="guide-tab-hud"
+        tabindex="0"
         hidden
       >
         <div class="guide-hud-preview" aria-label="Vista previa del banner de recogida en el HUD Mode 1">
@@ -517,7 +525,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
     min-height: 44px;
     padding: 6px 11px;
     border-radius: 6px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--btn-border);
     background: var(--panel-alt);
     color: var(--muted);
     font: inherit;
@@ -548,6 +556,10 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .guide-scroll-list:focus-visible {
+    outline: 2px solid var(--amber);
+    outline-offset: -2px;
   }
   .guide-item-card {
     display: flex;
