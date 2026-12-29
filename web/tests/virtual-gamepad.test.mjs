@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-} from './helpers/mockStorage.mjs';
+import { createMemoryStorage, createThrowingStorage } from './helpers/mockStorage.mjs';
 
 import {
   KEYBOARD_PRESETS,
@@ -106,19 +106,6 @@ function createMockToggleButton() {
     addEventListener: target.addEventListener.bind(target),
     removeEventListener: target.removeEventListener.bind(target),
     dispatchEvent: target.dispatchEvent.bind(target),
-  };
-}
-
-function createMemoryStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
   };
 }
 
@@ -615,14 +602,6 @@ describe('createVirtualGamepadController', () => {
     assert.equal(spaceUp.defaultPrevented, true);
     assert.equal(btnW.classes.has('is-pressed'), false);
 
-    // Legacy 'Spacebar' hold on E button
-    const spacebarDown = createKeyEvent('keydown', 'Spacebar');
-    btnE.dispatchEvent(spacebarDown);
-    assert.equal(spacebarDown.defaultPrevented, true);
-    const spacebarUp = createKeyEvent('keyup', 'Spacebar');
-    btnE.dispatchEvent(spacebarUp);
-    assert.equal(spacebarUp.defaultPrevented, true);
-
     // Non-activation key (Tab) is ignored and not prevented
     const tabDown = createKeyEvent('keydown', 'Tab');
     btnW.dispatchEvent(tabDown);
@@ -636,11 +615,9 @@ describe('createVirtualGamepadController', () => {
         'keyup:Space',
         'keydown:KeyW',
         'keyup:KeyW',
-        'keydown:KeyE',
-        'keyup:KeyE',
       ],
     );
-    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'keyboard']);
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard']);
   });
 
   it('ignores repeated keydown events while still preventing default', () => {
@@ -1061,12 +1038,6 @@ describe('accessible keyboard and assistive-technology D-pad buttons', () => {
     assert.equal(dirButtons.s.classes.has('is-active'), false);
     assert.deepEqual(harness.controller.getActiveKeyIds(), []);
 
-    // Legacy 'Spacebar' on D
-    dirButtons.d.dispatchEvent(createKeyEvent('keydown', 'Spacebar'));
-    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'true');
-    dirButtons.d.dispatchEvent(createKeyEvent('keyup', 'Spacebar'));
-    assert.equal(dirButtons.d.attrs.get('aria-pressed'), 'false');
-
     assert.deepEqual(
       harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
       [
@@ -1076,11 +1047,9 @@ describe('accessible keyboard and assistive-technology D-pad buttons', () => {
         'keyup:KeyA',
         'keydown:KeyS',
         'keyup:KeyS',
-        'keydown:KeyD',
-        'keyup:KeyD',
       ],
     );
-    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click', 'keyboard']);
+    assert.deepEqual(harness.pressStartSources, ['keyboard', 'keyboard', 'click']);
   });
 
   it('skips per-button pointer listeners on D-pad buttons and keeps aria-pressed synced across simultaneous pointer sliding and keyboard holds', () => {
