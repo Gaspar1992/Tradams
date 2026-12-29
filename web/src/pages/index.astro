@@ -606,8 +606,6 @@ const latest = allReleases[0];
             spellcheck="false"
             autocapitalize="characters"
             placeholder="T1R4"
-            aria-label="Código de tier de 4 caracteres"
-            data-i18n-aria="tiers.recordInputAria"
           />
           <button class="tier-save-btn" id="victory-code-save-btn" type="submit" data-i18n="tiers.saveBtn">
             Guardar
@@ -2212,7 +2210,7 @@ const latest = allReleases[0];
       min-height: 34px;
       padding: 4px 8px;
       border-radius: 5px;
-      border: 1px solid #334155;
+      border: 1px solid var(--btn-border);
       background: #080d12;
       color: var(--accent);
       font: inherit;
@@ -2222,14 +2220,17 @@ const latest = allReleases[0];
       text-transform: uppercase;
       text-align: center;
     }
+    .tier-code-input[aria-invalid='true'] {
+      border-color: var(--btn-danger-border);
+    }
     .tier-code-input::placeholder {
-      color: #64748b;
+      color: var(--muted);
     }
     .tier-save-btn {
       min-height: 34px;
       padding: 4px 12px;
       border-radius: 5px;
-      border: 1px solid #334155;
+      border: 1px solid var(--btn-border);
       background: #080d12;
       color: var(--text);
       font: inherit;
@@ -2256,7 +2257,7 @@ const latest = allReleases[0];
       gap: 10px;
       padding: 8px 0;
       border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-      color: #64748b;
+      color: var(--muted);
     }
     .tier-row:last-child {
       border-bottom: none;
@@ -5380,11 +5381,22 @@ const latest = allReleases[0];
       }
     }
 
+    function clearVictoryCodeErrorState() {
+      victoryCodeInput?.removeAttribute('aria-invalid');
+      victoryCodeInput?.removeAttribute('aria-describedby');
+    }
+
+    victoryCodeInput?.addEventListener('input', () => {
+      clearVictoryCodeErrorState();
+    });
+
     victoryCodeForm?.addEventListener('submit', (event) => {
       event.preventDefault();
       if (!victoryCodeInput) return;
       const result = applyUnlockedTierCode(tierProgression, victoryCodeInput.value);
       if (!result.matched) {
+        victoryCodeInput.setAttribute('aria-invalid', 'true');
+        victoryCodeInput.setAttribute('aria-describedby', 'restore-status-text');
         tierStatusOverride = { key: 'tiers.statusInvalid', tone: 'error' };
         syncTierProgressionUi();
         announce(tr('tiers.statusInvalid'));
@@ -5393,6 +5405,7 @@ const latest = allReleases[0];
         return;
       }
 
+      clearVictoryCodeErrorState();
       tierProgression = result.nextState;
       writeTierProgression(tierProgression, getLocalStorage());
       victoryCodeInput.value = '';
