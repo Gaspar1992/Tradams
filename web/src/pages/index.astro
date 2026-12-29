@@ -3569,6 +3569,10 @@ const latest = allReleases[0];
 
     function teardownEmulator() {
       clearAutoPauseState();
+      if (pauseReleaseTimer !== undefined) {
+        window.clearTimeout(pauseReleaseTimer);
+        pauseReleaseTimer = undefined;
+      }
       setSessionActive(false);
       stopObservingScreen();
       stopGamepadLoop();
@@ -3636,6 +3640,9 @@ const latest = allReleases[0];
 
       activeController = null;
       activeSession = null;
+      if (emulatorState !== 'booting') {
+        emulatorState = 'idle';
+      }
     }
 
     function createAlertIcon(): SVGSVGElement {
@@ -3983,6 +3990,7 @@ const latest = allReleases[0];
     ): Promise<boolean> {
       if (!screenEl || isBooting) return false;
       const { allowScriptReload = false, onMilestone } = options;
+      const bootGeneration = activeBootGeneration;
 
       isBooting = true;
       setBootControlsBusy(true);
@@ -3996,6 +4004,7 @@ const latest = allReleases[0];
         if (typeof getRvmPlayer() !== 'function' && allowScriptReload) {
           announce(tr('recovery.retryingRvmAnnounce'));
           await ensureRvmPlayerLoaded();
+          if (bootGeneration !== activeBootGeneration) return false;
         }
 
         const rvmPlayer = getRvmPlayer();
@@ -4009,6 +4018,7 @@ const latest = allReleases[0];
 
         onMilestone?.('disk');
         const diskCheck = await validateDiskImage(dskUrl);
+        if (bootGeneration !== activeBootGeneration) return false;
         if (!diskCheck.ok) {
           renderRecoveryPanel({
             stage: 'disk',
@@ -4145,6 +4155,7 @@ const latest = allReleases[0];
     }
 
     let swOfflineReady = Boolean(window.__tradamsSwReady);
+    let offlineIndicatorInitialized = false;
 
     function syncOfflineIndicator() {
       if (!launchOfflinePillEl || !launchOfflineTextEl) return;
@@ -4162,6 +4173,8 @@ const latest = allReleases[0];
 
     function initOfflineIndicator() {
       syncOfflineIndicator();
+      if (offlineIndicatorInitialized) return;
+      offlineIndicatorInitialized = true;
 
       window.addEventListener(SW_READY_EVENT, () => {
         swOfflineReady = true;
@@ -4200,6 +4213,23 @@ const latest = allReleases[0];
       setLaunchOverlayVisible(true);
       if (launchIdleEl) launchIdleEl.hidden = false;
       if (launchBootEl) launchBootEl.hidden = true;
+    }
+
+    function resetStageToIdle() {
+      clearBootTimers();
+      clearAutoPauseState();
+      cancelTierRestore();
+      activeBootPhaseKey = null;
+      pendingCanvasFocus = false;
+      activeRecovery = null;
+      if (screenEl) {
+        screenEl.innerHTML = '';
+      }
+      if (launchFooterTextEl) {
+        launchFooterTextEl.textContent = tr('launch.footerReady');
+      }
+      initStage();
+      syncTierProgressionUi();
     }
 
     launchBtnEl?.addEventListener('click', () => {
@@ -4427,7 +4457,18 @@ const latest = allReleases[0];
 
     window.addEventListener('pagehide', () => {
       teardownEmulator();
+      cancelTierRestore();
+      releaseAllSyntheticKeys();
+      clearBootTimers();
+      activeBootGeneration += 1;
+      activeBootPhaseKey = null;
+      emulatorState = 'idle';
       diskBlobCache.invalidate();
+    });
+
+    window.addEventListener('pageshow', (event) => {
+      if (!event.persisted) return;
+      resetStageToIdle();
     });
     syncFullscreenState();
     syncCrtUi(displayConfig.crtEnabled);
@@ -5681,14 +5722,6 @@ const latest = allReleases[0];
         requestAutoPause('focus');
       }
       syncTierProgressionUi();
-    });
-
-    window.addEventListener('pagehide', () => {
-      cancelTierRestore();
-      releaseAllSyntheticKeys();
-      if (config.autoPauseOnBlur) {
-        requestAutoPause('focus');
-      }
     });
 
     window.addEventListener('focus', () => {
