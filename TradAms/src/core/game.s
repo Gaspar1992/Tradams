@@ -28,7 +28,9 @@
 .globl cpct_setInterruptHandler_asm
 .globl music_set_theme_asm
 .globl music_room_theme_asm
+.globl music_stop_asm
 .globl music_pause_duck
+.globl sfx_stop_asm
 .globl cpct_waitVSYNC_asm
 .globl cpct_scanKeyboard_asm
 .globl cpct_setPALColour_asm
@@ -791,8 +793,9 @@ ret
 ;;   confirmed restart (R then Y -> A=1), or confirmed title exit (X then Y -> A=2).
 ;;   Pressing M while paused toggles audio mute via keyboard_function without exiting.
 ;; Inputs: None.
-;; Outputs: A = 0 (resume), 1 (restart run), or 2 (return to main_menu);
-;;          music_pause_duck = 0.
+;; Outputs: A = 0 (resume, music_pause_duck = 0), 1 (restart run), or
+;;          2 (return to main_menu); music_pause_duck stays set on confirm
+;;          until _pause_teardown_common stops audio.
 ;; Preserves: None (clobbers AF, BC, DE, HL, IX, IY).
 ;; ============================================================================
 _pause_poll_frame:
@@ -875,9 +878,7 @@ _pause_confirm_wait:
     jr z  , _pause_confirm_wait
     call _pause_wait_all_rel
     pop bc
-    xor a
-    ld (music_pause_duck) , a
-    ld a  , c                       ;; Return 1 (restart) or 2 (title)
+    ld a  , c                       ;; Return 1 (restart) or 2 (title); keep duck until teardown
 ret
 _pause_confirm_cancel:
     pop bc                          ;; Balance stack from _pause_confirm_start
@@ -920,11 +921,14 @@ ret
 
 ;; ============================================================================
 ;; _pause_teardown_common
-;;   Shared cleanup for pause restart and title exit: restores music_pause_duck,
-;;   resets room/stairs state, zeroes actual_level and change_level, and
-;;   restores palette_GREEN without modifying max_unlocked_tier.
+;;   Shared cleanup for pause restart and title exit: stops music and active
+;;   SFX, restores music_pause_duck, resets room/stairs state, zeroes
+;;   actual_level and change_level, and restores palette_GREEN without
+;;   modifying max_unlocked_tier.
 ;; ============================================================================
 _pause_teardown_common:
+    call music_stop_asm
+    call sfx_stop_asm
     xor a
     ld (actual_action) , a
     ld (music_pause_duck) , a

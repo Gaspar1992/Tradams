@@ -50,6 +50,43 @@ def test_draw_sprite_at_asm_width12_matches_cpct_across_char_rows(x: int, y: int
     assert t_fast < t_ref
 
 
+@pytest.mark.parametrize("x,y,h", [(37, 100, 12), (39, 88, 6), (37, 103, 12), (40, 150, 6)])
+def test_draw_sprite_at_asm_width6_matches_cpct_across_char_rows(x: int, y: int, h: int) -> None:
+    """Verify draw_sprite_at_asm (_dsa_6) matches cpct_drawSprite_asm byte-for-byte for width-6 sprites and preserves IX/IY."""
+    pattern = bytes(((row * 23 + col * 37 + 5) & 0xFF) for row in range(h) for col in range(6))
+    spr_addr = 0x9400
+
+    vm_fast = TradAmsVM()
+    vm_ref = TradAmsVM()
+    vm_fast.call("init_mask_lut_asm")
+    vm_ref.call("init_mask_lut_asm")
+
+    vm_fast.write_bytes(VRAM_BASE, b"\x5A" * VRAM_SIZE)
+    vm_ref.write_bytes(VRAM_BASE, b"\x5A" * VRAM_SIZE)
+    vm_fast.write_bytes(spr_addr, pattern)
+    vm_ref.write_bytes(spr_addr, pattern)
+
+    t_fast = vm_fast.call(
+        "draw_sprite_at_asm",
+        c=x,
+        b=y,
+        e=6,
+        d=h,
+        hl=spr_addr,
+        ix=0xABCD,
+        iy=0x1357,
+    )
+    assert vm_fast.cpu.ix == 0xABCD
+    assert vm_fast.cpu.iy == 0x1357
+
+    t_ptr = vm_ref.call("fast_get_screen_ptr_asm", c=x, b=y)
+    scr_ptr = vm_ref.cpu.hl
+    t_ref = t_ptr + vm_ref.call("cpct_drawSprite_asm", hl=spr_addr, de=scr_ptr, bc=(h << 8) | 6)
+
+    assert vm_fast.read_bytes(VRAM_BASE, VRAM_SIZE) == vm_ref.read_bytes(VRAM_BASE, VRAM_SIZE)
+    assert t_fast < t_ref
+
+
 @pytest.mark.parametrize("x,y", [(34, 76), (34, 79), (34, 80), (40, 149)])
 def test_clean_last_position_entity_width12_matches_cpct_across_char_rows(x: int, y: int) -> None:
     """Verify clean_last_position_entity matches cpct_drawSolidBox_asm byte-for-byte for 12x48 boxes and preserves IX/IY."""

@@ -1248,3 +1248,161 @@ def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm
     assert vm.call("draw_victory_screen") < 350_000
     assert vm.read_box_nonzero_count(33, 122, 13, 6) > 0
 
+
+def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_clear(vm: TradAmsVM) -> None:
+    """Verify timed toasts restore saved sticky banners on expiry, while hud_clear_msg_asm clears the pointer."""
+    def read_row2() -> list[bytes]:
+        return [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    def read_sticky_ptr() -> int:
+        addr = vm.addr("hud_sticky_msg_ptr")
+        return vm.read_u8(addr) | (vm.read_u8(addr + 1) << 8)
+
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.write_u8(vm.addr("sr_mode"), 0)
+
+    sticky_addr = vm.addr("GLITCH_ROOM_BANNER")
+    vm.call("hud_show_sticky_msg_asm", hl=sticky_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_sticky_ptr() == sticky_addr
+    sticky_vram = read_row2()
+    assert any(any(row) for row in sticky_vram)
+
+    # 1. Timed toast overwrites row 2 for 50 ticks, then restores sticky banner
+    toast_addr = 0x9400
+    vm.write_bytes(toast_addr, [16, 9, 3, 11, 21, 16, 99])  # "PICKUP"
+    vm.call("hud_show_msg_asm", hl=toast_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert read_sticky_ptr() == sticky_addr
+    assert read_row2() != sticky_vram
+
+    for _ in range(49):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 1
+    assert read_row2() != sticky_vram
+
+    vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_sticky_ptr() == sticky_addr
+    assert read_row2() == sticky_vram
+
+    # 2. Audio mute toast via hud_update_msg_asm also restores sticky banner after 50 ticks
+    vm.write_u8(vm.addr("audio_muted"), 1)
+    vm.write_u8(vm.addr("audio_mute_hud_pending"), 1)
+    vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    assert read_sticky_ptr() == sticky_addr
+    assert read_row2() != sticky_vram
+
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_row2() == sticky_vram
+
+    # 3. Explicit hud_clear_msg_asm zeroes hud_sticky_msg_ptr so future timed toasts clear cleanly
+    vm.call("hud_clear_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert read_sticky_ptr() == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+    vm.call("hud_show_msg_asm", hl=toast_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
+    assert read_sticky_ptr() == 0
+    assert vm.read_box_nonzero_count(2, 12, 76, 6) == 0
+
+    # 4. Shop mode (sr_mode == 4) continues to restore store banner via restore_shop_hud_msg_asm
+    vm.write_u8(vm.addr("shop_hover_slot"), 0xFF)
+    vm.write_u8(vm.addr("object_room_variant"), 0)
+    vm.call("enter_store_banner_asm")
+    assert vm.read_u8(vm.addr("sr_mode")) == 4
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    shop_vram = read_row2()
+
+    vm.call("hud_show_msg_asm", hl=toast_addr)
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
+    for _ in range(50):
+        vm.call("hud_update_msg_asm")
+    assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
+    assert read_row2() == shop_vram
+def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_saves_cycles(
+    vm: TradAmsVM,
+) -> None:
+    """Verify 1-HP changes in player_skills+2 update only the affected heart slot and cost fewer T-states than a full redraw."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.erase_box_vram(0, 0, 20, 8)
+
+    assert vm.read_u8(vm.addr("hud_last_life")) == 0xFF
+    assert vm.read_u8(vm.addr("hud_last_max_life")) == 0xFF
+
+    skills_addr = vm.addr("player_skills")
+    changes_addr = vm.addr("hud_changes")
+
+    def read_heart_bar(num_hearts: int) -> bytes:
+        return b"".join(vm.read_bytes(vm.cpc_vram_addr(0, y), num_hearts * 2) for y in range(8))
+
+    def reference_heart_bar(life: int, max_life: int) -> bytes:
+        ref = TradAmsVM()
+        ref.call("init_mask_lut_asm")
+        ref.call("initialize_player_asm")
+        ref.call("initialize_player_hud_asm")
+        ref.erase_box_vram(0, 0, 20, 8)
+        ref.write_u8(ref.addr("player_skills") + 2, life)
+        ref.write_u8(ref.addr("player_skills") + 3, max_life)
+        ref.write_u8(ref.addr("hud_changes"), 1)
+        ref.call("draw_player_life_hud", hl=ref.addr("hud_changes"))
+        return b"".join(ref.read_bytes(ref.cpc_vram_addr(0, y), max_life) for y in range(8))
+
+    # Full initial draw with 5 hearts (max_life=10, life=10)
+    vm.write_u8(skills_addr + 2, 10)
+    vm.write_u8(skills_addr + 3, 10)
+    vm.write_u8(changes_addr, 1)
+    t_full = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 10
+    assert vm.read_u8(vm.addr("hud_last_max_life")) == 10
+    assert read_heart_bar(5) == reference_heart_bar(10, 10)
+
+    # Single-HP damage (10 -> 9): updates only slot 4, matches full redraw VRAM, strictly fewer T-states
+    vm.write_u8(skills_addr + 2, 9)
+    vm.write_u8(changes_addr, 1)
+    t_dmg1 = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 9
+    assert read_heart_bar(5) == reference_heart_bar(9, 10)
+    assert t_dmg1 < t_full, f"Expected differential 1-HP damage ({t_dmg1}T) < full draw ({t_full}T)"
+
+    # Single-HP damage (9 -> 8): full -> half -> empty on slot 4
+    vm.write_u8(skills_addr + 2, 8)
+    vm.write_u8(changes_addr, 1)
+    t_dmg2 = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 8
+    assert read_heart_bar(5) == reference_heart_bar(8, 10)
+    assert t_dmg2 < t_full
+
+    # Single-HP heal (8 -> 9): restores half heart on slot 4
+    vm.write_u8(skills_addr + 2, 9)
+    vm.write_u8(changes_addr, 1)
+    t_heal1 = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 9
+    assert read_heart_bar(5) == reference_heart_bar(9, 10)
+    assert t_heal1 < t_full
+
+    # Unchanged HP skips drawing completely
+    vm.write_u8(changes_addr, 1)
+    t_noop = vm.call("draw_player_life_hud", hl=changes_addr)
+    assert t_noop < t_heal1
+
+    # Increasing max_life (10 -> 12) triggers a full heart bar redraw
+    vm.write_u8(skills_addr + 2, 11)
+    vm.write_u8(skills_addr + 3, 12)
+    vm.write_u8(changes_addr, 1)
+    vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 11
+    assert vm.read_u8(vm.addr("hud_last_max_life")) == 12
+    assert read_heart_bar(6) == reference_heart_bar(11, 12)
+
+

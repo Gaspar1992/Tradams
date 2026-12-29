@@ -51,29 +51,28 @@ def test_perf_audio_isr_50hz_overhead(vm: TradAmsVM) -> None:
 
 
 def test_perf_audio_isr_muted_50hz_overhead(vm: TradAmsVM) -> None:
-    """Verify steady-state muted 300Hz music (6x) + 50Hz SFX (1x) ISR cost stays under 750 T-states/frame."""
+    """Verify steady-state muted 50Hz music (1x) + SFX (1x) ISR cost stays under 250 T-states/frame."""
     vm.call("music_set_theme_asm", a=0)
     vm.call("music_update_asm")
     vm.call("sfx_play_explosion_asm")
     vm.write_u8(vm.addr("audio_muted"), 1)
 
-    # First muted frame latches PSG silence once
-    for _ in range(6):
-        vm.call("music_update_asm")
+    # First muted 50Hz frame latches PSG silence once
+    vm.call("music_update_asm")
     vm.call("sfx_update_asm")
     assert vm.read_u8(vm.addr("audio_mute_silenced")) == 1
 
-    # Measure steady-state muted cost across full 50Hz frames (6x 300Hz + 1x 50Hz)
+    # Measure steady-state muted cost across full 50Hz frames (1x 50Hz music + 1x 50Hz SFX)
     peak_muted = 0
     for _ in range(6):
-        t_frame = sum(vm.call("music_update_asm") for _ in range(6)) + vm.call("sfx_update_asm")
+        t_frame = vm.call("music_update_asm") + vm.call("sfx_update_asm")
         peak_muted = max(peak_muted, t_frame)
 
     print(
-        f"\n[PERF] Muted Audio 50Hz ISR (6x 300Hz music + 1x 50Hz SFX): "
+        f"\n[PERF] Muted Audio 50Hz ISR (1x 50Hz music + 1x 50Hz SFX): "
         f"steady_peak={peak_muted:,}T ({peak_muted*100/CPC_50HZ_FRAME_T:.2f}% of 50Hz)"
     )
-    assert peak_muted < 750, f"Muted 50Hz audio ISR took {peak_muted}T (expected <750T)"
+    assert peak_muted < 250, f"Muted 50Hz audio ISR took {peak_muted}T (expected <250T)"
 
 
 def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
@@ -810,5 +809,40 @@ def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> Non
     vm.call("get_enemy_skills", c=0)
     assert vm.read_u8(vm.cpu.hl + 2) == hp_before, "Touching edges must not register as a bullet hit"
     assert vm.read_u8(vm.addr("active_attack_count")) == 4
+
+
+def test_perf_draw_attack_unrolled_blitter_and_early_exit(vm: TradAmsVM) -> None:
+    """Verify draw_attack_asm exits early after drawing active bullets and uses the unrolled width-2 blitter."""
+
+    def _measure_slots(slots: list[int]) -> int:
+        init_playfield(vm, level=1, room_type=1)
+        base_atk = vm.addr("all_attacks")
+        base_pos = vm.addr("all_attack_position")
+        for s in slots:
+            vm.write_bytes(base_atk + s * 5, [1, 2, 10, 2, 1])
+            x = 12 + (s % 5) * 12
+            y = 60 + (s // 5) * 20
+            vm.write_entity(base_pos + s * 6, x=x, w=2, y=y, h=6, lx=x, ly=y)
+        vm.write_u8(vm.addr("active_attack_count"), len(slots))
+        return vm.call("draw_attack_asm")
+
+    t_1_slot0 = _measure_slots([0])
+    t_1_slot9 = _measure_slots([9])
+    t_10 = _measure_slots(list(range(10)))
+
+    print(
+        f"\n[PERF] draw_attack_asm: 1_slot0={t_1_slot0:,}T | "
+        f"1_slot9={t_1_slot9:,}T | 10_bullets={t_10:,}T"
+    )
+    assert t_1_slot0 < t_1_slot9 - 350, (
+        f"Early exit did not skip empty slots: slot0={t_1_slot0}T vs slot9={t_1_slot9}T"
+    )
+    assert t_1_slot0 < 3_750, (
+        f"draw_attack_asm (1 bullet slot 0) too slow: {t_1_slot0}T (pre-opt baseline ~4,119T)"
+    )
+    assert t_10 < 35_800, (
+        f"draw_attack_asm (10 bullets) too slow: {t_10}T (pre-opt baseline ~36,043T)"
+    )
+
 
 

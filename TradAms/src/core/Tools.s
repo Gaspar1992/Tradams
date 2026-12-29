@@ -156,8 +156,7 @@ draw_entity_asm::
     inc hl                              ;; Next Position Height
     ld b , (hl)                         ;; B = Height (HL)
     pop hl                              ;; Recover Memory Sprite Pointer
-    call cpct_drawSprite_asm            ;; Draw Sprite            
-ret
+    jp _dsa_dispatch                    ;; Width-specialized blit (fallback: cpct_drawSprite_asm)
 ;; ============================================================================
 ;; mark_overlap_dirty_entity_asm
 ;;   Marks overlapping floor decor, special rooms, objects, enemies, player,
@@ -175,19 +174,7 @@ mark_overlap_dirty_entity_asm::
     push iy
     ;; Extract last-position AABB once: D = lx, E = lx + w, C = ly, B = ly + h.
     ;; HL advances by +5 to (orig_TEntity + 5) for the player self-clean check.
-    inc hl                          ;; +1 = w
-    ld a  , (hl)                    ;; A = w
-    inc hl                          ;; +2 = lx
-    ld d  , (hl)                    ;; D = lx
-    add d
-    ld e  , a                       ;; E = lx + w
-    inc hl                          ;; +3 = y
-    inc hl                          ;; +4 = h
-    ld a  , (hl)                    ;; A = h
-    inc hl                          ;; +5 = ly
-    ld c  , (hl)                    ;; C = ly
-    add c
-    ld b  , a                       ;; B = ly + h
+    call _extract_last_aabb
     ;; Publish shared AABB scratch for object / enemy / mine fast-paths
     ld (_ovl_ent_lx2) , de
     ld (_ovl_ent_ly)  , bc
@@ -377,6 +364,64 @@ _feb6_loop:
     pop de
     jr _feb6_loop
 
+;; ============================================================================
+;; _extract_last_aabb
+;;   Extracts a TEntity's last-position AABB bounds from HL.
+;; Inputs: HL = TEntity ptr (x, w, lx, y, h, ly).
+;; Outputs: D = lx, E = lx + w, C = ly, B = ly + h, HL = orig_HL + 5.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+_extract_last_aabb:
+    inc hl                          ;; +1 = w
+    ld a  , (hl)                    ;; A = w
+    inc hl                          ;; +2 = lx
+    ld d  , (hl)                    ;; D = lx
+    add d
+    ld e  , a                       ;; E = lx + w
+    inc hl                          ;; +3 = y
+    inc hl                          ;; +4 = h
+    ld a  , (hl)                    ;; A = h
+    inc hl                          ;; +5 = ly
+    ld c  , (hl)                    ;; C = ly
+    add c
+    ld b  , a                       ;; B = ly + h
+ret
+
+;; ============================================================================
+;; _test_entity_aabb_overlap
+;;   Tests strict 2D AABB overlap between target TEntity (HL) and
+;;   (D = lx, E = lx + w, C = ly, B = ly + h).
+;; Inputs: HL = target TEntity ptr, D = lx, E = lx + w, C = ly, B = ly + h.
+;; Outputs: Carry set (C) on overlap, Carry clear (NC) when disjoint.
+;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
+;; ============================================================================
+_test_entity_aabb_overlap:
+    ld a  , (hl)                    ;; tx
+    cp e
+    ret nc                          ;; tx >= lx + w => disjoint (C=0)
+    inc hl
+    add (hl)                        ;; tx + tw
+    dec hl
+    cp d
+    jr c  , _teao_disjoint          ;; tx + tw < lx => disjoint (clear C)
+    ret z                           ;; tx + tw == lx => disjoint (C=0)
+    inc hl
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; ty
+    cp b
+    ret nc                          ;; ty >= ly + h => disjoint (C=0)
+    inc hl
+    add (hl)                        ;; ty + th
+    cp c
+    jr c  , _teao_disjoint          ;; ty + th < ly => disjoint (clear C)
+    ret z                           ;; ty + th == ly => disjoint (C=0)
+    scf                             ;; overlap => C=1
+ret
+_teao_disjoint:
+    or a                            ;; disjoint => C=0
+ret
+
 ;; Fast-path: HL = cleaned TEntity + 5, D = lx, E = lx + w, C = ly, B = ly + h.
 ;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
 _mark_player_dirty_aabb:
@@ -391,26 +436,8 @@ _mark_player_dirty_aabb:
     ret z
 _mpd_aabb_test:
     ld hl , #player_position
-    ld a  , (hl)                    ;; px
-    cp e
+    call _test_entity_aabb_overlap
     ret nc
-    inc hl
-    add (hl)                        ;; px + pw
-    dec hl
-    cp d
-    ret c
-    ret z
-    inc hl
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; py
-    cp b
-    ret nc
-    inc hl
-    add (hl)                        ;; py + ph
-    cp c
-    ret c
-    ret z
     ld a  , #1
     ld (player_dirty_after) , a
 ret
@@ -426,26 +453,8 @@ _mark_stairs_dirty_aabb:
     bit 3 , a
     ret nz
     ld hl , #exit_position
-    ld a  , (hl)                    ;; ex
-    cp e
+    call _test_entity_aabb_overlap
     ret nc
-    inc hl
-    add (hl)                        ;; ex + ew
-    dec hl
-    cp d
-    ret c
-    ret z
-    inc hl
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; ey
-    cp b
-    ret nc
-    inc hl
-    add (hl)                        ;; ey + eh
-    cp c
-    ret c
-    ret z
     ld hl , #dirty_groups
     set 3 , (hl)
 ret
@@ -460,51 +469,23 @@ ret
 ;; ============================================================================
 check_floor_decor_overlap_asm::
     push bc
-    ld a  , (floor_heal_needed)
-    ld b  , a
-    xor a
-    ld (floor_heal_needed) , a
-    call mark_floor_heal
-    ld a  , (floor_heal_needed)
-    ld c  , a
-    ld a  , b
-    ld (floor_heal_needed) , a
-    ld a  , c
-    pop bc
-    or a
-ret
-;;===============================================================================
-;; FUNCTION MARK_FLOOR_HEAL (per-piece rect overlap, preserves all registers)
-;; Input: HL => TEntity (x,w,lx,y,h,ly). Sets one bit per decoration piece touched.
-;; Exits immediately when floor_heal_needed == 0x7F (all 7 pieces already dirty).
-;;===============================================================================
-mark_floor_heal:
-    push af
-    ld  a , (floor_heal_needed)
-    cp  #0x7F
-    jr  z , _mfh_ret_af
-    push bc
     push de
     push hl
-    inc hl
-    ld  a , (hl)         ;; width
-    inc hl
-    ld  d , (hl)         ;; D = lx
-    add d
-    ld  e , a            ;; E = lx + width
-    inc hl
-    inc hl
-    ld  a , (hl)         ;; height
-    inc hl
-    ld  c , (hl)         ;; C = ly
-    add c
-    ld  b , a            ;; B = ly + height
+    ld a  , (floor_heal_needed)
+    push af
+    xor a
+    ld (floor_heal_needed) , a
+    call _extract_last_aabb
     call _mark_floor_heal_body
+    ld hl , #floor_heal_needed
+    ld c  , (hl)
+    pop af
+    ld (hl) , a
+    ld a  , c
     pop hl
     pop de
     pop bc
-_mfh_ret_af:
-    pop af
+    or a
 ret
 
 ;; Fast-path: D = lx, E = lx + w, C = ly, B = ly + h.
@@ -780,6 +761,27 @@ get_indexed_ptr_asm::
 ret
 
 ;; ============================================================================
+;; clear_solid_box_at_asm / draw_solid_box_at_asm
+;;   Draws a solid color box at screen coordinates (C, B).
+;;   clear_solid_box_at_asm clears with color 0x00 and falls through.
+;; Inputs: C = X (bytes), B = Y (lines), E = width (bytes), D = height (lines),
+;;         A = color (draw_solid_box_at_asm only).
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+;; ============================================================================
+clear_solid_box_at_asm::
+    xor a
+draw_solid_box_at_asm::
+    push af
+    push de
+    ld de , #0xC000
+    call cpct_getScreenPtr_asm
+    ex de , hl
+    pop bc                      ;; B = height, C = width
+    pop af
+    jp cpct_drawSolidBox_asm
+
+;; ============================================================================
 ;; draw_sprite_at_asm
 ;;   Draws an unmasked sprite at screen coordinates (C, B).
 ;; Inputs: HL = sprite ptr, C = X (bytes), B = Y (lines), E = width, D = height.
@@ -793,6 +795,7 @@ draw_sprite_at_asm::
     ex de , hl
     pop hl
     pop bc
+_dsa_dispatch:
     ld a , c
     cp #4
     jr z , _dsa_4
@@ -800,6 +803,8 @@ draw_sprite_at_asm::
     jr z , _dsa_3
     cp #2
     jr z , _dsa_2
+    cp #6
+    jr z , _dsa_6
     cp #12
     jr z , _dsa_12
     jp cpct_drawSprite_asm
@@ -854,6 +859,26 @@ _dsa2_loop:
 _dsa2_nowrap:
     ex de , hl
     jr _dsa2_loop
+_dsa_6:
+    ld a , b
+_dsa6_loop:
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    dec a
+    ret z
+    ex de , hl
+    ld bc , #0x07FA
+    add hl , bc
+    jr nc , _dsa6_nowrap
+    ld bc , #0xC050
+    add hl , bc
+_dsa6_nowrap:
+    ex de , hl
+    jr _dsa6_loop
 _dsa_12:
     ld a , b
 _dsa12_loop:
@@ -983,11 +1008,18 @@ ret
 ;; ============================================================================
 draw_merged_box_asm::
     ex de , hl              ;; HL = screen ptr
-    ld (_dmb_fill) , a      ;; save fill_byte
+    ld e  , a               ;; E = fill_byte (preserved by init_mask_lut_asm)
     ld a  , (mask_lut_ready)
     or a
     call z , init_mask_lut_asm
     ld d  , #MODE1_MASK_LUT_HI
+    ld a  , c
+    dec a
+    jr z  , _dmb_w1
+    dec a
+    jr z  , _dmb_w2
+    ld a  , e
+    ld (_dmb_fill) , a      ;; save fill_byte for generic loop
 _dmb_row_loop:
     push bc                 ;; Save B = height, C = width
     push hl                 ;; Save start-of-row video ptr
@@ -1013,6 +1045,51 @@ _dmb_col_loop:
 _dmb_next_row:
     pop bc                  ;; Restore B = remaining height, C = width
     djnz _dmb_row_loop
+ret
+
+_dmb_w1:
+    ld c  , e               ;; C = fill_byte
+_dmb_w1_loop:
+    ld e  , (hl)            ;; E = screen byte S
+    ld a  , (de)            ;; A = ~mask(S) from 0x9700 LUT
+    and c                   ;; A = (~mask) & fill_byte
+    or e                    ;; A = S | ((~mask) & fill_byte)
+    ld (hl) , a
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dmb_w1_next
+    ld de , #0xC050
+    add hl , de
+    ld d  , #MODE1_MASK_LUT_HI
+_dmb_w1_next:
+    djnz _dmb_w1_loop
+ret
+
+_dmb_w2:
+    ld c  , e               ;; C = fill_byte
+_dmb_w2_loop:
+    ld e  , (hl)            ;; Byte 0: E = screen byte S0
+    ld a  , (de)            ;; A = ~mask(S0) from 0x9700 LUT
+    and c
+    or e
+    ld (hl) , a
+    inc hl                  ;; Safe across 256-byte VRAM page boundaries
+    ld e  , (hl)            ;; Byte 1: E = screen byte S1
+    ld a  , (de)            ;; A = ~mask(S1) from 0x9700 LUT
+    and c
+    or e
+    ld (hl) , a
+    dec hl                  ;; Restore start-of-row video ptr
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dmb_w2_next
+    ld de , #0xC050
+    add hl , de
+    ld d  , #MODE1_MASK_LUT_HI
+_dmb_w2_next:
+    djnz _dmb_w2_loop
 ret
 
 ;; ============================================================================

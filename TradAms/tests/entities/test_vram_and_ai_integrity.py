@@ -875,5 +875,60 @@ def test_scan_enemy_aabb_overlap_has_zero_ix_and_zero_stack_traffic() -> None:
         )
 
 
+def test_draw_attack_and_draw_entity_blitter_vram_integrity(vm: TradAmsVM) -> None:
+    """Verify _dsa_dispatch in draw_entity_asm and early-exit draw_attack_asm produce pixel-identical VRAM."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("reset_attacks_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.clear_playfield_vram()
+
+    expected_bullet = [
+        bytes([0x33, 0xCC]),
+        bytes([0x77, 0xEE]),
+        bytes([0xFF, 0xFF]),
+        bytes([0xFF, 0xFF]),
+        bytes([0x77, 0xEE]),
+        bytes([0x33, 0xCC]),
+    ]
+
+    # 1. Active 2x6 bullet crossing a CRTC character-row boundary (y=85..90 crosses 87->88)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2, 1])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_entity(vm.addr("all_attack_position"), x=24, w=2, y=85, h=6, lx=20, ly=85)
+    vm.call("draw_attack_asm")
+    assert _snapshot_box_vram(vm, 24, 85, 2, 6) == expected_bullet
+    assert vm.read_box_nonzero_count(20, 85, 2, 6) == 0
+
+    # 2. Defensive loop bound: active_attack_count > actual active slots must still draw slot 0 & slot 9 cleanly
+    vm.clear_playfield_vram()
+    vm.call("reset_attacks_asm")
+    base_atk = vm.addr("all_attacks")
+    base_pos = vm.addr("all_attack_position")
+    vm.write_bytes(base_atk + 0 * 5, [1, 2, 10, 2, 1])
+    vm.write_bytes(base_atk + 9 * 5, [1, 2, 10, 2, 1])
+    vm.write_entity(base_pos + 0 * 6, x=16, w=2, y=70, h=6, lx=16, ly=70)
+    vm.write_entity(base_pos + 9 * 6, x=48, w=2, y=101, h=6, lx=48, ly=101)
+    vm.write_u8(vm.addr("active_attack_count"), 5)  # Deliberately inflated above 2 actual active slots
+    vm.call("draw_attack_asm")
+    assert _snapshot_box_vram(vm, 16, 70, 2, 6) == expected_bullet
+    assert _snapshot_box_vram(vm, 48, 101, 2, 6) == expected_bullet
+
+    # 3. Non-width-2 draw_entity_asm callers: width-4 (_dsa_4) and width-5 (cpct_drawSprite_asm fallback)
+    scratch_ent = 0x8F00
+    scratch_spr = 0x8F20
+    for width, height, x, y in ((4, 6, 30, 77), (5, 5, 42, 78)):
+        vm.clear_playfield_vram()
+        pattern = [((r * 17 + c * 31 + 0x11) & 0xFF) for r in range(height) for c in range(width)]
+        vm.write_bytes(scratch_spr, pattern)
+        vm.write_entity(scratch_ent, x=x, w=width, y=y, h=height, lx=x, ly=y)
+        vm.call("draw_entity_asm", hl=scratch_ent, de=scratch_spr, ix=0x2345, iy=0x6789)
+        assert vm.cpu.ix == 0x2345
+        assert vm.cpu.iy == 0x6789
+        expected_rows = [bytes(pattern[r * width : (r + 1) * width]) for r in range(height)]
+        assert _snapshot_box_vram(vm, x, y, width, height) == expected_rows
+
+
+
 
 

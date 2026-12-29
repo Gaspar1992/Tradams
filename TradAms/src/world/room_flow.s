@@ -431,6 +431,7 @@ _sssr_no_breach:
 	call setup_room_obstacles
 	call reset_special_room_asm
 	call setup_room_spikes_asm
+	call _sync_object_room_variant
 	ld b  , #INITIAL_ROOM
 	ld hl , #actual_room			;; Actual Room
 	inc hl							;; Next Pointer Position(Connect Values)
@@ -447,8 +448,15 @@ _sssr_no_breach:
 	ret
 _chk_fin_store:
 	cp #STORE_ROOM
-	jr nz , _chk_fin_breach
+	jr nz , _chk_fin_hidden
 	call enter_store_banner_asm
+	jr _chk_fin_breach
+_chk_fin_hidden:
+	cp #HIDDEN_ROOM
+	jr nz , _chk_fin_breach
+	ld a  , (glitch_room_active)
+	or a
+	jp nz , hidden_room_settings
 _chk_fin_breach:
 	ld hl , #breached_room_hard
 	ld a  , (hl)
@@ -515,18 +523,45 @@ _acrv_armor:
 	jp hud_show_msg_asm
 
 ;;===============================================================================
-;; _APPLY_DOUBLE_ITEM_VARIANT
-;; Deterministically activates OVAR_DOUBLE_EFFECT on reward rooms and shows
-;; the "2X ITEM" row-2 HUD badge via hud_show_msg_asm.
+;; _SYNC_OBJECT_ROOM_VARIANT
+;; Deterministically recomputes object_room_variant on every room entry before
+;; checking actual_room[3]: bit 0 (OVAR_DOUBLE_EFFECT) for OBJECT_ROOM and
+;; non-glitch HIDDEN_ROOM, bit 1 (OVAR_STORE_DISCOUNT) for STORE_ROOM, and 0
+;; for glitch rooms or all other room types.
 ;;===============================================================================
-_apply_double_item_variant:
+_sync_object_room_variant:
+	ld a  , (glitch_room_active)
+	or a
+	ret nz
 	ld a  , (actual_room)
 	ld hl , #actual_level
 	add (hl)
-	and #1
-	ret z
+	rrca
+	ret nc
+	ld a  , (actual_room + 2)
+	cp #OBJECT_ROOM
+	jr z  , _sorv_double
+	cp #HIDDEN_ROOM
+	jr z  , _sorv_double
+	cp #STORE_ROOM
+	ret nz
+	ld a  , #0x02
+	jr _sorv_store
+_sorv_double:
 	ld a  , #0x01
+_sorv_store:
 	ld (object_room_variant) , a
+ret
+
+;;===============================================================================
+;; _APPLY_DOUBLE_ITEM_VARIANT
+;; Shows the "2X ITEM" row-2 HUD badge via hud_show_msg_asm on first entry
+;; when OVAR_DOUBLE_EFFECT (object_room_variant bit 0) is active.
+;;===============================================================================
+_apply_double_item_variant:
+	ld a  , (object_room_variant)
+	rrca
+	ret nc
 	ld hl , #VAR_MSG_DBL
 	jp hud_show_msg_asm
 
@@ -587,14 +622,6 @@ _hrs_normal:
     call set_object_screen_asm			;; Set Object
 	jp _chk_fin_breach
 store_room_settings::
-	ld a  , (actual_room)
-	ld hl , #actual_level
-	add (hl)
-	and #1
-	jr z  , _srs_setup
-	ld a  , #0x02
-	ld (object_room_variant) , a
-_srs_setup:
 	call setup_store_room_asm
 	jp _chk_fin_breach
 bet_room_settings::
