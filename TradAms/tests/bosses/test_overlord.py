@@ -252,8 +252,7 @@ def test_overlord_enrage_triggers_explosion_and_border_flash_once(vm: TradAmsVM)
     vm.write_u8(vm.addr("actual_level"), 8)
     vm.call("set_overlord_boss_asm")
 
-    io_writes: list[tuple[int, int]] = []
-    vm.cpu.set_output_callback(lambda port, val: io_writes.append((port, val)))
+    ga = vm.attach_gate_array()
 
     vm.write_u8(vm.addr("sfx_active"), 0)
     life_addr = vm.addr("all_enemy_skills") + 2
@@ -267,19 +266,17 @@ def test_overlord_enrage_triggers_explosion_and_border_flash_once(vm: TradAmsVM)
 
     # First 50Hz border update applies bright red (0x4C) to border pen 0x10
     vm.call("update_border_flash_asm")
-    ga_vals = [val for port, val in io_writes if (port >> 8) == 0x7F]
-    assert 0x10 in ga_vals and 0x4C in ga_vals  # border pen 0x10 -> bright red 0x4C
+    assert (0x10, 0x4C) in ga.writes  # border pen 0x10 -> bright red 0x4C
 
     # Subsequent ticks must NOT re-trigger explosion SFX or re-arm flash, and must restore black (0x54)
-    io_writes.clear()
+    ga.clear()
     vm.write_u8(vm.addr("sfx_active"), 0)
     for _ in range(5):
         vm.call("overlord_state_machine")
         vm.call("update_border_flash_asm")
     assert vm.read_u8(vm.addr("sfx_active")) == 0
     assert vm.read_u8(vm.addr("border_flash_timer")) == 0
-    ga_vals_after = [val for port, val in io_writes if (port >> 8) == 0x7F]
-    assert 0x10 in ga_vals_after and 0x54 in ga_vals_after  # border restored to black
+    assert (0x10, 0x54) in ga.writes  # border restored to black
 
 
 def test_overlord_minion_spawn_avoids_player_and_falls_back_or_defers(vm: TradAmsVM) -> None:

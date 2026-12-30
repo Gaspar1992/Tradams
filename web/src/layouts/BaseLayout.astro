@@ -225,6 +225,19 @@ const jsonLd = {
         width: 100%;
         max-width: 960px;
       }
+      .page-head {
+        margin-bottom: 20px;
+      }
+      .page-head h1 {
+        margin: 0 0 6px;
+        color: var(--accent);
+        letter-spacing: 0.08em;
+      }
+      .page-head p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
       .card {
         background: var(--panel);
         border: 1px solid var(--border);
@@ -244,6 +257,21 @@ const jsonLd = {
         background: #0f2537;
         border-color: #1e4b6e;
         color: var(--cyan);
+      }
+      :where(.bar-bg) {
+        margin-top: 4px;
+        width: 96px;
+        height: 5px;
+        background: #1a2430;
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%;
+        background: var(--accent);
+      }
+      .bar-fill.cyan {
+        background: var(--cyan);
       }
       .btn {
         display: inline-flex;
@@ -274,6 +302,20 @@ const jsonLd = {
       }
       .btn:focus-visible {
         text-decoration: none;
+      }
+      :where(.table-wrap) table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      :where(.table-wrap) th,
+      :where(.table-wrap) td {
+        text-align: left;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border);
+      }
+      :where(.table-wrap) thead th {
+        color: var(--muted);
+        font-weight: 600;
       }
       tbody th[scope="row"] {
         color: var(--text);

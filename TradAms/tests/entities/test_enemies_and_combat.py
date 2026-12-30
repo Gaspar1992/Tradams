@@ -1070,7 +1070,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
     # Paint a sentinel boss HP bar pattern in HUD row 2 (y=12..17)
     for y in range(12, 18):
         vm.write_bytes(vm.cpc_vram_addr(2, y), bytes([0xA5] * 76))
-    row2_before = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    row2_before = vm.read_hud_row2()
 
     # Place an active player bullet overlapping the armored boss
     vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 3])  # active=1, life=10, dmg=3
@@ -1094,7 +1094,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
     assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0B, "Border flash must be bright white (0x0B)"
     assert vm.read_u8(vm.addr("border_flash_timer")) > 0, "Border flash timer must be armed"
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0, "Armored hit must not call hud_show_msg_asm"
-    row2_after = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    row2_after = vm.read_hud_row2()
     assert row2_after == row2_before, "Armored hit must leave row-2 boss HP bar VRAM intact"
 
     # When vulnerable (overlord_vulnerable = 1), bullet deals normal damage and plays SFX_ENEMY_HIT (5)

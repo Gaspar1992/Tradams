@@ -207,9 +207,6 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
   </section>
 
   <style>
-    .page-head { margin-bottom: 20px; }
-    .page-head h1 { margin: 0 0 6px; color: var(--accent); letter-spacing: 0.08em; }
-    .page-head p { margin: 0; color: var(--muted); font-size: 0.9rem; }
     .block { margin-bottom: 20px; }
     .block h2 { margin: 0 0 10px; font-size: 1rem; color: var(--cyan); letter-spacing: 0.04em; }
     .lead { margin: 0 0 14px; font-size: 0.87rem; line-height: 1.6; color: var(--text); }
@@ -227,18 +224,7 @@ const maxScalingT = Math.max(...benchmarks.enemyScaling.map((row) => row.steadyM
     }
     .step-box h3 { margin: 8px 0 4px; font-size: 0.92rem; color: var(--accent); }
     .step-box p { margin: 0; font-size: 0.82rem; line-height: 1.5; color: var(--muted); }
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    thead th { color: var(--muted); font-weight: 600; }
-    .bar-bg {
-      margin-top: 4px;
-      width: 96px;
-      height: 5px;
-      background: #1a2430;
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .bar-fill { height: 100%; background: var(--accent); }
+    table { font-size: 0.82rem; }
+    th, td { vertical-align: top; }
   </style>
 </BaseLayout>

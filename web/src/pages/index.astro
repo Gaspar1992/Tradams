@@ -83,7 +83,7 @@ const latest = allReleases[0];
             <span data-i18n="launch.hintPrefix">Haz clic o pulsa</span> <kbd>Enter</kbd> <span data-i18n="launch.hintSuffix">para iniciar con audio y teclado activos</span>
           </p>
 
-          <div class="launch-keys" aria-label="Resumen de controles" data-i18n-aria="launch.keysAria">
+          <div class="launch-keys" role="group" aria-label="Resumen de controles" data-i18n-aria="launch.keysAria">
             <span class="launch-key-item"><kbd>WASD</kbd> <span data-i18n="launch.keyMove">Moverse</span></span>
             <span class="launch-key-item"><kbd>SPACE</kbd> <span data-i18n="launch.keyShoot">Disparar</span></span>
             <span class="launch-key-item"><kbd>E</kbd> <span data-i18n="launch.keyMine">Mina</span></span>
@@ -91,7 +91,7 @@ const latest = allReleases[0];
           </div>
         </div>
 
-        <div id="launch-boot" class="launch-view" tabindex="-1" aria-labelledby="boot-phase-label" hidden>
+        <div id="launch-boot" class="launch-view" role="group" tabindex="-1" aria-labelledby="boot-phase-label" hidden>
           <p class="launch-subtitle" data-i18n="launch.subtitle">AMSTRAD CPC 6128 · AUDIO AY-3-8912</p>
           <p id="boot-phase-label" class="boot-phase" data-i18n="boot.starting">Iniciando Amstrad CPC 6128...</p>
           <div
@@ -752,7 +752,9 @@ const latest = allReleases[0];
     .exit-fullscreen-btn:focus-visible {
       background: rgba(18, 53, 36, 0.88);
       border-color: var(--accent);
-      outline: none;
+    }
+    .exit-fullscreen-btn:focus-visible {
+      box-shadow: 0 0 0 5px var(--bg);
     }
     .exit-fullscreen-btn:active {
       transform: scale(0.96);
@@ -2340,6 +2342,7 @@ const latest = allReleases[0];
       createSyntheticKeyboardEvent,
       injectCpcKeySequence,
       resolveEmulatorDispatchTarget,
+      shouldBlockEmulatorKeydown,
     } from '../utils/cpcKeyboard';
     import {
       TIER_DEFINITIONS,
@@ -5093,7 +5096,7 @@ const latest = allReleases[0];
 
         if (controlsDialog.isOpen()) {
           if (capturingKbAction) {
-            if (e.key === 'Escape' || e.key === 'Esc') {
+            if (e.key === 'Escape') {
               e.preventDefault();
               e.stopImmediatePropagation();
               suppressNextDialogCancel = true;
@@ -5217,6 +5220,32 @@ const latest = allReleases[0];
       true,
     );
 
+    // Bubble-phase document guard: stop navigation keys, modifier shortcuts, open dialogs,
+    // and non-emulator focus from bubbling to RVMPlayer's window keydown listener without
+    // calling preventDefault(), so native keyboard focus traversal (WCAG 2.2 SC 2.1.2) works.
+    document.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (syntheticEvents.has(e)) return;
+      const isAboutDialogOpen = Boolean(screenEl?.querySelector('.rvmAboutBackground.rvmShow'));
+      const isDialogOpen =
+        controlsDialog.isOpen() ||
+        guideDialog.isOpen() ||
+        Boolean(restartDialog?.open) ||
+        isAboutDialogOpen;
+      if (
+        shouldBlockEmulatorKeydown({
+          key: e.key,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          isSynthetic: false,
+          isDialogOpen,
+          isEmulatorStageFocused: isEmulatorStageFocused(e.target),
+        })
+      ) {
+        e.stopPropagation();
+      }
+    });
+
     window.addEventListener(
       'keyup',
       (e: KeyboardEvent) => {
@@ -5235,7 +5264,7 @@ const latest = allReleases[0];
         }
 
         if (controlsDialog.isOpen()) {
-          if (suppressNextDialogCancel && (e.key === 'Escape' || e.key === 'Esc')) {
+          if (suppressNextDialogCancel && e.key === 'Escape') {
             window.setTimeout(() => {
               suppressNextDialogCancel = false;
             }, 0);

@@ -197,10 +197,7 @@ export function bindPortalDialogController(
 
   function handleEscapeFallback(event: PortalKeyboardEventLike): boolean {
     if (!openState) return false;
-    if (
-      (event.key === 'Escape' || event.key === 'Esc') &&
-      (!dialog || typeof dialog.showModal !== 'function')
-    ) {
+    if (event.key === 'Escape' && (!dialog || typeof dialog.showModal !== 'function')) {
       event.preventDefault();
       close();
       return true;

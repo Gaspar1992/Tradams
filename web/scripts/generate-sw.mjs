@@ -343,12 +343,6 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(handleStaticAssetRequest(request, url.pathname));
   }
 });
-
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'TRADAMS_SW_PING' && event.source) {
-    event.source.postMessage({ type: 'TRADAMS_SW_READY', cacheName: CACHE_NAME });
-  }
-});
 `;
 }
 

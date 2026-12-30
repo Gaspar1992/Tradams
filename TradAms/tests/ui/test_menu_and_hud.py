@@ -1,6 +1,6 @@
 """Tests for main menu keycaps, ZX7B menu decrunch, sticky/timed HUD messages, and UI screens."""
 
-from z80_harness import TradAmsVM
+from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
 def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
@@ -162,22 +162,24 @@ def test_boss_hp_bar_draw_dirty_skip_and_enrage(vm: TradAmsVM) -> None:
 
 
 def test_boss_hp_bar_snake_sums_body_segments(vm: TradAmsVM) -> None:
-    """Verify Snake boss HP bar aggregates remaining HP across active body segments."""
+    """Verify Snake boss HP bar tracks cached total HP across tail kills via snake_damage_tail_asm."""
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call("set_snake_boss_asm")
 
     seg_hp = 6 + 3 * 2  # 12
     assert vm.read_u8(vm.addr("boss_bar_max_hp")) == seg_hp * 5
+    assert vm.read_u8(vm.addr("snake_total_hp")) == seg_hp * 5
 
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
 
-    # Deactivate slots 3..5 -> 2 segments left (40% HP -> fill ~12)
-    base_enemies = vm.addr("all_defined_enemies")
-    for slot in (3, 4, 5):
-        vm.write_u8(base_enemies + slot * 5, 0)
+    # Kill 3 tail segments via snake_damage_tail_asm -> 2 segments left (24/60 = 40% -> fill 12)
+    for _ in range(3):
+        vm.call("snake_damage_tail_asm", a=seg_hp)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == seg_hp * 2
     vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == seg_hp * 2
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 12
 
 
@@ -351,69 +353,31 @@ def test_non_gameplay_screens_restore_palette_green(vm: TradAmsVM) -> None:
     expected_green = list(vm.read_bytes(vm.addr("palette_GREEN"), 4))
     assert expected_green == [0x54, 0x44, 0x52, 0x40]
 
-    def attach_ga_capture() -> dict[int, int]:
-        pens: dict[int, int] = {}
-        selected_pen = -1
-
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_pen
-            if (port >> 8) == 0x7F:
-                if (val & 0xC0) == 0x00:
-                    selected_pen = val & 0x1F
-                elif (val & 0xC0) == 0x40 and 0 <= selected_pen < 4:
-                    pens[selected_pen] = val
-
-        vm.cpu.set_output_callback(on_out)
-        vm.cpu.set_input_callback(lambda port: 0xFF)
-        return pens
-
     # 1. draw_main_menu
-    pens = attach_ga_capture()
+    ga = vm.attach_gate_array()
     vm.call("draw_main_menu")
-    assert [pens.get(i) for i in range(4)] == expected_green
+    assert [ga.pens.get(i) for i in range(4)] == expected_green
 
     # 2. level_transition_screen
-    pens = attach_ga_capture()
+    ga.clear()
     vm.write_u8(vm.addr("actual_level"), 2)
     vm.call("level_transition_screen", max_ticks=5_000_000)
-    assert [pens.get(i) for i in range(4)] == expected_green
+    assert [ga.pens.get(i) for i in range(4)] == expected_green
 
     # 3. game_over_bucle (simulate Joy0_Fire1 press & release)
-    pens = {}
-    selected_pen = -1
-    selected_row = 0
+    ga.clear()
     vsync_ticks = 0
-    matrix = [0xFF] * 10
 
-    def on_out_gob(port: int, val: int) -> None:
-        nonlocal selected_pen, selected_row
-        hi = port >> 8
-        if hi == 0x7F:
-            if (val & 0xC0) == 0x00:
-                selected_pen = val & 0x1F
-            elif (val & 0xC0) == 0x40 and 0 <= selected_pen < 4:
-                pens[selected_pen] = val
-        elif hi == 0xF6 and (val & 0xC0) == 0x40:
-            selected_row = val & 0x0F
-
-    def on_in_gob(port: int) -> int:
+    def handle_vsync(kbd: CPCKeyboardMatrix) -> None:
         nonlocal vsync_ticks
-        hi = port >> 8
-        if hi == 0xF5:
-            vsync_ticks += 1
-            for i in range(10):
-                matrix[i] = 0xFF
-            if vsync_ticks in (4, 5):
-                matrix[9] &= ~0x10 & 0xFF
-            return 0xFF
-        if hi == 0xF4 and 0 <= selected_row < 10:
-            return matrix[selected_row]
-        return 0xFF
+        vsync_ticks += 1
+        kbd.reset()
+        if vsync_ticks in (4, 5):
+            kbd.press(0x1009)  # Joy0_Fire1 (row 9, bit 4)
 
-    vm.cpu.set_output_callback(on_out_gob)
-    vm.cpu.set_input_callback(on_in_gob)
+    vm.attach_keyboard(on_vsync=handle_vsync)
     vm.call("game_over_bucle", max_ticks=5_000_000)
-    assert [pens.get(i) for i in range(4)] == expected_green
+    assert [ga.pens.get(i) for i in range(4)] == expected_green
 
 
 def test_victory_screen_centering_and_tier_unlocked_gating(vm: TradAmsVM) -> None:
@@ -646,14 +610,10 @@ def test_boss_bar_respects_active_banner_and_redraws_on_expiry(vm: TradAmsVM) ->
     assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
 
     # While banner is active, hud_draw_boss_bar_asm must not overwrite row 2
-    banner_vram_before = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_before = vm.read_hud_row2()
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
-    banner_vram_after = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_after = vm.read_hud_row2()
     assert banner_vram_after == banner_vram_before
 
     # Tick banner to expiry -> clears row 2 and leaves boss-bar cache invalidated
@@ -686,9 +646,7 @@ def test_boss_bar_inactive_preserves_active_banner_on_room_unlock(vm: TradAmsVM)
     vm.write_u8(vm.addr("boss_bar_last_fill"), 32)
     vm.write_u8(vm.addr("boss_bar_last_hp"), 10)
     vm.write_u8(vm.addr("boss_bar_last_enrage"), 0)
-    banner_vram_before = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_before = vm.read_hud_row2()
 
     # Room unlocks -> hud_draw_boss_bar_asm enters _hdb_inactive
     vm.write_u8(vm.addr("room_combat_locked"), 0)
@@ -699,9 +657,7 @@ def test_boss_bar_inactive_preserves_active_banner_on_room_unlock(vm: TradAmsVM)
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
     assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
-    banner_vram_after = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_after = vm.read_hud_row2()
     assert banner_vram_after == banner_vram_before
 
 
@@ -1251,9 +1207,6 @@ def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm
 
 def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_clear(vm: TradAmsVM) -> None:
     """Verify timed toasts restore saved sticky banners on expiry, while hud_clear_msg_asm clears the pointer."""
-    def read_row2() -> list[bytes]:
-        return [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
     def read_sticky_ptr() -> int:
         addr = vm.addr("hud_sticky_msg_ptr")
         return vm.read_u8(addr) | (vm.read_u8(addr + 1) << 8)
@@ -1266,7 +1219,7 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("hud_show_sticky_msg_asm", hl=sticky_addr)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
     assert read_sticky_ptr() == sticky_addr
-    sticky_vram = read_row2()
+    sticky_vram = vm.read_hud_row2()
     assert any(any(row) for row in sticky_vram)
 
     # 1. Timed toast overwrites row 2 for 50 ticks, then restores sticky banner
@@ -1275,17 +1228,17 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("hud_show_msg_asm", hl=toast_addr)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     assert read_sticky_ptr() == sticky_addr
-    assert read_row2() != sticky_vram
+    assert vm.read_hud_row2() != sticky_vram
 
     for _ in range(49):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 1
-    assert read_row2() != sticky_vram
+    assert vm.read_hud_row2() != sticky_vram
 
     vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
     assert read_sticky_ptr() == sticky_addr
-    assert read_row2() == sticky_vram
+    assert vm.read_hud_row2() == sticky_vram
 
     # 2. Audio mute toast via hud_update_msg_asm also restores sticky banner after 50 ticks
     vm.write_u8(vm.addr("audio_muted"), 1)
@@ -1293,12 +1246,12 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     assert read_sticky_ptr() == sticky_addr
-    assert read_row2() != sticky_vram
+    assert vm.read_hud_row2() != sticky_vram
 
     for _ in range(50):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert read_row2() == sticky_vram
+    assert vm.read_hud_row2() == sticky_vram
 
     # 3. Explicit hud_clear_msg_asm zeroes hud_sticky_msg_ptr so future timed toasts clear cleanly
     vm.call("hud_clear_msg_asm")
@@ -1320,14 +1273,14 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("enter_store_banner_asm")
     assert vm.read_u8(vm.addr("sr_mode")) == 4
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    shop_vram = read_row2()
+    shop_vram = vm.read_hud_row2()
 
     vm.call("hud_show_msg_asm", hl=toast_addr)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     for _ in range(50):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert read_row2() == shop_vram
+    assert vm.read_hud_row2() == shop_vram
 def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_saves_cycles(
     vm: TradAmsVM,
 ) -> None:
@@ -1406,8 +1359,10 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     assert read_heart_bar(6) == reference_heart_bar(11, 12)
 
 
-def test_boss_hp_bar_snake_direct_hp_changes_and_saturation_at_255(vm: TradAmsVM) -> None:
-    """Verify Snake boss HP bar reflects direct all_enemy_skills writes across 1..snake_tail_slot and saturates at 255."""
+def test_boss_hp_bar_snake_cached_total_hp_events_and_budget(vm: TradAmsVM) -> None:
+    """Verify cached snake_total_hp handles partial hits, overkill kills, self-eat, clamping, and steady-frame T-state budget."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 15)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call("set_snake_boss_asm")
@@ -1415,43 +1370,65 @@ def test_boss_hp_bar_snake_direct_hp_changes_and_saturation_at_255(vm: TradAmsVM
     # Initial draw caches full HP (5 * 36 = 180)
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_max_hp")) == 180
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 180
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 180
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
 
-    # Cached Snake call skips _hdb_div_loop and runs fast (< 700 T)
+    # Steady-frame cached Snake call skips _hdb_div_loop and runs in O(1) (< 350 T)
     div_loop_addr = vm.addr("_hdb_div_loop")
     vm.cpu.set_breakpoint(div_loop_addr)
     try:
         t_cached = vm.call("hud_draw_boss_bar_asm", max_ticks=50_000)
     finally:
         vm.cpu.clear_breakpoint(div_loop_addr)
-    assert t_cached < 700, f"Expected fast Snake boss-bar early return, took {t_cached}T"
+    assert t_cached < 350, f"Expected O(1) Snake boss-bar early return, took {t_cached}T"
 
-    # Direct HP writes to individual slots 1..5 in all_enemy_skills (stride 8, +2 = HP)
-    skills_base = vm.addr("all_enemy_skills")
-    for slot, hp in ((1, 10), (2, 20), (3, 15), (4, 25), (5, 20)):
-        vm.write_u8(skills_base + slot * 8 + 2, hp)
+    # Partial (non-lethal) tail hit subtracts exact applied damage
+    vm.call("snake_damage_tail_asm", a=10)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 170
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 5
     vm.call("hud_draw_boss_bar_asm")
-    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 90  # 10+20+15+25+20 = 90 (50% of 180)
-    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 16
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 170
 
-    # Shrinking snake_tail_slot bounds the direct walk to 1..snake_tail_slot
-    vm.write_u8(vm.addr("snake_tail_slot"), 3)
+    # Overkill tail kill (80 dmg on 26 remaining tail HP) subtracts only prior 26 HP, not 80
+    vm.call("snake_damage_tail_asm", a=80)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 144  # 4 * 36
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 4
     vm.call("hud_draw_boss_bar_asm")
-    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 45  # 10+20+15 = 45 (25% of 180)
-    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 8
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 144
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == (144 * 32) // 180
 
-    # Sum exceeding 255 must saturate at 255 (never wrap around 8-bit)
-    vm.write_u8(vm.addr("snake_tail_slot"), 5)
-    vm.write_u8(vm.addr("boss_bar_max_hp"), 255)
-    for slot in range(1, 6):
-        vm.write_u8(skills_base + slot * 8 + 2, 80)  # 5 * 80 = 400 -> must clamp to 255
+    # Clamping: snake_total_hp above boss_bar_max_hp clamps to max_hp (fill = 32)
+    vm.write_u8(vm.addr("snake_total_hp"), 255)
     vm.call("hud_draw_boss_bar_asm")
-    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 255
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 180
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
 
-    # snake_tail_slot == 0 yields 0 HP and 0 fill
-    vm.write_u8(vm.addr("snake_tail_slot"), 0)
+    # Floor clamping: damage exceeding snake_total_hp clamps at 0 instead of underflowing
+    vm.write_u8(vm.addr("snake_total_hp"), 5)
+    vm.call("snake_damage_tail_asm", a=10)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 0
+
+    # Self-eat instakill zeroes snake_total_hp and boss bar HP once banner expires
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.call("set_snake_boss_asm")
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 180
+
+    trail_head = vm.read_u8(vm.addr("snake_trail_head"))
+    target_idx = (trail_head - 9) & 0x1F
+    vm.write_u8(vm.addr("snake_trail_x") + target_idx, 38)
+    vm.write_u8(vm.addr("snake_trail_y") + target_idx, 92)
+    vm.write_u8(vm.addr("snake_dir"), 2)  # RIGHT
+    vm.write_u8(vm.addr("snake_turn_timer"), 10)
+    vm.call("snake_head_state_machine")
+
+    assert vm.read_u8(vm.addr("snake_self_eat_triggered")) == 1
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 0
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 0
+    # Clear banner timer so hud_draw_boss_bar_asm updates bar while room is still locked
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0
