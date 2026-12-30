@@ -528,10 +528,7 @@ _draw_eh_mine:
     push bc
     ld c  , 4(ix)
     ld b  , 7(ix)
-    ld e  , #2
-    ld d  , #8
-    ld hl , #TradamsMina_0
-    call draw_sprite_masked_at_asm
+    call _draw_mine_sprite_at
     pop bc
 _eh_draw_active_done:
     dec c
@@ -542,6 +539,18 @@ _next_eh_draw_inactive:
     dec b
     jp nz , _loop_eh_draw
 ret
+
+;;===============================================================================
+;; _DRAW_MINE_SPRITE_AT
+;; Draws the masked 2x8 mine sprite (TradamsMina_0) at (C = x, B = y).
+;; Input:  C = x, B = y
+;; Output: None
+;;===============================================================================
+_draw_mine_sprite_at:
+    ld e  , #2
+    ld d  , #8
+    ld hl , #TradamsMina_0
+    jp draw_sprite_masked_at_asm
 
 ;;===============================================================================
 ;; ACTIVE PLAYER MINES POOL
@@ -734,10 +743,7 @@ _loop_pm_draw:
 _draw_pm_sprite:
     ld c  , 2(ix)
     ld b  , 5(ix)
-    ld e  , #2
-    ld d  , #8
-    ld hl , #TradamsMina_0
-    call draw_sprite_masked_at_asm
+    call _draw_mine_sprite_at
 _pm_draw_done:
     pop ix
     pop bc
@@ -771,64 +777,55 @@ draw_front_mines_asm::
     ld a  , (enemy_mines_active)
     or a
     jr z  , _fm_check_pm
-    ld b  , #MAX_ENEMY_HAZARDS
-    ld ix , #enemy_hazards
-_loop_fm_eh:
-    ld a  , 0(ix)
-    cp #2
-    jr nz , _next_fm_eh
-_chk_fm_eh:
-    push bc
-    push ix
-    ld d  , 7(ix)
-    ld e  , 4(ix)
-    call _is_mine_near_enemy_xy
-    or a
-    jr z  , _skip_fm_eh
-    ld c  , 4(ix)
-    ld b  , 7(ix)
-    ld e  , #2
-    ld d  , #8
-    ld hl , #TradamsMina_0
-    call draw_sprite_masked_at_asm
-_skip_fm_eh:
-    pop ix
-    pop bc
-_next_fm_eh:
+    ld bc , #(MAX_ENEMY_HAZARDS << 8) | 2
     ld de , #HAZARD_STRIDE
-    add ix , de
-    djnz _loop_fm_eh
+    ld hl , #4
+    ld ix , #enemy_hazards
+    call _draw_front_mine_pool
 _fm_check_pm:
     ld a  , (player_mines_active)
     or a
     ret z
-    ld b  , #MAX_PLAYER_MINES
-    ld ix , #player_mines
-_loop_fm_pm:
-    ld a  , 0(ix)
-    or a
-    jr z  , _next_fm_pm
-_chk_fm_pm:
-    push bc
-    push ix
-    ld d  , 5(ix)
-    ld e  , 2(ix)
-    call _is_mine_near_enemy_xy
-    or a
-    jr z  , _skip_fm_pm
-    ld c  , 2(ix)
-    ld b  , 5(ix)
-    ld e  , #2
-    ld d  , #8
-    ld hl , #TradamsMina_0
-    call draw_sprite_masked_at_asm
-_skip_fm_pm:
-    pop ix
-    pop bc
-_next_fm_pm:
+    ld bc , #(MAX_PLAYER_MINES << 8) | 1
     ld de , #MINE_STRIDE
+    ld hl , #2
+    ld ix , #player_mines
+    jp _draw_front_mine_pool
+
+;;===============================================================================
+;; _DRAW_FRONT_MINE_POOL
+;; Scans a mine pool and re-renders active mines positioned near drawn enemies.
+;; Input:  IX = pool base, B = slot count, C = active marker,
+;;         DE = slot stride, HL = TEntity byte offset from slot start
+;; Output: None
+;;===============================================================================
+_draw_front_mine_pool:
+_loop_fm_pool:
+    ld a  , 0(ix)
+    cp c
+    jr nz , _next_fm_pool
+    push bc
+    push de
+    push hl
+    push ix
+    ex de , hl                      ;; DE = entity offset (4 or 2)
+    add ix , de                     ;; IX = &slot.entity (0(ix)=x, 3(ix)=y)
+    ld e  , 0(ix)
+    ld d  , 3(ix)
+    push de
+    call _is_mine_near_enemy_xy
+    pop bc                          ;; B = mine_y, C = mine_x
+    or a
+    jr z  , _skip_fm_pool
+    call _draw_mine_sprite_at
+_skip_fm_pool:
+    pop ix
+    pop hl
+    pop de
+    pop bc
+_next_fm_pool:
     add ix , de
-    djnz _loop_fm_pm
+    djnz _loop_fm_pool
 ret
 
 ;; Input: D = mine_y, E = mine_x | Output: A = 1 (NZ) if a drawn enemy overlaps near mine, 0 (Z)
@@ -1363,89 +1360,78 @@ ret
 check_mine_collision_asm::
     ld a  , (enemy_mines_active)
     or a
-    jr nz , _cmc_has_eh
+    jr nz , _cmc_save
     ld a  , (player_mines_active)
     or a
     ret z
+_cmc_save:
     push bc
     push de
     push hl
     push ix
     push iy
-    jr _chk_pm_mines_body
-_cmc_has_eh:
-    push bc
-    push de
-    push hl
-    push ix
-    push iy
-    ;; Check enemy mines (enemy_hazards where active == 2)
-    ld b  , #MAX_ENEMY_HAZARDS
-    ld ix , #enemy_hazards
-_loop_chk_eh_mine:
-    ld a  , 0(ix)
-    cp #2
-    jr nz , _next_chk_eh_mine
-    push bc
-    push ix
-    push iy
-    push ix
-    pop hl
-    ld de , #4
-    add hl , de
-    push hl
-    pop ix
-    call collision_entities_asm
-    pop iy
-    pop ix
-    pop bc
+    ld a  , (enemy_mines_active)
     or a
-    jr nz , _mine_collided
-_next_chk_eh_mine:
+    jr z  , _chk_pm_mines
+    ;; Check enemy mines (enemy_hazards where active == 2)
+    ld bc , #(MAX_ENEMY_HAZARDS << 8) | 2
     ld de , #HAZARD_STRIDE
-    add ix , de
-    djnz _loop_chk_eh_mine
+    ld hl , #4
+    ld ix , #enemy_hazards
+    call _check_mine_pool_collision
+    jr nz , _mine_chk_done
 _chk_pm_mines:
     ;; Check player mines (player_mines where active == 1)
     ld a  , (player_mines_active)
     or a
-    jr z  , _mine_no_col
-_chk_pm_mines_body:
-    ld b  , #MAX_PLAYER_MINES
-    ld ix , #player_mines
-_loop_chk_pm_mine:
-    ld a  , 0(ix)
-    or a
-    jr z  , _next_chk_pm_mine
-    push bc
-    push ix
-    push iy
-    push ix
-    pop hl
-    inc hl
-    inc hl
-    push hl
-    pop ix
-    call collision_entities_asm
-    pop iy
-    pop ix
-    pop bc
-    or a
-    jr nz , _mine_collided
-_next_chk_pm_mine:
+    jr z  , _mine_chk_done
+    ld bc , #(MAX_PLAYER_MINES << 8) | 1
     ld de , #MINE_STRIDE
-    add ix , de
-    djnz _loop_chk_pm_mine
-_mine_no_col:
-    xor a
-    jr _mine_chk_done
-_mine_collided:
-    ld a  , #1
-    or a
+    ld hl , #2
+    ld ix , #player_mines
+    call _check_mine_pool_collision
 _mine_chk_done:
     pop iy
     pop ix
     pop hl
     pop de
     pop bc
+ret
+
+;;===============================================================================
+;; _CHECK_MINE_POOL_COLLISION
+;; Scans a mine pool for AABB collision against IY.
+;; Input:  IY = target TEntity, IX = pool base, B = slot count, C = active marker,
+;;         DE = slot stride, HL = TEntity byte offset from slot start
+;; Output: A = 1 (NZ) if touching any active mine in pool, 0 (Z) otherwise
+;; Preserves: IY
+;;===============================================================================
+_check_mine_pool_collision:
+_loop_chk_mine_pool:
+    ld a  , 0(ix)
+    cp c
+    jr nz , _next_chk_mine_pool
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    ex de , hl                      ;; DE = entity offset (4 or 2)
+    add ix , de                     ;; IX = &slot.entity
+    call collision_entities_asm
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    or a
+    jr nz , _chk_mine_pool_hit
+_next_chk_mine_pool:
+    add ix , de
+    djnz _loop_chk_mine_pool
+    xor a
+    ret
+_chk_mine_pool_hit:
+    ld a  , #1
+    or a
 ret
