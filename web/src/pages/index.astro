@@ -738,9 +738,7 @@ const latest = allReleases[0];
       padding: 0 14px;
       border-radius: 999px;
       border: 1px solid rgba(56, 229, 77, 0.55);
-      background: rgba(5, 10, 7, 0.78);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      background: rgba(5, 10, 7, 0.88);
       color: var(--accent);
       font: inherit;
       font-size: 0.76rem;
@@ -4268,16 +4266,23 @@ const latest = allReleases[0];
       }
     });
 
+    const syntheticEvents = new WeakSet<Event>();
+
+    function dispatchEmulatorKey(type: 'keydown' | 'keyup', targetSpec: EmulatorKeySpec) {
+      const event = createSyntheticKeyboardEvent(type, targetSpec);
+      syntheticEvents.add(event);
+      resolveEmulatorDispatchTarget(screenEl, window).dispatchEvent(event);
+    }
+
     btnPause?.addEventListener('click', () => {
       focusEmulatorCanvas();
-      const target = resolveEmulatorDispatchTarget(screenEl, window);
       if (pauseReleaseTimer !== undefined) {
         window.clearTimeout(pauseReleaseTimer);
       }
-      target.dispatchEvent(createSyntheticKeyboardEvent('keydown', CPC_KEYS.p));
+      dispatchEmulatorKey('keydown', CPC_KEYS.p);
       pauseReleaseTimer = window.setTimeout(() => {
         pauseReleaseTimer = undefined;
-        target.dispatchEvent(createSyntheticKeyboardEvent('keyup', CPC_KEYS.p));
+        dispatchEmulatorKey('keyup', CPC_KEYS.p);
       }, 100);
       announce(tr('emu.pauseToggledAnnounce'));
     });
@@ -4432,8 +4437,6 @@ const latest = allReleases[0];
     syncFullscreenState();
     syncCrtUi(displayConfig.crtEnabled);
 
-    const syntheticEvents = new WeakSet<Event>();
-
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
     const touchToggleBtn = document.getElementById('btn-touch-controls');
     let virtualGamepadController: VirtualGamepadController | null = null;
@@ -4509,12 +4512,6 @@ const latest = allReleases[0];
     const nextGamepadActions = new Set<ActionId>();
     let gamepadRafId: number | null = null;
     let gpCapturePrevButtons: boolean[] = [];
-
-    function dispatchEmulatorKey(type: 'keydown' | 'keyup', targetSpec: EmulatorKeySpec) {
-      const event = createSyntheticKeyboardEvent(type, targetSpec);
-      syntheticEvents.add(event);
-      resolveEmulatorDispatchTarget(screenEl, window).dispatchEvent(event);
-    }
 
     function releaseAllSyntheticKeys() {
       for (const actionId of heldKeyboardActions.values()) {
@@ -5263,11 +5260,14 @@ const latest = allReleases[0];
 
         if (e.key === 'Tab') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const fullscreenEl = document.fullscreenElement;
+        const isEmulatorFullscreen =
+          fullscreenEl != null && (fullscreenEl === stageEl || fullscreenEl === screenEl);
         if (
           e.key === 'F12' &&
           !e.shiftKey &&
           !restartDialog?.open &&
-          (isEmulatorStageFocused(e.target) || document.fullscreenElement === screenEl)
+          (isEmulatorStageFocused(e.target) || isEmulatorFullscreen)
         ) {
           e.preventDefault();
           e.stopImmediatePropagation();
