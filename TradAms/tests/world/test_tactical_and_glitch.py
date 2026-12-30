@@ -1,5 +1,7 @@
 """Tests for tactical room obstacle templates, level scaling, and secret glitch rooms."""
 
+import pytest
+
 from z80_harness import TradAmsVM
 
 
@@ -97,6 +99,59 @@ def test_blast_secret_wall_and_glitch_room_roundtrip(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("glitch_room_active")) == 0
     assert vm.read_u8(vm.addr("actual_room")) == sw_room
     assert vm.read_u8(vm.addr("actual_room") + 2) == 1
+
+
+@pytest.mark.parametrize(
+    ("dx", "dy", "expected_hit"),
+    [
+        (13, 0, True),
+        (-13, 0, True),
+        (14, 0, False),
+        (-14, 0, False),
+        (0, 25, True),
+        (0, -25, True),
+        (0, 26, False),
+        (0, -26, False),
+        (13, 25, True),
+        (-13, -25, True),
+        (13, 26, False),
+        (14, 25, False),
+    ],
+)
+def test_blast_secret_wall_range_boundaries(
+    vm: TradAmsVM, dx: int, dy: int, expected_hit: bool
+) -> None:
+    """Verify secret-wall blast proximity enforces strict |dx| < 14 and |dy| < 26 bounds."""
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("actual_level"), 2)
+    vm.call("generate_new_level_asm")
+
+    # Pin secret wall to dir 2 (RIGHT: x=76, y=88) so +/-14 and +/-26 never wrap u8
+    sw_room = vm.read_u8(vm.addr("secret_wall_room"))
+    assert sw_room != 0xFF
+    sw_dir = 2
+    vm.write_u8(vm.addr("secret_wall_dir"), sw_dir)
+    vm.write_u8(vm.addr("secret_wall_opened"), 0)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_bytes(vm.addr("actual_room"), [sw_room, 0x00, 1, 1])
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("draw_connection_room")
+    assert vm.read_u8(vm.addr("EXISTING_DOORS") + (3 - sw_dir)) == 0xFF
+
+    dp_addr = vm.addr("DOORS_POSITIONS") + sw_dir * 2
+    wall_x = vm.read_u8(dp_addr)
+    wall_y = vm.read_u8(dp_addr + 1)
+
+    mine_ent = 0x9600
+    vm.write_entity(mine_ent, x=wall_x + dx, w=4, y=wall_y + dy, h=12)
+    vm.call("try_blast_locked_doors_asm", iy=mine_ent)
+
+    if expected_hit:
+        assert vm.read_u8(vm.addr("secret_wall_opened")) == 1
+        assert vm.read_u8(vm.addr("EXISTING_DOORS") + (3 - sw_dir)) == 1
+    else:
+        assert vm.read_u8(vm.addr("secret_wall_opened")) == 0
+        assert vm.read_u8(vm.addr("EXISTING_DOORS") + (3 - sw_dir)) == 0xFF
 
 
 def test_doors_collision_enters_glitch_room_via_secret_wall(vm: TradAmsVM) -> None:
