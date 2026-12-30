@@ -201,4 +201,32 @@ describe('ControlsModal and index.astro accessibility contracts', () => {
       'Expected gamepad capture cancel handler to call announce()',
     );
   });
+
+  it('keeps the global focus outline and adds a dark contrast backing on .exit-fullscreen-btn:focus-visible', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+    const styleBlockMatch = indexSource.match(/<style>([\s\S]*?)<\/style>/);
+    assert.ok(styleBlockMatch, 'Expected <style> block in index.astro');
+
+    const focusRules = Array.from(
+      styleBlockMatch[1].matchAll(/([^{}]*\.exit-fullscreen-btn:focus-visible[^{}]*)\{([^}]*)\}/g),
+    );
+    assert.ok(
+      focusRules.length > 0,
+      'Expected at least one CSS rule targeting .exit-fullscreen-btn:focus-visible',
+    );
+
+    for (const [fullRule, , declarations] of focusRules) {
+      assert.doesNotMatch(
+        declarations,
+        /\boutline\s*:\s*(?:none|0(?:px)?)\b/i,
+        `Expected .exit-fullscreen-btn:focus-visible not to suppress the global focus outline: ${fullRule}`,
+      );
+    }
+
+    assert.match(
+      styleBlockMatch[1],
+      /\.exit-fullscreen-btn:focus-visible\s*\{[^}]*box-shadow\s*:[^;]*var\(--bg\)[^;]*;/,
+      'Expected .exit-fullscreen-btn:focus-visible to apply a dark var(--bg) box-shadow contrast backing',
+    );
+  });
 });
