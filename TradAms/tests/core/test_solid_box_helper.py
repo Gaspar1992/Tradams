@@ -177,3 +177,153 @@ def test_draw_solid_box_tstate_regression_with_lut() -> None:
     assert t_32x4 < 2_150, f"32x4 solid box took {t_32x4}T (expected <2150T)"
     assert t_38x6 < 3_600, f"38x6 solid box took {t_38x6}T (expected <3600T)"
 
+
+@pytest.mark.parametrize("use_lut", [False, True])
+def test_draw_solid_box_boss_bar_widths_and_wide_72_parity(use_lut: bool) -> None:
+    """Verify boss-bar widths (w=1..32, h=4) and wide (w=72) char-row wrap match CPCtelera byte-for-byte."""
+    vm_helper = TradAmsVM()
+    vm_ref = TradAmsVM()
+
+    if use_lut:
+        vm_helper.call("init_mask_lut_asm")
+    else:
+        vm_helper.write_u8(vm_helper.addr("mask_lut_ready"), 0)
+
+    # Sweep all boss HP bar widths w=1..32, h=4 at (24, 13)
+    for w in range(1, 33):
+        color = 0xFF if (w & 1) else 0xF0
+        vm_helper.write_bytes(VRAM_BASE, b"\x5A" * VRAM_SIZE)
+        vm_ref.write_bytes(VRAM_BASE, b"\x5A" * VRAM_SIZE)
+        vm_helper.call("draw_solid_box_at_asm", c=24, b=13, e=w, d=4, a=color, ix=0x1122, iy=0x3344)
+        assert vm_helper.cpu.ix == 0x1122
+        assert vm_helper.cpu.iy == 0x3344
+        vm_ref.call("cpct_getScreenPtr_asm", de=VRAM_BASE, c=24, b=13)
+        vm_ref.call("cpct_drawSolidBox_asm", de=vm_ref.cpu.hl, a=color, bc=(4 << 8) | w)
+        assert vm_helper.read_bytes(VRAM_BASE, VRAM_SIZE) == vm_ref.read_bytes(VRAM_BASE, VRAM_SIZE), (
+            f"Boss-bar solid box mismatch for w={w}, use_lut={use_lut}"
+        )
+
+    # Wide 72-byte box crossing an 8-line character-row boundary (y=46..49).
+    # CPCtelera's cpct_drawSolidBox_asm only supports width <= 64, so split the reference into 36 + 36.
+    vm_helper.write_bytes(VRAM_BASE, b"\x3C" * VRAM_SIZE)
+    vm_ref.write_bytes(VRAM_BASE, b"\x3C" * VRAM_SIZE)
+    vm_helper.call("draw_solid_box_at_asm", c=4, b=46, e=72, d=4, a=0xA0, ix=0x5566, iy=0x7788)
+    assert vm_helper.cpu.ix == 0x5566
+    assert vm_helper.cpu.iy == 0x7788
+    vm_ref.call("cpct_getScreenPtr_asm", de=VRAM_BASE, c=4, b=46)
+    vm_ref.call("cpct_drawSolidBox_asm", de=vm_ref.cpu.hl, a=0xA0, bc=(4 << 8) | 36)
+    vm_ref.call("cpct_getScreenPtr_asm", de=VRAM_BASE, c=40, b=46)
+    vm_ref.call("cpct_drawSolidBox_asm", de=vm_ref.cpu.hl, a=0xA0, bc=(4 << 8) | 36)
+    assert vm_helper.read_bytes(VRAM_BASE, VRAM_SIZE) == vm_ref.read_bytes(VRAM_BASE, VRAM_SIZE)
+
+
+@pytest.mark.parametrize(
+    "x,y,h",
+    [
+        (38, 96, 16),   # standard aligned exit-stairs slot
+        (38, 92, 16),   # crosses two 8-line character-row boundaries
+        (28, 99, 16),   # unaligned Y crossing char rows
+        (76, 184, 16),  # right edge & bottom band wrap
+        (0, 7, 2),      # minimal wrap across char row 0 -> 1
+    ],
+)
+def test_draw_sprite_4w_vram_asm_matches_cpct_and_preserves_ix_iy(x: int, y: int, h: int) -> None:
+    """Verify exported draw_sprite_4w_vram_asm matches cpct_drawSprite_asm byte-for-byte."""
+    sprite_bytes = bytes(((i * 37 + 13) & 0xFF) for i in range(4 * h))
+    sprite_addr = 0xB400  # High-RAM scratch above EXT_OBJ_END (0xB380), below stack reserve (0xBF00)
+
+    vm_fast = TradAmsVM()
+    vm_ref = TradAmsVM()
+    vm_fast.write_bytes(VRAM_BASE, b"\x55" * VRAM_SIZE)
+    vm_ref.write_bytes(VRAM_BASE, b"\x55" * VRAM_SIZE)
+    vm_fast.write_bytes(sprite_addr, sprite_bytes)
+    vm_ref.write_bytes(sprite_addr, sprite_bytes)
+
+    vm_ref.call("cpct_getScreenPtr_asm", de=VRAM_BASE, c=x, b=y)
+    scr_ptr = vm_ref.cpu.hl
+
+    t_fast = vm_fast.call(
+        "draw_sprite_4w_vram_asm",
+        de=scr_ptr,
+        hl=sprite_addr,
+        b=h,
+        ix=0xABCD,
+        iy=0xEF01,
+    )
+    assert vm_fast.cpu.ix == 0xABCD
+    assert vm_fast.cpu.iy == 0xEF01
+
+    t_ref = vm_ref.call("cpct_drawSprite_asm", de=scr_ptr, hl=sprite_addr, bc=(h << 8) | 4)
+    assert vm_fast.read_bytes(VRAM_BASE, VRAM_SIZE) == vm_ref.read_bytes(VRAM_BASE, VRAM_SIZE)
+    assert t_fast < t_ref, f"draw_sprite_4w_vram_asm ({t_fast}T) was not faster than cpct_drawSprite_asm ({t_ref}T)"
+
+
+def _parse_stairs_sprite_bytes() -> bytes:
+    """Extract the 64-byte 4x16 Stairs sprite definition from TradAms/src/world/exitlevel.s."""
+    import re
+    from z80_harness import ROOT_DIR
+
+    src = (ROOT_DIR / "src" / "world" / "exitlevel.s").read_text(encoding="utf-8")
+    m = re.search(r"Stairs:\s*(.*?)\nset_stairs::", src, re.DOTALL)
+    assert m is not None, "Stairs sprite label not found in src/world/exitlevel.s"
+    vals = [int(tok, 16) for tok in re.findall(r"#0x([0-9A-Fa-f]{2})", m.group(1))]
+    assert len(vals) == 64, f"Expected 64 bytes for 4x16 Stairs sprite, found {len(vals)}"
+    return bytes(vals)
+
+
+@pytest.mark.parametrize("use_lut", [False, True])
+@pytest.mark.parametrize(
+    "x,y",
+    [
+        (38, 96),   # aligned candidate slot
+        (38, 92),   # crosses char-row boundaries at Y=96 and Y=104
+        (28, 99),   # unaligned Y crossing char rows
+        (48, 184),  # bottom band boundary wrap
+    ],
+)
+def test_draw_stairs_asm_matches_cpct_and_avoids_cpct_draw_sprite(
+    use_lut: bool, x: int, y: int
+) -> None:
+    """Verify draw_stairs_asm matches cpct_drawSprite_asm byte-for-byte, skips cpct_drawSprite_asm, and saves T-states."""
+    stairs_bytes = _parse_stairs_sprite_bytes()
+    sprite_scratch = 0xB400
+
+    vm = TradAmsVM()
+    vm_ref = TradAmsVM()
+
+    if use_lut:
+        vm.call("init_mask_lut_asm")
+    else:
+        vm.write_u8(vm.addr("mask_lut_ready"), 0)
+
+    vm.write_bytes(VRAM_BASE, b"\x5A" * VRAM_SIZE)
+    vm_ref.write_bytes(VRAM_BASE, b"\x5A" * VRAM_SIZE)
+    vm_ref.write_bytes(sprite_scratch, stairs_bytes)
+
+    exit_addr = vm.addr("exit_position")
+    vm.write_bytes(exit_addr, [x, 4, x, y, 16, y])
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.write_u8(vm.addr("dirty_groups"), 0x08)
+
+    cpct_draw_sprite = vm.addr("cpct_drawSprite_asm")
+    vm.cpu.set_breakpoint(cpct_draw_sprite)
+    try:
+        t_stairs = vm.call("draw_stairs_asm", ix=0x1357, iy=0x2468)
+    finally:
+        vm.cpu.clear_breakpoint(cpct_draw_sprite)
+
+    assert vm.cpu.ix == 0x1357
+    assert vm.cpu.iy == 0x2468
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+
+    vm_ref.call("cpct_getScreenPtr_asm", de=VRAM_BASE, c=x, b=y)
+    scr_ptr = vm_ref.cpu.hl
+    t_cpct_sprite = vm_ref.call("cpct_drawSprite_asm", de=scr_ptr, hl=sprite_scratch, bc=0x1004)
+
+    assert vm.read_bytes(VRAM_BASE, VRAM_SIZE) == vm_ref.read_bytes(VRAM_BASE, VRAM_SIZE)
+    if use_lut:
+        assert t_stairs < t_cpct_sprite, (
+            f"draw_stairs_asm with LUT ({t_stairs}T) should beat bare cpct_drawSprite_asm ({t_cpct_sprite}T)"
+        )
+
+

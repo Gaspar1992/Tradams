@@ -1000,6 +1000,14 @@ _dsa_dispatch:
     cp #12
     jp z , _dsa_12
     jp cpct_drawSprite_asm
+;; ============================================================================
+;; draw_sprite_4w_vram_asm
+;;   Fast unrolled 4-byte-wide Mode 1 sprite blitter from precomputed VRAM ptr.
+;; Inputs: DE = VRAM ptr, HL = sprite ptr, B = height (lines).
+;; Outputs: None.
+;; Preserves: IX, IY (clobbers A, BC, DE, HL).
+;; ============================================================================
+draw_sprite_4w_vram_asm::
 _dsa_4:
     ld a , b
 _dsa4_loop:
