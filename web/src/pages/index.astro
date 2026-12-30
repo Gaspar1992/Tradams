@@ -5215,7 +5215,7 @@ const latest = allReleases[0];
 
         if (isModalOpen) {
           if (capturingKbAction) {
-            if (e.key === 'Escape' || e.key === 'Esc') {
+            if (e.key === 'Escape') {
               e.preventDefault();
               e.stopImmediatePropagation();
               suppressNextDialogCancel = true;
@@ -5273,7 +5273,7 @@ const latest = allReleases[0];
           }
 
           if (
-            (e.key === 'Escape' || e.key === 'Esc') &&
+            e.key === 'Escape' &&
             (!modalOverlay || typeof modalOverlay.showModal !== 'function')
           ) {
             e.preventDefault();
@@ -5284,7 +5284,7 @@ const latest = allReleases[0];
 
         if (isGuideDrawerOpen) {
           if (
-            (e.key === 'Escape' || e.key === 'Esc') &&
+            e.key === 'Escape' &&
             (!guideDrawer || typeof guideDrawer.showModal !== 'function')
           ) {
             e.preventDefault();
@@ -5369,7 +5369,7 @@ const latest = allReleases[0];
         }
 
         if (isModalOpen) {
-          if (suppressNextDialogCancel && (e.key === 'Escape' || e.key === 'Esc')) {
+          if (suppressNextDialogCancel && e.key === 'Escape') {
             window.setTimeout(() => {
               suppressNextDialogCancel = false;
             }, 0);
