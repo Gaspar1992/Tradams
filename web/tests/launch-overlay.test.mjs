@@ -274,13 +274,15 @@ describe('click-to-play launch overlay and focus cue', () => {
     const hasWebGLMatch = source.match(
       /let cachedWebGLSupport:\s*boolean \| null = null;[\s\S]*?function hasWebGL\(\)\s*\{[\s\S]*?\n    \}/,
     );
+    const syncInertMatch = source.match(/function syncScreenInertState\([\s\S]*?\n    \}/);
     const setOverlayMatch = source.match(/function setLaunchOverlayVisible\([\s\S]*?\n    \}/);
     const initStageMatch = source.match(/function initStage\(\)\s*\{[\s\S]*?\n    \}/);
     assert.ok(hasWebGLMatch, 'Expected cachedWebGLSupport and hasWebGL() in index.astro');
+    assert.ok(syncInertMatch, 'Expected syncScreenInertState() in index.astro');
     assert.ok(setOverlayMatch, 'Expected setLaunchOverlayVisible() in index.astro');
     assert.ok(initStageMatch, 'Expected initStage() in index.astro');
 
-    const jsSnippet = `${hasWebGLMatch[0]}\n${setOverlayMatch[0]}\n${initStageMatch[0]}`
+    const jsSnippet = `${hasWebGLMatch[0]}\n${syncInertMatch[0]}\n${setOverlayMatch[0]}\n${initStageMatch[0]}`
       .replace(/:\s*boolean \| null/g, '')
       .replace(/:\s*boolean/g, '')
       .replace(/\s+as WebGL2?RenderingContext \| null/g, '');
@@ -338,6 +340,7 @@ describe('click-to-play launch overlay and focus cue', () => {
           if (el.getAttribute(name) !== next) el.setAttribute(name, next);
         }
         const launchOverlayEl = { hidden: true };
+        const autoPauseOverlayEl = { hidden: true };
         const launchIdleEl = { hidden: true };
         const launchBootEl = { hidden: false };
         ${jsSnippet}
@@ -501,7 +504,9 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(screenTagMatch[0], /\binert\b/);
     assert.match(screenTagMatch[0], /aria-hidden="true"/);
 
+    const syncInertMatch = source.match(/function syncScreenInertState\([\s\S]*?\n    \}/);
     const setOverlayMatch = source.match(/function setLaunchOverlayVisible\([\s\S]*?\n    \}/);
+    assert.ok(syncInertMatch, 'Expected syncScreenInertState() in index.astro');
     assert.ok(setOverlayMatch, 'Expected setLaunchOverlayVisible() in index.astro');
 
     // All writes to launchOverlayEl.hidden should go through setLaunchOverlayVisible()
@@ -512,7 +517,7 @@ describe('click-to-play launch overlay and focus cue', () => {
       'Expected launchOverlayEl.hidden to be assigned only inside setLaunchOverlayVisible()',
     );
 
-    const jsSnippet = setOverlayMatch[0].replace(/:\s*boolean/g, '');
+    const jsSnippet = `${syncInertMatch[0]}\n${setOverlayMatch[0]}`.replace(/:\s*boolean/g, '');
     const factory = new Function(`
       const attrs = new Map();
       const screenEl = {
@@ -523,6 +528,7 @@ describe('click-to-play launch overlay and focus cue', () => {
         removeAttribute: (name) => attrs.delete(name),
       };
       const launchOverlayEl = { hidden: true };
+      const autoPauseOverlayEl = { hidden: true };
       function setAttrIfChanged(el, name, value) {
         if (value === null || value === undefined) {
           if (el.hasAttribute(name)) el.removeAttribute(name);

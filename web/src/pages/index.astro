@@ -890,7 +890,7 @@ const latest = allReleases[0];
     .auto-pause-footer {
       margin: 0;
       font-size: 0.7rem;
-      color: #64748b;
+      color: var(--muted);
     }
     .launch-overlay {
       grid-area: 1 / 1;
@@ -2412,10 +2412,12 @@ const latest = allReleases[0];
       writeDisplayConfig,
       type DisplayConfig,
     } from '../utils/displayConfig';
+    import { shouldInterceptGuideNavClick } from '../utils/guideDrawer';
+    import type { GuideDrawerController } from '../utils/guideDrawerClient';
     import {
-      bindGuideFilterController,
-      shouldInterceptGuideNavClick,
-    } from '../utils/guideDrawer';
+      bindPortalDialogController,
+      bindRovingTablistController,
+    } from '../utils/portalDialog';
     import { getLocalStorage } from '../utils/storage';
 
     let currentLocale: Locale = resolveInitialLocale();
@@ -2665,14 +2667,20 @@ const latest = allReleases[0];
       }
     }
 
+    function syncScreenInertState() {
+      if (!screenEl) return;
+      const obscured =
+        Boolean(launchOverlayEl && !launchOverlayEl.hidden) ||
+        Boolean(autoPauseOverlayEl && !autoPauseOverlayEl.hidden);
+      screenEl.inert = obscured;
+      setAttrIfChanged(screenEl, 'aria-hidden', obscured ? 'true' : null);
+    }
+
     function setLaunchOverlayVisible(visible: boolean) {
       if (launchOverlayEl) {
         launchOverlayEl.hidden = !visible;
       }
-      if (screenEl) {
-        screenEl.inert = visible;
-        setAttrIfChanged(screenEl, 'aria-hidden', visible ? 'true' : null);
-      }
+      syncScreenInertState();
     }
 
     function focusRecoveryAction() {
@@ -3498,12 +3506,14 @@ const latest = allReleases[0];
       if (autoPauseOverlayEl) {
         autoPauseOverlayEl.hidden = false;
       }
+      syncScreenInertState();
     }
 
     function hideAutoPauseOverlay() {
       if (autoPauseOverlayEl) {
         autoPauseOverlayEl.hidden = true;
       }
+      syncScreenInertState();
     }
 
     function clearAutoPauseState() {
@@ -4242,7 +4252,7 @@ const latest = allReleases[0];
     });
 
     document.addEventListener('keydown', (event) => {
-      if (isGuideDrawerOpen || isModalOpen) return;
+      if (guideDialog.isOpen() || controlsDialog.isOpen()) return;
       if (emulatorState !== 'idle' || launchOverlayEl?.hidden) return;
       if (event.key !== 'Enter') return;
       const target = event.target as HTMLElement | null;
@@ -4555,14 +4565,11 @@ const latest = allReleases[0];
 
     let config: ControlsConfig = readControlsConfig();
     let touchLayout: TouchLayoutConfig = readTouchLayoutConfig(getLocalStorage());
-    let isModalOpen = false;
     let pendingAnnounceClose = false;
     let suppressNextDialogCancel = false;
-    let activeTab: 'teclado' | 'mando' | 'tactil' = 'teclado';
     let capturingKbAction: ActionId | null = null;
     let capturingGpAction: ActionId | null = null;
     let highlightedAction: ActionId | null = null;
-    let lastFocusedBeforeModal: HTMLElement | null = null;
 
     const heldKeyboardActions = new Map<string, ActionId>();
     const heldGamepadActions = new Set<ActionId>();
@@ -4713,30 +4720,28 @@ const latest = allReleases[0];
       return 'teclado';
     }
 
-    function switchTab(nextTab: 'teclado' | 'mando' | 'tactil', options: { focusTab?: boolean } = {}) {
-      activeTab = nextTab;
-      capturingKbAction = null;
-      capturingGpAction = null;
-      stopGamepadLoop();
-      setFeedback(null);
-
-      let selectedBtn: HTMLButtonElement | null = null;
-      tabButtons.forEach((btn) => {
-        const isSelected = btn.dataset.tab === nextTab;
-        btn.classList.toggle('active', isSelected);
-        btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-        btn.setAttribute('tabindex', isSelected ? '0' : '-1');
-        if (isSelected) selectedBtn = btn;
-      });
-
-      if (panelTeclado) panelTeclado.hidden = nextTab !== 'teclado';
-      if (panelMando) panelMando.hidden = nextTab !== 'mando';
-      if (panelTactil) panelTactil.hidden = nextTab !== 'tactil';
-      renderModalState();
-      if (options.focusTab) {
-        (selectedBtn as HTMLButtonElement | null)?.focus();
-      }
-    }
+    bindRovingTablistController<'teclado' | 'mando' | 'tactil'>({
+      tablist: inputTablist,
+      tabs: tabButtons,
+      panels: {
+        teclado: panelTeclado,
+        mando: panelMando,
+        tactil: panelTactil,
+      },
+      tabDatasetKey: 'tab',
+      initialTab: 'teclado',
+      resolveTab: resolveTabName,
+      getActiveElement: () => document.activeElement,
+      onBeforeSelect: () => {
+        capturingKbAction = null;
+        capturingGpAction = null;
+        stopGamepadLoop();
+        setFeedback(null);
+      },
+      onAfterSelect: () => {
+        renderModalState();
+      },
+    });
 
     function getConnectedGamepad(): Gamepad | null {
       if (typeof navigator.getGamepads !== 'function') return null;
@@ -4767,69 +4772,63 @@ const latest = allReleases[0];
       }
     }
 
-    function handleControlsModalClosed() {
-      if (!isModalOpen) return;
-      isModalOpen = false;
-      suppressNextDialogCancel = false;
-      capturingKbAction = null;
-      capturingGpAction = null;
-      setFeedback(null);
-      const shouldAnnounceSaved = pendingAnnounceClose;
-      pendingAnnounceClose = false;
-      if (shouldAnnounceSaved) {
-        announce(tr('modal.savedAnnounce'));
-      }
-      if (autoPausedByPortal === 'modal') {
-        resumeFromAutoPause({ focusCanvas: true, announceResume: !shouldAnnounceSaved });
-      } else {
-        (lastFocusedBeforeModal ?? controlsBtn)?.focus();
-        if (canPollGamepad()) {
-          ensureGamepadLoop();
-        } else {
-          stopGamepadLoop();
+    const controlsDialog = bindPortalDialogController({
+      dialog: modalOverlay,
+      fallbackFocusEl: controlsBtn,
+      initialFocusEl: closeModalBtn,
+      getActiveElement: () => (document.activeElement instanceof HTMLElement ? document.activeElement : null),
+      isBlocked: () => guideDialog.isOpen(),
+      onBeforeOpen: () => {
+        pendingAnnounceClose = false;
+        suppressNextDialogCancel = false;
+        capturingKbAction = null;
+        capturingGpAction = null;
+        highlightedAction = null;
+      },
+      releaseSyntheticKeys: releaseAllSyntheticKeys,
+      releaseVirtualGamepadKeys: () => virtualGamepadController?.releaseAllKeys(),
+      stopGamepadLoop,
+      requestAutoPause: () => requestAutoPause('modal'),
+      onBeforeShow: () => {
+        setFeedback(null);
+        updateGamepadStatusUI();
+        renderModalState();
+      },
+      onAfterOpen: () => {
+        announce(tr('modal.openedAnnounce'));
+      },
+      shouldPreventCancel: () => {
+        if (capturingKbAction || suppressNextDialogCancel) {
+          suppressNextDialogCancel = false;
+          return true;
         }
-      }
-    }
-
-    function openControlsModal() {
-      if (!modalOverlay || isModalOpen || isGuideDrawerOpen) return;
-      lastFocusedBeforeModal = document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn;
-      isModalOpen = true;
-      pendingAnnounceClose = false;
-      suppressNextDialogCancel = false;
-      capturingKbAction = null;
-      capturingGpAction = null;
-      highlightedAction = null;
-      releaseAllSyntheticKeys();
-      virtualGamepadController?.releaseAllKeys();
-      stopGamepadLoop();
-      requestAutoPause('modal');
-      setFeedback(null);
-      updateGamepadStatusUI();
-      renderModalState();
-      if (typeof modalOverlay.showModal === 'function') {
-        if (!modalOverlay.open) {
-          modalOverlay.showModal();
+        return false;
+      },
+      onClose: () => {
+        suppressNextDialogCancel = false;
+        capturingKbAction = null;
+        capturingGpAction = null;
+        setFeedback(null);
+        const shouldAnnounceSaved = pendingAnnounceClose;
+        pendingAnnounceClose = false;
+        if (shouldAnnounceSaved) {
+          announce(tr('modal.savedAnnounce'));
         }
-      } else {
-        modalOverlay.setAttribute('open', '');
-      }
-      closeModalBtn?.focus();
-      announce(tr('modal.openedAnnounce'));
-    }
+        return { announceResume: !shouldAnnounceSaved };
+      },
+      isModalAutoPaused: () => autoPausedByPortal === 'modal',
+      resumeFromAutoPause,
+      canPollGamepad,
+      ensureGamepadLoop,
+    });
 
     function closeControlsModal(announceClose = false) {
-      if (!modalOverlay || !isModalOpen) return;
+      if (!controlsDialog.isOpen()) return;
       pendingAnnounceClose = announceClose;
-      if (typeof modalOverlay.close === 'function' && modalOverlay.open) {
-        modalOverlay.close();
-      } else {
-        modalOverlay.removeAttribute('open');
-        handleControlsModalClosed();
-      }
+      controlsDialog.close();
     }
 
-    controlsBtn?.addEventListener('click', openControlsModal);
+    controlsBtn?.addEventListener('click', () => controlsDialog.open());
     closeModalBtn?.addEventListener('click', () => closeControlsModal(false));
     saveModalBtn?.addEventListener('click', () => {
       if (autoPauseCheckbox) {
@@ -4844,90 +4843,47 @@ const latest = allReleases[0];
       closeControlsModal(true);
     });
 
-    modalOverlay?.addEventListener('cancel', (e) => {
-      if (capturingKbAction || suppressNextDialogCancel) {
-        e.preventDefault();
-        suppressNextDialogCancel = false;
-      }
-    });
-
-    modalOverlay?.addEventListener('close', handleControlsModalClosed);
-
-    modalOverlay?.addEventListener('click', (e) => {
-      if (e.target === modalOverlay) {
-        closeControlsModal(false);
-      }
-    });
-
-    // In-page Guide Drawer (<dialog>) with modal auto-pause and search/filter
+    // In-page Guide Drawer (<dialog>) lazy-loaded on first open with modal auto-pause and search/filter
     const guideDrawer = document.getElementById('guide-drawer') as HTMLDialogElement | null;
     const guideBtn = document.getElementById('btn-guide') as HTMLButtonElement | null;
     const navGuideLink = document.querySelector<HTMLAnchorElement>('a[data-nav-guide]');
-    const guideCloseBtn = document.getElementById('guide-drawer-close-btn') as HTMLButtonElement | null;
-    const guideResumeBtn = document.getElementById('guide-drawer-resume-btn') as HTMLButtonElement | null;
-    const guideSearchInput = document.getElementById('guide-drawer-search') as HTMLInputElement | null;
-    const guideStatusEl = document.getElementById('guide-drawer-status');
-    const guideEmptyEl = document.getElementById('guide-drawer-empty');
-    const guideResetBtn = document.getElementById('guide-drawer-reset-btn') as HTMLButtonElement | null;
-    const guidePauseStatusEl = document.getElementById('guide-drawer-pause-status');
-    const guideTablist = document.getElementById('guide-drawer-tablist');
-    const guideTabBtns = Array.from(
-      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-tab]') ?? [],
-    );
-    const guideFilterChips = Array.from(
-      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-filter]') ?? [],
-    );
-    const guideItemCards = Array.from(
-      guideDrawer?.querySelectorAll<HTMLElement>('.guide-item-card') ?? [],
-    );
-    const guidePanels: Record<'items' | 'bosses' | 'hud', HTMLElement | null> = {
-      items: document.getElementById('guide-panel-items'),
-      bosses: document.getElementById('guide-panel-bosses'),
-      hud: document.getElementById('guide-panel-hud'),
-    };
 
     let isGuideDrawerOpen = false;
     let lastFocusedBeforeGuide: HTMLElement | null = null;
-    let activeGuideTab: 'items' | 'bosses' | 'hud' = 'items';
+    let mountedGuideDrawer: GuideDrawerController | null = null;
+    let guideDrawerMountPromise: Promise<GuideDrawerController> | null = null;
 
-    const guideFilterController = bindGuideFilterController({
-      searchInput: guideSearchInput,
-      filterChips: guideFilterChips,
-      itemCards: guideItemCards,
-      statusEl: guideStatusEl,
-      emptyStateEl: guideEmptyEl,
-      resetBtn: guideResetBtn,
-      chipDatasetKey: 'guideFilter',
-      formatStatus: (visible, total) => tr('guide.resultsStatus', { visible, total }),
-    });
-    guideFilterController.applyFilters();
-
-    function switchGuideTab(nextTab: 'items' | 'bosses' | 'hud', focusTab = false) {
-      activeGuideTab = nextTab;
-      for (const btn of guideTabBtns) {
-        const isSelected = btn.dataset.guideTab === nextTab;
-        btn.classList.toggle('active', isSelected);
-        btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-        btn.setAttribute('tabindex', isSelected ? '0' : '-1');
-        if (isSelected && focusTab) {
-          btn.focus();
-        }
+    function ensureGuideDrawerMounted(): Promise<GuideDrawerController> {
+      if (mountedGuideDrawer) {
+        return Promise.resolve(mountedGuideDrawer);
       }
-      (Object.keys(guidePanels) as Array<'items' | 'bosses' | 'hud'>).forEach((key) => {
-        const panel = guidePanels[key];
-        if (panel) {
-          panel.hidden = key !== nextTab;
-        }
-      });
+      if (!guideDrawerMountPromise) {
+        guideDrawerMountPromise = import('../utils/guideDrawerLazy')
+          .then(({ loadAndMountGuideDrawer }) =>
+            loadAndMountGuideDrawer({
+              dialog: guideDrawer!,
+              base: guideDrawer?.dataset.guideBase ?? '',
+              getLocale: () => currentLocale,
+              onRequestClose: closeGuideDrawer,
+            }),
+          )
+          .then((controller) => {
+            mountedGuideDrawer = controller;
+            return controller;
+          })
+          .catch((err) => {
+            guideDrawerMountPromise = null;
+            throw err;
+          });
+      }
+      return guideDrawerMountPromise;
     }
 
     function syncGuidePauseIndicator() {
-      if (!guidePauseStatusEl) return;
+      if (!mountedGuideDrawer) return;
       const isPausedRunning =
         emulatorState === 'running' && (autoPausedByPortal !== 'none' || isEmulatorPaused());
-      const nextKey: TranslationKey = isPausedRunning ? 'guide.pauseRunning' : 'guide.pauseIdle';
-      guidePauseStatusEl.dataset.i18n = nextKey;
-      guidePauseStatusEl.textContent = tr(nextKey);
+      mountedGuideDrawer.syncPauseIndicator(isPausedRunning);
     }
 
     function handleGuideDrawerClosed() {
@@ -4936,7 +4892,7 @@ const latest = allReleases[0];
       guideBtn?.setAttribute('aria-expanded', 'false');
       guideBtn?.classList.remove('active');
       if (autoPausedByPortal === 'modal') {
-        resumeFromAutoPause({ focusCanvas: true });
+        resumeFromAutoPause({ focusCanvas: true, announceResume: true });
       } else {
         (lastFocusedBeforeGuide ?? guideBtn)?.focus();
         if (canPollGamepad()) {
@@ -4947,8 +4903,26 @@ const latest = allReleases[0];
       }
     }
 
-    function openGuideDrawer(triggerEl: HTMLElement | null = null) {
-      if (!guideDrawer || isGuideDrawerOpen || isModalOpen) return;
+    const guideDialog = {
+      isOpen: () => isGuideDrawerOpen,
+      open: (triggerEl: HTMLElement | null = null) => {
+        void openGuideDrawer(triggerEl);
+      },
+      close: () => closeGuideDrawer(),
+      handleEscapeFallback: (e: KeyboardEvent) => {
+        if (
+          isGuideDrawerOpen &&
+          e.key === 'Escape' &&
+          (!guideDrawer || typeof guideDrawer.showModal !== 'function')
+        ) {
+          e.preventDefault();
+          closeGuideDrawer();
+        }
+      },
+    };
+
+    async function openGuideDrawer(triggerEl: HTMLElement | null = null) {
+      if (!guideDrawer || isGuideDrawerOpen || controlsDialog.isOpen()) return;
       lastFocusedBeforeGuide =
         triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
       isGuideDrawerOpen = true;
@@ -4956,9 +4930,23 @@ const latest = allReleases[0];
       virtualGamepadController?.releaseAllKeys();
       stopGamepadLoop();
       requestAutoPause('modal');
-      syncGuidePauseIndicator();
       guideBtn?.setAttribute('aria-expanded', 'true');
       guideBtn?.classList.add('active');
+
+      let controller = mountedGuideDrawer;
+      if (!controller) {
+        try {
+          controller = await ensureGuideDrawerMounted();
+        } catch {
+          handleGuideDrawerClosed();
+          return;
+        }
+        if (!isGuideDrawerOpen) {
+          return;
+        }
+      }
+
+      syncGuidePauseIndicator();
       if (typeof guideDrawer.showModal === 'function') {
         if (!guideDrawer.open) {
           guideDrawer.showModal();
@@ -4966,11 +4954,7 @@ const latest = allReleases[0];
       } else {
         guideDrawer.setAttribute('open', '');
       }
-      if (activeGuideTab === 'items' && guideSearchInput) {
-        guideSearchInput.focus();
-      } else {
-        guideCloseBtn?.focus();
-      }
+      controller.focusInitial();
       announce(tr('guide.openedAnnounce'));
     }
 
@@ -4984,45 +4968,18 @@ const latest = allReleases[0];
       }
     }
 
-    guideBtn?.addEventListener('click', () => openGuideDrawer(guideBtn));
+    guideBtn?.addEventListener('click', () => {
+      void openGuideDrawer(guideBtn);
+    });
     navGuideLink?.addEventListener('click', (e: MouseEvent) => {
       if (!shouldInterceptGuideNavClick(e)) return;
       e.preventDefault();
-      openGuideDrawer(navGuideLink);
+      void openGuideDrawer(navGuideLink);
     });
-    guideCloseBtn?.addEventListener('click', closeGuideDrawer);
-    guideResumeBtn?.addEventListener('click', closeGuideDrawer);
     guideDrawer?.addEventListener('close', handleGuideDrawerClosed);
     guideDrawer?.addEventListener('click', (e) => {
       if (e.target === guideDrawer) {
         closeGuideDrawer();
-      }
-    });
-
-    for (const tabBtn of guideTabBtns) {
-      tabBtn.addEventListener('click', () => {
-        const tab = tabBtn.dataset.guideTab;
-        if (tab === 'items' || tab === 'bosses' || tab === 'hud') {
-          switchGuideTab(tab, false);
-        }
-      });
-    }
-
-    guideTablist?.addEventListener('keydown', (e: KeyboardEvent) => {
-      const order: Array<'items' | 'bosses' | 'hud'> = ['items', 'bosses', 'hud'];
-      const currentIdx = order.indexOf(activeGuideTab);
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        switchGuideTab(order[(currentIdx + 1) % order.length], true);
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        switchGuideTab(order[(currentIdx - 1 + order.length) % order.length], true);
-      } else if (e.key === 'Home') {
-        e.preventDefault();
-        switchGuideTab(order[0], true);
-      } else if (e.key === 'End') {
-        e.preventDefault();
-        switchGuideTab(order[order.length - 1], true);
       }
     });
 
@@ -5059,12 +5016,6 @@ const latest = allReleases[0];
       });
     });
 
-    tabButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        switchTab(resolveTabName(btn.dataset.tab));
-      });
-    });
-
     touchOpacitySlider?.addEventListener('input', () => {
       const nextOpacity = clampTouchOpacity(Number(touchOpacitySlider.value));
       updateTouchLayout({ opacity: nextOpacity });
@@ -5092,31 +5043,6 @@ const latest = allReleases[0];
         const modeLabel = tr(nextMode === 'classic' ? 'modal.touchAimClassic' : 'modal.touchAimTwinStick');
         announce(tr('modal.touchAimModeAnnounce', { mode: modeLabel }));
       });
-    });
-
-    inputTablist?.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (tabButtons.length === 0) return;
-      const focusedIndex = tabButtons.findIndex((btn) => btn === document.activeElement);
-      const currentIndex =
-        focusedIndex >= 0
-          ? focusedIndex
-          : Math.max(
-              0,
-              tabButtons.findIndex((btn) => btn.getAttribute('aria-selected') === 'true'),
-            );
-      let nextIndex: number | null = null;
-      if (e.key === 'ArrowRight') {
-        nextIndex = (currentIndex + 1) % tabButtons.length;
-      } else if (e.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + tabButtons.length) % tabButtons.length;
-      } else if (e.key === 'Home') {
-        nextIndex = 0;
-      } else if (e.key === 'End') {
-        nextIndex = tabButtons.length - 1;
-      }
-      if (nextIndex === null) return;
-      e.preventDefault();
-      switchTab(resolveTabName(tabButtons[nextIndex]?.dataset.tab), { focusTab: true });
     });
 
     kbButtons.forEach((btn) => {
@@ -5216,7 +5142,7 @@ const latest = allReleases[0];
       (e: KeyboardEvent) => {
         if (syntheticEvents.has(e)) return;
 
-        if (isModalOpen) {
+        if (controlsDialog.isOpen()) {
           if (capturingKbAction) {
             if (e.key === 'Escape') {
               e.preventDefault();
@@ -5275,29 +5201,17 @@ const latest = allReleases[0];
             }
           }
 
-          if (
-            e.key === 'Escape' &&
-            (!modalOverlay || typeof modalOverlay.showModal !== 'function')
-          ) {
-            e.preventDefault();
-            closeControlsModal(false);
-          }
+          controlsDialog.handleEscapeFallback(e);
           return;
         }
 
-        if (isGuideDrawerOpen) {
-          if (
-            e.key === 'Escape' &&
-            (!guideDrawer || typeof guideDrawer.showModal !== 'function')
-          ) {
-            e.preventDefault();
-            closeGuideDrawer();
-          }
+        if (guideDialog.isOpen()) {
+          guideDialog.handleEscapeFallback(e);
           return;
         }
 
         if (
-          !isModalOpen &&
+          !controlsDialog.isOpen() &&
           !restartDialog?.open &&
           autoPausedByPortal === 'focus' &&
           autoPauseOverlayEl &&
@@ -5307,6 +5221,14 @@ const latest = allReleases[0];
           !e.metaKey &&
           !e.altKey
         ) {
+          const target = e.target as HTMLElement | null;
+          if (
+            target === btnResumeAutoPause ||
+            (typeof target?.closest === 'function' &&
+              target.closest('a, button, input, select, textarea, [contenteditable="true"]'))
+          ) {
+            return;
+          }
           e.preventDefault();
           e.stopImmediatePropagation();
           if (!e.repeat) {
@@ -5361,7 +5283,7 @@ const latest = allReleases[0];
       if (syntheticEvents.has(e)) return;
       const isAboutDialogOpen = Boolean(screenEl?.querySelector('.rvmAboutBackground.rvmShow'));
       const isDialogOpen =
-        isModalOpen || isGuideDrawerOpen || Boolean(restartDialog?.open) || isAboutDialogOpen;
+        controlsDialog.isOpen() || guideDialog.isOpen() || Boolean(restartDialog?.open) || isAboutDialogOpen;
       if (
         shouldBlockEmulatorKeydown({
           key: e.key,
@@ -5394,7 +5316,7 @@ const latest = allReleases[0];
           return;
         }
 
-        if (isModalOpen) {
+        if (controlsDialog.isOpen()) {
           if (suppressNextDialogCancel && e.key === 'Escape') {
             window.setTimeout(() => {
               suppressNextDialogCancel = false;
@@ -5402,7 +5324,7 @@ const latest = allReleases[0];
           }
           return;
         }
-        if (isGuideDrawerOpen) return;
+        if (guideDialog.isOpen()) return;
         if (!isEmulatorStageFocused(e.target)) return;
 
         const resolution = resolveKeyboardTranslation(config.keyboard, normalized);
@@ -5420,7 +5342,7 @@ const latest = allReleases[0];
         isDocumentVisible: !document.hidden,
         hasConnectedGamepad: pad !== null,
         emulatorState,
-        isModalOpen: isModalOpen || isGuideDrawerOpen,
+        isModalOpen: controlsDialog.isOpen() || guideDialog.isOpen(),
         capturingGpAction,
       });
     }
@@ -5446,7 +5368,7 @@ const latest = allReleases[0];
         return;
       }
 
-      if (isModalOpen) {
+      if (controlsDialog.isOpen()) {
         if (capturingGpAction) {
           const pressedNow = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.5));
           for (let idx = 0; idx < pressedNow.length; idx += 1) {
@@ -5731,7 +5653,7 @@ const latest = allReleases[0];
       syncFullscreenState();
       syncCrtUi(displayConfig.crtEnabled);
       syncOfflineIndicator();
-      guideFilterController.applyFilters();
+      mountedGuideDrawer?.applyFilters();
       syncGuidePauseIndicator();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
@@ -5770,8 +5692,8 @@ const latest = allReleases[0];
         autoPausedByPortal === 'focus' &&
         autoPauseOverlayEl &&
         !autoPauseOverlayEl.hidden &&
-        !isModalOpen &&
-        !isGuideDrawerOpen &&
+        !controlsDialog.isOpen() &&
+        !guideDialog.isOpen() &&
         !restartDialog?.open
       ) {
         btnResumeAutoPause?.focus({ preventScroll: true });

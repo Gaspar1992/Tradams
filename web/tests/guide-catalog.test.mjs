@@ -134,15 +134,15 @@ describe('guideCatalog.ts sync with TradAms/src/entities/item_pools.s', () => {
 
     assert.ok(layoutSrc.includes('href={`${base}/guide`}'), 'BaseLayout.astro missing /guide link');
     assert.ok(indexSrc.includes('id="btn-guide"'), 'index.astro toolbar missing #btn-guide drawer trigger');
-    const drawerSrc = readFileSync(
-      resolve(repoRoot, 'web', 'src', 'components', 'GuideDrawer.astro'),
+    const drawerClientSrc = readFileSync(
+      resolve(repoRoot, 'web', 'src', 'utils', 'guideDrawerClient.ts'),
       'utf8',
     );
     assert.ok(
-      drawerSrc.includes('href={`${base}/guide`}') &&
-        drawerSrc.includes('target="_blank"') &&
-        drawerSrc.includes('rel="noopener noreferrer"'),
-      'GuideDrawer.astro missing new-tab /guide link with rel="noopener noreferrer"',
+      drawerClientSrc.includes('`${base}/guide`') &&
+        drawerClientSrc.includes("externalLink.target = '_blank'") &&
+        drawerClientSrc.includes("externalLink.rel = 'noopener noreferrer'"),
+      'guideDrawerClient.ts missing new-tab /guide link with rel="noopener noreferrer"',
     );
   });
 

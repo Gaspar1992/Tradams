@@ -66,7 +66,7 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
     );
   });
 
-  it('wires showModal(), close(), cancel guard, close handler, and removes manual Tab focus trap in index.astro', () => {
+  it('wires ControlsModal through bindPortalDialogController with cancel guard and removes manual Tab focus trap in index.astro', () => {
     const indexSource = readFileSync(indexAstroPath, 'utf8');
 
     assert.match(
@@ -76,23 +76,18 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
     );
     assert.match(
       indexSource,
-      /typeof modalOverlay\.showModal === 'function'[\s\S]*?modalOverlay\.showModal\(\)/,
-      'Expected openControlsModal() to call modalOverlay.showModal() with feature detection',
+      /const controlsDialog = bindPortalDialogController\(\{[\s\S]*?dialog:\s*modalOverlay,[\s\S]*?releaseSyntheticKeys:\s*releaseAllSyntheticKeys,[\s\S]*?releaseVirtualGamepadKeys:\s*\(\)\s*=>\s*virtualGamepadController\?\.releaseAllKeys\(\),[\s\S]*?stopGamepadLoop,[\s\S]*?requestAutoPause:\s*\(\)\s*=>\s*requestAutoPause\('modal'\),/,
+      'Expected controlsDialog to delegate lifecycle, input release, and modal auto-pause to bindPortalDialogController',
     );
     assert.match(
       indexSource,
-      /typeof modalOverlay\.close === 'function' && modalOverlay\.open[\s\S]*?modalOverlay\.close\(\)/,
-      'Expected closeControlsModal() to call modalOverlay.close()',
+      /shouldPreventCancel:\s*\(\)\s*=>\s*\{[\s\S]*?capturingKbAction\s*\|\|\s*suppressNextDialogCancel[\s\S]*?suppressNextDialogCancel\s*=\s*false;[\s\S]*?return true;/,
+      'Expected controlsDialog cancel guard to prevent closing during key capture',
     );
     assert.match(
       indexSource,
-      /modalOverlay\?\.addEventListener\('cancel',\s*\(e\)\s*=>\s*\{[\s\S]*?capturingKbAction[\s\S]*?e\.preventDefault\(\)/,
-      'Expected cancel listener on <dialog> to prevent closing during key capture',
-    );
-    assert.match(
-      indexSource,
-      /modalOverlay\?\.addEventListener\('close',\s*handleControlsModalClosed\)/,
-      'Expected close listener on <dialog> to handle cleanup and focus restoration',
+      /controlsDialog\.handleEscapeFallback\(e\)/,
+      'Expected capture-phase keydown handler to delegate non-showModal Escape fallback to controlsDialog',
     );
     assert.doesNotMatch(
       indexSource,
@@ -101,18 +96,13 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
     );
   });
 
-  it('updates roving tabindex in switchTab(), handles ArrowLeft/ArrowRight/Home/End on tablist, and toggles customPresetBadge', () => {
+  it('wires ControlsModal tablist through bindRovingTablistController and toggles customPresetBadge', () => {
     const indexSource = readFileSync(indexAstroPath, 'utf8');
 
     assert.match(
       indexSource,
-      /btn\.setAttribute\('tabindex',\s*isSelected \? '0' : '-1'\)/,
-      'Expected switchTab() to maintain roving tabindex on tab buttons',
-    );
-    assert.match(
-      indexSource,
-      /inputTablist\?\.addEventListener\('keydown'[\s\S]*?'ArrowRight'[\s\S]*?'ArrowLeft'[\s\S]*?'Home'[\s\S]*?'End'/,
-      'Expected tablist keydown handler to support ArrowRight, ArrowLeft, Home, and End',
+      /bindRovingTablistController<'teclado' \| 'mando' \| 'tactil'>\(\{[\s\S]*?tablist:\s*inputTablist,[\s\S]*?tabs:\s*tabButtons,[\s\S]*?tabDatasetKey:\s*'tab',[\s\S]*?initialTab:\s*'teclado',[\s\S]*?onAfterSelect:\s*\(\)\s*=>\s*\{\s*renderModalState\(\);\s*\}/,
+      'Expected ControlsModal tablist to delegate roving tabindex and keyboard navigation to bindRovingTablistController',
     );
     assert.match(
       indexSource,
@@ -126,28 +116,28 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
     );
   });
 
-  it('captures pendingAnnounceClose in handleControlsModalClosed without referencing out-of-scope announceClose', () => {
+  it('captures pendingAnnounceClose in controlsDialog onClose without referencing out-of-scope announceClose', () => {
     const indexSource = readFileSync(indexAstroPath, 'utf8');
     const handlerMatch = indexSource.match(
-      /function handleControlsModalClosed\(\)\s*\{[\s\S]*?\n    \}/,
+      /const controlsDialog = bindPortalDialogController\(\{[\s\S]*?onClose:\s*\(\)\s*=>\s*\{([\s\S]*?)\n      \},/,
     );
-    assert.ok(handlerMatch, 'Expected handleControlsModalClosed() to exist in index.astro');
-    const handlerBody = handlerMatch[0];
+    assert.ok(handlerMatch, 'Expected controlsDialog onClose hook to exist in index.astro');
+    const handlerBody = handlerMatch[1];
 
     assert.doesNotMatch(
       handlerBody,
       /\bannounceClose\b/,
-      'Expected handleControlsModalClosed() not to reference out-of-scope announceClose',
+      'Expected controlsDialog onClose hook not to reference out-of-scope announceClose',
     );
     assert.match(
       handlerBody,
       /const\s+shouldAnnounceSaved\s*=\s*pendingAnnounceClose;[\s\S]*?pendingAnnounceClose\s*=\s*false;/,
-      'Expected handleControlsModalClosed() to capture pendingAnnounceClose before resetting it',
+      'Expected controlsDialog onClose hook to capture pendingAnnounceClose before resetting it',
     );
     assert.match(
       handlerBody,
-      /resumeFromAutoPause\(\{\s*focusCanvas:\s*true,\s*announceResume:\s*!shouldAnnounceSaved\s*\}\)/,
-      'Expected handleControlsModalClosed() to pass !shouldAnnounceSaved as announceResume to resumeFromAutoPause()',
+      /return\s*\{\s*announceResume:\s*!shouldAnnounceSaved\s*\};/,
+      'Expected controlsDialog onClose hook to return { announceResume: !shouldAnnounceSaved } for resumeFromAutoPause()',
     );
   });
 

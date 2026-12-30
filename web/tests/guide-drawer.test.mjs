@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
@@ -8,11 +9,17 @@ import {
   matchesGuideItem,
   shouldInterceptGuideNavClick,
 } from '../src/utils/guideDrawer.ts';
+import { getItemIconKind } from '../src/utils/guideDrawerClient.ts';
+import { GUIDE_ITEMS } from '../src/data/guideCatalog.ts';
 import { t } from '../src/utils/i18n.ts';
 
 const guideDrawerPath = new URL('../src/components/GuideDrawer.astro', import.meta.url).pathname;
+const guideDrawerClientPath = new URL('../src/utils/guideDrawerClient.ts', import.meta.url).pathname;
+const guideDrawerLazyPath = new URL('../src/utils/guideDrawerLazy.ts', import.meta.url).pathname;
+const guideDrawerCssPath = new URL('../src/styles/guideDrawer.css', import.meta.url).pathname;
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 const baseLayoutPath = new URL('../src/layouts/BaseLayout.astro', import.meta.url).pathname;
+const distDirPath = new URL('../dist', import.meta.url).pathname;
 
 describe('guideDrawer pure helpers', () => {
   it('builds a searchable lowercase blob and filters by category and query', () => {
@@ -341,95 +348,110 @@ describe('bindGuideFilterController', () => {
 });
 
 describe('GuideDrawer component and play-page modal auto-pause integration', () => {
-  it('renders native <dialog> drawer with tabs, search, category chips, external link, and 44px touch targets', () => {
+  it('renders only a minimal native <dialog> shell in GuideDrawer.astro and defers catalog, sprite, and styles to the lazy chunk', () => {
     const drawerSource = readFileSync(guideDrawerPath, 'utf8');
+    const clientSource = readFileSync(guideDrawerClientPath, 'utf8');
+    const lazySource = readFileSync(guideDrawerLazyPath, 'utf8');
+    const cssSource = readFileSync(guideDrawerCssPath, 'utf8');
 
     assert.match(
       drawerSource,
-      /<dialog\s+id="guide-drawer"\s+class="guide-drawer-dialog"\s+aria-labelledby="guide-drawer-title"\s*>/,
-      'Expected native <dialog id="guide-drawer">',
+      /<dialog\s+id="guide-drawer"\s+class="guide-drawer-dialog"\s+aria-labelledby="guide-drawer-title"\s+data-guide-base=\{base\}\s*><\/dialog>/,
+      'Expected minimal native <dialog id="guide-drawer"> shell',
     );
     assert.doesNotMatch(
       drawerSource,
       /role="dialog"/,
       'Expected no redundant role="dialog" on native <dialog>',
     );
-    assert.match(
+    assert.doesNotMatch(
       drawerSource,
-      /href=\{`\$\{base\}\/guide`\}[\s\S]*?target="_blank"[\s\S]*?rel="noopener noreferrer"/,
+      /guide-item-card|guide-boss-card|guide-cue-card|<svg|<style/,
+      'Expected GuideDrawer.astro shell to exclude catalog cards, SVGs, and drawer styles',
+    );
+
+    // Verify lazy module renders full catalog safely with SVG <symbol>/<use> sprite and no innerHTML
+    assert.doesNotMatch(clientSource, /\.innerHTML\s*=/, 'Expected no innerHTML assembly in guideDrawerClient.ts');
+    assert.match(clientSource, /createSvgElement\(doc,\s*'symbol'/, 'Expected SVG <symbol> sprite in guideDrawerClient.ts');
+    assert.match(clientSource, /createSvgElement\(doc,\s*'use'/, 'Expected <use> icon references in guideDrawerClient.ts');
+    assert.match(
+      clientSource,
+      /externalLink\.href = `\$\{base\}\/guide`[\s\S]*?externalLink\.target = '_blank'[\s\S]*?externalLink\.rel = 'noopener noreferrer'/,
       'Expected secondary external /guide link with target="_blank" and rel="noopener noreferrer"',
     );
-    assert.match(drawerSource, /Abrir en nueva pestaña/, 'Expected external tab link copy');
-    assert.match(drawerSource, /id="guide-drawer-search"/, 'Expected search input');
-    assert.match(drawerSource, /id="guide-tab-items"[\s\S]*?role="tab"/, 'Expected Items tab');
-    assert.match(drawerSource, /id="guide-tab-bosses"[\s\S]*?role="tab"/, 'Expected Bosses tab');
-    assert.match(drawerSource, /id="guide-tab-hud"[\s\S]*?role="tab"/, 'Expected HUD cues tab');
-    assert.match(drawerSource, /id="guide-drawer-resume-btn"[\s\S]*?Volver al juego/, 'Expected Volver al juego CTA');
-    assert.match(drawerSource, /GUIDE_ITEMS\.map/, 'Expected GuideDrawer to render GUIDE_ITEMS');
-    assert.match(drawerSource, /GUIDE_CATEGORIES\.map/, 'Expected GuideDrawer to render GUIDE_CATEGORIES');
-    assert.match(drawerSource, /GUIDE_BOSSES\.map/, 'Expected GuideDrawer to render GUIDE_BOSSES');
-    assert.match(drawerSource, /HUD_CUES\.map/, 'Expected GuideDrawer to render HUD_CUES');
-    assert.match(drawerSource, /min-height:\s*44px/, 'Expected 44px minimum touch targets');
+    assert.match(clientSource, /Abrir en nueva pestaña/, 'Expected external tab link copy');
+    assert.match(clientSource, /searchInput\.id = 'guide-drawer-search'/, 'Expected search input');
+    assert.match(clientSource, /id:\s*'guide-tab-items'/, 'Expected Items tab');
+    assert.match(clientSource, /id:\s*'guide-tab-bosses'/, 'Expected Bosses tab');
+    assert.match(clientSource, /id:\s*'guide-tab-hud'/, 'Expected HUD cues tab');
+    assert.match(clientSource, /resumeBtn\.id = 'guide-drawer-resume-btn'[\s\S]*?Volver al juego/, 'Expected Volver al juego CTA');
+    assert.match(clientSource, /for \(const item of GUIDE_ITEMS\)/, 'Expected guideDrawerClient.ts to render GUIDE_ITEMS');
+    assert.match(clientSource, /for \(const cat of GUIDE_CATEGORIES\)/, 'Expected guideDrawerClient.ts to render GUIDE_CATEGORIES');
+    assert.match(clientSource, /for \(const boss of GUIDE_BOSSES\)/, 'Expected guideDrawerClient.ts to render GUIDE_BOSSES');
+    assert.match(clientSource, /for \(const cue of HUD_CUES\)/, 'Expected guideDrawerClient.ts to render HUD_CUES');
+    assert.match(clientSource, /applyDocumentTranslations\(dialog,\s*locale,\s*locale\)/, 'Expected scoped applyDocumentTranslations on #guide-drawer');
+
+    // Verify lazy entrypoint bundles the extracted CSS via Vite asset URL
+    assert.match(lazySource, /\.\.\/styles\/guideDrawer\.css\?url/, 'Expected guideDrawerLazy.ts to reference extracted guideDrawer.css');
+    assert.match(cssSource, /min-height:\s*44px/, 'Expected 44px minimum touch targets in guideDrawer.css');
+
+    // Verify icon kind mapping covers all 40 items
+    const kinds = new Set(GUIDE_ITEMS.map((item) => getItemIconKind(item)));
+    assert.ok(kinds.has('heart') && kinds.has('bolt') && kinds.has('relic') && kinds.has('chip'));
   });
 
   it('meets WCAG 2.2 keyboard scrolling, label-in-name, and non-text contrast requirements', () => {
-    const drawerSource = readFileSync(guideDrawerPath, 'utf8');
+    const clientSource = readFileSync(guideDrawerClientPath, 'utf8');
+    const cssSource = readFileSync(guideDrawerCssPath, 'utf8');
 
     assert.match(
-      drawerSource,
-      /<div[^>]*id="guide-drawer-items-list"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="Lista de objetos y reliquias"[^>]*>/,
+      clientSource,
+      /itemsList\.id = 'guide-drawer-items-list'[\s\S]*?itemsList\.setAttribute\('tabindex',\s*'0'\)[\s\S]*?itemsList\.setAttribute\('role',\s*'region'\)[\s\S]*?itemsList\.setAttribute\('aria-label',\s*'Lista de objetos y reliquias'\)/,
       'Expected #guide-drawer-items-list to be a keyboard-focusable named region',
     );
     assert.match(
-      drawerSource,
-      /<section[^>]*id="guide-panel-bosses"[^>]*role="tabpanel"[^>]*aria-labelledby="guide-tab-bosses"[^>]*tabindex="0"[^>]*>/,
+      clientSource,
+      /bossesPanel\.id = 'guide-panel-bosses'[\s\S]*?bossesPanel\.setAttribute\('role',\s*'tabpanel'\)[\s\S]*?bossesPanel\.setAttribute\('aria-labelledby',\s*'guide-tab-bosses'\)[\s\S]*?bossesPanel\.setAttribute\('tabindex',\s*'0'\)/,
       'Expected #guide-panel-bosses to keep role="tabpanel" and have tabindex="0"',
     );
     assert.match(
-      drawerSource,
-      /<section[^>]*id="guide-panel-hud"[^>]*role="tabpanel"[^>]*aria-labelledby="guide-tab-hud"[^>]*tabindex="0"[^>]*>/,
+      clientSource,
+      /hudPanel\.id = 'guide-panel-hud'[\s\S]*?hudPanel\.setAttribute\('role',\s*'tabpanel'\)[\s\S]*?hudPanel\.setAttribute\('aria-labelledby',\s*'guide-tab-hud'\)[\s\S]*?hudPanel\.setAttribute\('tabindex',\s*'0'\)/,
       'Expected #guide-panel-hud to keep role="tabpanel" and have tabindex="0"',
     );
     assert.match(
-      drawerSource,
+      cssSource,
       /\.guide-scroll-list:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--amber\);[\s\S]*?outline-offset:\s*-2px;[\s\S]*?\}/,
       'Expected .guide-scroll-list:focus-visible to use an inset amber focus ring',
     );
     assert.match(
-      drawerSource,
-      /<button[^>]*id="guide-drawer-close-btn"[^>]*aria-label="Cerrar guía \(Esc\)"[^>]*>\s*Esc\s*<\/button>/,
+      clientSource,
+      /closeBtn\.id = 'guide-drawer-close-btn'[\s\S]*?closeBtn\.setAttribute\('aria-label',\s*'Cerrar guía \(Esc\)'\)[\s\S]*?closeBtn\.textContent = 'Esc'/,
       'Expected #guide-drawer-close-btn aria-label to contain visible text "Esc"',
     );
     assert.match(
-      drawerSource,
+      cssSource,
       /\.guide-filter-chip\s*\{[\s\S]*?border:\s*1px solid var\(--btn-border\);[\s\S]*?\}/,
       'Expected .guide-filter-chip to use var(--btn-border) for >= 3:1 border contrast',
     );
-    const hudPreviewFigureMatch = drawerSource.match(/<figure[^>]*class="guide-hud-preview"[^>]*>/);
-    assert.ok(hudPreviewFigureMatch, 'Expected .guide-hud-preview to render as a semantic <figure> element');
     assert.match(
-      hudPreviewFigureMatch[0],
-      /aria-label="[^"]+"/,
-      'Expected figure.guide-hud-preview to retain aria-label',
+      clientSource,
+      /const hudPreview = doc\.createElement\('figure'\);[\s\S]*?hudPreview\.className = 'guide-hud-preview';[\s\S]*?hudPreview\.setAttribute\('aria-label', '[^']+'\);[\s\S]*?hudPreview\.dataset\.i18nAria = 'guide\.hudPreviewAria';/,
+      'Expected .guide-hud-preview to render as a semantic <figure> element with aria-label and data-i18n-aria',
     );
     assert.match(
-      hudPreviewFigureMatch[0],
-      /data-i18n-aria="guide\.hudPreviewAria"/,
-      'Expected figure.guide-hud-preview to retain data-i18n-aria="guide.hudPreviewAria"',
-    );
-    assert.match(
-      drawerSource,
-      /<figcaption[^>]*class="guide-hud-caption"[^>]*data-i18n="guide\.hudCaption"[^>]*>/,
+      clientSource,
+      /const hudCaption = doc\.createElement\('figcaption'\);[\s\S]*?hudCaption\.className = 'guide-hud-caption';[\s\S]*?hudCaption\.dataset\.i18n = 'guide\.hudCaption';/,
       'Expected .guide-hud-caption to render as a semantic <figcaption> with data-i18n="guide.hudCaption"',
     );
     assert.match(
-      drawerSource,
+      cssSource,
       /\.guide-hud-preview\s*\{[\s\S]*?margin:\s*0;[\s\S]*?\}/,
       'Expected .guide-hud-preview to neutralize default browser <figure> margin',
     );
   });
 
-  it('wires toolbar button, header link interception, modal auto-pause/resume, and keyboard isolation in index.astro', () => {
+  it('wires toolbar button, header link interception, lazy dynamic import, modal auto-pause/resume, and keyboard isolation in index.astro', () => {
     const indexSource = readFileSync(indexAstroPath, 'utf8');
     const layoutSource = readFileSync(baseLayoutPath, 'utf8');
 
@@ -444,15 +466,25 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
       'Expected toolbar Guía de Objetos control to be a <button id="btn-guide">',
     );
     assert.match(indexSource, /<GuideDrawer \/>/, 'Expected <GuideDrawer /> mounted in index.astro');
-    assert.match(
+    assert.doesNotMatch(
       indexSource,
-      /function openGuideDrawer\([\s\S]*?releaseAllSyntheticKeys\(\);[\s\S]*?virtualGamepadController\?\.releaseAllKeys\(\);[\s\S]*?stopGamepadLoop\(\);[\s\S]*?requestAutoPause\('modal'\);[\s\S]*?guideDrawer\.showModal\(\)/,
-      'Expected openGuideDrawer() to release synthetic and virtual gamepad keys, stop gamepad loop, request modal auto-pause, and call showModal()',
+      /querySelectorAll<HTMLElement>\('\.guide-item-card'\)/,
+      'Expected index.astro startup not to query .guide-item-card elements',
+    );
+    assert.doesNotMatch(
+      indexSource,
+      /bindGuideFilterController/,
+      'Expected index.astro startup not to import or call bindGuideFilterController eagerly',
     );
     assert.match(
       indexSource,
-      /function handleGuideDrawerClosed\(\)[\s\S]*?autoPausedByPortal === 'modal'[\s\S]*?resumeFromAutoPause\(\{ focusCanvas: true \}\)/,
-      'Expected handleGuideDrawerClosed() to resume only when autoPausedByPortal === "modal"',
+      /import\('\.\.\/utils\/guideDrawerLazy'\)/,
+      'Expected index.astro to dynamically import guideDrawerLazy on first open',
+    );
+    assert.match(
+      indexSource,
+      /const guideDialog = \{[\s\S]*?isOpen:\s*\(\)\s*=>\s*isGuideDrawerOpen,[\s\S]*?open:\s*\([^)]*\)\s*=>[\s\S]*?close:\s*\(\)\s*=>\s*closeGuideDrawer\(\),[\s\S]*?handleEscapeFallback:/,
+      'Expected guideDialog facade over lazy GuideDrawer state in index.astro',
     );
     assert.match(
       indexSource,
@@ -461,8 +493,40 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
     );
     assert.match(
       indexSource,
-      /if \(isGuideDrawerOpen\) \{[\s\S]*?return;\s*\}/,
+      /if \(guideDialog\.isOpen\(\)\) \{[\s\S]*?guideDialog\.handleEscapeFallback\(e\);[\s\S]*?return;\s*\}/,
       'Expected capture-phase keydown handler to isolate keystrokes while GuideDrawer is open',
     );
+  });
+
+  it('excludes catalog cards and drawer CSS from built dist/index.html and precaches lazy _astro chunks in sw.js', () => {
+    const indexHtmlPath = join(distDirPath, 'index.html');
+    if (!existsSync(indexHtmlPath)) {
+      return;
+    }
+
+    const indexHtml = readFileSync(indexHtmlPath, 'utf8');
+    assert.doesNotMatch(indexHtml, /guide-item-card/, 'Expected zero .guide-item-card in initial dist/index.html');
+    assert.doesNotMatch(indexHtml, /guide-boss-card/, 'Expected zero .guide-boss-card in initial dist/index.html');
+    assert.doesNotMatch(indexHtml, /guide-cue-card/, 'Expected zero .guide-cue-card in initial dist/index.html');
+    assert.doesNotMatch(indexHtml, /guideDrawer[^"']*\.css/, 'Expected dist/index.html to omit drawer stylesheet link');
+
+    const astroDir = join(distDirPath, '_astro');
+    const astroFiles = readdirSync(astroDir);
+    const indexCssFile = astroFiles.find((f) => /^index\.[^.]+\.css$/.test(f));
+    const lazyCssFile = astroFiles.find((f) => /^guideDrawer\.[^.]+\.css$/.test(f));
+    const lazyJsFile = astroFiles.find((f) => /^guideDrawerLazy\.[^.]+\.js$/.test(f));
+
+    assert.ok(indexCssFile, 'Expected index.*.css in dist/_astro');
+    assert.ok(lazyCssFile, 'Expected lazy guideDrawer.*.css in dist/_astro');
+    assert.ok(lazyJsFile, 'Expected lazy guideDrawerLazy.*.js in dist/_astro');
+
+    const indexCss = readFileSync(join(astroDir, indexCssFile), 'utf8');
+    assert.doesNotMatch(indexCss, /\.guide-drawer-dialog/, 'Expected dist/_astro/index.*.css to omit GuideDrawer CSS');
+
+    const swPath = join(distDirPath, 'sw.js');
+    assert.ok(existsSync(swPath), 'Expected dist/sw.js to exist');
+    const swSource = readFileSync(swPath, 'utf8');
+    assert.ok(swSource.includes(`/Tradams/_astro/${lazyCssFile}`), 'Expected sw.js to precache lazy guideDrawer CSS');
+    assert.ok(swSource.includes(`/Tradams/_astro/${lazyJsFile}`), 'Expected sw.js to precache lazy guideDrawerLazy JS');
   });
 });
