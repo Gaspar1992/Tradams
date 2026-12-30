@@ -419,6 +419,22 @@ def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: T
     vm.call("check_obstacle_collision_asm", iy=probe)
     assert vm.cpu.a == 8
 
+    # Zero-obstacle fast exit: returns A == 0 (Z set), preserves BC/DE/HL/IX/IY, no stack spills
+    vm.write_u8(vm.addr("room_obstacles_count"), 0)
+    t_obs_zero = vm.call(
+        "check_obstacle_collision_asm",
+        bc=0x1122,
+        de=0x3344,
+        hl=0x5566,
+        ix=0x7788,
+        iy=probe,
+    )
+    assert vm.cpu.a == 0 and (vm.cpu.f & 0x40) != 0
+    assert vm.cpu.bc == 0x1122 and vm.cpu.de == 0x3344 and vm.cpu.hl == 0x5566
+    assert vm.cpu.ix == 0x7788 and vm.cpu.iy == probe
+    assert t_obs_zero < 60, f"check_obstacle_collision_asm zero-obstacle exit too slow: {t_obs_zero}T"
+    vm.write_u8(vm.addr("room_obstacles_count"), 8)
+
     # Populate all 8 active enemies away from player (12, 60) -> fast reject budgets
     spr0 = vm.addr("Tradams_Robot_0")
     def_base = vm.addr("all_defined_enemies")
@@ -426,6 +442,7 @@ def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: T
     for slot in range(8):
         vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         vm.write_entity(pos_base + slot * 6, x=24 + slot * 6, w=4, y=100, h=16, lx=24 + slot * 6, ly=100)
+    vm.call("ensure_active_enemies_asm")
     vm.write_entity(vm.addr("player_position"), x=10, w=4, y=60, h=16, lx=10, ly=60)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
 

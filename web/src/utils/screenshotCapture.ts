@@ -4,7 +4,7 @@ export interface ScreenshotCanvasLike {
 }
 
 export interface ScreenshotControllerLike {
-  render?: () => void;
+  render?: (...args: unknown[]) => unknown;
 }
 
 export interface ScreenshotClipboardLike {
@@ -36,6 +36,10 @@ export interface CaptureScreenshotOptions {
   controller?: ScreenshotControllerLike | null;
   now?: Date;
   requestFrame?: (callback: () => void) => void;
+  renderFallbackTimeoutMs?: number;
+  setTimeoutImpl?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout> | number;
+  clearTimeoutImpl?: (id: ReturnType<typeof setTimeout> | number) => void;
+  signal?: AbortSignal | null;
   download?: (payload: { blob: Blob | null; dataUrl: string | null; filename: string }) => void;
   clipboard?: ScreenshotClipboardLike | null;
   ClipboardItemCtor?: new (items: Record<string, Blob>) => unknown;
@@ -55,7 +59,7 @@ export type CaptureScreenshotResult =
       reason: 'no-canvas' | 'export-failed';
     };
 
-const WEBGL_CONTEXT_IDS = new Set(['webgl', 'webgl2', 'experimental-webgl']);
+const DEFAULT_RENDER_FALLBACK_TIMEOUT_MS = 120;
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
@@ -69,44 +73,6 @@ export function formatScreenshotFilename(date: Date = new Date()): string {
   const minutes = pad2(date.getMinutes());
   const seconds = pad2(date.getSeconds());
   return `tradams-${year}${month}${day}-${hours}${minutes}${seconds}.png`;
-}
-
-export function withPreservedWebGLDrawingBuffer<T>(
-  fn: () => T,
-  canvasProto?: { getContext: (...args: any[]) => any },
-): T {
-  const targetProto =
-    canvasProto ??
-    (typeof HTMLCanvasElement !== 'undefined'
-      ? (HTMLCanvasElement.prototype as unknown as { getContext: (...args: any[]) => any })
-      : undefined);
-
-  if (!targetProto || typeof targetProto.getContext !== 'function') {
-    return fn();
-  }
-
-  const originalGetContext = targetProto.getContext;
-  targetProto.getContext = function wrappedGetContext(
-    this: unknown,
-    contextId: string,
-    options?: Record<string, unknown>,
-    ...rest: unknown[]
-  ) {
-    if (typeof contextId === 'string' && WEBGL_CONTEXT_IDS.has(contextId)) {
-      const mergedOptions =
-        options && typeof options === 'object'
-          ? { ...options, preserveDrawingBuffer: true }
-          : { preserveDrawingBuffer: true };
-      return originalGetContext.call(this, contextId, mergedOptions, ...rest);
-    }
-    return originalGetContext.call(this, contextId, options, ...rest);
-  };
-
-  try {
-    return fn();
-  } finally {
-    targetProto.getContext = originalGetContext;
-  }
 }
 
 export function dataUrlToPngBlob(dataUrl: string): Blob | null {
@@ -246,6 +212,11 @@ export async function captureWebGLScreenshot(
     requestFrame = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
       ? (cb: () => void) => window.requestAnimationFrame(() => cb())
       : (cb: () => void) => cb(),
+    renderFallbackTimeoutMs = DEFAULT_RENDER_FALLBACK_TIMEOUT_MS,
+    setTimeoutImpl = (cb: () => void, ms: number) => globalThis.setTimeout(cb, ms),
+    clearTimeoutImpl = (id: ReturnType<typeof setTimeout> | number) =>
+      globalThis.clearTimeout(id as ReturnType<typeof setTimeout>),
+    signal = null,
     download,
     clipboard = typeof navigator !== 'undefined'
       ? (navigator.clipboard as ScreenshotClipboardLike | undefined) ?? null
@@ -263,22 +234,120 @@ export async function captureWebGLScreenshot(
     return { ok: false, reason: 'no-canvas' };
   }
 
+  if (signal?.aborted) {
+    return { ok: false, reason: 'export-failed' };
+  }
+
   const exported = await new Promise<{
     blob: Blob | null;
     dataUrl: string | null;
     method: 'toBlob' | 'toDataURL';
   } | null>((resolve) => {
-    requestFrame(() => {
-      try {
-        controller?.render?.();
-      } catch {
-        // Continue attempting export even if render throws.
+    let settled = false;
+    let captureStarted = false;
+    let fallbackTimerId: ReturnType<typeof setTimeout> | number | null = null;
+    let hadOwnRender = false;
+    let savedRender: ((...args: unknown[]) => unknown) | null = null;
+    let wrappedRender: ((...args: unknown[]) => unknown) | null = null;
+
+    const finish = (
+      result: { blob: Blob | null; dataUrl: string | null; method: 'toBlob' | 'toDataURL' } | null,
+    ) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    const clearFallbackTimer = () => {
+      if (fallbackTimerId !== null) {
+        clearTimeoutImpl(fallbackTimerId);
+        fallbackTimerId = null;
       }
-      void exportCanvasFrame(canvas).then(resolve, () => resolve(null));
-    });
+    };
+
+    const restoreRender = () => {
+      if (controller && wrappedRender && controller.render === wrappedRender) {
+        if (hadOwnRender && savedRender) {
+          controller.render = savedRender;
+        } else {
+          delete controller.render;
+        }
+      }
+      wrappedRender = null;
+    };
+
+    const cleanupHooks = () => {
+      clearFallbackTimer();
+      restoreRender();
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const onAbort = () => {
+      if (captureStarted) return;
+      captureStarted = true;
+      cleanupHooks();
+      finish(null);
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const startExport = () => {
+      void exportCanvasFrame(canvas).then(finish, () => finish(null));
+    };
+
+    const runRequestFrameFallback = () => {
+      if (captureStarted) return;
+      captureStarted = true;
+      cleanupHooks();
+      requestFrame(() => {
+        if (signal?.aborted) {
+          finish(null);
+          return;
+        }
+        startExport();
+      });
+    };
+
+    if (controller && typeof controller.render === 'function') {
+      hadOwnRender = Object.prototype.hasOwnProperty.call(controller, 'render');
+      const originalRender = controller.render;
+      savedRender = originalRender;
+      wrappedRender = function (this: unknown, ...args: unknown[]) {
+        let result: unknown;
+        try {
+          result = originalRender.apply(this, args);
+        } finally {
+          cleanupHooks();
+          if (!captureStarted) {
+            captureStarted = true;
+            if (signal?.aborted) {
+              finish(null);
+            } else {
+              // Synchronously initiate canvas export before returning to the browser compositor.
+              startExport();
+            }
+          }
+        }
+        return result;
+      };
+      controller.render = wrappedRender;
+
+      const timeoutMs = Math.max(0, renderFallbackTimeoutMs);
+      fallbackTimerId = setTimeoutImpl(() => {
+        fallbackTimerId = null;
+        runRequestFrameFallback();
+      }, timeoutMs);
+      return;
+    }
+
+    runRequestFrameFallback();
   });
 
-  if (!exported) {
+  if (!exported || signal?.aborted) {
     return { ok: false, reason: 'export-failed' };
   }
 

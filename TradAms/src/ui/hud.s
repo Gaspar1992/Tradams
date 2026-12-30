@@ -203,11 +203,12 @@ _init_hud_loop:
 	djnz _init_hud_loop
 	ld a  , #0xFF
 	ld (hud_dirty_mask) , a
-	ld (hud_last_dash_ready) , a
-	ld (hud_last_shot_flags) , a
-	ld (hud_last_audio_muted) , a
-	ld (hud_last_life) , a
-	ld (hud_last_max_life) , a
+	ld hl , #hud_last_dash_ready
+	ld b  , #5
+_init_hud_ff:
+	ld (hl) , a
+	inc hl
+	djnz _init_hud_ff
 	xor a
 	ld (audio_mute_hud_pending) , a
 ret
@@ -252,35 +253,57 @@ ret
 ;; Draws all static HUD icons (coin, key, mine, DMG, FireRate, SPD) and the
 ;; "LV" label once when hud_changes + 5 is non-zero, then clears it to 0.
 ;;===============================================================================
-_hud_draw_static_chrome:
-	ld c  , #bit_coin_pos
+_HUD_STATIC_ICONS:
+	.db #keys_position
+	.dw #TradamsKeys
+	.db #mina_position
+	.dw #TradamsMina_0
+_HUD_STAT_ICONS:
+	.db #50
+	.dw #TradamsDMG
+	.db #58
+	.dw #TradamsFireRate
+	.db #66
+	.dw #TradamsSPD
+
+_hud_draw_icon_table:
+	;; Entry: HL = table of (X, .dw sprite), B = count
+_hdit_loop:
+	push bc
+	ld c  , (hl)
+	inc hl
+	ld e  , (hl)
+	inc hl
+	ld d  , (hl)
+	inc hl
+	push hl
+	ex de , hl
 	ld b  , #0
+	ld de , #0x0802
+	call draw_sprite_at_asm
+	pop hl
+	pop bc
+	djnz _hdit_loop
+ret
+
+_hud_draw_static_chrome:
+	ld bc , #bit_coin_pos
 	ld de , #bit_coin_size
 	ld hl , #bit_coin
 	call draw_sprite_at_asm
-	ld c  , #keys_position
-	ld hl , #TradamsKeys
-	call _hud_draw_icon
-	ld c  , #mina_position
-	ld hl , #TradamsMina_0
-	call _hud_draw_icon
-	call _hud_draw_stat_chrome
+	ld hl , #_HUD_STATIC_ICONS
+	ld b  , #5
+	call _hud_draw_icon_table
 	xor a
 	ld (hud_changes + 5) , a
-ret
+	jr _hud_draw_lv_lbl
 
 _hud_draw_stat_chrome:
-	ld c  , #50
-	ld hl , #TradamsDMG
-	call _hud_draw_icon
-	ld c  , #58
-	ld hl , #TradamsFireRate
-	call _hud_draw_icon
-	ld c  , #66
-	ld hl , #TradamsSPD
-	call _hud_draw_icon
-	ld c  , #74
-	ld b  , #0
+	ld hl , #_HUD_STAT_ICONS
+	ld b  , #3
+	call _hud_draw_icon_table
+_hud_draw_lv_lbl:
+	ld bc , #74
 	ld hl , #HUD_LBL_LV
 	jp draw_text_at_asm
 
@@ -312,11 +335,6 @@ draw_player_stats_hud::
 	ld a  , (actual_level)
 	ld c  , #76
 	jp _hud_draw_2dig
-
-_hud_draw_icon:
-	ld b  , #0
-	ld de , #0x0802
-	jp draw_sprite_at_asm
 
 _hud_draw_2dig:
 	ld hl , #hud_tmp_val
@@ -352,8 +370,7 @@ _hd_dash_redraw:
 	ld (hud_last_dash_ready) , a
 	push af
 	;; Clear dash slot (40, 0, w=2, h=8)
-	ld c  , #40
-	ld b  , #0
+	ld bc , #40
 	ld de , #0x0802
 	call clear_solid_box_at_asm
 	pop af
@@ -363,16 +380,14 @@ _hd_dash_redraw:
 	ld c  , #40
 	ld hl , #HUD_LBL_Q
 	call _hd_draw_cue_char
-	ld c  , #41
-	ld b  , #1
+	ld bc , #(1 << 8) | 41
 	ld de , #0x0601
 	ld a  , #0xFF
 	call draw_solid_box_at_asm
 	jr _hd_chk_shots
 _hd_dash_cool:
 	;; Cooling: dim bar (2x2) at (40, 3)
-	ld c  , #40
-	ld b  , #3
+	ld bc , #(3 << 8) | 40
 	ld de , #0x0202
 	ld a  , #0x0F
 	call draw_solid_box_at_asm
@@ -390,8 +405,7 @@ _hd_chk_shots_h:
 	ld (hud_last_shot_flags) , a
 	push af
 	;; Clear shot-modifier slots (43, 0, w=5, h=8)
-	ld c  , #43
-	ld b  , #0
+	ld bc , #43
 	ld de , #0x0805
 	call clear_solid_box_at_asm
 	pop af
@@ -428,8 +442,7 @@ _hd_mute_val:
 	ret z
 	ld (hl) , a
 	push af
-	ld c  , #48
-	ld b  , #0
+	ld bc , #48
 	ld de , #0x0801
 	call clear_solid_box_at_asm
 	pop af
@@ -542,13 +555,8 @@ _hud_clear_row2_asm:
 	ld hl , #hud_msg_timer
 	ld (hl) , #0
 	call _hud_invalidate_boss_bar_cache
-	ld c  , #2
-	ld b  , #12
-	ld de , #0x0626
-	call clear_solid_box_at_asm
-	ld c  , #40
-	ld b  , #12
-	ld de , #0x0626
+	ld bc , #(12 << 8) | 2
+	ld de , #0x064C
 	jp clear_solid_box_at_asm
 
 ;;===============================================================================
@@ -565,9 +573,12 @@ hud_reset_boss_bar_asm::
 	ld (boss_bar_max_hp) , a
 _hud_invalidate_boss_bar_cache:
 	ld a  , #0xFF
-	ld (boss_bar_last_hp) , a
-	ld (boss_bar_last_fill) , a
-	ld (boss_bar_last_enrage) , a
+	ld hl , #boss_bar_last_fill
+	ld (hl) , a
+	inc hl
+	ld (hl) , a
+	inc hl
+	ld (hl) , a
 ret
 
 ;;===============================================================================
@@ -639,8 +650,6 @@ _hdb_snake_next:
 	pop bc
 	inc c
 	djnz _hdb_snake_loop
-	ld a  , d
-	xor a
 	ld e  , #0                      ;; Snake never enrages
 	ld a  , d
 	jr _hdb_have_hp
@@ -668,7 +677,7 @@ _hdb_chk_raw_cache:
 	ld hl , #boss_bar_last_hp
 	cp (hl)
 	jr nz , _hdb_raw_changed
-	ld hl , #boss_bar_last_enrage
+	inc hl                          ;; HL = #boss_bar_last_enrage
 	ld d  , a
 	ld a  , e
 	cp (hl)
@@ -729,8 +738,7 @@ _hdb_redraw:
 	ld (boss_bar_last_enrage) , a
 	push de                         ;; D = fill, E = enrage
 	;; Draw label ("BOSS" or "RAGE") at (18, 12)
-	ld c  , #18
-	ld b  , #12
+	ld bc , #(12 << 8) | 18
 	ld hl , #HUD_LBL_BOSS
 	ld a  , e
 	or a
@@ -743,8 +751,7 @@ _hdb_lbl_ok:
 	or a
 	jr z  , _hdb_draw_track
 	push de
-	ld c  , #24
-	ld b  , #13
+	ld bc , #(13 << 8) | 24
 	ld e  , d                       ;; E = width = fill
 	ld d  , #4                      ;; D = height = 4
 	ld a  , #0xFF                   ;; bright pen 3

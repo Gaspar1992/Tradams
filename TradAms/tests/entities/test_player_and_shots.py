@@ -1421,3 +1421,115 @@ def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixel
     assert _read_box_vram(vm, 36, 92, 4, 16) == expected_down
 
 
+def test_player_life_damage_clamps_underflow_to_zero(vm: TradAmsVM) -> None:
+    """Verify overkill, exact lethal, and repeated 0-HP hits clamp player_life to 0 instead of wrapping."""
+    vm.call("initialize_player_asm")
+    life_addr = vm.addr("player_life")
+    changes_addr = vm.addr("hud_changes")
+    dirty_addr = vm.addr("hud_dirty_mask")
+
+    # Overkill hit: 1 HP + (-2) must clamp to 0, not wrap to 0xFF
+    vm.write_u8(life_addr, 1)
+    vm.write_u8(changes_addr, 0)
+    vm.write_u8(dirty_addr, 0)
+    vm.call("player_add_skills_values_asm", a=2, e=0xFE)
+    assert vm.read_u8(life_addr) == 0
+    assert vm.read_u8(changes_addr) > 0
+    assert vm.read_u8(dirty_addr) == 1
+
+    # Larger overkill hit: 1 HP + (-4) -> 0
+    vm.write_u8(life_addr, 1)
+    vm.call("player_add_skills_values_asm", a=2, e=0xFC)
+    assert vm.read_u8(life_addr) == 0
+
+    # Exact lethal hit: 2 HP + (-2) -> 0
+    vm.write_u8(life_addr, 2)
+    vm.call("player_add_skills_values_asm", a=2, e=0xFE)
+    assert vm.read_u8(life_addr) == 0
+
+    # Repeated hits while already at 0 HP stay clamped at 0
+    vm.call("player_add_skills_values_asm", a=2, e=0xFF)
+    assert vm.read_u8(life_addr) == 0
+    vm.call("player_add_skills_values_asm", a=2, e=0xFE)
+    assert vm.read_u8(life_addr) == 0
+
+    # Non-fatal damage continues to subtract normally
+    vm.write_u8(life_addr, 4)
+    vm.call("player_add_skills_values_asm", a=2, e=0xFE)
+    assert vm.read_u8(life_addr) == 2
+
+
+def test_player_life_heal_ignored_at_zero_hp(vm: TradAmsVM) -> None:
+    """Verify same-frame heart pickups cannot revive a dead player at 0 HP."""
+    vm.call("initialize_player_asm")
+    life_addr = vm.addr("player_life")
+    max_life = vm.read_u8(vm.addr("player_skills") + 3)
+    changes_addr = vm.addr("hud_changes")
+    dirty_addr = vm.addr("hud_dirty_mask")
+
+    # Lethal overkill reduces HP to 0
+    vm.write_u8(life_addr, 1)
+    vm.call("player_add_skills_values_asm", a=2, e=0xFE)
+    assert vm.read_u8(life_addr) == 0
+
+    # Half Heart (+1), Full Heart (+2), and large heal (+20) must be ignored at 0 HP
+    for heal_delta in (1, 2, 20):
+        vm.write_u8(changes_addr, 0)
+        vm.write_u8(dirty_addr, 0)
+        vm.call("player_add_skills_values_asm", a=2, e=heal_delta)
+        assert vm.read_u8(life_addr) == 0
+        assert vm.read_u8(changes_addr) == 0
+        assert vm.read_u8(dirty_addr) == 0
+
+    # Normal healing while alive (>= 1 HP) still works and clamps to max_life
+    vm.write_u8(life_addr, 1)
+    vm.call("player_add_skills_values_asm", a=2, e=1)
+    assert vm.read_u8(life_addr) == 2
+    vm.call("player_add_skills_values_asm", a=2, e=20)
+    assert vm.read_u8(life_addr) == max_life
+
+
+def test_death_frame_hud_draws_empty_hearts_after_overkill(vm: TradAmsVM) -> None:
+    """Verify draw_player_life_hud renders all hearts empty on the death frame after overkill damage."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.erase_box_vram(0, 0, 20, 8)
+
+    skills_addr = vm.addr("player_skills")
+    changes_addr = vm.addr("hud_changes")
+
+    def read_heart_bar(num_hearts: int) -> bytes:
+        return b"".join(vm.read_bytes(vm.cpc_vram_addr(0, y), num_hearts * 2) for y in range(8))
+
+    def reference_heart_bar(life: int, max_life: int) -> bytes:
+        ref = TradAmsVM()
+        ref.call("init_mask_lut_asm")
+        ref.call("initialize_player_asm")
+        ref.call("initialize_player_hud_asm")
+        ref.erase_box_vram(0, 0, 20, 8)
+        ref.write_u8(ref.addr("player_skills") + 2, life)
+        ref.write_u8(ref.addr("player_skills") + 3, max_life)
+        ref.write_u8(ref.addr("hud_changes"), 1)
+        ref.call("draw_player_life_hud", hl=ref.addr("hud_changes"))
+        return b"".join(ref.read_bytes(ref.cpc_vram_addr(0, y), max_life) for y in range(8))
+
+    # Start with 3 heart containers (max_life=6) and 1 HP (half heart)
+    vm.write_u8(skills_addr + 2, 1)
+    vm.write_u8(skills_addr + 3, 6)
+    vm.write_u8(changes_addr, 1)
+    vm.call("draw_player_life_hud", hl=changes_addr)
+    assert read_heart_bar(3) == reference_heart_bar(1, 6)
+
+    # Take overkill damage (-2) -> player_life clamps to 0 and HUD draws all empty hearts
+    vm.call("player_add_skills_values_asm", a=2, e=0xFE)
+    assert vm.read_u8(vm.addr("player_life")) == 0
+    vm.call("draw_player_life_hud", hl=changes_addr)
+    assert vm.read_u8(vm.addr("hud_last_life")) == 0
+    empty_hearts = reference_heart_bar(0, 6)
+    full_hearts = reference_heart_bar(6, 6)
+    assert empty_hearts != full_hearts
+    assert read_heart_bar(3) == empty_hearts
+
+
+

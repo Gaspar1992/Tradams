@@ -16,7 +16,6 @@
 
 .include "src/entities/enemy_constants.inc"
 
-.globl all_defined_enemies
 .globl all_enemy_position
 .globl ensure_active_enemies_asm
 .globl active_enemy_count
@@ -30,8 +29,6 @@
 .globl get_indexed_ptr_asm
 .globl revert_entity_pos_asm
 
-_pec_y1: .db #0
-_pec_y2: .db #0
 _aabb_y1: .db #0
 _aabb_y2: .db #0
 .globl simple_loop_inc_hl
@@ -334,7 +331,13 @@ player_enemies_collision_asm::
 	ld a , (hl)							;;  A = Value
 	or a 								;; Active Flags
 	ret nz 								;; Return if Cooldown != 0
-	;; Precompute player AABB: [D=px, E=px+pw, _pec_y1=py, _pec_y2=py+ph]
+	call ensure_active_enemies_asm
+	ret z
+	ld a  , (active_enemy_mask)
+	or a
+	ret z
+	ld b  , a							;; B = active_enemy_mask (non-zero)
+	;; Precompute player AABB: [D=px, E=px+pw, _aabb_y1=py, _aabb_y2=py+ph]
 	ld hl , #player_position
 	ld d  , (hl)
 	inc hl
@@ -344,43 +347,40 @@ player_enemies_collision_asm::
 	inc hl
 	inc hl
 	ld a  , (hl)
-	ld (_pec_y1) , a
+	ld (_aabb_y1) , a
 	inc hl
 	add (hl)
-	ld (_pec_y2) , a
+	ld (_aabb_y2) , a
 
-	ld ix , #all_defined_enemies
+	ld c  , #0							;; C = current slot index (0..7)
 	ld hl , #all_enemy_position
-	ld bc , #(max_enemies_by_room << 8) | 0
-_loop_player_enemies_collision:
-	ld a  , 0(ix)
-	or a
-	jr z  , _pec_skip_0
+	srl b								;; Carry = slot 0 active, B = higher slots
+	jr nc , _pec_skip_0
+_pec_check:
 	;; Fast inline AABB reject before archetype/intangibility calls
+	;; X overlap: ex < E && ex+ew > D
 	ld a  , (hl)
 	cp e
 	jr nc , _pec_skip_0
-	inc hl
+	inc hl								;; HL -> ew (+1)
 	add (hl)
 	cp d
 	jr c  , _pec_skip_1
 	jr z  , _pec_skip_1
-	inc hl
-	inc hl
-	ld a  , (_pec_y2)
+	;; Y overlap: _aabb_y2 > ey && ey+eh > _aabb_y1
+	inc hl								;; HL -> elx (+2)
+	inc hl								;; HL -> ey (+3)
+	ld a  , (_aabb_y2)
 	cp (hl)
 	jr c  , _pec_skip_3
 	jr z  , _pec_skip_3
-	ld a  , (hl)
-	inc hl
-	add (hl)
-	push hl
-	ld hl , #_pec_y1
-	cp (hl)
-	pop hl
-	jr c  , _pec_skip_4
-	jr z  , _pec_skip_4
-	jp _pec_on_hit
+	ld a  , (_aabb_y1)
+	sub (hl)							;; Carry iff py1 < ey => ey + eh > py1
+	inc hl								;; HL -> eh (+4), preserves Carry
+	jr c  , _pec_on_hit
+	cp (hl)								;; Carry iff (py1 - ey) < eh => ey + eh > py1
+	jr nc , _pec_skip_4
+	jr _pec_on_hit
 _pec_skip_0:
 	inc hl
 _pec_skip_1:
@@ -391,14 +391,11 @@ _pec_skip_3:
 _pec_skip_4:
 	inc hl
 	inc hl
-_pec_advance_ix:
-	push de
-	ld de , #defined_enemy_params
-	add ix , de
-	pop de
-	inc c
-	dec b
-	jp nz , _loop_player_enemies_collision
+_pec_advance:
+	inc c								;; Next slot index
+	srl b								;; Carry = next slot active, Z = (remaining B == 0)
+	jr c  , _pec_check
+	jr nz , _pec_skip_0
 ret
 
 _pec_on_hit:
@@ -406,10 +403,8 @@ _pec_on_hit:
 	inc hl
 	inc hl
 	push hl
-	push ix
 	push bc
-	push ix
-	pop hl
+	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC)
 	push bc
 	push hl
 	ld a  , c
@@ -504,7 +499,6 @@ _next_PE_collision:
 	pop bc
 _pec_hit_cleanup:
 	pop bc
-	pop ix
 	pop hl
 	ld a  , (player_damage_cooldown)
 	or a
@@ -518,7 +512,7 @@ _pec_hit_cleanup:
 	add (hl)
 	ld e  , a
 	pop hl
-	jp _pec_advance_ix
+	jp _pec_advance
 
 ;;===============================================================================
 ;; FUNCTION MINE_CHECK_ENEMY_CONTACT_ASM

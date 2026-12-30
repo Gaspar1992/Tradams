@@ -738,9 +738,7 @@ const latest = allReleases[0];
       padding: 0 14px;
       border-radius: 999px;
       border: 1px solid rgba(56, 229, 77, 0.55);
-      background: rgba(5, 10, 7, 0.78);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      background: rgba(5, 10, 7, 0.88);
       color: var(--accent);
       font: inherit;
       font-size: 0.76rem;
@@ -2359,7 +2357,6 @@ const latest = allReleases[0];
     } from '../utils/emulatorBoot';
     import {
       captureWebGLScreenshot,
-      withPreservedWebGLDrawingBuffer,
     } from '../utils/screenshotCapture';
     import {
       LOCALE_CHANGE_EVENT,
@@ -2374,7 +2371,7 @@ const latest = allReleases[0];
       app?: { gl?: WebGLRenderingContext | WebGL2RenderingContext | null };
       audioContext?: AudioContext;
       port?: MessagePort;
-      render?: () => void;
+      render?: (...args: unknown[]) => unknown;
       initAudio?: () => void;
     }
 
@@ -2543,6 +2540,7 @@ const latest = allReleases[0];
     const screenshotToastTextEl = document.getElementById('screenshot-toast-text') as HTMLElement | null;
     let screenshotToastTimer: number | undefined;
     let isCapturingScreenshot = false;
+    let activeScreenshotAbortController: AbortController | null = null;
     let pauseReleaseTimer: number | undefined;
     let lastFullscreenState = Boolean(document.fullscreenElement);
 
@@ -3568,7 +3566,15 @@ const latest = allReleases[0];
     });
 
     function teardownEmulator() {
+      if (activeScreenshotAbortController) {
+        activeScreenshotAbortController.abort();
+        activeScreenshotAbortController = null;
+      }
       clearAutoPauseState();
+      if (pauseReleaseTimer !== undefined) {
+        window.clearTimeout(pauseReleaseTimer);
+        pauseReleaseTimer = undefined;
+      }
       setSessionActive(false);
       stopObservingScreen();
       stopGamepadLoop();
@@ -3636,6 +3642,9 @@ const latest = allReleases[0];
 
       activeController = null;
       activeSession = null;
+      if (emulatorState !== 'booting') {
+        emulatorState = 'idle';
+      }
     }
 
     function createAlertIcon(): SVGSVGElement {
@@ -3983,6 +3992,7 @@ const latest = allReleases[0];
     ): Promise<boolean> {
       if (!screenEl || isBooting) return false;
       const { allowScriptReload = false, onMilestone } = options;
+      const bootGeneration = activeBootGeneration;
 
       isBooting = true;
       setBootControlsBusy(true);
@@ -3996,6 +4006,7 @@ const latest = allReleases[0];
         if (typeof getRvmPlayer() !== 'function' && allowScriptReload) {
           announce(tr('recovery.retryingRvmAnnounce'));
           await ensureRvmPlayerLoaded();
+          if (bootGeneration !== activeBootGeneration) return false;
         }
 
         const rvmPlayer = getRvmPlayer();
@@ -4009,6 +4020,7 @@ const latest = allReleases[0];
 
         onMilestone?.('disk');
         const diskCheck = await validateDiskImage(dskUrl);
+        if (bootGeneration !== activeBootGeneration) return false;
         if (!diskCheck.ok) {
           renderRecoveryPanel({
             stage: 'disk',
@@ -4022,7 +4034,7 @@ const latest = allReleases[0];
           activeRecovery = null;
           displayPreferenceAppliedForSession = false;
           try {
-            withPreservedWebGLDrawingBuffer(() => launchRvmSession(rvmPlayer, diskCheck.diskUrl));
+            launchRvmSession(rvmPlayer, diskCheck.diskUrl);
           } catch (blobErr) {
             if (!diskCheck.isBlobUrl) {
               throw blobErr;
@@ -4030,7 +4042,7 @@ const latest = allReleases[0];
             // Fall back to the original disk URL if RVMPlayer rejects a blob: URL.
             teardownEmulator();
             diskBlobCache.invalidate(dskUrl);
-            withPreservedWebGLDrawingBuffer(() => launchRvmSession(rvmPlayer, dskUrl));
+            launchRvmSession(rvmPlayer, dskUrl);
           }
         } catch {
           teardownEmulator();
@@ -4145,6 +4157,7 @@ const latest = allReleases[0];
     }
 
     let swOfflineReady = Boolean(window.__tradamsSwReady);
+    let offlineIndicatorInitialized = false;
 
     function syncOfflineIndicator() {
       if (!launchOfflinePillEl || !launchOfflineTextEl) return;
@@ -4162,6 +4175,8 @@ const latest = allReleases[0];
 
     function initOfflineIndicator() {
       syncOfflineIndicator();
+      if (offlineIndicatorInitialized) return;
+      offlineIndicatorInitialized = true;
 
       window.addEventListener(SW_READY_EVENT, () => {
         swOfflineReady = true;
@@ -4200,6 +4215,23 @@ const latest = allReleases[0];
       setLaunchOverlayVisible(true);
       if (launchIdleEl) launchIdleEl.hidden = false;
       if (launchBootEl) launchBootEl.hidden = true;
+    }
+
+    function resetStageToIdle() {
+      clearBootTimers();
+      clearAutoPauseState();
+      cancelTierRestore();
+      activeBootPhaseKey = null;
+      pendingCanvasFocus = false;
+      activeRecovery = null;
+      if (screenEl) {
+        screenEl.innerHTML = '';
+      }
+      if (launchFooterTextEl) {
+        launchFooterTextEl.textContent = tr('launch.footerReady');
+      }
+      initStage();
+      syncTierProgressionUi();
     }
 
     launchBtnEl?.addEventListener('click', () => {
@@ -4268,16 +4300,23 @@ const latest = allReleases[0];
       }
     });
 
+    const syntheticEvents = new WeakSet<Event>();
+
+    function dispatchEmulatorKey(type: 'keydown' | 'keyup', targetSpec: EmulatorKeySpec) {
+      const event = createSyntheticKeyboardEvent(type, targetSpec);
+      syntheticEvents.add(event);
+      resolveEmulatorDispatchTarget(screenEl, window).dispatchEvent(event);
+    }
+
     btnPause?.addEventListener('click', () => {
       focusEmulatorCanvas();
-      const target = resolveEmulatorDispatchTarget(screenEl, window);
       if (pauseReleaseTimer !== undefined) {
         window.clearTimeout(pauseReleaseTimer);
       }
-      target.dispatchEvent(createSyntheticKeyboardEvent('keydown', CPC_KEYS.p));
+      dispatchEmulatorKey('keydown', CPC_KEYS.p);
       pauseReleaseTimer = window.setTimeout(() => {
         pauseReleaseTimer = undefined;
-        target.dispatchEvent(createSyntheticKeyboardEvent('keyup', CPC_KEYS.p));
+        dispatchEmulatorKey('keyup', CPC_KEYS.p);
       }, 100);
       announce(tr('emu.pauseToggledAnnounce'));
     });
@@ -4399,11 +4438,17 @@ const latest = allReleases[0];
       }
 
       isCapturingScreenshot = true;
+      const abortController = new AbortController();
+      activeScreenshotAbortController = abortController;
       try {
         const result = await captureWebGLScreenshot({
           canvas,
           controller: activeController,
+          signal: abortController.signal,
         });
+        if (abortController.signal.aborted) {
+          return;
+        }
         if (result.ok) {
           const msg = result.copiedToClipboard
             ? tr('screenshot.savedClipboard', { filename: result.filename })
@@ -4416,6 +4461,9 @@ const latest = allReleases[0];
           announce(msg);
         }
       } finally {
+        if (activeScreenshotAbortController === abortController) {
+          activeScreenshotAbortController = null;
+        }
         isCapturingScreenshot = false;
         focusEmulatorCanvas();
       }
@@ -4427,12 +4475,21 @@ const latest = allReleases[0];
 
     window.addEventListener('pagehide', () => {
       teardownEmulator();
+      cancelTierRestore();
+      releaseAllSyntheticKeys();
+      clearBootTimers();
+      activeBootGeneration += 1;
+      activeBootPhaseKey = null;
+      emulatorState = 'idle';
       diskBlobCache.invalidate();
+    });
+
+    window.addEventListener('pageshow', (event) => {
+      if (!event.persisted) return;
+      resetStageToIdle();
     });
     syncFullscreenState();
     syncCrtUi(displayConfig.crtEnabled);
-
-    const syntheticEvents = new WeakSet<Event>();
 
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
     const touchToggleBtn = document.getElementById('btn-touch-controls');
@@ -4509,12 +4566,6 @@ const latest = allReleases[0];
     const nextGamepadActions = new Set<ActionId>();
     let gamepadRafId: number | null = null;
     let gpCapturePrevButtons: boolean[] = [];
-
-    function dispatchEmulatorKey(type: 'keydown' | 'keyup', targetSpec: EmulatorKeySpec) {
-      const event = createSyntheticKeyboardEvent(type, targetSpec);
-      syntheticEvents.add(event);
-      resolveEmulatorDispatchTarget(screenEl, window).dispatchEvent(event);
-    }
 
     function releaseAllSyntheticKeys() {
       for (const actionId of heldKeyboardActions.values()) {
@@ -4836,7 +4887,7 @@ const latest = allReleases[0];
     let lastFocusedBeforeGuide: HTMLElement | null = null;
     let activeGuideTab: 'items' | 'bosses' | 'hud' = 'items';
 
-    bindGuideFilterController({
+    const guideFilterController = bindGuideFilterController({
       searchInput: guideSearchInput,
       filterChips: guideFilterChips,
       itemCards: guideItemCards,
@@ -4844,7 +4895,9 @@ const latest = allReleases[0];
       emptyStateEl: guideEmptyEl,
       resetBtn: guideResetBtn,
       chipDatasetKey: 'guideFilter',
+      formatStatus: (visible, total) => tr('guide.resultsStatus', { visible, total }),
     });
+    guideFilterController.applyFilters();
 
     function switchGuideTab(nextTab: 'items' | 'bosses' | 'hud', focusTab = false) {
       activeGuideTab = nextTab;
@@ -5261,11 +5314,14 @@ const latest = allReleases[0];
 
         if (e.key === 'Tab') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const fullscreenEl = document.fullscreenElement;
+        const isEmulatorFullscreen =
+          fullscreenEl != null && (fullscreenEl === stageEl || fullscreenEl === screenEl);
         if (
           e.key === 'F12' &&
           !e.shiftKey &&
           !restartDialog?.open &&
-          (isEmulatorStageFocused(e.target) || document.fullscreenElement === screenEl)
+          (isEmulatorStageFocused(e.target) || isEmulatorFullscreen)
         ) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -5649,7 +5705,7 @@ const latest = allReleases[0];
       syncFullscreenState();
       syncCrtUi(displayConfig.crtEnabled);
       syncOfflineIndicator();
-      applyGuideFilters();
+      guideFilterController.applyFilters();
       syncGuidePauseIndicator();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
@@ -5681,14 +5737,6 @@ const latest = allReleases[0];
         requestAutoPause('focus');
       }
       syncTierProgressionUi();
-    });
-
-    window.addEventListener('pagehide', () => {
-      cancelTierRestore();
-      releaseAllSyntheticKeys();
-      if (config.autoPauseOnBlur) {
-        requestAutoPause('focus');
-      }
     });
 
     window.addEventListener('focus', () => {

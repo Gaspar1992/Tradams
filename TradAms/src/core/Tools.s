@@ -780,23 +780,23 @@ draw_solid_box_at_asm::
     ld e  , a                   ;; E = color
     ld a  , c                   ;; A = width
     cp #1
-    jp z  , _dsb_w1
+    jr z  , _dsb_w1
     cp #2
     jp z  , _dsb_w2
-    cp #65
+    cp #39
     jp nc , _dsb_wide
-    ld a  , #128
+    ld a  , #76
     sub c
-    sub c                       ;; A = (64 - width) * 2 (0..126)
+    sub c                       ;; A = (38 - width) * 2 (0..70)
     ld (_dsb_jr_off) , a
     ld c  , e                   ;; C = color
     ld d  , h                   ;; DE = HL (row start)
     ld e  , l
 _dsb_row:
-    .db #0x18                   ;; jr +rel8 (skips 64 - width pairs)
+    .db #0x18                   ;; jr +rel8 (skips 38 - width pairs)
 _dsb_jr_off:
     .db #0x00
-    .rept 64
+    .rept 38
     ld (hl) , c
     inc hl
     .endm
@@ -807,7 +807,7 @@ _dsb_jr_off:
     ld d  , a
     ld h  , a
     ld l  , e
-    jp nc , _dsb_row
+    jr nc , _dsb_row
     ld a  , e
     add #0x50
     ld e  , a
@@ -816,7 +816,7 @@ _dsb_jr_off:
     adc #0xC0
     ld d  , a
     ld h  , a
-    jp _dsb_row
+    jr _dsb_row
 _dsb_w1:
     ld (hl) , e
     dec b

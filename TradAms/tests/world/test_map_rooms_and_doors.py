@@ -662,6 +662,72 @@ def test_locked_door_denial_banner_sfx_debounce_and_room_entry_reset(vm: TradAms
     assert vm.read_u8(vm.addr("shop_deny_cd")) == 0
 
 
+@pytest.mark.parametrize(
+    ("door_idx", "loop_b", "door_pos_sym", "open_bit", "initial_doors"),
+    [
+        (0, 4, "left_door_position", 0x01, [0, 1, 0, 1]),
+        (1, 3, "right_door_position", 0x02, [1, 0, 1, 0]),
+        (2, 2, "up_door_position", 0x04, [1, 0, 0, 1]),
+    ],
+    ids=["left", "right", "up"],
+)
+def test_locked_door_key_unlock_preserves_hl_and_isolates_collided_door(
+    vm: TradAmsVM,
+    door_idx: int,
+    loop_b: int,
+    door_pos_sym: str,
+    open_bit: int,
+    initial_doors: list[int],
+) -> None:
+    """Verify unlocking LEFT/RIGHT/UP doors preserves HL/BC and does not corrupt remaining door iterations."""
+    # Direct check_door_changes contract: preserves HL and BC on the unlock path
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("player_bag") + 1, 2)
+    vm.write_bytes(vm.addr("EXISTING_DOORS"), initial_doors)
+    vm.write_u8(vm.addr("actual_room") + 1, 0xF0)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+    expected_hl = vm.addr("entity_doors_asm") + (door_idx + 1) * 2
+    expected_bc = (loop_b << 8) | 0x5A
+    vm.call(
+        "check_door_changes",
+        ix=vm.addr("EXISTING_DOORS") + door_idx,
+        bc=expected_bc,
+        hl=expected_hl,
+    )
+    assert vm.cpu.hl == expected_hl
+    assert vm.cpu.bc == expected_bc
+    assert vm.read_u8(vm.addr("player_bag") + 1) == 1
+    assert vm.read_u8(vm.addr("actual_room") + 1) == (0xF0 | open_bit)
+    assert vm.read_u8(vm.addr("sfx_active")) == 7
+
+    # End-to-end doors_collision_asm with all 4 doors active (mix of locked & open)
+    vm.call("initialize_player_asm")
+    vm.write_u8(vm.addr("player_bag") + 1, 3)
+    vm.write_u8(vm.addr("door_entry_cd"), 0)
+    vm.write_u8(vm.addr("door_deny_cd"), 0)
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x0F)
+    vm.write_u8(vm.addr("change_room"), 0)
+    vm.write_u8(vm.addr("actual_room") + 1, 0xF0)
+    vm.write_bytes(vm.addr("EXISTING_DOORS"), initial_doors)
+    dx = vm.read_u8(vm.addr(door_pos_sym))
+    dy = vm.read_u8(vm.addr(door_pos_sym) + 3)
+    vm.write_entity(vm.addr("player_position"), x=dx, w=4, y=dy, h=16)
+    vm.write_u8(vm.addr("sfx_active"), 0)
+    vm.write_u8(vm.addr("sfx_prio"), 0)
+
+    vm.call("doors_collision_asm")
+
+    expected_doors = list(initial_doors)
+    expected_doors[door_idx] = 1
+    assert list(vm.read_bytes(vm.addr("EXISTING_DOORS"), 4)) == expected_doors
+    assert vm.read_u8(vm.addr("player_bag") + 1) == 2
+    assert vm.read_u8(vm.addr("actual_room") + 1) == (0xF0 | open_bit)
+    assert vm.read_u8(vm.addr("sfx_active")) == 7
+    assert vm.read_u8(vm.addr("change_room")) == 0
+
+
 def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAmsVM) -> None:
     """Verify confirming an unaffordable shop item plays SFX_DENY (10), shows NEED BITS, and debounces 25 ticks."""
     ref = TradAmsVM()

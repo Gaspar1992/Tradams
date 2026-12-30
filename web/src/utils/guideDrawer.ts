@@ -51,6 +51,7 @@ export interface GuideFilterControllerOptions {
   emptyStateEl?: GuideEmptyStateElementLike | null;
   resetBtn?: GuideResetButtonLike | null;
   chipDatasetKey: string;
+  formatStatus?: (visible: number, total: number) => string;
 }
 
 export interface GuideFilterController {
@@ -126,6 +127,7 @@ export function bindGuideFilterController(
     emptyStateEl = null,
     resetBtn = null,
     chipDatasetKey,
+    formatStatus,
   } = options;
   const filterChips = Array.from(options.filterChips);
   const itemCards = Array.from(options.itemCards);
@@ -145,7 +147,9 @@ export function bindGuideFilterController(
     }
 
     if (statusEl) {
-      statusEl.textContent = `Mostrando ${visibleCount} de ${itemCards.length} objetos`;
+      statusEl.textContent = formatStatus
+        ? formatStatus(visibleCount, itemCards.length)
+        : `Mostrando ${visibleCount} de ${itemCards.length} objetos`;
     }
     if (emptyStateEl) {
       emptyStateEl.hidden = visibleCount > 0;

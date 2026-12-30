@@ -143,7 +143,8 @@ CharSet::
     _SMS_KILL_HOPPER:  .db 8  , 15 , 16 , 16 , 5  , 18 , 99                      ;; "HOPPER"
     _SMS_KILL_MOLE:    .db 13 , 15 , 12 , 5  , 99                                ;; "MOLE"
     _SMS_KILL_BULLET:  .db 2  , 21 , 12 , 12 , 5  , 20 , 99                      ;; "BULLET"
-    _SMS_KILL_MINE:    .db 13 , 9  , 14 , 5  , 99                                ;; "MINE"
+    _SMS_KILL_MINE:
+    LBL_MINE:          .db 13 , 9  , 14 , 5  , 99                                ;; "MINE"
     _SMS_KILL_SPIKES:  .db 19 , 16 , 9  , 11 , 5  , 19 , 99                      ;; "SPIKES"
     _SMS_KILLER_COUNT = #15
     _SMS_KILLER_TABLE:
@@ -162,24 +163,56 @@ CharSet::
         .dw _SMS_KILL_BULLET
         .dw _SMS_KILL_MINE
         .dw _SMS_KILL_SPIKES
-    KEY_W:       .db 23 , 99
-    KEY_A:       .db 1  , 99
-    KEY_S:       .db 19 , 99
-    KEY_D:       .db 4  , 99
     KEY_SPACE:   .db 19 , 16 , 1 , 3 , 5 , 99
-    KEY_E:       .db 5  , 99
-    KEY_P:       .db 16 , 99
-    KEY_Q:       .db 17 , 99
     KEY_ESC:     .db 5  , 19 , 3 , 99
     LBL_MOVE:    .db 13 , 15 , 22 , 5 , 99
     LBL_SHOOT:   .db 19 , 8  , 15 , 15 , 20 , 99
-    LBL_MINE:    .db 13 , 9  , 14 , 5 , 99
     LBL_DASH:    .db 4  , 1  , 19 , 8 , 99
     LBL_PAUSE:   .db 16 , 1  , 21 , 19 , 5 , 99
-    KEY_C:       .db 3  , 99
     LBL_CODES:   .db 3  , 15 , 4  , 5  , 19 , 99
-    KEY_M:       .db 13 , 99
     LBL_MUTE:    .db 13 , 21 , 20 , 5  , 99
+    ;; Main menu single-char keycaps: (X, Y, char_idx), inner width = 1
+    _MAIN_MENU_KEYCAPS_1:
+        .db #17 , #114 , #23        ;; W
+        .db #13 , #128 , #1         ;; A
+        .db #17 , #128 , #19        ;; S
+        .db #21 , #128 , #4         ;; D
+        .db #53 , #116 , #5         ;; E
+        .db #53 , #132 , #16        ;; P
+        .db #53 , #148 , #17        ;; Q
+        .db #34 , #156 , #3         ;; C
+        .db #13 , #156 , #13        ;; M
+    _MAIN_MENU_KEYCAPS_1_COUNT = #9
+    ;; Main menu text labels: (X, Y, .dw string_ptr)
+    _MAIN_MENU_TEXTS:
+        .db #initial_main_text_pos_x , #initial_main_text_pos_y
+        .dw Press_any
+        .db #16 , #142
+        .dw LBL_MOVE
+        .db #34 , #142
+        .dw LBL_SHOOT
+        .db #57 , #116
+        .dw LBL_MINE
+        .db #63 , #132
+        .dw LBL_PAUSE
+        .db #57 , #148
+        .dw LBL_DASH
+        .db #38 , #156
+        .dw LBL_CODES
+        .db #17 , #156
+        .dw LBL_MUTE
+        .db #27 , #170
+        .dw LBL_JOY_HINT
+    _MAIN_MENU_TEXTS_COUNT = #9
+    _drs_lbl_buf: .db #0 , #0 , #99
+    ;; Run stats descriptors: (char1, char2, .dw value_ptr), X = 22 + 12*i
+    _RUN_STATS_TABLE:
+        .db #12 , #22               ;; "LV"
+        .dw actual_level
+        .db #18 , #13               ;; "RM"
+        .dw run_rooms_cleared
+        .db #9  , #20               ;; "IT"
+        .dw run_items_collected
                  ;;   J    O    Y   _   F   1    _   F   2    _   M    I   N    E   _   _   H   O    L    D   _   P    A   U    S    E   FN
     LBL_JOY_HINT: .db 10 , 15 , 25 , 0 , 6 , 28 , 0 , 6 , 29 , 0 , 13 , 9 , 14 , 5 , 0 , 0 , 8 , 15 , 12 , 4 , 0 , 16 , 1 , 21 , 19 , 5 , 99
     Enter_Code:  .db 5  , 14 , 20 , 5  , 18 , 0  , 3 , 15 , 4 , 5 , 99
@@ -205,8 +238,6 @@ CharSet::
                         ;;   S    E   E   D   _   0    0    FN
     _SMS_SEED_BUF:      .db 19 , 5 , 5 , 4 , 0 , 27 , 27 , 99
 
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSprite_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
 .globl fast_get_screen_ptr_asm
@@ -318,40 +349,17 @@ _ds_space_char:
     pop hl                          ;; Restore sentence pointer
     jp _draw_sentence_loop
 
-;;================================================================
-;; DRAW_LETTER (used by draw_codes_input_asm)
-;; INPUT : HL = LETTER
-;;================================================================
-draw_letter:
-    push hl
-    ld de , #pvideomem
-    ld hl , #Sentences_values
-    ld c , (hl)
-    inc hl
-    ld b , (hl)
-    dec hl
-    ld a , (hl)
-    add #Chars_Width
-    ld (hl) , a
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop hl
-    ld c , #Chars_Width
-    ld b , #Chars_Height
-    jp cpct_drawSprite_asm
-
 ;;======================================================
 ;;  RESET VALUES
 ;;======================================================
 reset_values:
     ld hl , #Sentences_values   ;; Pointer to Sentences Values
-    ld a , #0                   ;; Reset X Pos a initial
-    ld (hl) , a                 ;; HL (X Pos) = A
-    inc hl                      ;; Next Position Y Pos
-    ld a , #0                   ;; A = Y Ini Pos
-    ld (hl) , a                 ;; HL(Y Pos) = A
-    inc hl                      ;; Next Position Num Sentences
-    xor (hl)
+    xor a
+    ld (hl) , a                 ;; X Pos = 0
+    inc hl
+    ld (hl) , a                 ;; Y Pos = 0
+    inc hl
+    ld (hl) , a                 ;; Num Sentences = 0
 ret
 ;;======================================================
 ;;  CLEAR SENTENCE
@@ -389,21 +397,13 @@ _clear_sentence_draw:
 ;;  Output: None
 ;;======================================================
 clear_main_menu_sentences::
-    ld hl , #Sentences_values
-    ld (hl) , #initial_main_text_pos_x
-    inc hl 
-    ld (hl) , #initial_main_text_pos_y
-    inc hl 
-    ld (hl) , #0
+    ld bc , #(initial_main_text_pos_y << 8) | initial_main_text_pos_x
     ld hl , #Press_any
-    call clear_sentence
-    ld c  , #10
-    ld b  , #112
-    ld e  , #62
-    ld d  , #66
+    call _clear_text_at
+    ld bc , #(112 << 8) | 10
+    ld de , #(66 << 8) | 62
     call clear_solid_box_at_asm
-    call reset_values
-ret
+    jp reset_values
 
 ;;======================================================
 ;;  DRAW_KEYCAP_ASM
@@ -415,26 +415,22 @@ draw_keycap_asm::
     push de
     ;; Outer beveled keycap border (pen 3 = 0xFF): (C-1, B-2, E+2, 10)
     dec c
-    dec b
-    dec b
     ld a  , e
     add #2
     ld e  , a
+    push bc
+    push de
+    dec b
+    dec b
     ld d  , #10
     ld a  , #0xFF
     call draw_solid_box_at_asm
     ;; Bottom 3D shadow edge (pen 1 = 0xF0): (C-1, B+8, E+2, 2)
     pop de
     pop bc
-    push bc
-    push de
-    dec c
     ld a  , b
     add #8
     ld b  , a
-    ld a  , e
-    add #2
-    ld e  , a
     ld d  , #2
     ld a  , #0xF0
     call draw_solid_box_at_asm
@@ -451,6 +447,52 @@ draw_keycap_asm::
     jp draw_text_at_asm
 
 ;;======================================================
+;;  _SMS_DRAW_KEYCAP1_TABLE
+;;  Draws a table of 3-byte (X, Y, char_idx) width-1 keycaps.
+;;  Input: HL = table ptr, B = count
+;;======================================================
+_sms_draw_keycap1_table:
+    push bc
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    ld a  , (hl)
+    inc hl
+    ld (_dpm_leg_buf) , a
+    push hl
+    ld e  , #1
+    ld hl , #_dpm_leg_buf
+    call draw_keycap_asm
+    pop hl
+    pop bc
+    djnz _sms_draw_keycap1_table
+ret
+
+;;======================================================
+;;  _SMS_DRAW_TEXT_TABLE
+;;  Draws a table of 4-byte (X, Y, .dw string_ptr) labels.
+;;  Input: HL = table ptr, B = count
+;;======================================================
+_sms_draw_text_table:
+    push bc
+    ld c  , (hl)
+    inc hl
+    ld b  , (hl)
+    inc hl
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    inc hl
+    push hl
+    ex de , hl
+    call draw_text_at_asm
+    pop hl
+    pop bc
+    djnz _sms_draw_text_table
+ret
+
+;;======================================================
 ;;  DRAW_MAIN_SENTECES_MENU
 ;;  Draws the "PRESS ANY KEY" prompt and the WASD / SPACE / E / P / ESC / Q / M / C
 ;;  keycap control legend on the main menu.
@@ -458,104 +500,21 @@ draw_keycap_asm::
 ;;  Output: None
 ;;======================================================
 draw_main_senteces_menu::
-    ld c  , #initial_main_text_pos_x
-    ld b  , #initial_main_text_pos_y
-    ld hl , #Press_any
-    call draw_text_at_asm       ;; Draw Sentences
-    ;; WASD inverted-T cluster + MOVE (centered X=13..68)
-    ld c  , #17
-    ld b  , #114
-    ld e  , #1
-    ld hl , #KEY_W
-    call draw_keycap_asm
-    ld c  , #13
-    ld b  , #128
-    ld e  , #1
-    ld hl , #KEY_A
-    call draw_keycap_asm
-    ld c  , #17
-    ld b  , #128
-    ld e  , #1
-    ld hl , #KEY_S
-    call draw_keycap_asm
-    ld c  , #21
-    ld b  , #128
-    ld e  , #1
-    ld hl , #KEY_D
-    call draw_keycap_asm
-    ld c  , #16
-    ld b  , #142
-    ld hl , #LBL_MOVE
-    call draw_text_at_asm
-    ;; SPACE + SHOOT
-    ld c  , #34
-    ld b  , #128
+    ld hl , #_MAIN_MENU_KEYCAPS_1
+    ld b  , #_MAIN_MENU_KEYCAPS_1_COUNT
+    call _sms_draw_keycap1_table
+    ;; Wide keycaps: SPACE (W=5) and ESC (W=3)
+    ld bc , #(128 << 8) | 34
     ld e  , #5
     ld hl , #KEY_SPACE
     call draw_keycap_asm
-    ld c  , #34
-    ld b  , #142
-    ld hl , #LBL_SHOOT
-    call draw_text_at_asm
-    ;; E + MINE, P / ESC + PAUSE
-    ld c  , #53
-    ld b  , #116
-    ld e  , #1
-    ld hl , #KEY_E
-    call draw_keycap_asm
-    ld c  , #57
-    ld b  , #116
-    ld hl , #LBL_MINE
-    call draw_text_at_asm
-    ld c  , #53
-    ld b  , #132
-    ld e  , #1
-    ld hl , #KEY_P
-    call draw_keycap_asm
-    ld c  , #57
-    ld b  , #132
+    ld bc , #(132 << 8) | 57
     ld e  , #3
     ld hl , #KEY_ESC
     call draw_keycap_asm
-    ld c  , #63
-    ld b  , #132
-    ld hl , #LBL_PAUSE
-    call draw_text_at_asm
-    ;; Q + DASH (right column below ESC)
-    ld c  , #53
-    ld b  , #148
-    ld e  , #1
-    ld hl , #KEY_Q
-    call draw_keycap_asm
-    ld c  , #57
-    ld b  , #148
-    ld hl , #LBL_DASH
-    call draw_text_at_asm
-    ;; C + CODES (centered below)
-    ld c  , #34
-    ld b  , #156
-    ld e  , #1
-    ld hl , #KEY_C
-    call draw_keycap_asm
-    ld c  , #38
-    ld b  , #156
-    ld hl , #LBL_CODES
-    call draw_text_at_asm
-    ;; M + MUTE (left column aligned with C + CODES)
-    ld c  , #13
-    ld b  , #156
-    ld e  , #1
-    ld hl , #KEY_M
-    call draw_keycap_asm
-    ld c  , #17
-    ld b  , #156
-    ld hl , #LBL_MUTE
-    call draw_text_at_asm
-    ;; Joystick 0 chord hint (centered below C + CODES)
-    ld c  , #27
-    ld b  , #170
-    ld hl , #LBL_JOY_HINT
-    jp draw_text_at_asm
+    ld hl , #_MAIN_MENU_TEXTS
+    ld b  , #_MAIN_MENU_TEXTS_COUNT
+    jp _sms_draw_text_table
 
 ;;======================================================
 ;;  DRAW_CODES_SCREEN_ASM
@@ -564,15 +523,18 @@ draw_main_senteces_menu::
 ;;  Output: None
 ;;======================================================
 draw_codes_screen_asm::
-    ld c  , #35
-    ld b  , #76
+    ld bc , #(76 << 8) | 35
     ld hl , #Enter_Code
     call draw_text_at_asm
-    ld c  , #32
-    ld b  , #124
+    ld bc , #(124 << 8) | 32
     ld hl , #Code_Help
     call draw_text_at_asm
     jp reset_values
+
+_codes_input_frame:
+    ;; 2 box specs: X, Y, W, H, Color (outer frame + inner dark face)
+    .db #33 , #92 , #14 , #14 , #0xFF
+    .db #34 , #94 , #12 , #10 , #0x00
 
 ;;======================================================
 ;;  DRAW_CODES_INPUT_ASM
@@ -583,19 +545,9 @@ draw_codes_screen_asm::
 ;;======================================================
 draw_codes_input_asm::
     push hl
-    ;; Outer frame (X=33..46, Y=92..105, pen 3 = 0xFF)
-    ld c  , #33
-    ld b  , #92
-    ld e  , #14
-    ld d  , #14
-    ld a  , #0xFF
-    call draw_solid_box_at_asm
-    ;; Inner dark face (X=34..45, Y=94..103, pen 0 = 0x00)
-    ld c  , #34
-    ld b  , #94
-    ld e  , #12
-    ld d  , #10
-    call clear_solid_box_at_asm
+    ld hl , #_codes_input_frame
+    ld b  , #2
+    call _sms_draw_box_table
     pop hl
     ;; Render 4 centered slots at X = 35, 38, 41, 44
     ld c  , #35
@@ -605,16 +557,11 @@ _dci_slot_loop:
     push bc
     ld a  , (code_input_len)
     cp b
-    jr nz , _dci_inactive_slot
     ld b  , #102
-    ld e  , #1
-    ld d  , #2
+    ld de , #0x0201                 ;; D = H=2, E = W=1 (active cursor)
     ld a  , #0x0F
-    jr _dci_draw_marker
-_dci_inactive_slot:
-    ld b  , #102
-    ld e  , #1
-    ld d  , #1
+    jr z  , _dci_draw_marker
+    dec d                           ;; D = H=1 (inactive slot)
     ld a  , #0xF0
 _dci_draw_marker:
     call draw_solid_box_at_asm
@@ -625,25 +572,12 @@ _dci_draw_marker:
     jr z  , _dci_next_slot
     cp #99
     jr z  , _dci_next_slot
+    ld (_dpm_leg_buf) , a
     push hl
     push bc
-    ld ix , #Sentences_values
-    ld 0(ix) , c
-    ld 1(ix) , #95
-    ld 2(ix) , #0
-    dec a
-    jr z  , _dci_glyph_ready
-    ld b  , a
-    xor a
-_dci_glyph_mul:
-    add #Chars_Height
-    djnz _dci_glyph_mul
-_dci_glyph_ready:
-    ld c  , a
-    ld b  , #0
-    ld hl , #CharSet
-    add hl , bc
-    call draw_letter
+    ld b  , #95                     ;; B = slot Y (C = slot X)
+    ld hl , #_dpm_leg_buf
+    call draw_text_at_asm
     pop bc
     pop hl
 _dci_next_slot:
@@ -670,8 +604,7 @@ draw_codes_status_asm::
     jr z  , _dcs_draw
     ld hl , #Code_Valid
 _dcs_draw:
-    ld c  , #36
-    ld b  , #110
+    ld bc , #(110 << 8) | 36
     call draw_text_at_asm
     jp reset_values
 
@@ -684,6 +617,14 @@ _dcs_draw:
 ;;  Preserves: IX, IY
 ;;======================================================
 draw_text_at_asm::
+    call _set_sentence_cursor
+    jp draw_sentence
+
+_clear_text_at:
+    call _set_sentence_cursor
+    jp clear_sentence
+
+_set_sentence_cursor:
     push hl
     ld hl , #Sentences_values
     ld (hl) , c
@@ -692,7 +633,7 @@ draw_text_at_asm::
     inc hl
     ld (hl) , #0
     pop hl
-    jp draw_sentence
+ret
 
 _pause_draw_line:
     ;; Entry: C = X, B = Y, HL = 99-terminated string ptr
@@ -742,19 +683,15 @@ _pause_minimap_frame:
 ;;  Output: None
 ;;======================================================
 draw_pause_screen::
-    ld c  , #pause_text_pos_x
-    ld b  , #pause_text_pos_y
+    ld bc , #(pause_text_pos_y << 8) | pause_text_pos_x
     ld hl , #Game_Paused
     call _pause_draw_line
     ;; Clear Legend Row 2 (Y=142..147) + Action Strip (Y=148..157) backdrop
-    ld c  , #24
-    ld b  , #142
-    ld e  , #32
-    ld d  , #16
+    ld bc , #(142 << 8) | 24
+    ld de , #0x1020
     call clear_solid_box_at_asm
     call draw_pause_minimap_asm
-    ld c  , #26
-    ld b  , #150
+    ld bc , #(150 << 8) | 26
     ld hl , #Pause_Actions
     jp _pause_draw_line
 
@@ -777,8 +714,7 @@ draw_pause_confirm_asm::
     jr nz , _dpc_draw
     ld hl , #Pause_Confirm_Title
 _dpc_draw:
-    ld c  , #32
-    ld b  , #163
+    ld bc , #(163 << 8) | 32
     jp _pause_draw_line
 
 ;;======================================================
@@ -788,10 +724,8 @@ _dpc_draw:
 ;;  Output: None
 ;;======================================================
 clear_pause_confirm_asm::
-    ld c  , #24
-    ld b  , #160
-    ld e  , #32
-    ld d  , #12
+    ld bc , #(160 << 8) | 24
+    ld de , #0x0C20
     jp clear_solid_box_at_asm
 
 ;;======================================================
@@ -802,17 +736,11 @@ clear_pause_confirm_asm::
 ;;  Output: None
 ;;======================================================
 clear_pause_screen::
-    ld ix , #Sentences_values
-    ld 0(ix) , #pause_text_pos_x
-    ld 1(ix) , #pause_text_pos_y
-    ld 2(ix) , #0
+    ld bc , #(pause_text_pos_y << 8) | pause_text_pos_x
     ld hl , #Game_Paused
-    call clear_sentence
-    call _clear_pause_minimap_box
-    ld c  , #24
-    ld b  , #142
-    ld e  , #32
-    ld d  , #30
+    call _clear_text_at
+    ld bc , #(58 << 8) | 24
+    ld de , #(114 << 8) | 32
     call clear_solid_box_at_asm
     jp reset_values
 
@@ -824,10 +752,8 @@ _dpm_orig_x:  .db #28
 _dpm_orig_y:  .db #74
 
 _clear_pause_minimap_box:
-    ld c  , #24
-    ld b  , #58
-    ld e  , #32
-    ld d  , #84
+    ld bc , #(58 << 8) | 24
+    ld de , #(84 << 8) | 32
     jp clear_solid_box_at_asm
 
 ;;======================================================
@@ -844,21 +770,16 @@ draw_pause_minimap_asm::
     ld b  , #4
     call _sms_draw_box_table
     ;; Header "MAP" + "SEED XX" + resume hint "P ESC" + divider
-    ld c  , #27
-    ld b  , #62
+    ld bc , #(62 << 8) | 27
     ld hl , #Pause_Map_Label
     call draw_text_at_asm
-    ld c  , #35
-    ld b  , #62
+    ld bc , #(62 << 8) | 35
     call _draw_seed_row
-    ld c  , #48
-    ld b  , #62
+    ld bc , #(62 << 8) | 48
     ld hl , #Pause_Resume_Hint
     call draw_text_at_asm
-    ld c  , #25
-    ld b  , #70
-    ld e  , #30
-    ld d  , #1
+    ld bc , #(70 << 8) | 25
+    ld de , #0x011E
     ld a  , #0x0F
     call draw_solid_box_at_asm      ;; Divider line
     call _dpm_draw_legend
@@ -870,12 +791,9 @@ draw_pause_minimap_asm::
     ;; Pass 1: compute bounding box (min/max col & row), skipping non-grid IDs (>= 64)
     ld b  , a
     ld ix , #generated_rooms
-    ld a  , #7
-    ld (_dpm_min_col) , a
-    ld (_dpm_min_row) , a
-    xor a
-    ld (_dpm_max_col) , a
-    ld (_dpm_max_row) , a
+    ld hl , #0x0007                 ;; L = min=7, H = max=0
+    ld (_dpm_min_col) , hl
+    ld (_dpm_min_row) , hl
 _dpm_bbox_loop:
     ld a  , 0(ix)
     cp #64
@@ -883,30 +801,14 @@ _dpm_bbox_loop:
     ld c  , a
     and #7                          ;; col
     ld hl , #_dpm_min_col
-    cp (hl)
-    jr nc , _dpm_not_minc
-    ld (hl) , a
-_dpm_not_minc:
-    ld hl , #_dpm_max_col
-    cp (hl)
-    jr c  , _dpm_not_maxc
-    ld (hl) , a
-_dpm_not_maxc:
+    call _dpm_update_minmax
     ld a  , c
     rrca
     rrca
     rrca
     and #7                          ;; row
-    ld hl , #_dpm_min_row
-    cp (hl)
-    jr nc , _dpm_not_minr
-    ld (hl) , a
-_dpm_not_minr:
-    ld hl , #_dpm_max_row
-    cp (hl)
-    jr c  , _dpm_not_maxr
-    ld (hl) , a
-_dpm_not_maxr:
+    inc hl                          ;; HL = #_dpm_min_row
+    call _dpm_update_minmax
 _dpm_bbox_next:
     ld de , #4
     add ix , de
@@ -915,23 +817,17 @@ _dpm_bbox_next:
     ;; Bail out if no valid grid rooms were found
     ld a  , (_dpm_max_col)
     ld hl , #_dpm_min_col
-    cp (hl)
+    sub (hl)
     ret c
 
     ;; Compute centered origin X = 26 + ((28 - ((max_col - min_col)*3 + 2)) >> 1)
-    ld a  , (_dpm_max_col)
-    ld hl , #_dpm_min_col
-    sub (hl)
     ld c  , a
     add a
     add c
-    add #2                          ;; span_x
+    add #2                          ;; span_x (2..23 <= 28)
     ld c  , a
     ld a  , #28
     sub c
-    jr nc , _dpm_ox_ok
-    xor a
-_dpm_ox_ok:
     srl a
     add #26
     ld (_dpm_orig_x) , a
@@ -953,9 +849,6 @@ _dpm_oy_calc:
     ld c  , a
     ld a  , #64
     sub c
-    jr nc , _dpm_oy_ok
-    xor a
-_dpm_oy_ok:
     srl a
     add #73
 _dpm_oy_store:
@@ -1022,6 +915,18 @@ _dpm_next:
     djnz _dpm_loop
 ret
 
+_dpm_update_minmax:
+    ;; Entry: A = value, HL = &min (HL+1 = &max). Advances HL to &max.
+    cp (hl)
+    jr nc , _dpm_umm_max
+    ld (hl) , a
+_dpm_umm_max:
+    inc hl
+    cp (hl)
+    ret c
+    ld (hl) , a
+ret
+
 _dpm_pick_style:
     ;; Entry: C = room_id (0..63), IX = room descriptor
     ;; Output: H = outer fill byte, L = inner center byte (preserves DE, IX)
@@ -1069,7 +974,8 @@ ret
 _dpm_draw_corridors:
     ;; Entry: D = cell X, E = cell Y, IX = room descriptor
     ;; Checks all 4 door existence bits (7=DOWN, 6=UP, 5=RIGHT, 4=LEFT) in 1(ix).
-    bit 5 , 1(ix)                   ;; RIGHT door exists?
+    ld h  , 1(ix)
+    bit 5 , h                       ;; RIGHT door exists?
     jr z  , _dpm_chk_left
     ld a  , d
     cp #53
@@ -1077,7 +983,7 @@ _dpm_draw_corridors:
     add #2
     call _dpm_htick
 _dpm_chk_left:
-    bit 4 , 1(ix)                   ;; LEFT door exists?
+    bit 4 , h                       ;; LEFT door exists?
     jr z  , _dpm_chk_down
     ld a  , d
     cp #26
@@ -1085,7 +991,7 @@ _dpm_chk_left:
     dec a
     call _dpm_htick
 _dpm_chk_down:
-    bit 7 , 1(ix)                   ;; DOWN door exists?
+    bit 7 , h                       ;; DOWN door exists?
     jr z  , _dpm_chk_up
     ld a  , e
     cp #126
@@ -1093,21 +999,23 @@ _dpm_chk_down:
     add #5
     call _dpm_vtick
 _dpm_chk_up:
-    bit 6 , 1(ix)                   ;; UP door exists?
+    bit 6 , h                       ;; UP door exists?
     ret z
     ld a  , e
     cp #74
     ret c                           ;; stay below divider line (Y>70)
     sub #3
 _dpm_vtick:
-    ;; Entry: A = Y, D = cell X (preserves DE)
+    ;; Entry: A = Y, D = cell X (preserves DE, H)
+    push hl
     push de
     ld c  , d
     ld b  , a
     ld de , #0x0301                 ;; D = H=3, E = W=1
     jr _dpm_tick_go
 _dpm_htick:
-    ;; Entry: A = X, E = cell Y (preserves DE)
+    ;; Entry: A = X, E = cell Y (preserves DE, H)
+    push hl
     push de
     ld c  , a
     ld a  , e
@@ -1118,6 +1026,7 @@ _dpm_tick_go:
     ld a  , #0x0F                   ;; pen 1
     call draw_solid_box_at_asm
     pop de
+    pop hl
 ret
 
 _dpm_draw_legend:
@@ -1126,8 +1035,7 @@ _dpm_draw_legend:
     ld b  , #_DPM_LEGEND_COUNT
     ld d  , #133
     call _dpm_draw_legend_row
-    ;; Row 2 below frame (Y=142..147, swatch Y=143..146)
-    ld hl , #_DPM_LEGEND_ROW2
+    ;; Row 2 below frame (Y=142..147, swatch Y=143..146); HL already at _DPM_LEGEND_ROW2
     ld b  , #_DPM_LEGEND_ROW2_COUNT
     ld d  , #142
 _dpm_draw_legend_row:
@@ -1146,8 +1054,7 @@ _dpm_leg_loop:
     push de                         ;; save D = label Y, E = char_idx
     ld b  , d
     inc b                           ;; swatch Y = label Y + 1
-    ld e  , #1
-    ld d  , #4
+    ld de , #0x0401
     call draw_solid_box_at_asm
     pop de                          ;; restore D = label Y, E = char_idx
     pop bc                          ;; restore C = swatch X
@@ -1174,8 +1081,7 @@ ret
 ;;  Output: None
 ;;======================================================
 draw_game_over_screen::
-    ld c  , #gameover_text_pos_x
-    ld b  , #gameover_text_pos_y
+    ld bc , #(gameover_text_pos_y << 8) | gameover_text_pos_x
     ld hl , #Game_Over
     call draw_text_at_asm
     ld a  , (last_damage_source)
@@ -1214,15 +1120,7 @@ _dgo_len_done:
     call draw_sentence
 _dgo_stats:
     ld a  , #98
-    call _draw_run_stats_row
-    ld c  , #36
-    ld b  , #106
-    call _draw_seed_row
-    ld c  , #gameover_sub_pos_x
-    ld b  , #114
-    ld hl , #Game_Over_Prompt
-    call draw_text_at_asm
-    jp reset_values
+    jr _draw_end_screen_footer
 
 ;;======================================================
 ;;  DRAW_VICTORY_SCREEN
@@ -1239,14 +1137,12 @@ draw_victory_screen::
     jr c  , _dvs_title
     ld hl , #System_Free
 _dvs_title:
-    ld c  , #34
-    ld b  , #78
+    ld bc , #(78 << 8) | 34
     call draw_text_at_asm
     ld a  , (tier_just_unlocked)
     or a
     jr z  , _dvs_stats
-    ld c  , #gameover_sub_pos_x
-    ld b  , #92
+    ld bc , #(92 << 8) | gameover_sub_pos_x
     ld hl , #Tier_Unlocked
     call draw_text_at_asm
     ld a  , (max_unlocked_tier)
@@ -1264,59 +1160,70 @@ _dvs_title:
     ld de , #_dvs_code_buf + 5
     ld bc , #4
     ldir
-    ld c  , #35
-    ld b  , #100
+    ld bc , #(100 << 8) | 35
     ld hl , #_dvs_code_buf
     call draw_text_at_asm
 _dvs_stats:
     ld a  , #106
+_draw_end_screen_footer:
+    ;; Entry: A = stats row Y (draws stats at Y, seed at Y+8, prompt at Y+16)
+    push af
     call _draw_run_stats_row
+    pop af
+    add #8
+    push af
+    ld b  , a
     ld c  , #36
-    ld b  , #114
     call _draw_seed_row
+    pop af
+    add #8
+    ld b  , a
     ld c  , #gameover_sub_pos_x
-    ld b  , #122
     ld hl , #Game_Over_Prompt
     call draw_text_at_asm
     jp reset_values
 
-_SMS_LBL_LV: .db #12, #22, #99       ;; "LV"
-_SMS_LBL_RM: .db #18, #13, #99       ;; "RM"
-_SMS_LBL_IT: .db #9,  #20, #99       ;; "IT"
-
 ;; Input: A = Y coordinate | Draws "LV xx RM xx IT xx" centered (X=22..56)
 _draw_run_stats_row:
-    ld b  , a
+    ld b  , a                       ;; B = Y coordinate
+    ld c  , #22                     ;; C = X coordinate (22, 34, 46)
+    ld hl , #_RUN_STATS_TABLE
+    ld a  , #3
+_drs_loop:
+    push af
     push bc
-    ld c  , #22
-    ld hl , #_SMS_LBL_LV
-    call _drs_lbl
-    ld c  , #27
-    ld hl , #actual_level
-    call _drs_num
-    pop bc
+    ld a  , (hl)
+    ld (_drs_lbl_buf) , a
+    inc hl
+    ld a  , (hl)
+    ld (_drs_lbl_buf + 1) , a
+    inc hl
+    ld e  , (hl)
+    inc hl
+    ld d  , (hl)
+    inc hl
+    push hl
+    push de
     push bc
-    ld c  , #34
-    ld hl , #_SMS_LBL_RM
-    call _drs_lbl
-    ld c  , #39
-    ld hl , #run_rooms_cleared
-    call _drs_num
+    ld hl , #_drs_lbl_buf
+    call draw_text_at_asm
     pop bc
-    ld c  , #46
-    ld hl , #_SMS_LBL_IT
-    call _drs_lbl
-    ld c  , #51
-    ld hl , #run_items_collected
-_drs_num:
+    ld a  , c
+    add #5
+    ld c  , a
+    pop hl
     push bc
     call int_to_string_asm
     pop bc
-    jp draw_text_at_asm
-_drs_lbl:
-    push bc
     call draw_text_at_asm
+    pop hl
     pop bc
+    ld a  , c
+    add #12
+    ld c  , a
+    pop af
+    dec a
+    jr nz , _drs_loop
 ret
 
 ;; Input: C = X coordinate, B = Y coordinate | Draws "SEED XX" from run_seed
@@ -1353,8 +1260,7 @@ _ntc_alpha:
 ;;  Output: None
 ;;======================================================
 draw_level_screen::
-    ld c  , #level_text_pos_x
-    ld b  , #level_text_pos_y
+    ld bc , #(level_text_pos_y << 8) | level_text_pos_x
     ld hl , #Level_Text
     call draw_text_at_asm
     ld hl , #actual_level
