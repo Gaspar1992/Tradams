@@ -1246,6 +1246,59 @@ def _blast_locked_right_door(vm: TradAmsVM) -> None:
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
 
 
+@pytest.mark.parametrize(
+    ("dx", "dy", "expected_hit"),
+    [
+        (13, 0, True),
+        (-13, 0, True),
+        (14, 0, False),
+        (-14, 0, False),
+        (0, 25, True),
+        (0, -25, True),
+        (0, 26, False),
+        (0, -26, False),
+        (13, 25, True),
+        (-13, -25, True),
+        (13, 26, False),
+        (14, 25, False),
+    ],
+)
+def test_blast_locked_door_range_boundaries(
+    vm: TradAmsVM, dx: int, dy: int, expected_hit: bool
+) -> None:
+    """Verify locked-door blast proximity enforces strict |dx| < 14 and |dy| < 26 bounds."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 2)
+    vm.write_bytes(vm.addr("generated_rooms"), [10, 0x20, 10, 1, 11, 0x11, 6, 0])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0x20, 10, 1])
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("draw_connection_room")
+    assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 0  # RIGHT door locked
+
+    dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT (x=76, y=88)
+    door_x = vm.read_u8(dp_addr)
+    door_y = vm.read_u8(dp_addr + 1)
+    mine_ent = 0x9000
+    vm.write_entity(mine_ent, x=door_x + dx, w=4, y=door_y + dy, h=12)
+    vm.call("try_blast_locked_doors_asm", iy=mine_ent)
+
+    if expected_hit:
+        assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 1
+        assert (vm.read_u8(vm.addr("actual_room") + 1) & 0x02) != 0
+        assert vm.read_u8(vm.addr("breached_room_id")) == 11
+    else:
+        assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 0
+        assert (vm.read_u8(vm.addr("actual_room") + 1) & 0x02) == 0
+        assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+
+
 def test_breach_ambush_scoped_to_target_room_only(vm: TradAmsVM) -> None:
     """Verify blasting a locked door triggers the ambush only once when entering that breached room."""
     vm.call("initialize_player_asm")
