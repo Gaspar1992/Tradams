@@ -3,7 +3,6 @@
 .include "src/constants.inc"
 
 .globl clean_last_position_entity
-.globl collision_entities_asm
 .globl move_entity_asm
 .globl TradamsMina_0
 .globl player_position
@@ -598,12 +597,12 @@ _loop_find_pm:
 _pm_slot_found:
     push hl
     pop ix
-    ld hl , #player_mine_dirty_mask
+    ld hl , #player_mines_active
+    inc (hl)
+    inc hl
     ld a  , (hl)
     or c
     ld (hl) , a
-    ld hl , #player_mines_active
-    inc (hl)
     ld iy , #player_position
     ld 0(ix) , #1
     ;; Fuse = 125 ticks (2.5s at 50Hz); player mine stays solidly visible until detonation
@@ -1244,17 +1243,17 @@ _mbod_y2_ok:
 render_blast_fx_boxes:
     ld hl , #blast_fx_x
     ld c  , (hl)
-    ld hl , #blast_fx_y
+    inc hl
     ld b  , (hl)
 ;; Input: C = base_x, B = base_y, A = fill_byte (#0x00, #0xF2, #0xFF)
 ;; Preserves: IX, IY
 render_mine_octagon_asm:
-    ld hl , #oct_color
-    ld (hl) , a
     ld hl , #oct_base_x
     ld (hl) , c
-    ld hl , #oct_base_y
+    inc hl
     ld (hl) , b
+    inc hl
+    ld (hl) , a
     ld b  , #MINE_OCT_COUNT
     ld hl , #mine_oct_segments
 _loop_oct_seg:
@@ -1269,8 +1268,7 @@ _loop_oct_seg:
     inc hl
     push hl
     ;; Clip X (d = seg_x, c = w) against [Min_screen_W, Max_screen_W)
-    ld hl , #oct_base_x
-    ld a  , (hl)
+    ld a  , (oct_base_x)
     add d
     ld d  , a
     bit 7 , a
@@ -1304,8 +1302,7 @@ _oct_x_clip_r:
     ld c  , a
 _oct_x_ok:
     ;; Clip Y (e = seg_y, b = h) against [Min_screen_H, Max_screen_H)
-    ld hl , #oct_base_y
-    ld a  , (hl)
+    ld a  , (oct_base_y)
     add e
     ld e  , a
     cp #Min_screen_H
@@ -1341,8 +1338,7 @@ _oct_y_ok:
     call fast_get_screen_ptr_asm
     ex de , hl
     pop bc
-    ld hl , #oct_color
-    ld a  , (hl)
+    ld a  , (oct_color)
     or a
     jr z  , _oct_erase_seg
     call draw_merged_box_asm
@@ -1363,89 +1359,119 @@ ret
 check_mine_collision_asm::
     ld a  , (enemy_mines_active)
     or a
-    jr nz , _cmc_has_eh
+    jr nz , _cmc_enter
     ld a  , (player_mines_active)
     or a
     ret z
+    xor a
+_cmc_enter:
     push bc
     push de
     push hl
-    push ix
-    push iy
-    jr _chk_pm_mines_body
-_cmc_has_eh:
-    push bc
-    push de
-    push hl
-    push ix
-    push iy
+    ld c  , a                       ;; C = enemy_mines_active (0 if only player mines)
+    ;; Hoist enemy bounds once: E = ex1, D = ex2, (_eh_p_y2) = ey2 (3(iy) = ey1)
+    ld e  , 0(iy)
+    ld a  , e
+    add 1(iy)
+    ld d  , a
+    ld a  , 3(iy)
+    add 4(iy)
+    ld (_eh_p_y2) , a
+    ld a  , c
+    or a
+    jr z  , _chk_pm_mines
     ;; Check enemy mines (enemy_hazards where active == 2)
     ld b  , #MAX_ENEMY_HAZARDS
-    ld ix , #enemy_hazards
-_loop_chk_eh_mine:
-    ld a  , 0(ix)
-    cp #2
-    jr nz , _next_chk_eh_mine
-    push bc
-    push ix
-    push iy
-    push ix
-    pop hl
-    ld de , #4
-    add hl , de
-    push hl
-    pop ix
-    call collision_entities_asm
-    pop iy
-    pop ix
-    pop bc
-    or a
-    jr nz , _mine_collided
-_next_chk_eh_mine:
-    ld de , #HAZARD_STRIDE
-    add ix , de
-    djnz _loop_chk_eh_mine
+    ld hl , #enemy_hazards
+    ld a  , #2
+    call _cmc_scan_pool
+    jr c  , _cmc_ret_carry
 _chk_pm_mines:
     ;; Check player mines (player_mines where active == 1)
     ld a  , (player_mines_active)
     or a
-    jr z  , _mine_no_col
-_chk_pm_mines_body:
+    jr z  , _cmc_ret_carry
+    ld c  , a
     ld b  , #MAX_PLAYER_MINES
-    ld ix , #player_mines
-_loop_chk_pm_mine:
-    ld a  , 0(ix)
-    or a
-    jr z  , _next_chk_pm_mine
-    push bc
-    push ix
-    push iy
-    push ix
-    pop hl
-    inc hl
-    inc hl
-    push hl
-    pop ix
-    call collision_entities_asm
-    pop iy
-    pop ix
-    pop bc
-    or a
-    jr nz , _mine_collided
-_next_chk_pm_mine:
-    ld de , #MINE_STRIDE
-    add ix , de
-    djnz _loop_chk_pm_mine
-_mine_no_col:
-    xor a
-    jr _mine_chk_done
-_mine_collided:
+    ld hl , #player_mines
     ld a  , #1
+    call _cmc_scan_pool
+_cmc_ret_carry:
+    ld a  , #0
+    rla
     or a
-_mine_chk_done:
-    pop iy
-    pop ix
     pop hl
     pop de
     pop bc
+ret
+
+;;===============================================================================
+;; _CMC_SCAN_POOL
+;; Scans enemy_hazards (tag=2, header=4, stride=10) or player_mines (tag=1,
+;; header=2, stride=8) with inline strict-inequality unsigned AABB checks against
+;; hoisted enemy bounds (D=ex2, E=ex1, (_eh_p_y2)=ey2, 3(iy)=ey1) and early exit
+;; once remaining active mines C reach zero.
+;; Input:  HL = pool base, B = max slots, C = remaining active, A = active tag
+;; Output: Carry set on collision, Carry clear on miss
+;;===============================================================================
+_cmc_scan_pool:
+    ld (_eh_p_x1) , a               ;; Save tag (header = 2*tag, stride = 2*tag + 6)
+_cmc_sp_loop:
+    ld a  , (_eh_p_x1)
+    cp (hl)
+    jr nz , _cmc_sp_inactive
+    inc hl                          ;; +1
+    inc hl                          ;; +2 (player_mines mx)
+    dec a
+    jr z  , _cmc_sp_aabb
+    inc hl                          ;; +3
+    inc hl                          ;; +4 (enemy_hazards mx)
+_cmc_sp_aabb:
+    ld a  , (hl)                    ;; mx
+    cp d                            ;; mx < ex2 ?
+    jr nc , _cmc_miss_0
+    inc hl                          ;; +1 = mw
+    add (hl)                        ;; mx + mw
+    cp e                            ;; mx + mw > ex1 ?
+    jr c  , _cmc_miss_1
+    jr z  , _cmc_miss_1
+    inc hl                          ;; +2 = lx
+    inc hl                          ;; +3 = my
+    ld a  , (_eh_p_y2)              ;; ey2
+    cp (hl)                         ;; ey2 > my ?
+    jr c  , _cmc_miss_3
+    jr z  , _cmc_miss_3
+    ld a  , (hl)                    ;; my
+    inc hl                          ;; +4 = mh
+    add (hl)                        ;; my + mh
+    cp 3(iy)                        ;; my + mh > ey1 ?
+    jr c  , _cmc_miss_4
+    jr z  , _cmc_miss_4
+    scf
+    ret
+_cmc_miss_0:
+    inc hl                          ;; +1
+_cmc_miss_1:
+    inc hl                          ;; +2
+    inc hl                          ;; +3
+_cmc_miss_3:
+    inc hl                          ;; +4
+_cmc_miss_4:
+    dec c
+    jr z  , _cmc_sp_no_hit
+    inc hl                          ;; +5
+    inc hl                          ;; +6 (next slot)
+    djnz _cmc_sp_loop
+    jr _cmc_sp_no_hit
+_cmc_sp_inactive:
+    add a                           ;; 2*tag (2 or 4)
+    add #6                          ;; stride (8 or 10)
+    add l
+    ld l  , a
+    jr nc , _cmc_sp_nc
+    inc h
+_cmc_sp_nc:
+    djnz _cmc_sp_loop
+_cmc_sp_no_hit:
+    or a
 ret

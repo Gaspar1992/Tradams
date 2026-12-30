@@ -55,7 +55,6 @@ enemy_draw_y_cache: .ds 8
 .globl check_floor_decor_overlap_asm
 .globl draw_sprite_at_asm
 .globl draw_sprite_masked_at_asm
-.globl active_enemy_count
 .globl active_enemy_list
 .globl active_enemy_mask
 .globl active_enemies_dirty
@@ -65,7 +64,6 @@ enemy_draw_y_cache: .ds 8
 .globl _ovl_ent_ly
 
 .area _CODE
-	jp get_indexed_ptr_asm
 ;;===============================================================================
 ;; FUNCTION REDRAW_PLAYER_IF_ENEMY_OVERLAP_ASM
 ;; The player is drawn early (tight clean->draw gap to avoid beam flicker). Enemies are
@@ -196,15 +194,7 @@ _cme_chk_flash:
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
-	jr z  , _cme_chk_snake
-	and #0xBF
-	jr nz , _cme_defer_masked
-	ld  a , 3(ix)
-	cp #ENEMY_OVERLORD
-	jr z  , _cme_chk_snake
-	cp #ENEMY_BURROWER
-	jr z  , _cme_chk_snake
-	cp #ENEMY_JUMPER
+	call nz , _cme_chk_decor_boss
 	jr nz , _cme_defer_masked
 _cme_chk_snake:
 	ld a  , 3(ix)
@@ -215,12 +205,10 @@ _cme_chk_snake:
 	ld a  , c
 	cp #1
 	jr nz , _cme_fast_draw
-	push hl
 	ld hl , #enemy_dirty_mask
 	set 0 , (hl)
 	ld hl , #dirty_groups
 	set 2 , (hl)
-	pop hl
 	jr _cme_fast_draw
 _cme_chk_other:
 	call _check_and_dirty_other_enemies_asm
@@ -278,6 +266,7 @@ draw_all_enemies_asm::
 	bit 2 , (hl)
 	jr nz , _dae_has_dirty
 	xor a
+_dae_zero_ret:
 	ld (_dae_draw_count) , a
 	ret
 _dae_has_dirty:
@@ -286,10 +275,7 @@ _dae_has_dirty:
 	ld a  , (hl)
 	ld (hl) , #0
 	or a
-	jr nz , _dae_has_mask
-	ld (_dae_draw_count) , a
-	ret
-_dae_has_mask:
+	jr z  , _dae_zero_ret
 	ld (_dae_draw_mask) , a
 _dae_do_draw:
 	xor a
@@ -340,9 +326,8 @@ _dae_y_pos:
 _dae_y_store:
 	ld 0(iy) , a
 	inc iy
-	ld a  , (_dae_draw_count)
-	inc a
-	ld (_dae_draw_count) , a
+	ld hl , #_dae_draw_count
+	inc (hl)
 _dae_col_next:
 	pop hl
 	inc hl
@@ -427,15 +412,7 @@ _draw_sorted_sprite_e:
 	ex de , hl
 _dse_fallback_chk:
 	call check_floor_decor_overlap_asm
-	jr z  , _dse_chk_snake
-	and #0xBF
-	jr nz , _use_masked_e
-	ld a  , 3(ix)
-	cp #ENEMY_OVERLORD
-	jr z  , _dse_chk_snake
-	cp #ENEMY_BURROWER
-	jr z  , _dse_chk_snake
-	cp #ENEMY_JUMPER
+	call nz , _cme_chk_decor_boss
 	jr nz , _use_masked_e
 _dse_chk_snake:
 	ld a  , 3(ix)
@@ -447,21 +424,21 @@ _dse_chk_snake:
 	or a
 	jr nz , _use_masked_e
 _dse_fast_draw:
+	or a
+	jr _dse_load_regs
+_use_masked_e:
+	scf
+_dse_load_regs:
 	ld c  , 0(iy)
 	ld b  , 3(iy)
 	ld e  , 1(iy)
 	ld d  , 4(iy)
 	ld h  , 1(ix)
 	ld l  , 2(ix)
+	jr c  , _dse_call_masked
 	call draw_sprite_at_asm
 	jr _next_sorted_draw_e
-_use_masked_e:
-	ld c  , 0(iy)
-	ld b  , 3(iy)
-	ld e  , 1(iy)
-	ld d  , 4(iy)
-	ld h  , 1(ix)
-	ld l  , 2(ix)
+_dse_call_masked:
 	call draw_sprite_masked_at_asm
 _next_sorted_draw_e:
 	pop hl
@@ -496,9 +473,9 @@ _sesc_changed:
 	call get_enemy_position
 	call check_sprite_draw
 	jr nz , _sesc_moved
-	ld a  , c
+	ld b  , #0
 	ld hl , #ENEMY_BIT_MASKS
-	call get_indexed_ptr_asm
+	add hl , bc
 	ld a  , (enemy_clean_mask)
 	or (hl)
 	ld (enemy_clean_mask) , a
@@ -669,12 +646,7 @@ check_other_enemy_collision_asm::
 	call _scan_enemy_aabb_overlap_asm
 	jr z  , _other_enemy_done
 	ld a  , #1
-	or a
-_other_enemy_done:
-	pop hl
-	pop de
-	pop bc
-	ret
+	jr _other_enemy_done
 
 ;; Input: C = moved slot (0..7), IY = moved enemy TEntity.
 ;; Output: A = bitmask of overlapping active enemies (0 if none); sets
@@ -687,6 +659,7 @@ _check_and_dirty_other_enemies_asm:
 	call _setup_enemy_iy_overlap_asm
 	call _scan_enemy_aabb_overlap_asm
 	call _commit_enemy_dirty_mask_asm
+_other_enemy_done:
 	pop hl
 	pop de
 	pop bc
@@ -709,11 +682,7 @@ _mark_enemy_c_dirty:
 	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
 	ld a  , (hl)
-	ld hl , #enemy_dirty_mask
-	or (hl)
-	ld (hl) , a
-	ld hl , #dirty_groups
-	set 2 , (hl)
+	call _commit_enemy_dirty_mask_asm
 	pop hl
 	pop bc
 	pop af
@@ -739,54 +708,124 @@ _med_no_excl:
 	jp _commit_enemy_dirty_mask_asm
 
 ;;===============================================================================
+;; _CME_CHK_DECOR_BOSS (module-private helper)
+;; Input:  A = non-zero floor decor bitmask, IX = enemy def ptr.
+;; Output: Z=1 if boss suppresses center-emblem-only masking, NZ if masked needed.
+;;===============================================================================
+_cme_chk_decor_boss:
+	and #0xBF
+	ret nz
+	ld a  , 3(ix)
+	cp #ENEMY_OVERLORD
+	ret z
+	cp #ENEMY_BURROWER
+	ret z
+	cp #ENEMY_JUMPER
+	ret
+
+;;===============================================================================
+;; _FLOOR_DECOR_AABBS (36-byte read-only table of 9 floor-decoration AABBs)
+;; Each entry is 4 bytes: (x, x+w, y, y+h) matching Tools.s _mark_floor_heal_body.
+;; Primary entries 0..6 are ordered from bit 6 down to bit 0 so the hottest
+;; center-emblem heal (bit 6) dispatches on iteration 0; trailing entries
+;; _FLOOR_DECOR_AABB_5B and _FLOOR_DECOR_AABB_4B hold the 2nd AABBs for bits 5 & 4.
+;;===============================================================================
+_FLOOR_DECOR_AABBS:
+	.db #35, #45, #86,  #114			;; bit 6 (0x40): center emblem
+	.db #39, #40, #46,  #60				;; bit 5 (0x20): top vertical trace
+	.db #10, #20, #108, #109			;; bit 4 (0x10): left horizontal trace
+	.db #70, #74, #170, #178			;; bit 3 (0x08): bottom-right corner
+	.db #6,  #10, #170, #178			;; bit 2 (0x04): bottom-left corner
+	.db #70, #74, #44,  #52				;; bit 1 (0x02): top-right corner
+	.db #6,  #10, #44,  #52				;; bit 0 (0x01): top-left corner
+_FLOOR_DECOR_AABB_5B:
+	.db #39, #40, #154, #168			;; bit 5 (0x20): bottom vertical trace
+_FLOOR_DECOR_AABB_4B:
+	.db #60, #70, #108, #109			;; bit 4 (0x10): right horizontal trace
+
+;;===============================================================================
+;; _MEDF_PREP_EXCLUDE (module-private helper)
+;; Loads (_ovl_exclude) = enemy_dirty_mask | enemy_hidden_mask and computes
+;; A = active_enemy_mask & ~(_ovl_exclude) (Z set iff no candidates remain).
+;; Clobbers: AF, HL (preserves BC, DE, IX, IY).
+;;===============================================================================
+_medf_prep_exclude:
+	ld a  , (enemy_dirty_mask)
+	ld hl , #enemy_hidden_mask
+	or (hl)
+	ld (_ovl_exclude) , a
+	cpl
+	ld hl , #active_enemy_mask
+	and (hl)
+	ret
+
+;;===============================================================================
 ;; MARK_ENEMIES_DIRTY_FOR_FLOOR_MASK_ASM
-;; Input: A = floor_heal_cur bitmask of repainted floor decorations.
+;; Bit-gated dispatcher over floor_heal_cur bits 6..0 using _scan_enemy_aabb_overlap_asm.
+;; Input:  A = floor_heal_cur bitmask of repainted floor decorations.
 ;; Preserves: AF, BC, DE, HL, IX, IY.
 ;;===============================================================================
 mark_enemies_dirty_for_floor_mask_asm::
-	or a
-	ret z
 	push af
-	ld a  , (active_enemy_count)
-	or a
+	and #0x7F
 	jr z  , _medf_ret_af
 	push bc
+	ld b  , a							;; B = floor_mask (preserved by ensure_active_enemies_asm)
+	call ensure_active_enemies_asm
+	jr z  , _medf_ret_bc
 	push de
 	push hl
-	ld b  , a
-	ld hl , #active_enemy_list
-	;; Recover floor_mask from saved AF on stack: [HL_tmp][HL][DE][BC][AF]
-	push hl
-	ld hl , #9
-	add hl , sp
-	ld d  , (hl)					;; D = floor_mask (high byte of pushed AF)
-	pop hl
+	call _medf_prep_exclude
+	jr z  , _medf_done
+	ld a  , b
+	add a , a							;; shift bits 6..0 into bits 7..1
+	ld c  , a							;; C = left-shifting mask for bits 6..0
+	ld hl , #_FLOOR_DECOR_AABBS
 _medf_loop:
-	ld c  , (hl)					;; C = active slot index (0..7)
-	push hl
+	sla c
+	jr nc , _medf_adv
 	push bc
-	ld b  , #0
-	ld hl , #ENEMY_BIT_MASKS
-	add hl , bc
-	ld e  , (hl)					;; E = slot bitmask
-	ld a  , (enemy_dirty_mask)
-	and e
-	jr nz , _medf_next				;; already dirty (e.g. moving Snake segments)
-	ld a  , (enemy_hidden_mask)
-	and e
-	jr nz , _medf_next				;; hidden underground (Mole)
-	call get_enemy_position
-	call check_floor_decor_overlap_asm
-	and d
-	jr z  , _medf_next
-	call _mark_enemy_c_dirty
-_medf_next:
-	pop bc
-	pop hl
+	push hl
+	ld d  , (hl)						;; D = x
 	inc hl
-	djnz _medf_loop
+	ld e  , (hl)						;; E = x + w
+	inc hl
+	ld a  , (hl)						;; A = y
+	inc hl
+	ld h  , (hl)						;; H = y + h
+	ld l  , a							;; L = y
+	ld (_ovl_ly) , hl
+	call _scan_enemy_aabb_overlap_asm
+	call nz , _commit_enemy_dirty_mask_asm
+	pop hl
+	pop bc
+	ld a  , c
+	or a
+	jr z  , _medf_extra
+	push hl
+	call _medf_prep_exclude				;; reload _ovl_exclude & test remaining candidates
+	pop hl
+	jr z  , _medf_done
+_medf_adv:
+	ld de , #4
+	add hl , de
+	jr _medf_loop
+_medf_extra:
+	ld a  , b
+	and #0x30
+	jr z  , _medf_done
+	add a , a
+	add a , a							;; bit 5 -> bit 7, bit 4 -> bit 6
+	ld c  , a
+	ld b  , #0
+	call _medf_prep_exclude				;; reload _ovl_exclude & test remaining candidates
+	jr z  , _medf_done
+	ld hl , #_FLOOR_DECOR_AABB_5B
+	jr _medf_loop
+_medf_done:
 	pop hl
 	pop de
+_medf_ret_bc:
 	pop bc
 _medf_ret_af:
 	pop af

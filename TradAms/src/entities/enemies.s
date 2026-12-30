@@ -121,6 +121,7 @@ active_enemy_count:: .db #0
 active_enemy_list::  .ds 8
 active_enemy_mask::  .db #0
 solid_enemy_mask::   .db #0
+burrower_or_mole_mask:: .db #0
 active_enemies_dirty:: .db #1
 
 enemy_ai_tick::       .db #0
@@ -805,7 +806,7 @@ _next_reset_enemies_iteration:
 	ld hl , #room_combat_locked
 	ld (hl) , #0
 	ld hl , #enemy_hit_flash
-	ld b  , #40
+	ld b  , #44						;; Clear enemy_hit_flash..enemy_timers_mask (40 + 4 contiguous bytes)
 _loop_reset_flash:
 	ld (hl) , #0
 	inc hl
@@ -824,15 +825,15 @@ _loop_reset_ai_mod:
 	djnz _loop_reset_ai_mod
 	xor a
 	ld (enemy_hidden_mask) , a
-	ld (enemy_dirty_mask) , a
-	ld (enemy_clean_mask) , a
-	ld (enemy_masked_draw_mask) , a
-	ld (enemy_timers_mask) , a
 	ld (active_enemy_count) , a
-	ld (active_enemy_mask) , a
-	ld (solid_enemy_mask) , a
-	ld a  , #1
-	ld (active_enemies_dirty) , a
+	ld hl , #active_enemy_mask
+	ld (hl) , a
+	inc hl
+	ld (hl) , a						;; solid_enemy_mask
+	inc hl
+	ld (hl) , a						;; burrower_or_mole_mask
+	inc hl
+	ld (hl) , #1					;; active_enemies_dirty
 ret
 
 ;;===============================================================================
@@ -851,13 +852,15 @@ ret
 ;;===============================================================================
 ;; FUNCTION REBUILD_ACTIVE_ENEMIES_ASM
 ;; Scans all_defined_enemies once and populates active_enemy_list,
-;; active_enemy_count, active_enemy_mask, and solid_enemy_mask.
+;; active_enemy_count, active_enemy_mask, solid_enemy_mask, and
+;; burrower_or_mole_mask.
 ;; Output: A = active_enemy_count (Z flag set if 0). Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 rebuild_active_enemies_asm::
 	xor a
 	ld (active_enemies_dirty) , a
 	ld (solid_enemy_mask) , a
+	ld (burrower_or_mole_mask) , a
 	push bc
 	push de
 	push hl
@@ -873,12 +876,16 @@ _loop_rae:
 	sub b								;; A = slot index (0..7)
 	ld (de) , a
 	inc de
-	;; Set matching bit in solid_enemy_mask if archetype has EFLAG_SOLID (bit 1)
+	;; Set matching bit in burrower_or_mole_mask or solid_enemy_mask
 	push hl
 	inc hl
 	inc hl
 	inc hl
 	ld a  , (hl)						;; A = enemy type
+	cp #ENEMY_BURROWER
+	jr z  , _rae_bm
+	cp #ENEMY_MOLE
+	jr z  , _rae_bm
 	add a
 	add a
 	add a								;; A = type * 8
@@ -886,13 +893,20 @@ _loop_rae:
 	call get_indexed_ptr_asm			;; HL = &ENEMY_ARCHETYPES[type].flags (preserves BC, DE)
 	bit 1 , (hl)						;; EFLAG_SOLID
 	jr z  , _rae_not_solid
+	ld hl , #solid_enemy_mask
+	jr _rae_set_bit
+_rae_bm:
+	ld hl , #burrower_or_mole_mask
+_rae_set_bit:
+	push hl
 	ld a  , #max_enemies_by_room
 	sub b								;; A = slot index (0..7)
 	ld hl , #ENEMY_BIT_MASKS
 	call get_indexed_ptr_asm			;; HL = &ENEMY_BIT_MASKS[slot]
-	ld a  , (solid_enemy_mask)
+	ld a  , (hl)
+	pop hl
 	or (hl)
-	ld (solid_enemy_mask) , a
+	ld (hl) , a
 _rae_not_solid:
 	pop hl
 	scf									;; Carry = 1 for active slot
