@@ -50,6 +50,7 @@ _ovl_ent_ly2::   .db #0
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
+.globl cpct_zx7b_decrunch_s_asm
 .globl StringBuffer
 .globl check_obstacle_collision_asm
 
@@ -1886,4 +1887,28 @@ _dsmg_skip:
 _dsmg_next:
     pop bc
     djnz _dsm_row_generic
+ret
+
+;; ============================================================================
+;; zx7b_decrunch_preserve_asm
+;;   Shared cold-path tail helper for lazy ZX7B sprite pack decompression.
+;;   Caller must have pushed AF, HL, DE (top-to-bottom: DE, HL, AF, ret_addr),
+;;   loaded HL = compressed source end ptr and DE = High-RAM dest end addr,
+;;   and tail-jumped here with `jp zx7b_decrunch_preserve_asm`.
+;; Inputs: HL = ZX7B source end ptr, DE = destination end addr,
+;;         stack = [DE, HL, AF, ret_addr].
+;; Outputs: Decompresses pack to High-RAM and returns directly to caller.
+;; Preserves: AF, BC, DE, HL, IX, IY.
+;; ============================================================================
+zx7b_decrunch_preserve_asm::
+    push bc
+    push ix
+    push iy
+    call cpct_zx7b_decrunch_s_asm
+    pop iy
+    pop ix
+    pop bc
+    pop de
+    pop hl
+    pop af
 ret
