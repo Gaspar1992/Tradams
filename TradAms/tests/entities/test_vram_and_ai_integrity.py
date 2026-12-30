@@ -1062,6 +1062,152 @@ def test_floor_art_fast_helpers_and_width6_blitter_vram_integrity(vm: TradAmsVM)
     assert t_fast < t_fallback, f"Fast LUT floor heal ({t_fast}T) should beat fallback ({t_fallback}T)"
 
 
+def _setup_floor_mask_test_enemies(vm: TradAmsVM, slots: list[tuple[int, int, int, int]]) -> None:
+    """Spawn active enemies at given (x, w, y, h) tuples in slots 0..len(slots)-1."""
+    vm.call("reset_enemies_room_asm")
+    tspr = vm.addr("Tradams_Turret_0")
+    base_def = vm.addr("all_defined_enemies")
+    for idx, (x, w, y, h) in enumerate(slots):
+        vm.write_bytes(base_def + idx * 5, [1, (tspr >> 8) & 0xFF, tspr & 0xFF, 2, 0])
+        vm.call("get_enemy_position", bc=idx)
+        vm.write_entity(vm.cpu.hl, x=x, w=w, y=y, h=h, lx=x, ly=y)
+    vm.call("rebuild_active_enemies_asm")
+
+
+def test_mark_enemies_dirty_for_floor_mask_all_9_aabbs_and_register_contract(vm: TradAmsVM) -> None:
+    """Verify each floor bit 0..6 (including 2-AABB bits 4 and 5) dirties only overlapping visible enemies and preserves AF..IY."""
+    # (mask, overlapping_pos, other_decor_pos)
+    cases = [
+        (0x01, (6, 4, 44, 8), (70, 4, 44, 8)),       # bit 0: top-left corner
+        (0x02, (70, 4, 44, 8), (6, 4, 44, 8)),       # bit 1: top-right corner
+        (0x04, (6, 4, 170, 8), (70, 4, 170, 8)),     # bit 2: bottom-left corner
+        (0x08, (70, 4, 170, 8), (6, 4, 170, 8)),     # bit 3: bottom-right corner
+        (0x10, (12, 4, 102, 12), (38, 4, 100, 12)),  # bit 4a: left H trace
+        (0x10, (62, 4, 102, 12), (38, 4, 100, 12)),  # bit 4b: right H trace
+        (0x20, (38, 4, 48, 12), (38, 4, 100, 12)),   # bit 5a: top V trace
+        (0x20, (38, 4, 156, 12), (38, 4, 100, 12)),  # bit 5b: bottom V trace
+        (0x40, (38, 4, 100, 12), (6, 4, 44, 8)),     # bit 6: center emblem
+    ]
+    non_overlap = (24, 4, 72, 12)
+
+    for mask, hit_pos, other_pos in cases:
+        _setup_floor_mask_test_enemies(vm, [hit_pos, hit_pos, non_overlap, other_pos])
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+        vm.write_u8(vm.addr("enemy_hidden_mask"), 0x02)  # slot 1 hidden at hit_pos
+        vm.write_u8(vm.addr("dirty_groups"), 0x00)
+
+        vm.call(
+            "mark_enemies_dirty_for_floor_mask_asm",
+            a=mask,
+            f=0x55,
+            bc=0x1234,
+            de=0x5678,
+            hl=0x9ABC,
+            ix=0x2345,
+            iy=0x6789,
+        )
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01, f"mask=0x{mask:02X} hit_pos={hit_pos}"
+        assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+        assert vm.cpu.a == mask
+        assert vm.cpu.f == 0x55
+        assert vm.cpu.bc == 0x1234
+        assert vm.cpu.de == 0x5678
+        assert vm.cpu.hl == 0x9ABC
+        assert vm.cpu.ix == 0x2345
+        assert vm.cpu.iy == 0x6789
+
+
+def test_mark_enemies_dirty_for_floor_mask_multibit_and_early_exits(vm: TradAmsVM) -> None:
+    """Verify multi-bit masks (0x30, 0x7F), dirty/hidden short-circuit, stale active refresh, and A=0/0x80 exits."""
+    slots = [
+        (12, 4, 102, 12),   # slot 0: bit 4a
+        (62, 4, 102, 12),   # slot 1: bit 4b
+        (38, 4, 48, 12),    # slot 2: bit 5a
+        (38, 4, 156, 12),   # slot 3: bit 5b
+        (38, 4, 156, 12),   # slot 4: bit 5b (will be hidden)
+        (6, 4, 44, 8),      # slot 5: bit 0
+        (38, 4, 100, 12),   # slot 6: bit 6
+        (24, 4, 72, 12),    # slot 7: non-overlapping
+    ]
+    _setup_floor_mask_test_enemies(vm, slots)
+
+    # Multi-bit 0x30 (bits 4 & 5): must mark slots 0,1,2,3; skip hidden slot 4 and slots 5,6,7
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x10)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    vm.call("mark_enemies_dirty_for_floor_mask_asm", a=0x30)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x0F
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+
+    # Multi-bit 0x7F (all bits): must mark slots 0,1,2,3,5,6; skip hidden slot 4 and non-overlapping slot 7
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x10)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    vm.call("mark_enemies_dirty_for_floor_mask_asm", a=0x7F)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x6F
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+
+    # Short-circuit when A == 0 or A == 0x80 (only invalid bit 7): preserves AF..IY
+    for zero_mask in (0x00, 0x80):
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+        vm.write_u8(vm.addr("dirty_groups"), 0x00)
+        ticks = vm.call(
+            "mark_enemies_dirty_for_floor_mask_asm",
+            a=zero_mask,
+            f=0xAA,
+            bc=0x1111,
+            de=0x2222,
+            hl=0x3333,
+            ix=0x4444,
+            iy=0x5555,
+        )
+        assert ticks < 100
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x00
+        assert vm.read_u8(vm.addr("dirty_groups")) == 0x00
+        assert (vm.cpu.a, vm.cpu.f, vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+            zero_mask, 0xAA, 0x1111, 0x2222, 0x3333, 0x4444, 0x5555
+        )
+
+    # Short-circuit when all active enemies are already dirty or hidden
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0xEF)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x10)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    t_early = vm.call("mark_enemies_dirty_for_floor_mask_asm", a=0x7F)
+    assert t_early < 350, f"Expected fast early-out when no candidates remain, got {t_early}T"
+    assert vm.read_u8(vm.addr("dirty_groups")) == 0x00
+
+    # Stale active_enemy_mask with active_enemies_dirty == 1 still refreshes and marks hit
+    vm.write_u8(vm.addr("active_enemy_mask"), 0x00)
+    vm.write_u8(vm.addr("active_enemies_dirty"), 0x01)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x00)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    vm.call("mark_enemies_dirty_for_floor_mask_asm", a=0x40)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x40
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+
+
+def test_perf_redraw_room_floor_art_8_enemies_single_bit_budget(vm: TradAmsVM) -> None:
+    """Verify 8-enemy single-bit floor heal saves >= 4,000T over the 8,906T / 5,649T 9-region scan baseline."""
+    import benchmark_scenarios as bs
+
+    bs.init_playfield(vm, level=16, room_type=1)
+    bs.spawn_n_active_enemies(vm, 8)
+
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x00)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    t_redraw = vm.call("redraw_room_floor_art_asm")
+
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("enemy_hidden_mask"), 0x00)
+    t_mark = vm.call("mark_enemies_dirty_for_floor_mask_asm", a=0x40)
+
+    assert t_redraw < 4_906, f"8-enemy 1-bit redraw_room_floor_art_asm cost {t_redraw}T (need >= 4,000T drop from 8,906T)"
+    assert t_mark < 1_649, f"8-enemy 1-bit mark_enemies_dirty_for_floor_mask_asm cost {t_mark}T (need >= 4,000T drop from 5,649T)"
+
+
+
 
 
 

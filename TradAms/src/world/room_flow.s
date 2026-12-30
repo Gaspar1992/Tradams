@@ -80,7 +80,7 @@ down_initial_pos:   .db #0x24 , #0xA0
 .globl setup_room_obstacles
 .globl set_boss_room_asm
 .globl set_object_screen_asm
-.globl count_active_enemies_asm
+.globl ensure_active_enemies_asm
 .globl room_combat_locked
 .globl sfx_play_id_asm
 .globl player_add_shot_flag_asm
@@ -664,7 +664,7 @@ check_room_clear_asm::
 	ld a  , (hl)
 	or a
 	ret z
-	call count_active_enemies_asm
+	call ensure_active_enemies_asm
 	ret nz
 	ld hl , #room_combat_locked
 	ld (hl) , #0
