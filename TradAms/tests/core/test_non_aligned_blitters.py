@@ -7,10 +7,6 @@ VRAM_BASE = 0xC000
 VRAM_SIZE = 0x4000
 
 
-def _cpc_vram_addr(x: int, y: int) -> int:
-    return VRAM_BASE + (y >> 3) * 80 + (y & 7) * 0x800 + x
-
-
 def _mode1_mask(byte: int) -> int:
     return (~(byte | ((byte >> 4) | ((byte & 0x0F) << 4)))) & 0xFF
 
@@ -42,7 +38,7 @@ def _reference_masked_blit(
             s = sprite[pos]
             pos += 1
             if s != 0:
-                offset = _cpc_vram_addr(x + col, row_y) - VRAM_BASE
+                offset = TradAmsVM.cpc_vram_addr(x + col, row_y) - VRAM_BASE
                 out[offset] = (out[offset] & _mode1_mask(s)) | s
     return bytes(out)
 
