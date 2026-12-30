@@ -34,6 +34,7 @@
 .globl SNAKE_SPRITE_TAIL
 .globl snake_reset_asm
 .globl snake_turn_base
+.globl snake_total_hp
 .globl OVERLORD_SPRITE_SHIELD
 .globl OVERLORD_PACK_ZX7B_END
 .globl overlord_reset_asm
@@ -405,6 +406,7 @@ _ssb_ms_next:
 	djnz _ssb_max_sum
 _ssb_ms_done:
 	ld (boss_bar_max_hp) , a
+	ld (snake_total_hp) , a
 	ld a  , #0xFF
 	ld (boss_bar_last_hp) , a
 	ld (boss_bar_last_fill) , a

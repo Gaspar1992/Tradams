@@ -162,22 +162,24 @@ def test_boss_hp_bar_draw_dirty_skip_and_enrage(vm: TradAmsVM) -> None:
 
 
 def test_boss_hp_bar_snake_sums_body_segments(vm: TradAmsVM) -> None:
-    """Verify Snake boss HP bar aggregates remaining HP across active body segments."""
+    """Verify Snake boss HP bar tracks cached total HP across tail kills via snake_damage_tail_asm."""
     vm.write_u8(vm.addr("actual_level"), 3)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call("set_snake_boss_asm")
 
     seg_hp = 6 + 3 * 2  # 12
     assert vm.read_u8(vm.addr("boss_bar_max_hp")) == seg_hp * 5
+    assert vm.read_u8(vm.addr("snake_total_hp")) == seg_hp * 5
 
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
 
-    # Deactivate slots 3..5 -> 2 segments left (40% HP -> fill ~12)
-    base_enemies = vm.addr("all_defined_enemies")
-    for slot in (3, 4, 5):
-        vm.write_u8(base_enemies + slot * 5, 0)
+    # Kill 3 tail segments via snake_damage_tail_asm -> 2 segments left (24/60 = 40% -> fill 12)
+    for _ in range(3):
+        vm.call("snake_damage_tail_asm", a=seg_hp)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == seg_hp * 2
     vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == seg_hp * 2
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 12
 
 
@@ -1406,8 +1408,10 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     assert read_heart_bar(6) == reference_heart_bar(11, 12)
 
 
-def test_boss_hp_bar_snake_direct_hp_changes_and_saturation_at_255(vm: TradAmsVM) -> None:
-    """Verify Snake boss HP bar reflects direct all_enemy_skills writes across 1..snake_tail_slot and saturates at 255."""
+def test_boss_hp_bar_snake_cached_total_hp_events_and_budget(vm: TradAmsVM) -> None:
+    """Verify cached snake_total_hp handles partial hits, overkill kills, self-eat, clamping, and steady-frame T-state budget."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_level"), 15)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call("set_snake_boss_asm")
@@ -1415,43 +1419,65 @@ def test_boss_hp_bar_snake_direct_hp_changes_and_saturation_at_255(vm: TradAmsVM
     # Initial draw caches full HP (5 * 36 = 180)
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_max_hp")) == 180
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 180
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 180
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
 
-    # Cached Snake call skips _hdb_div_loop and runs fast (< 700 T)
+    # Steady-frame cached Snake call skips _hdb_div_loop and runs in O(1) (< 350 T)
     div_loop_addr = vm.addr("_hdb_div_loop")
     vm.cpu.set_breakpoint(div_loop_addr)
     try:
         t_cached = vm.call("hud_draw_boss_bar_asm", max_ticks=50_000)
     finally:
         vm.cpu.clear_breakpoint(div_loop_addr)
-    assert t_cached < 700, f"Expected fast Snake boss-bar early return, took {t_cached}T"
+    assert t_cached < 350, f"Expected O(1) Snake boss-bar early return, took {t_cached}T"
 
-    # Direct HP writes to individual slots 1..5 in all_enemy_skills (stride 8, +2 = HP)
-    skills_base = vm.addr("all_enemy_skills")
-    for slot, hp in ((1, 10), (2, 20), (3, 15), (4, 25), (5, 20)):
-        vm.write_u8(skills_base + slot * 8 + 2, hp)
+    # Partial (non-lethal) tail hit subtracts exact applied damage
+    vm.call("snake_damage_tail_asm", a=10)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 170
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 5
     vm.call("hud_draw_boss_bar_asm")
-    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 90  # 10+20+15+25+20 = 90 (50% of 180)
-    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 16
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 170
 
-    # Shrinking snake_tail_slot bounds the direct walk to 1..snake_tail_slot
-    vm.write_u8(vm.addr("snake_tail_slot"), 3)
+    # Overkill tail kill (80 dmg on 26 remaining tail HP) subtracts only prior 26 HP, not 80
+    vm.call("snake_damage_tail_asm", a=80)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 144  # 4 * 36
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 4
     vm.call("hud_draw_boss_bar_asm")
-    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 45  # 10+20+15 = 45 (25% of 180)
-    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 8
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 144
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == (144 * 32) // 180
 
-    # Sum exceeding 255 must saturate at 255 (never wrap around 8-bit)
-    vm.write_u8(vm.addr("snake_tail_slot"), 5)
-    vm.write_u8(vm.addr("boss_bar_max_hp"), 255)
-    for slot in range(1, 6):
-        vm.write_u8(skills_base + slot * 8 + 2, 80)  # 5 * 80 = 400 -> must clamp to 255
+    # Clamping: snake_total_hp above boss_bar_max_hp clamps to max_hp (fill = 32)
+    vm.write_u8(vm.addr("snake_total_hp"), 255)
     vm.call("hud_draw_boss_bar_asm")
-    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 255
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 180
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
 
-    # snake_tail_slot == 0 yields 0 HP and 0 fill
-    vm.write_u8(vm.addr("snake_tail_slot"), 0)
+    # Floor clamping: damage exceeding snake_total_hp clamps at 0 instead of underflowing
+    vm.write_u8(vm.addr("snake_total_hp"), 5)
+    vm.call("snake_damage_tail_asm", a=10)
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 0
+
+    # Self-eat instakill zeroes snake_total_hp and boss bar HP once banner expires
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.call("set_snake_boss_asm")
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 180
+
+    trail_head = vm.read_u8(vm.addr("snake_trail_head"))
+    target_idx = (trail_head - 9) & 0x1F
+    vm.write_u8(vm.addr("snake_trail_x") + target_idx, 38)
+    vm.write_u8(vm.addr("snake_trail_y") + target_idx, 92)
+    vm.write_u8(vm.addr("snake_dir"), 2)  # RIGHT
+    vm.write_u8(vm.addr("snake_turn_timer"), 10)
+    vm.call("snake_head_state_machine")
+
+    assert vm.read_u8(vm.addr("snake_self_eat_triggered")) == 1
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 0
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 0
+    # Clear banner timer so hud_draw_boss_bar_asm updates bar while room is still locked
+    vm.write_u8(vm.addr("hud_msg_timer"), 0)
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0

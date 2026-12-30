@@ -31,6 +31,7 @@
 .globl int_to_string_asm
 .globl max_unlocked_tier
 .globl get_max_level_cap_asm
+.globl snake_total_hp
 
 debug_key_cooldown: .db #0
 debug_hud_tick:     .db #0
@@ -138,6 +139,8 @@ _dbg_kill_next:
 	ld de , #8
 	add iy , de
 	djnz _dbg_kill_loop
+	xor a
+	ld (snake_total_hp) , a
 ret
 
 ;; ============================================================================
