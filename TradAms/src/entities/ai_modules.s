@@ -195,35 +195,38 @@ ai_is_slot_hidden_asm::
 ;; Preserves: BC, IX
 ;;===============================================================================
 ai_step_snake_patrol_asm::
-	push bc
-	call get_enemy_position
+	call get_enemy_position				;; HL = &all_enemy_position[c] (preserves BC, IX)
 	push hl
-	pop iy
+	pop iy								;; IY = &all_enemy_position[c]
 	ld a  , 4(ix)
 	call _robot_state_to_dir
 	call is_dir_wall_blocked_asm
-	jr nz , _assp_dir_ok
+	jr nz , _ai_move_4way_dir_iy
 	push bc
 	call _robot_pick_snake_dir
 	pop bc
-_assp_dir_ok:
-	pop bc
+	jr _ai_move_4way_dir_iy
 ;;===============================================================================
 ;; AI_MOVE_4WAY_DIR_ASM
 ;; Moves an enemy one step along its 4-way direction in 4(IX) using speed from
-;; get_enemy_skills and move_entity_safe_asm (fall-through from Snake patrol).
+;; get_enemy_skills and move_entity_safe_asm (direct entry; Snake patrol jumps
+;; directly to _ai_move_4way_dir_iy with IY already loaded).
 ;; Input:  IX = all_defined_enemies[c], C = slot index
 ;; Output: IY = enemy_position, A = 1 (NZ) if reverted on obstacle, 0 (Z) if clear
 ;; Preserves: BC, IX
 ;;===============================================================================
 ai_move_4way_dir_asm::
-	push bc
-	call get_enemy_skills
-	pop bc
-	push bc
+	call get_enemy_position				;; HL = &all_enemy_position[c] (preserves BC, IX)
 	push hl
-	call get_enemy_position
-	pop iy
+	pop iy								;; IY = &all_enemy_position[c]
+_ai_move_4way_dir_iy:
+	call get_enemy_skills				;; HL = &all_enemy_skills[c] (preserves BC, IX, IY)
+	push bc
+	ld d  , (hl)						;; D = speed_x
+	inc hl
+	ld e  , (hl)						;; E = speed_y
+	push iy
+	pop hl								;; HL = &all_enemy_position[c]
 	ld a  , 4(ix)
 	ld bc , #0
 	cp #ROBOT_RIGHT_STATE
@@ -232,18 +235,18 @@ ai_move_4way_dir_asm::
 	jr z  , _assp_u
 	cp #ROBOT_LEFT_STATE
 	jr z  , _assp_l
-	ld c  , 1(iy)
+	ld c  , e
 	jr _assp_move
 _assp_r:
-	ld b  , 0(iy)
+	ld b  , d
 	jr _assp_move
 _assp_u:
-	ld a  , 1(iy)
+	ld a  , e
 	neg
 	ld c  , a
 	jr _assp_move
 _assp_l:
-	ld a  , 0(iy)
+	ld a  , d
 	neg
 	ld b  , a
 _assp_move:
