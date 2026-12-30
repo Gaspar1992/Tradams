@@ -20,7 +20,6 @@
 
 .globl cpct_isKeyPressed_asm
 .globl player_add_consumables_values_asm
-.globl all_defined_enemies
 .globl all_enemy_skills
 .globl change_level
 .globl actual_room
@@ -75,16 +74,12 @@ _dsk_loop:
 	pop hl
 	pop bc
 	or a
-	jr nz , _dsk_hit
+	ret nz
 	inc hl
 	inc hl
 	inc c
 	djnz _dsk_loop
 	xor a
-ret
-_dsk_hit:
-	ld a  , #1
-	or a
 ret
 
 ;; ============================================================================
@@ -114,8 +109,7 @@ _dbg_check_keys:
 	jr z  , _dbg_act_k1
 	dec a
 	jr z  , _dbg_act_k2
-	ld hl , #change_level        ;; Key_3: jump to next level
-	ld (hl) , #1
+	ld (change_level) , a        ;; Key_3: A == 1 here, jump to next level
 ret
 _dbg_act_k1:                         ;; Key_1: +5 keys, +5 mines
 	ld a  , #1
@@ -125,19 +119,12 @@ _dbg_act_k1:                         ;; Key_1: +5 keys, +5 mines
 	ld e  , #5
 	jp player_add_consumables_values_asm
 _dbg_act_k2:                         ;; Key_2: kill all active enemies in room
-	ld ix , #all_defined_enemies
-	ld iy , #all_enemy_skills
+	ld hl , #all_enemy_skills + 2
+	ld de , #8
 	ld b  , #8
 _dbg_kill_loop:
-	ld a  , 0(ix)
-	or a
-	jr z  , _dbg_kill_next
-	ld 2(iy) , #0
-_dbg_kill_next:
-	ld de , #5
-	add ix , de
-	ld de , #8
-	add iy , de
+	ld (hl) , #0
+	add hl , de
 	djnz _dbg_kill_loop
 	xor a
 	ld (snake_total_hp) , a
@@ -194,8 +181,7 @@ ret
 ;; Preserves: None (clobbers A, HL, IX).
 ;; ============================================================================
 debug_menu_draw_asm::
-	ld c  , #10
-	ld b  , #184
+	ld bc , #(184 << 8) | 10
 	ld hl , #DBG_MENU_HDR
 	call draw_text_at_asm
 	ld hl , #max_unlocked_tier
@@ -225,8 +211,8 @@ debug_menu_input_asm::
 	ld a  , c
 	ld (max_unlocked_tier) , a
 	call debug_menu_draw_asm
-	ld a  , #1
-	or a
+	xor a
+	inc a
 ret
 
 .endif

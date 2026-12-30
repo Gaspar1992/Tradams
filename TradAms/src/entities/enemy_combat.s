@@ -22,6 +22,10 @@
 .globl active_enemy_list
 .globl active_enemy_mask
 .globl solid_enemy_mask
+.globl burrower_or_mole_mask
+.globl active_enemies_dirty
+.globl enemy_hidden_mask
+.globl ENEMY_BIT_MASKS
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
 .globl get_enemy_skills
@@ -31,7 +35,6 @@
 
 _aabb_y1: .db #0
 _aabb_y2: .db #0
-.globl simple_loop_inc_hl
 .globl move_entity_safe_asm
 .globl check_other_enemy_collision_asm
 .globl all_attacks
@@ -88,14 +91,16 @@ enemies_bullet_collision_asm::
 	ret z
 	call ensure_active_enemies_asm
 	ret z
-	;; Build packed bullet AABB table [bx1, bx2, by1, by2, slot]; early-out if 0 active
+	;; Build packed bullet AABB table [bx1, bx2, by1, by2, slot]; stop once active_attack_count packed
+	ld a  , (active_attack_count)
+	push af								;; Stack: remaining active bullets to pack
 	ld a  , (max_attack_into_screen_asm)
 	ld b  , a
 	ld c  , #0
 	ld hl , #all_attacks
 	ld de , #_bec_bullet_table
 	xor a
-	ld (active_attack_count) , a
+	ld (_bec_list_len) , a
 _bec_scan_atk:
 	ld a  , (hl)
 	or a
@@ -121,9 +126,13 @@ _bec_scan_atk:
 	ld a  , c							;; A = slot (0..9)
 	ld (de) , a							;; entry[+4] = slot
 	inc de
-	ld hl , #active_attack_count
+	ld hl , #_bec_list_len
 	inc (hl)
 	pop hl								;; Restore all_attacks ptr
+	pop af								;; A = remaining active bullets to pack
+	dec a
+	jr z  , _bec_scan_done				;; All active bullets packed -> early exit
+	push af
 _bec_scan_next:
 	inc hl
 	inc hl
@@ -132,11 +141,17 @@ _bec_scan_next:
 	inc hl
 	inc c
 	djnz _bec_scan_atk
-	ld a  , (active_attack_count)
-	ld (_bec_list_len) , a
+	pop af								;; Balance stack if loop bound reached
+_bec_scan_done:
+	ld a  , (_bec_list_len)
+	ld (active_attack_count) , a
 	or a
 	ret z
 
+	ld a  , (enemy_hidden_mask)
+	ld hl , #burrower_or_mole_mask
+	or (hl)
+	ld d  , a							;; D = combined intangibility mask (0 in standard rooms)
 	ld hl , #active_enemy_list
 	ld  a , (active_enemy_count)
 	ld  b , a
@@ -144,21 +159,34 @@ _loop_enemies_bullet_collision:
 	ld  c , (hl)						;; C = active enemy slot index
 	push bc 							;; Save BC (B=rem, C=slot) ----------(0)
 	push hl 							;; Save active_enemy_list ptr --------(1)
-	call get_enemy_def_ptr_asm
-	push hl								;; Save defined enemy ptr ------------(2)
+	push de								;; Save D = combined intangibility mask (2)
+	ld  a , (active_enemies_dirty)
+	or  d
+	jr  z , _bec_check_hit				;; Fast path: no Burrower/Mole/hidden & no mid-pass kill
+	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC, DE)
 	ld  a , (hl)						;; A = active flag
 	or  a
 	jr  z , _next_enemy_to_evaluate		;; Skip slot deactivated earlier this pass
+	push hl
+	ld  a , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm			;; HL = &ENEMY_BIT_MASKS[C] (preserves BC, DE)
+	ld  a , (hl)
+	pop hl
+	and d
+	jr  z , _bec_check_hit				;; Slot not in hidden or burrower/mole mask
 	call _is_burrower_intangible
 	jr nz , _next_enemy_to_evaluate
+_bec_check_hit:
 	call bullet_enemy_check_collision   ;; A = Collision && IY = Bullet Pointer
 	jr z  , _next_enemy_to_evaluate
-	pop hl 								;; Recover defined enemy ptr ---------(2A)
-	pop de 								;; Discard list ptr ------------------(1A)
-	pop bc 								;; Recover BC ------------------------(0A)
+	pop de 								;; Recover D (intangibility mask) -----(2A)
+	pop hl 								;; Recover list ptr -------------------(1A)
+	pop bc 								;; Recover BC (B=rem, C=slot) ---------(0A)
 	push bc 							;; Save BC ---------------------------(0)
-	push de 							;; Save list ptr ---------------------(1)
-	push hl 							;; Save defined enemy ptr ------------(2)
+	push hl 							;; Save list ptr ---------------------(1)
+	push de 							;; Save D ----------------------------(2)
+	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC, DE, IY)
 	call _is_boss_armored
 	jr z  , _bec_not_armored
 	ld a  , #9							;; SFX_CLINK
@@ -174,24 +202,12 @@ _bec_not_armored:
 	call snake_damage_tail_asm
 	jr _next_enemy_to_evaluate
 _bec_damage:
-	call get_enemy_skills
-	inc hl
-	inc hl
-	ld a , (hl)							;; A = Enemy Life Points
-	sub 4(iy)							;; A = A - IY->damage
-	jr nc , _bec_hp_ok
-	xor a
-_bec_hp_ok:
-	ld (hl) , a							;; Decrement Life Points (clamped to 0)
-	ld a , c
-	ld hl , #enemy_hit_flash
-	call simple_loop_inc_hl
-	ld (hl) , #10
-	call mark_enemy_c_timers_asm
+	ld a  , 4(iy)
+	call _apply_enemy_damage_a
 	ld a  , #5
 	call sfx_play_id_asm
 _next_enemy_to_evaluate:
-	pop hl 								;; Discard defined enemy ptr --------(2B)
+	pop de 								;; Recover D (intangibility mask) ----(2B)
 	pop hl 								;; Recover active_enemy_list ptr ----(1B)
 	inc hl								;; Next active slot in list
 	pop bc 								;; Recover BC -----------------------(0B)
@@ -334,8 +350,6 @@ player_enemies_collision_asm::
 	call ensure_active_enemies_asm
 	ret z
 	ld a  , (active_enemy_mask)
-	or a
-	ret z
 	ld b  , a							;; B = active_enemy_mask (non-zero)
 	;; Precompute player AABB: [D=px, E=px+pw, _aabb_y1=py, _aabb_y2=py+ph]
 	ld hl , #player_position
@@ -421,8 +435,6 @@ _pec_on_hit:
 	bit 0 , a							;; EFLAG_CONTACT_DMG
 	jp z , _next_PE_collision
 	pop hl 								;; Recover HL Values
-	pop bc 								;; Recover BC Values
-	push bc 							;; Save BC Values
 	push hl 							;; Save HL Values
 	call _get_enemy_type_from_def
 	inc a
@@ -477,18 +489,14 @@ _kb_y_ok:
 	jr z , _kb_other_done
 	call revert_entity_pos_asm
 _kb_other_done:
-	push bc
 	push hl
 	ld a  , c
 	ld hl , #enemy_stun_timer
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld (hl) , #25
-	pop hl
-	pop bc
-	push hl
 	ld a  , c
 	ld hl , #enemy_ai_timer
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld (hl) , #35
 	call cpct_getRandom_lcg_u8_asm
 	and #states_filter
@@ -527,8 +535,6 @@ mine_check_enemy_contact_asm::
 	call ensure_active_enemies_asm
 	ret z
 	ld a  , (active_enemy_mask)
-	or a
-	ret z
 	ld b  , a							;; B = active_enemy_mask (non-zero)
 	;; Hoist mine AABB once: D = mx1, E = mx1+mw, (_aabb_y1) = my1, (_aabb_y2) = my1+mh
 	ld d  , 0(iy)
@@ -674,14 +680,19 @@ _sec_skip_4:
 ;; Output: None
 ;;===============================================================================
 mine_explode_damage_asm::
-	ld de , #_mine_dmg_cb
-	jp _for_each_active_enemy
-
-_mine_dmg_cb:
+	call ensure_active_enemies_asm
+	ret z
+	ld b  , a
+	ld hl , #active_enemy_list
+_mine_dmg_loop:
+	ld c  , (hl)
+	push bc
+	push hl
+	call get_enemy_def_ptr_asm
 	call _is_burrower_intangible
-	jr nz , _mine_dmg_ret
+	jr nz , _mine_dmg_next
 	call _is_boss_armored
-	jr nz , _mine_dmg_ret
+	jr nz , _mine_dmg_next
 	push bc
 	push hl
 _mine_chk_dist:
@@ -698,7 +709,7 @@ _mx_pos:
 	sub e
 	jr c  , _mx_hit
 	cp #9
-	jr nc , _mine_dmg_pop_ret
+	jr nc , _mine_dmg_pop_next
 _mx_hit:
 	inc hl                  ;; lastX
 	inc hl                  ;; Y
@@ -714,7 +725,7 @@ _my_pos:
 	sub e
 	jr c  , _my_hit
 	cp #21
-	jr nc , _mine_dmg_pop_ret
+	jr nc , _mine_dmg_pop_next
 _my_hit:
 	pop hl
 	pop bc
@@ -723,66 +734,38 @@ _my_hit:
 	jr nz , _mine_normal_dmg
 	ld a  , #8
 	call snake_damage_tail_asm
-	jr _mine_dmg_ret
+	jr _mine_dmg_next
 _mine_normal_dmg:
-	push bc
-	call get_enemy_skills
-	push hl
-	pop ix
-	ld a  , 2(ix)
-	sub #8
-	jr nc , _mine_hp_ok
-	xor a
-_mine_hp_ok:
-	ld 2(ix) , a
-	pop bc
-	ld a  , c
-	ld hl , #enemy_hit_flash
-	call simple_loop_inc_hl
-	ld (hl) , #10
-	call mark_enemy_c_timers_asm
-	jr _mine_dmg_ret
-_mine_dmg_pop_ret:
+	ld a  , #8
+	call _apply_enemy_damage_a
+	jr _mine_dmg_next
+_mine_dmg_pop_next:
 	pop hl
 	pop bc
-_mine_dmg_ret:
-	xor a
+_mine_dmg_next:
+	pop hl
+	pop bc
+	inc hl
+	djnz _mine_dmg_loop
 	ret
 
-;;===============================================================================
-;; _FOR_EACH_ACTIVE_ENEMY
-;; Ensures active_enemy_list is up to date and iterates its active_enemy_count
-;; entries. For each active slot C, resolves HL = &all_defined_enemies[C], saves
-;; BC, DE, HL, and invokes callback DE via trampoline (preserving IY).
-;; Stops early returning A (NZ) when callback returns A != 0; otherwise returns
-;; A = 0 (Z) after all active entries finish.
-;; Input:  DE = callback address
-;; Output: A  = callback result (NZ) or 0 (Z)
-;;===============================================================================
-_for_each_active_enemy:
-	call ensure_active_enemies_asm
-	ret z
-	ld b  , a
-	ld hl , #active_enemy_list
-_feae_loop:
-	ld c  , (hl)
-	push bc
-	push de
-	push hl
-	call get_enemy_def_ptr_asm
-	call _feae_invoke
-	pop hl
-	pop de
-	pop bc
-	or a
-	ret nz
+;; Applies A damage to enemy slot C (clamped to 0), sets 10-tick hit-flash, and marks timers.
+_apply_enemy_damage_a:
+	ld e  , a
+	call get_enemy_skills
 	inc hl
-	djnz _feae_loop
+	inc hl
+	ld a  , (hl)
+	sub e
+	jr nc , _aed_hp_ok
 	xor a
-	ret
-_feae_invoke:
-	push de
-	ret
+_aed_hp_ok:
+	ld (hl) , a
+	ld a  , c
+	ld hl , #enemy_hit_flash
+	call get_indexed_ptr_asm
+	ld (hl) , #10
+	jp mark_enemy_c_timers_asm
 
 ;;===============================================================================
 ;; _GET_ENEMY_TYPE_FROM_DEF

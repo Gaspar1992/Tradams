@@ -586,3 +586,145 @@ def test_second_active_bullet_hits_second_enemy_after_first_bullet_dies(vm: Trad
         assert vm.read_u8(atk + slot * 5) == 0
     assert vm.read_u8(vm.addr("active_attack_count")) == 0
 
+
+def test_burrower_or_mole_mask_tracks_archetypes_and_resets(vm: TradAmsVM) -> None:
+    """Verify rebuild_active_enemies_asm sets burrower_or_mole_mask for Burrower/Mole only and resets cleanly."""
+    vm.call("reset_enemies_room_asm")
+    assert vm.read_u8(vm.addr("burrower_or_mole_mask")) == 0
+
+    # Slot 0: Bomber (type 0, solid), Slot 1: Robot (type 1), Slot 2: Burrower (type 4), Slot 3: Mole (type 11)
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [
+            1, 0, 0, 0, 0,   # slot 0: ENEMY_BOMBER
+            1, 0, 0, 1, 0,   # slot 1: ENEMY_ROBOT
+            1, 0, 0, 4, 0,   # slot 2: ENEMY_BURROWER
+            1, 0, 0, 11, 0,  # slot 3: ENEMY_MOLE
+        ],
+    )
+    vm.call("rebuild_active_enemies_asm")
+
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0b00001111
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0b00000001
+    assert vm.read_u8(vm.addr("burrower_or_mole_mask")) == 0b00001100
+
+    vm.call("reset_enemies_room_asm")
+    assert vm.read_u8(vm.addr("burrower_or_mole_mask")) == 0
+    assert vm.read_u8(vm.addr("solid_enemy_mask")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_mask")) == 0
+
+
+def test_intangible_mole_and_burrower_preserve_bullets_and_take_damage_when_tangible(
+    vm: TradAmsVM,
+) -> None:
+    """Verify bullets pass through intangible Mole/Burrower without destruction and hit when tangible."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+
+    # Slot 0: Mole (type 11) at (30, 80)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=30, w=3, y=80, h=12)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_u8(vm.cpu.hl + 2, 12)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(vm.addr("burrower_or_mole_mask")) == 0x01
+
+    # Mole phase 2 = TELEGRAPH (intangible)
+    vm.write_u8(vm.addr("enemy_phase"), 2)
+
+    atk = vm.addr("all_attacks")
+    vm.write_bytes(atk, [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=30, w=2, y=82, h=6, lx=30, ly=82)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    # Bullet must survive untouched and Mole must take no damage
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(vm.addr("active_attack_count")) == 1
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 12
+
+    # Transition Mole to tangible phase 0 -> bullet hits and deals 5 damage
+    vm.write_u8(vm.addr("enemy_phase"), 0)
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(atk) == 0
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 7
+
+    # Also verify Burrower hidden/telegraph intangibility
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_attacks_asm")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 4, 0])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=30, w=12, y=80, h=48)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_u8(vm.cpu.hl + 2, 20)
+    vm.write_u8(vm.addr("burrower_hidden"), 0)
+    vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.write_bytes(atk, [1, 2, 20, 2, 5])
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=32, w=2, y=90, h=6, lx=32, ly=90)
+
+    vm.call("enemies_bullet_collision_asm")
+    assert vm.read_u8(atk) == 1
+    assert vm.read_u8(vm.addr("active_attack_count")) == 1
+    vm.call("get_enemy_skills", bc=0)
+    assert vm.read_u8(vm.cpu.hl + 2) == 20
+
+
+def test_objects_collision_zero_objects_preserves_shop_state(vm: TradAmsVM) -> None:
+    """Verify objects_collision_asm updates shop_deny_cd, shop_confirm_prev, and shop_hover_slot when 0 objects."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    assert vm.read_u8(vm.addr("active_objects_count")) == 0
+
+    vm.write_u8(vm.addr("shop_deny_cd"), 3)
+    vm.write_u8(vm.addr("shop_confirm_prev"), 0)
+    vm.write_u8(vm.addr("actual_action"), 0x10)
+    vm.write_u8(vm.addr("shop_hover_slot"), 2)
+    vm.write_u8(vm.addr("sr_mode"), 0)
+
+    vm.call("objects_collision_asm")
+
+    assert vm.read_u8(vm.addr("shop_deny_cd")) == 2
+    assert vm.read_u8(vm.addr("shop_confirm_prev")) == 0x10
+    assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
+
+
+def test_check_room_clear_unlocks_when_cached_enemies_reach_zero(vm: TradAmsVM) -> None:
+    """Verify check_room_clear_asm uses ensure_active_enemies_asm and unlocks on the exact clear frame."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_objects_asm")
+
+    # Configure a locked normal combat room with 1 active Robot
+    actual_room = vm.addr("actual_room")
+    vm.write_u8(actual_room + 2, 1)  # ENEMIES_ROOM
+    vm.write_u8(actual_room + 3, 0)  # unfinished
+    vm.write_u8(vm.addr("room_combat_locked"), 1)
+    vm.write_u8(vm.addr("run_rooms_cleared"), 0)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+
+    vm.call("check_room_clear_asm")
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 1
+    assert vm.read_u8(vm.addr("run_rooms_cleared")) == 0
+
+    # Deactivate last enemy and mark dirty
+    vm.write_u8(vm.addr("all_defined_enemies"), 0)
+    vm.write_u8(vm.addr("active_enemies_dirty"), 1)
+
+    vm.call("check_room_clear_asm")
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 0
+    assert vm.read_u8(vm.addr("run_rooms_cleared")) == 1
+    assert vm.read_u8(actual_room + 3) == 1
+
+
