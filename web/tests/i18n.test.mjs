@@ -399,8 +399,8 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
       new URL('../src/pages/index.astro', import.meta.url).pathname,
       'utf8',
     );
-    const guideDrawerSource = readFileSync(
-      new URL('../src/components/GuideDrawer.astro', import.meta.url).pathname,
+    const guideDrawerClientSource = readFileSync(
+      new URL('../src/utils/guideDrawerClient.ts', import.meta.url).pathname,
       'utf8',
     );
 
@@ -421,18 +421,21 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.match(indexSource, /id="volume-slider"[\s\S]*?data-i18n-aria="audio\.volumeAria"/);
     assert.match(indexSource, /function syncFullscreenState[\s\S]*?tr\(nextKey\)/);
     assert.match(indexSource, /function syncCrtUi[\s\S]*?tr\(nextKey\)/);
-    assert.match(indexSource, /const guideFilterController = bindGuideFilterController\(\{[\s\S]*?formatStatus:\s*\(visible,\s*total\)\s*=>\s*tr\('guide\.resultsStatus',\s*\{\s*visible,\s*total\s*\}\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncFullscreenState\(\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncCrtUi\(displayConfig\.crtEnabled\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncOfflineIndicator\(\)/);
-    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?guideFilterController\.applyFilters\(\)/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?mountedGuideDrawer\?\.applyFilters\(\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncGuidePauseIndicator\(\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncAudioUI\(\)/);
 
-    assert.match(guideDrawerSource, /id="guide-drawer-search"[\s\S]*?data-i18n-placeholder="guide\.searchPlaceholder"/);
-    assert.match(guideDrawerSource, /class="guide-item-card"[\s\S]*?data-i18n-lang-part="es"/);
-    assert.match(guideDrawerSource, /class="guide-boss-card"[^>]*data-i18n-lang-part="es"/);
-    assert.match(guideDrawerSource, /class="guide-cue-card"[^>]*data-i18n-lang-part="es"/);
+    assert.match(
+      guideDrawerClientSource,
+      /const filterController = bindGuideFilterController\(\{[\s\S]*?formatStatus:\s*\(visible,\s*total\)\s*=>\s*t\('guide\.resultsStatus',\s*getLocale\(\),\s*\{\s*visible,\s*total\s*\}\)/,
+    );
+    assert.match(guideDrawerClientSource, /searchInput\.id = 'guide-drawer-search'[\s\S]*?searchInput\.dataset\.i18nPlaceholder = 'guide\.searchPlaceholder'/);
+    assert.match(guideDrawerClientSource, /article\.className = 'guide-item-card'[\s\S]*?article\.dataset\.i18nLangPart = 'es'/);
+    assert.match(guideDrawerClientSource, /bossCard\.className = 'guide-boss-card'[\s\S]*?bossCard\.dataset\.i18nLangPart = 'es'/);
+    assert.match(guideDrawerClientSource, /cueCard\.className = 'guide-cue-card'[\s\S]*?cueCard\.dataset\.i18nLangPart = 'es'/);
   });
 
   it('localizes guide filter status text across an ES to EN locale switch without throwing', () => {

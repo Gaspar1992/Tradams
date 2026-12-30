@@ -2412,10 +2412,8 @@ const latest = allReleases[0];
       writeDisplayConfig,
       type DisplayConfig,
     } from '../utils/displayConfig';
-    import {
-      bindGuideFilterController,
-      shouldInterceptGuideNavClick,
-    } from '../utils/guideDrawer';
+    import { shouldInterceptGuideNavClick } from '../utils/guideDrawer';
+    import type { GuideDrawerController } from '../utils/guideDrawerClient';
     import {
       bindPortalDialogController,
       bindRovingTablistController,
@@ -4845,103 +4843,145 @@ const latest = allReleases[0];
       closeControlsModal(true);
     });
 
-    // In-page Guide Drawer (<dialog>) with modal auto-pause and search/filter
+    // In-page Guide Drawer (<dialog>) lazy-loaded on first open with modal auto-pause and search/filter
     const guideDrawer = document.getElementById('guide-drawer') as HTMLDialogElement | null;
     const guideBtn = document.getElementById('btn-guide') as HTMLButtonElement | null;
     const navGuideLink = document.querySelector<HTMLAnchorElement>('a[data-nav-guide]');
-    const guideCloseBtn = document.getElementById('guide-drawer-close-btn') as HTMLButtonElement | null;
-    const guideResumeBtn = document.getElementById('guide-drawer-resume-btn') as HTMLButtonElement | null;
-    const guideSearchInput = document.getElementById('guide-drawer-search') as HTMLInputElement | null;
-    const guideStatusEl = document.getElementById('guide-drawer-status');
-    const guideEmptyEl = document.getElementById('guide-drawer-empty');
-    const guideResetBtn = document.getElementById('guide-drawer-reset-btn') as HTMLButtonElement | null;
-    const guidePauseStatusEl = document.getElementById('guide-drawer-pause-status');
-    const guideTablist = document.getElementById('guide-drawer-tablist');
-    const guideTabBtns = Array.from(
-      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-tab]') ?? [],
-    );
-    const guideFilterChips = Array.from(
-      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-filter]') ?? [],
-    );
-    const guideItemCards = Array.from(
-      guideDrawer?.querySelectorAll<HTMLElement>('.guide-item-card') ?? [],
-    );
-    const guidePanels: Record<'items' | 'bosses' | 'hud', HTMLElement | null> = {
-      items: document.getElementById('guide-panel-items'),
-      bosses: document.getElementById('guide-panel-bosses'),
-      hud: document.getElementById('guide-panel-hud'),
-    };
 
-    const guideFilterController = bindGuideFilterController({
-      searchInput: guideSearchInput,
-      filterChips: guideFilterChips,
-      itemCards: guideItemCards,
-      statusEl: guideStatusEl,
-      emptyStateEl: guideEmptyEl,
-      resetBtn: guideResetBtn,
-      chipDatasetKey: 'guideFilter',
-      formatStatus: (visible, total) => tr('guide.resultsStatus', { visible, total }),
-    });
-    guideFilterController.applyFilters();
+    let isGuideDrawerOpen = false;
+    let lastFocusedBeforeGuide: HTMLElement | null = null;
+    let mountedGuideDrawer: GuideDrawerController | null = null;
+    let guideDrawerMountPromise: Promise<GuideDrawerController> | null = null;
 
-    const guideTablistController = bindRovingTablistController<'items' | 'bosses' | 'hud'>({
-      tablist: guideTablist,
-      tabs: guideTabBtns,
-      panels: guidePanels,
-      tabDatasetKey: 'guideTab',
-      initialTab: 'items',
-      resolveTab: (raw) => (raw === 'items' || raw === 'bosses' || raw === 'hud' ? raw : null),
-      getActiveElement: () => document.activeElement,
-    });
-
-    function syncGuidePauseIndicator() {
-      if (!guidePauseStatusEl) return;
-      const isPausedRunning =
-        emulatorState === 'running' && (autoPausedByPortal !== 'none' || isEmulatorPaused());
-      const nextKey: TranslationKey = isPausedRunning ? 'guide.pauseRunning' : 'guide.pauseIdle';
-      guidePauseStatusEl.dataset.i18n = nextKey;
-      guidePauseStatusEl.textContent = tr(nextKey);
+    function ensureGuideDrawerMounted(): Promise<GuideDrawerController> {
+      if (mountedGuideDrawer) {
+        return Promise.resolve(mountedGuideDrawer);
+      }
+      if (!guideDrawerMountPromise) {
+        guideDrawerMountPromise = import('../utils/guideDrawerLazy')
+          .then(({ loadAndMountGuideDrawer }) =>
+            loadAndMountGuideDrawer({
+              dialog: guideDrawer!,
+              base: guideDrawer?.dataset.guideBase ?? '',
+              getLocale: () => currentLocale,
+              onRequestClose: closeGuideDrawer,
+            }),
+          )
+          .then((controller) => {
+            mountedGuideDrawer = controller;
+            return controller;
+          })
+          .catch((err) => {
+            guideDrawerMountPromise = null;
+            throw err;
+          });
+      }
+      return guideDrawerMountPromise;
     }
 
-    const guideDialog = bindPortalDialogController({
-      dialog: guideDrawer,
-      fallbackFocusEl: guideBtn,
-      getInitialFocusTarget: () =>
-        guideTablistController.getActiveTab() === 'items' && guideSearchInput
-          ? guideSearchInput
-          : guideCloseBtn,
-      getActiveElement: () => (document.activeElement instanceof HTMLElement ? document.activeElement : null),
-      isBlocked: () => controlsDialog.isOpen(),
-      releaseSyntheticKeys: releaseAllSyntheticKeys,
-      releaseVirtualGamepadKeys: () => virtualGamepadController?.releaseAllKeys(),
-      stopGamepadLoop,
-      requestAutoPause: () => requestAutoPause('modal'),
-      onBeforeShow: () => {
-        syncGuidePauseIndicator();
-        guideBtn?.setAttribute('aria-expanded', 'true');
-        guideBtn?.classList.add('active');
-      },
-      onAfterOpen: () => {
-        announce(tr('guide.openedAnnounce'));
-      },
-      onClose: () => {
-        guideBtn?.setAttribute('aria-expanded', 'false');
-        guideBtn?.classList.remove('active');
-      },
-      isModalAutoPaused: () => autoPausedByPortal === 'modal',
-      resumeFromAutoPause,
-      canPollGamepad,
-      ensureGamepadLoop,
-    });
+    function syncGuidePauseIndicator() {
+      if (!mountedGuideDrawer) return;
+      const isPausedRunning =
+        emulatorState === 'running' && (autoPausedByPortal !== 'none' || isEmulatorPaused());
+      mountedGuideDrawer.syncPauseIndicator(isPausedRunning);
+    }
 
-    guideBtn?.addEventListener('click', () => guideDialog.open(guideBtn));
+    function handleGuideDrawerClosed() {
+      if (!isGuideDrawerOpen) return;
+      isGuideDrawerOpen = false;
+      guideBtn?.setAttribute('aria-expanded', 'false');
+      guideBtn?.classList.remove('active');
+      if (autoPausedByPortal === 'modal') {
+        resumeFromAutoPause({ focusCanvas: true, announceResume: true });
+      } else {
+        (lastFocusedBeforeGuide ?? guideBtn)?.focus();
+        if (canPollGamepad()) {
+          ensureGamepadLoop();
+        } else {
+          stopGamepadLoop();
+        }
+      }
+    }
+
+    const guideDialog = {
+      isOpen: () => isGuideDrawerOpen,
+      open: (triggerEl: HTMLElement | null = null) => {
+        void openGuideDrawer(triggerEl);
+      },
+      close: () => closeGuideDrawer(),
+      handleEscapeFallback: (e: KeyboardEvent) => {
+        if (
+          isGuideDrawerOpen &&
+          e.key === 'Escape' &&
+          (!guideDrawer || typeof guideDrawer.showModal !== 'function')
+        ) {
+          e.preventDefault();
+          closeGuideDrawer();
+        }
+      },
+    };
+
+    async function openGuideDrawer(triggerEl: HTMLElement | null = null) {
+      if (!guideDrawer || isGuideDrawerOpen || controlsDialog.isOpen()) return;
+      lastFocusedBeforeGuide =
+        triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
+      isGuideDrawerOpen = true;
+      releaseAllSyntheticKeys();
+      virtualGamepadController?.releaseAllKeys();
+      stopGamepadLoop();
+      requestAutoPause('modal');
+      guideBtn?.setAttribute('aria-expanded', 'true');
+      guideBtn?.classList.add('active');
+
+      let controller = mountedGuideDrawer;
+      if (!controller) {
+        try {
+          controller = await ensureGuideDrawerMounted();
+        } catch {
+          handleGuideDrawerClosed();
+          return;
+        }
+        if (!isGuideDrawerOpen) {
+          return;
+        }
+      }
+
+      syncGuidePauseIndicator();
+      if (typeof guideDrawer.showModal === 'function') {
+        if (!guideDrawer.open) {
+          guideDrawer.showModal();
+        }
+      } else {
+        guideDrawer.setAttribute('open', '');
+      }
+      controller.focusInitial();
+      announce(tr('guide.openedAnnounce'));
+    }
+
+    function closeGuideDrawer() {
+      if (!guideDrawer || !isGuideDrawerOpen) return;
+      if (typeof guideDrawer.close === 'function' && guideDrawer.open) {
+        guideDrawer.close();
+      } else {
+        guideDrawer.removeAttribute('open');
+        handleGuideDrawerClosed();
+      }
+    }
+
+    guideBtn?.addEventListener('click', () => {
+      void openGuideDrawer(guideBtn);
+    });
     navGuideLink?.addEventListener('click', (e: MouseEvent) => {
       if (!shouldInterceptGuideNavClick(e)) return;
       e.preventDefault();
-      guideDialog.open(navGuideLink);
+      void openGuideDrawer(navGuideLink);
     });
-    guideCloseBtn?.addEventListener('click', () => guideDialog.close());
-    guideResumeBtn?.addEventListener('click', () => guideDialog.close());
+    guideDrawer?.addEventListener('close', handleGuideDrawerClosed);
+    guideDrawer?.addEventListener('click', (e) => {
+      if (e.target === guideDrawer) {
+        closeGuideDrawer();
+      }
+    });
 
     resetModalBtn?.addEventListener('click', () => {
       config = createDefaultControlsConfig();
@@ -5613,7 +5653,7 @@ const latest = allReleases[0];
       syncFullscreenState();
       syncCrtUi(displayConfig.crtEnabled);
       syncOfflineIndicator();
-      guideFilterController.applyFilters();
+      mountedGuideDrawer?.applyFilters();
       syncGuidePauseIndicator();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
