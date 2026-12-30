@@ -163,7 +163,7 @@ def test_draw_sprite_masked_at_asm_width12_matches_reference_and_preserves_ix_iy
     assert vm.cpu.iy == 0x1357
     assert vm.read_bytes(VRAM_BASE, VRAM_SIZE) == bytes(expected)
     # Must run significantly faster than the ~42,500T _dsm_row_4 cost on the same dense pattern
-    assert t_exact12 < 37_000, f"_dsm_row_exact12 took {t_exact12:,}T (expected < 37,000T)"
+    assert t_exact12 < 35_800, f"_dsm_row_exact12 took {t_exact12:,}T (expected < 35,800T)"
 
 
 def test_draw_sprite_masked_at_asm_width12_beats_baseline_on_jumper(vm: TradAmsVM) -> None:
@@ -176,7 +176,7 @@ def test_draw_sprite_masked_at_asm_width12_beats_baseline_on_jumper(vm: TradAmsV
         bc=(60 << 8) | 34,
         de=(48 << 8) | 12,
     )
-    assert t_exact12 < 35_000, f"Width-12 masked Jumper draw took {t_exact12:,}T (baseline 39,745T)"
+    assert t_exact12 < 33_500, f"Width-12 masked Jumper draw took {t_exact12:,}T (baseline 39,745T)"
 
 
 def test_overlord_fast_unmasked_draw_on_center_and_player_overlap_masked_on_minion(vm: TradAmsVM) -> None:
