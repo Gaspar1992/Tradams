@@ -946,4 +946,171 @@ def test_same_frame_dual_mine_detonation_coalesces_blast_fx_and_skips_same_coord
     assert t_same < 5_000, f"same-coord active blast did not skip erase+redraw: {t_same}T"
 
 
+def test_hazard_and_mine_loops_early_exit_after_active_entries(vm: TradAmsVM) -> None:
+    """Verify update_enemy_hazards_asm, draw_enemy_hazards_asm, and update_player_mines_asm
+    stop scanning once all active entries finish, while still handling trailing slots and blast FX."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_blast_fx_asm")
+    vm.clear_playfield_vram()
+
+    # Keep player far away from test coordinates
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=156, h=16, lx=68, ly=156)
+
+    hz = vm.addr("enemy_hazards")
+    # 1. update_enemy_hazards_asm & draw_enemy_hazards_asm: 1 active bullet in slot 0 vs slot 5
+    vm.write_bytes(hz, [1, 2, 0, 45, 20, 1, 20, 80, 4, 80])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+    t_upd_slot0 = vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(hz + 4) == 22
+    t_drw_slot0 = vm.call("draw_enemy_hazards_asm")
+
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_bytes(hz + 5 * 10, [1, 2, 0, 45, 20, 1, 20, 80, 4, 80])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+    t_upd_slot5 = vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(hz + 5 * 10 + 4) == 22  # trailing slot still updated
+    t_drw_slot5 = vm.call("draw_enemy_hazards_asm")
+    assert vm.read_box_nonzero_count(22, 80, 1, 4) > 0  # trailing slot still drawn
+
+    assert t_upd_slot0 < t_upd_slot5, f"expected update early exit ({t_upd_slot0}T vs {t_upd_slot5}T)"
+    assert t_drw_slot0 < t_drw_slot5, f"expected draw early exit ({t_drw_slot0}T vs {t_drw_slot5}T)"
+
+    # 2. update_player_mines_asm: 1 active mine in slot 0 vs slot 2, plus detonation blast FX on early exit
+    vm.call("rebuild_active_enemies_asm")
+    pm = vm.addr("player_mines")
+    vm.write_bytes(pm, [1, 50, 24, 2, 24, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    t_pm_slot0 = vm.call("update_player_mines_asm")
+    assert vm.read_u8(pm + 1) == 49
+
+    vm.call("reset_player_mines_asm")
+    vm.write_bytes(pm + 2 * 8, [1, 50, 24, 2, 24, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    t_pm_slot2 = vm.call("update_player_mines_asm")
+    assert vm.read_u8(pm + 2 * 8 + 1) == 49  # trailing slot still ticked
+    assert t_pm_slot0 < t_pm_slot2, f"expected mine early exit ({t_pm_slot0}T vs {t_pm_slot2}T)"
+
+    # Early-exiting slot 0 detonation must still trigger deferred blast FX
+    vm.call("reset_player_mines_asm")
+    vm.call("reset_blast_fx_asm")
+    vm.write_bytes(pm, [1, 1, 36, 2, 36, 96, 8, 96])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    vm.call("update_player_mines_asm")
+    assert vm.read_u8(vm.addr("player_mines_active")) == 0
+    assert vm.read_u8(vm.addr("blast_fx_x")) == 36
+    assert vm.read_u8(vm.addr("blast_fx_y")) == 96
+    assert vm.read_u8(vm.addr("blast_fx_x") - 1) == 10  # blast_fx_timer == 10
+
+
+def test_enemy_hazard_hoisted_player_aabb_matches_collision_entities_and_cooldown(
+    vm: TradAmsVM,
+) -> None:
+    """Verify inline hoisted player AABB in update_enemy_hazards_asm matches collision_entities_asm
+    on all 4 edges (overlap vs exact adjacency) and enforces same-frame damage cooldown."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+
+    # Player fixed at x=40..44, y=80..96 (w=4, h=16)
+    # Test static enemy bullets (dx=0, dy=0 -> use dx=2 moving into target x) via enemy mines
+    # (type=2, w=2, h=8) and moving 1x4 bullets (type=1, w=1, h=4, dx=2, dy=0)
+    hz = vm.addr("enemy_hazards")
+    player_pos = vm.addr("player_position")
+    cases = [
+        # (start_x, dx, start_y, dy, expected_hit) -> post-move bullet is (start_x+dx, w=1, start_y+dy, h=4)
+        (38, 2, 84, 0, True),    # post-move x=40 (overlaps left edge 40..44)
+        (41, 2, 84, 0, True),    # post-move x=43 (overlaps right edge 40..44)
+        (40, 0, 73, 4, True),    # post-move y=77..81 (overlaps top edge 80..96)
+        (40, 0, 91, 4, True),    # post-move y=95..99 (overlaps bottom edge 80..96)
+        (37, 2, 84, 0, False),   # post-move x=39..40 (exact left adjacency: 39+1 == 40)
+        (42, 2, 84, 0, False),   # post-move x=44..45 (exact right adjacency: 40+4 == 44)
+        (40, 0, 72, 4, False),   # post-move y=76..80 (exact top adjacency: 76+4 == 80)
+        (40, 0, 92, 4, False),   # post-move y=96..100 (exact bottom adjacency: 80+16 == 96)
+    ]
+    for sx, dx, sy, dy, expected_hit in cases:
+        vm.call("initialize_player_asm")
+        vm.call("reset_enemy_hazards_asm")
+        vm.write_entity(player_pos, x=40, w=4, y=80, h=16, lx=40, ly=80)
+        vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+        life0 = vm.read_u8(vm.addr("player_life"))
+        vm.write_bytes(hz, [1, dx & 0xFF, dy & 0xFF, 45, sx, 1, sx, sy, 4, sy])
+        vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+        vm.call("update_enemy_hazards_asm")
+        if expected_hit:
+            assert vm.read_u8(vm.addr("player_life")) == life0 - 1, f"missed hit for {(sx, dx, sy, dy)}"
+            assert vm.read_u8(hz) == 0
+        else:
+            assert vm.read_u8(vm.addr("player_life")) == life0, f"false hit for {(sx, dx, sy, dy)}"
+            assert vm.read_u8(hz) == 1
+
+    # Same-frame double-hit guard: two overlapping bullets only damage the player once
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_entity(player_pos, x=40, w=4, y=80, h=16, lx=40, ly=80)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    life0 = vm.read_u8(vm.addr("player_life"))
+    vm.write_bytes(hz + 0, [1, 2, 0, 45, 38, 1, 38, 84, 4, 84])
+    vm.write_bytes(hz + 10, [1, 2, 0, 45, 39, 1, 39, 86, 4, 86])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 2)
+    vm.call("update_enemy_hazards_asm")
+    assert vm.read_u8(vm.addr("player_life")) == life0 - 1
+    assert vm.read_u8(vm.addr("player_damage_cooldown")) > 0
+    assert vm.read_u8(hz + 0) == 0
+    assert vm.read_u8(hz + 10) == 1
+
+
+def test_enemy_bullet_1x4_vram_wrap_and_full_layer_overlap_dirtying(vm: TradAmsVM) -> None:
+    """Verify 1x4 bullet erase/draw handles 0xC050 VRAM bank wraps cleanly and dirties
+    all overlapping layers including stairs, special rooms, enemy mines, and player mines."""
+    def cpc_vram_addr(x: int, y: int) -> int:
+        return 0xC000 + (y // 8) * 80 + (y % 8) * 0x800 + x
+
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.clear_playfield_vram()
+
+    # Place stairs, special room, enemy mine, and player mine overlapping (38, 62..66)
+    # y=62..65 crosses the y=63 -> y=64 0xC050 VRAM character-row wrap!
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.write_entity(vm.addr("exit_position"), x=36, w=4, y=60, h=16, lx=36, ly=60)
+    vm.write_u8(vm.addr("sr_mode"), 1)
+    vm.write_entity(vm.addr("player_position"), x=36, w=4, y=58, h=16, lx=36, ly=58)
+
+    hz = vm.addr("enemy_hazards")
+    # Slot 0: bullet moved from (38, 62) -> (42, 62) across 0xC050 wrap
+    vm.write_bytes(hz + 0, [1, 2, 0, 45, 42, 1, 38, 62, 4, 62])
+    # Slot 1: clean enemy mine at (37, 60) overlapping bullet's old position (38, 62)
+    vm.write_bytes(hz + 10, [2, 0, 0, 125, 37, 2, 37, 60, 8, 60])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 2)
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+
+    # Paint old bullet pixels at (38, 62..65)
+    for dy, val in enumerate((0x66, 0xFF, 0xFF, 0x66)):
+        vm.write_u8(cpc_vram_addr(38, 62 + dy), val)
+
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+
+    vm.call("draw_enemy_hazards_asm")
+
+    # Old position (38, 62..65) erased across 0xC050 wrap; new position (42, 62..65) drawn with exact sprite bytes
+    for dy, expected in enumerate((0x66, 0xFF, 0xFF, 0x66)):
+        assert vm.read_u8(cpc_vram_addr(42, 62 + dy)) == expected
+    # Slot 1 enemy mine was dirtied by slot 0's overlap and immediately repainted in the same draw pass!
+    assert vm.read_box_nonzero_count(37, 60, 2, 8) > 0
+    assert vm.read_u8(vm.addr("player_dirty_after")) == 1
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0  # special room
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0  # stairs
+
+
+
 

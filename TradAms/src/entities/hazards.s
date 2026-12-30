@@ -17,6 +17,7 @@
 .globl mark_obstacle_dirty_asm
 .globl mark_obstacles_in_blast_dirty_asm
 .globl mark_overlap_dirty_entity_asm
+.globl mark_overlap_dirty_aabb_asm
 .globl cpct_drawSolidBox_asm
 .globl fast_get_screen_ptr_asm
 .globl draw_merged_box_asm
@@ -30,9 +31,7 @@
 .globl destroy_obstacles_near_asm
 .globl _ovl_ent_lx2
 .globl _ovl_ent_ly
-
-enemy_bullet_sprite:
-    .db #0x66, #0xff, #0xff, #0x66
+.globl _ovl_ent_ly2
 
 MAX_ENEMY_HAZARDS = 6
 HAZARD_STRIDE     = 10
@@ -48,8 +47,6 @@ enemy_hazards_active::   .db #0
 enemy_mines_active::     .db #0
 player_mines_active::    .db #0
 player_mine_dirty_mask:: .db #0
-_mh_ly:                  .db #0
-_mh_ly2:                 .db #0
 
 blast_fx_timer: .db #0
 blast_fx_x::    .db #0
@@ -61,6 +58,11 @@ _blast_dirty_rect: .ds 6
 _pm_blast_pending: .db #0
 _pm_blast_x:       .db #0
 _pm_blast_y:       .db #0
+_pm_rem:           .db #0
+_eh_p_x2:          .db #0
+_eh_p_x1:          .db #0
+_eh_p_y2:          .db #0
+_eh_p_y1:          .db #0
 
 MINE_OCT_COUNT = #12
 ;; 12 segments x 4 bytes: dx (signed), dy (signed), w, h
@@ -243,16 +245,39 @@ update_enemy_hazards_asm::
     ld a  , (enemy_hazards_active)
     or a
     ret z
+    ld c  , a                       ;; C = remaining active hazards to visit
+    ld a  , (player_damage_cooldown)
+    or a
+    jr z  , _eh_hoist_player
+    xor a
+    ld (_eh_p_x2) , a               ;; Sentinel: hx < 0 is always false while invulnerable
+    jr _eh_skip_hoist_p
+_eh_hoist_player:
+    ld hl , #player_position
+    ld a  , (hl)                    ;; px
+    ld (_eh_p_x1) , a
+    inc hl
+    add (hl)                        ;; px + pw
+    ld (_eh_p_x2) , a
+    inc hl
+    inc hl
+    ld a  , (hl)                    ;; py
+    ld (_eh_p_y1) , a
+    inc hl
+    add (hl)                        ;; py + ph
+    ld (_eh_p_y2) , a
+_eh_skip_hoist_p:
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_eh_update:
     ld a  , 0(ix)
     or a
-    jp z , _next_eh_update
+    jp z , _next_eh_update_inactive
     dec 3(ix)
     jp z , _eh_expire
     cp #1
     jr nz , _eh_check_player
+    ;; Compute IX+4 TEntity pointer once per active bullet
     push ix
     pop hl
     ld de , #4
@@ -263,7 +288,7 @@ _loop_eh_update:
     ld c  , 2(ix)
     call move_entity_asm
     pop bc
-    pop iy
+    pop iy                          ;; IY = IX+4 TEntity
     ld a  , 0(iy)
     cp 2(iy)
     jr nz , _eh_chk_obs
@@ -271,11 +296,8 @@ _loop_eh_update:
     cp 5(iy)
     jp z , _eh_expire
 _eh_chk_obs:
-    push bc
-    push ix
+    ;; check_obstacle_collision_asm preserves BC, DE, HL, IX, IY
     call check_obstacle_collision_asm
-    pop ix
-    pop bc
     or a
     jr z , _eh_check_player
     ld 0(ix) , #0
@@ -288,35 +310,35 @@ _eh_chk_obs:
     jr z  , _eh_obs_cnt_ok
     dec (hl)
 _eh_obs_cnt_ok:
-    push ix
-    pop hl
-    ld de , #4
-    add hl , de
+    push iy
+    pop hl                          ;; HL = IX+4 (reuses precomputed IY)
     call clean_last_position_entity
     pop af
     call mark_obstacle_dirty_asm
     pop ix
     pop bc
-    jr _next_eh_update
+    jp _next_eh_update
 _eh_check_player:
-    ld hl , #player_damage_cooldown
-    ld a  , (hl)
-    or a
-    jr nz , _next_eh_update
-    push bc
-    push ix
-    push ix
-    pop hl
-    ld de , #4
-    add hl , de
-    push hl
-    pop ix
-    ld iy , #player_position
-    call collision_entities_asm
-    pop ix
-    pop bc
-    or a
-    jr z , _next_eh_update
+    ;; Inline unsigned 4-edge strict-inequality AABB check vs hoisted player bounds
+    ;; (_eh_p_x2 == 0 while player_damage_cooldown != 0 -> hx < 0 always fails)
+    ld hl , #_eh_p_x2
+    ld a  , 4(ix)                   ;; hx
+    cp (hl)                         ;; hx < px + pw ?
+    jp nc , _next_eh_update
+    inc hl                          ;; -> _eh_p_x1
+    add 5(ix)                       ;; hx + hw
+    cp (hl)                         ;; hx + hw > px ?
+    jp c  , _next_eh_update
+    jp z  , _next_eh_update
+    inc hl                          ;; -> _eh_p_y2
+    ld a  , 7(ix)                   ;; hy
+    cp (hl)                         ;; hy < py + ph ?
+    jp nc , _next_eh_update
+    inc hl                          ;; -> _eh_p_y1
+    add 8(ix)                       ;; hy + hh
+    cp (hl)                         ;; hy + hh > py ?
+    jp c  , _next_eh_update
+    jp z  , _next_eh_update
     ld a  , 0(ix)
     cp #2
     jr z  , _eh_expire
@@ -328,19 +350,21 @@ _eh_check_player:
     ld e  , #-1
     call player_add_skills_values_asm
     call set_damage_cooldown
+    xor a
+    ld (_eh_p_x2) , a               ;; Invulnerable for remaining hazards this frame
     pop ix
     pop bc
 _eh_expire:
     ld a  , 0(ix)
     ld 0(ix) , #0
-    ld c  , a
+    ld e  , a                       ;; E = hazard type (preserve C countdown)
     ld hl , #enemy_hazards_active
     ld a  , (hl)
     or a
     jr z  , _eh_exp_hcnt_ok
     dec (hl)
 _eh_exp_hcnt_ok:
-    ld a  , c
+    ld a  , e
     cp #2
     jr nz , _eh_exp_not_mine
     ld 1(ix) , #0
@@ -350,7 +374,7 @@ _eh_exp_hcnt_ok:
     jr z  , _eh_exp_cnt_ok
     dec (hl)
 _eh_exp_cnt_ok:
-    ld a  , c
+    ld a  , e
 _eh_exp_not_mine:
     push bc
     push ix
@@ -364,10 +388,20 @@ _eh_exp_not_mine:
     pop iy
     pop af
     cp #2
-    call z , detonate_mine_at_asm
+    jr nz , _eh_exp_done
+    call detonate_mine_at_asm
+    ld a  , (player_damage_cooldown)
+    or a
+    jr z  , _eh_exp_done
+    xor a
+    ld (_eh_p_x2) , a
+_eh_exp_done:
     pop ix
     pop bc
 _next_eh_update:
+    dec c
+    ret z
+_next_eh_update_inactive:
     ld de , #HAZARD_STRIDE
     add ix , de
     dec b
@@ -376,43 +410,59 @@ ret
 
 _eh_erase_1x4_at:
     call fast_get_screen_ptr_asm
-    xor a
-    ld d  , #4
-_ehe4_loop:
-    ld (hl) , a
-    dec d
-    ret z
+    ld de , #0xC050
+    ld c  , #0
+    ld (hl) , c
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _ehe4_next
-    push de
-    ld de , #0xC050
+    jr nc , _ehe4_r1
     add hl , de
-    pop de
-_ehe4_next:
-    xor a
-    jr _ehe4_loop
+_ehe4_r1:
+    ld (hl) , c
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _ehe4_r2
+    add hl , de
+_ehe4_r2:
+    ld (hl) , c
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _ehe4_r3
+    add hl , de
+_ehe4_r3:
+    ld (hl) , c
+ret
 
 _eh_draw_1x4_at:
     call fast_get_screen_ptr_asm
-    ld de , #enemy_bullet_sprite
-    ld b  , #4
-_ehd4_loop:
-    ld a  , (de)
-    ld (hl) , a
-    inc de
-    dec b
-    ret z
+    ld de , #0xC050
+    ld bc , #0xFF66                 ;; C = 0x66 (top/bottom), B = 0xFF (middle)
+    ld (hl) , c
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _ehd4_loop
-    push de
-    ld de , #0xC050
+    jr nc , _ehd4_r1
     add hl , de
-    pop de
-    jr _ehd4_loop
+_ehd4_r1:
+    ld (hl) , b
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _ehd4_r2
+    add hl , de
+_ehd4_r2:
+    ld (hl) , b
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _ehd4_r3
+    add hl , de
+_ehd4_r3:
+    ld (hl) , c
+ret
 
 ;;===============================================================================
 ;; DRAW_ENEMY_HAZARDS_ASM
@@ -424,16 +474,16 @@ draw_enemy_hazards_asm::
     ld a  , (enemy_hazards_active)
     or a
     ret z
+    ld c  , a                       ;; C = remaining active hazards to visit
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_eh_draw:
     ld a  , 0(ix)
     or a
-    jr z , _next_eh_draw
-    push bc
-    push ix
+    jr z , _next_eh_draw_inactive
     cp #1
     jr nz , _draw_eh_mine
+    push bc
     ;; 1x4 enemy bullet fast-path: erase old (lx,ly) only if moved, then draw (x,y)
     ld a  , 4(ix)                   ;; x
     cp 6(ix)                        ;; lx
@@ -442,38 +492,51 @@ _loop_eh_draw:
     cp 9(ix)                        ;; ly
     jr z  , _eh_b_draw
 _eh_b_erase:
+    ;; Lightweight 1x4 AABB overlap dirtying: D=lx, E=lx+1, C=ly, B=ly+4
+    ld d  , 6(ix)
+    ld e  , d
+    inc e
+    ld c  , 9(ix)
+    ld a  , c
+    add #4
+    ld b  , a
     push ix
-    pop hl
-    ld de , #4
-    add hl , de
-    call mark_overlap_dirty_entity_asm
+    call mark_overlap_dirty_aabb_asm
+    pop ix
     ld c  , 6(ix)
     ld b  , 9(ix)
     call _eh_erase_1x4_at
     ld a  , 4(ix)
     ld 6(ix) , a
+    ld c  , a
     ld a  , 7(ix)
     ld 9(ix) , a
+    ld b  , a
+    jr _eh_b_draw_cb
 _eh_b_draw:
     ld c  , 4(ix)
     ld b  , 7(ix)
+_eh_b_draw_cb:
     call _eh_draw_1x4_at
-    jr _eh_draw_done
+    pop bc
+    jr _eh_draw_active_done
 _draw_eh_mine:
     ld a  , 1(ix)
     or a
-    jr z  , _eh_draw_done
+    jr z  , _eh_draw_active_done
     ld 1(ix) , #0
+    push bc
     ld c  , 4(ix)
     ld b  , 7(ix)
     ld e  , #2
     ld d  , #8
     ld hl , #TradamsMina_0
     call draw_sprite_masked_at_asm
-_eh_draw_done:
-    pop ix
     pop bc
-_next_eh_draw:
+_eh_draw_active_done:
+    dec c
+    ret z
+_next_eh_draw_inactive:
     ld de , #HAZARD_STRIDE
     add ix , de
     dec b
@@ -569,6 +632,7 @@ update_player_mines_asm::
     ld a  , (player_mines_active)
     or a
     ret z
+    ld (_pm_rem) , a
     xor a
     ld (_pm_blast_pending) , a
     ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
@@ -576,11 +640,10 @@ update_player_mines_asm::
 _loop_pm_update:
     ld a  , 0(ix)
     or a
-    jr z , _next_pm_update
+    jr z , _next_pm_update_inactive
     dec 1(ix)
     jr z , _detonate_pm
     push bc
-    push ix
     push ix
     pop hl
     inc hl
@@ -588,7 +651,6 @@ _loop_pm_update:
     push hl
     pop iy
     call mine_check_enemy_contact_asm
-    pop ix
     pop bc
     or a
     jr z , _next_pm_update
@@ -628,11 +690,16 @@ _det_pm_cnt_ok:
     pop ix
     pop bc
 _next_pm_update:
+    ld hl , #_pm_rem
+    dec (hl)
+    jr z  , _pm_update_finish
+_next_pm_update_inactive:
     ld de , #MINE_STRIDE
     add ix , de
     sla c
     dec b
     jp nz , _loop_pm_update
+_pm_update_finish:
     ld a  , (_pm_blast_pending)
     or a
     ret z
@@ -817,87 +884,149 @@ ret
 ;;===============================================================================
 mark_mines_dirty_if_overlap_aabb_asm::
     ld a  , (enemy_mines_active)
-    ld hl , #player_mines_active
-    or (hl)
-    ret z
-    ld de , (_ovl_ent_lx2)
-    ld hl , (_ovl_ent_ly)
-    ld (_mh_ly) , hl
-_mm_scan_body:
-    ld a  , (enemy_mines_active)
     or a
-    jr z  , _mm_chk_player
+    jr z  , _mm_chk_player_only
+    ld de , (_ovl_ent_lx2)
     ld b  , #MAX_ENEMY_HAZARDS
-    ld ix , #enemy_hazards
+    ld hl , #enemy_hazards
 _mm_eh_loop:
-    ld a  , 0(ix)
+    ld a  , (hl)                    ;; +0 type
     cp #2
-    jr nz , _mm_eh_next
+    jr nz , _mm_eh_skip0
+    inc hl                          ;; +1 dirty
+    ld a  , (hl)
+    or a
+    jr nz , _mm_eh_skip1
+    inc hl                          ;; +2
+    inc hl                          ;; +3
+    inc hl                          ;; +4 mx
     ;; X overlap: mx < E && mx+2 > D
-    ld a  , 4(ix)
+    ld a  , (hl)
     cp e
-    jr nc , _mm_eh_next
+    jr nc , _mm_eh_skip4
     add #2
     cp d
-    jr c  , _mm_eh_next
-    jr z  , _mm_eh_next
-    ;; Y overlap: my < _mh_ly2 && my+8 > _mh_ly
-    ld a  , (_mh_ly2)
-    cp 7(ix)
-    jr c  , _mm_eh_next
-    jr z  , _mm_eh_next
-    ld a  , 7(ix)
-    add #8
-    ld hl , #_mh_ly
+    jr c  , _mm_eh_skip4
+    jr z  , _mm_eh_skip4
+    inc hl                          ;; +5
+    inc hl                          ;; +6
+    inc hl                          ;; +7 my
+    ;; Y overlap: my < _ovl_ent_ly2 && my+8 > _ovl_ent_ly
+    ld a  , (_ovl_ent_ly2)
     cp (hl)
-    jr c  , _mm_eh_next
-    jr z  , _mm_eh_next
-    ld 1(ix) , #1
+    jr c  , _mm_eh_skip7
+    jr z  , _mm_eh_skip7
+    ld a  , (hl)
+    add #8
+    push hl
+    ld hl , #_ovl_ent_ly
+    cp (hl)
+    pop hl
+    jr c  , _mm_eh_skip7
+    jr z  , _mm_eh_skip7
+    ;; Mark dirty at +1 (currently at +7 -> -6)
+    ld a  , l
+    sub #6
+    ld l  , a
+    jr nc , _mm_eh_set_dirty
+    dec h
+_mm_eh_set_dirty:
+    ld (hl) , #1
+_mm_eh_skip1:
+    ld a  , l
+    add #9
+    jr _mm_eh_adv
+_mm_eh_skip0:
+    ld a  , l
+    add #10
+    jr _mm_eh_adv
+_mm_eh_skip4:
+    ld a  , l
+    add #6
+    jr _mm_eh_adv
+_mm_eh_skip7:
+    ld a  , l
+    add #3
+_mm_eh_adv:
+    ld l  , a
+    jr nc , _mm_eh_next
+    inc h
 _mm_eh_next:
-    push de
-    ld de , #HAZARD_STRIDE
-    add ix , de
-    pop de
     djnz _mm_eh_loop
 
-_mm_chk_player:
     ld a  , (player_mines_active)
     or a
     ret z
-    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
-    ld ix , #player_mines
-_mm_pm_loop:
-    ld a  , 0(ix)
+    jr _mm_pm_start
+
+_mm_chk_player_only:
+    ld a  , (player_mines_active)
     or a
-    jr z  , _mm_pm_next
+    ret z
+    ld a  , (player_mine_dirty_mask)
+    cp #0x07
+    ret z
+    ld de , (_ovl_ent_lx2)
+    jr _mm_pm_loop_init
+_mm_pm_start:
+    ld a  , (player_mine_dirty_mask)
+    cp #0x07
+    ret z
+_mm_pm_loop_init:
+    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
+    ld hl , #player_mines
+_mm_pm_loop:
+    ld a  , (hl)                    ;; +0 active
+    or a
+    jr z  , _mm_pm_skip0
+    inc hl                          ;; +1 fuse
+    inc hl                          ;; +2 mx
     ;; X overlap: mx < E && mx+2 > D
-    ld a  , 2(ix)
+    ld a  , (hl)
     cp e
-    jr nc , _mm_pm_next
+    jr nc , _mm_pm_skip2
     add #2
     cp d
-    jr c  , _mm_pm_next
-    jr z  , _mm_pm_next
-    ;; Y overlap: my < _mh_ly2 && my+8 > _mh_ly
-    ld a  , (_mh_ly2)
-    cp 5(ix)
-    jr c  , _mm_pm_next
-    jr z  , _mm_pm_next
-    ld a  , 5(ix)
-    add #8
-    ld hl , #_mh_ly
+    jr c  , _mm_pm_skip2
+    jr z  , _mm_pm_skip2
+    inc hl                          ;; +3 w
+    inc hl                          ;; +4 lx
+    inc hl                          ;; +5 my
+    ;; Y overlap: my < _ovl_ent_ly2 && my+8 > _ovl_ent_ly
+    ld a  , (_ovl_ent_ly2)
     cp (hl)
-    jr c  , _mm_pm_next
-    jr z  , _mm_pm_next
+    jr c  , _mm_pm_skip5
+    jr z  , _mm_pm_skip5
+    ld a  , (hl)
+    add #8
+    push hl
+    ld hl , #_ovl_ent_ly
+    cp (hl)
+    jr c  , _mm_pm_pop_skip5
+    jr z  , _mm_pm_pop_skip5
     ld hl , #player_mine_dirty_mask
     ld a  , (hl)
     or c
     ld (hl) , a
+_mm_pm_pop_skip5:
+    pop hl
+_mm_pm_skip5:
+    inc hl                          ;; +6
+    inc hl                          ;; +7
+    inc hl                          ;; +8
+    sla c
+    djnz _mm_pm_loop
+    ret
+_mm_pm_skip0:
+    inc hl                          ;; +1
+    inc hl                          ;; +2
+_mm_pm_skip2:
+    ld a  , l
+    add #6
+    ld l  , a
+    jr nc , _mm_pm_next
+    inc h
 _mm_pm_next:
-    push de
-    ld de , #MINE_STRIDE
-    add ix , de
-    pop de
     sla c
     djnz _mm_pm_loop
 ret

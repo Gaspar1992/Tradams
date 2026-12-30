@@ -489,3 +489,124 @@ def test_snake_body_mine_hits_play_hit_and_kill_sfx(vm: TradAmsVM) -> None:
     assert vm.read_u8(base) == 0
 
 
+def test_snake_interior_erasure_vram_integrity_over_400_frames(vm: TradAmsVM) -> None:
+    """Verify interior Snake body VRAM-only erasure leaves zero ghost pixels and keeps player & mine sprites intact over 400 frames."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+
+    # Place player and an active player mine directly along the Snake's movement path
+    px, py = 40, 92
+    mx, my = 24, 92
+    vm.write_entity(vm.addr("player_position"), x=px, w=4, y=py, h=16, lx=px, ly=py)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    mines_addr = vm.addr("player_mines")
+    # [active=1, dirty=1, x, w=2, lx, y, h=8, ly]
+    vm.write_bytes(mines_addr, [1, 1, mx, 2, mx, my, 8, my])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+
+    vm.call("set_snake_boss_asm")
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+
+    # Clear playfield VRAM and draw initial player + mine + Snake
+    vm.erase_box_vram(4, 36, 72, 148)
+    vm.call("draw_player_asm")
+    # Capture expected player sprite bytes at (px, py) from a clean render
+    player_ref_vram = [vm.read_bytes(vm.cpc_vram_addr(px, py + yy), 4) for yy in range(16)]
+    assert any(any(row) for row in player_ref_vram)
+    vm.call("draw_player_mines_asm")
+    vm.call("draw_all_enemies_asm")
+    vm.call("redraw_player_if_enemy_overlap_asm")
+
+    mine_spr = vm.read_bytes(vm.addr("TradamsMina_0"), 16)
+
+    saw_player_overlap = False
+    saw_mine_overlap = False
+
+    def _overlaps(ax: int, aw: int, ay: int, ah: int, bx: int, bw: int, by: int, bh: int) -> bool:
+        return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+
+    for _ in range(400):
+        # Keep player stationary and non-blinking, and keep mine active
+        vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+        vm.write_u8(mines_addr + 0, 1)
+
+        vm.call("enemies_update_asm")
+        vm.call("draw_player_mines_asm")
+
+        # Active mine sprite must be intact (healed by draw_player_mines_asm if uncovered)
+        if vm.read_u8(vm.addr("all_defined_enemies")) != 0:
+            tail_slot_pre = vm.read_u8(vm.addr("snake_tail_slot"))
+            mine_covered_pre = False
+            for slot in range(tail_slot_pre + 1):
+                pos = _enemy_pos_addr(vm, slot)
+                _, ew, lx, _, eh, ly = vm.read_bytes(pos, 6)
+                if _overlaps(lx, ew, ly, eh, mx, 2, my, 8):
+                    mine_covered_pre = True
+                    break
+            if not mine_covered_pre:
+                for yy in range(8):
+                    row = vm.read_bytes(vm.cpc_vram_addr(mx, my + yy), 2)
+                    exp = mine_spr[yy * 2 : (yy + 1) * 2]
+                    for a, b in zip(row, exp):
+                        for s in (3, 2, 1, 0):
+                            pm = (1 << (s + 4)) | (1 << s)
+                            if (b & pm) != 0:
+                                assert (a & pm) == (b & pm), "Mine sprite pixel corrupted by Snake erasure"
+
+        vm.call("clean_moved_enemies_asm")
+        vm.call("draw_all_enemies_asm")
+        vm.call("draw_front_mines_asm")
+        vm.call("redraw_player_if_enemy_overlap_asm")
+
+        if vm.read_u8(vm.addr("all_defined_enemies")) == 0:
+            break
+
+        # Collect all active rects (Snake segments + player + mine)
+        active_rects: list[tuple[int, int, int, int]] = [(px, 4, py, 16), (mx, 2, my, 8)]
+        tail_slot = vm.read_u8(vm.addr("snake_tail_slot"))
+        for slot in range(tail_slot + 1):
+            pos = _enemy_pos_addr(vm, slot)
+            ex, ew, _, ey, eh, _ = vm.read_bytes(pos, 6)
+            active_rects.append((ex, ew, ey, eh))
+            if 1 <= slot < tail_slot:
+                if _overlaps(ex, ew, ey, eh, px, 4, py, 16):
+                    saw_player_overlap = True
+                if _overlaps(ex, ew, ey, eh, mx, 2, my, 8):
+                    saw_mine_overlap = True
+
+        # 1. Player sprite must remain intact (no black cutouts from interior erasures)
+        for yy in range(16):
+            row = vm.read_bytes(vm.cpc_vram_addr(px, py + yy), 4)
+            exp = player_ref_vram[yy]
+            for a, b in zip(row, exp):
+                for s in (3, 2, 1, 0):
+                    pm = (1 << (s + 4)) | (1 << s)
+                    if (b & pm) != 0:
+                        assert (a & pm) == (b & pm), "Player sprite pixel corrupted by Snake erasure"
+
+    # 3. Verify zero ghost pixels remain in the playfield outside active rects
+    occupied: set[tuple[int, int]] = set()
+    for rx, rw, ry, rh in active_rects:
+        for yy in range(ry, ry + rh):
+            for xx in range(rx, rx + rw):
+                occupied.add((xx, yy))
+
+    ghosts = []
+    for yy in range(44, 176):
+        row = vm.read_bytes(vm.cpc_vram_addr(6, yy), 66)
+        for dx, val in enumerate(row):
+            if val != 0 and (6 + dx, yy) not in occupied:
+                ghosts.append((6 + dx, yy, val))
+    assert ghosts == [], f"Found {len(ghosts)} ghost pixels in playfield: {ghosts[:8]}"
+    assert saw_player_overlap, "Expected Snake interior segments to overlap player during 400-frame run"
+    assert saw_mine_overlap, "Expected Snake interior segments to overlap mine during 400-frame run"
+
+
+

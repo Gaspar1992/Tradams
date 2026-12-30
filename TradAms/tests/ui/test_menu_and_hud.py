@@ -1406,3 +1406,169 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     assert read_heart_bar(6) == reference_heart_bar(11, 12)
 
 
+def test_boss_hp_bar_snake_direct_hp_changes_and_saturation_at_255(vm: TradAmsVM) -> None:
+    """Verify Snake boss HP bar reflects direct all_enemy_skills writes across 1..snake_tail_slot and saturates at 255."""
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_snake_boss_asm")
+
+    # Initial draw caches full HP (5 * 36 = 180)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_max_hp")) == 180
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 180
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+
+    # Cached Snake call skips _hdb_div_loop and runs fast (< 700 T)
+    div_loop_addr = vm.addr("_hdb_div_loop")
+    vm.cpu.set_breakpoint(div_loop_addr)
+    try:
+        t_cached = vm.call("hud_draw_boss_bar_asm", max_ticks=50_000)
+    finally:
+        vm.cpu.clear_breakpoint(div_loop_addr)
+    assert t_cached < 700, f"Expected fast Snake boss-bar early return, took {t_cached}T"
+
+    # Direct HP writes to individual slots 1..5 in all_enemy_skills (stride 8, +2 = HP)
+    skills_base = vm.addr("all_enemy_skills")
+    for slot, hp in ((1, 10), (2, 20), (3, 15), (4, 25), (5, 20)):
+        vm.write_u8(skills_base + slot * 8 + 2, hp)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 90  # 10+20+15+25+20 = 90 (50% of 180)
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 16
+
+    # Shrinking snake_tail_slot bounds the direct walk to 1..snake_tail_slot
+    vm.write_u8(vm.addr("snake_tail_slot"), 3)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 45  # 10+20+15 = 45 (25% of 180)
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 8
+
+    # Sum exceeding 255 must saturate at 255 (never wrap around 8-bit)
+    vm.write_u8(vm.addr("snake_tail_slot"), 5)
+    vm.write_u8(vm.addr("boss_bar_max_hp"), 255)
+    for slot in range(1, 6):
+        vm.write_u8(skills_base + slot * 8 + 2, 80)  # 5 * 80 = 400 -> must clamp to 255
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 255
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 32
+
+    # snake_tail_slot == 0 yields 0 HP and 0 fill
+    vm.write_u8(vm.addr("snake_tail_slot"), 0)
+    vm.call("hud_draw_boss_bar_asm")
+    assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0
+    assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0
+
+
+def test_clear_sentence_single_span_vram_cursor_and_tstates(vm: TradAmsVM) -> None:
+    """Verify clear_sentence clears combined span, updates cursor, handles empty strings, and skips cpct_getScreenPtr_asm."""
+    vm.call("init_mask_lut_asm")
+    sv_addr = vm.addr("Sentences_values")
+    first_x_addr = vm.addr("First_sentence_x_pos")
+    msg_addr = 0xB400  # High-RAM scratch above EXT_OBJ_END (0xB380), below stack reserve (0xBF00)
+
+    # 1. Empty string (length 0): sets First_sentence_x_pos, leaves cursor & VRAM untouched
+    vm.write_bytes(msg_addr, [99])
+    vm.write_bytes(sv_addr, [20, 12, 0])
+    for yy in range(12, 18):
+        vm.write_bytes(vm.cpc_vram_addr(20, yy), [0x5A] * 4)
+    t_empty = vm.call("clear_sentence", hl=msg_addr)
+    assert vm.read_u8(first_x_addr) == 20
+    assert vm.read_u8(sv_addr) == 20
+    for yy in range(12, 18):
+        assert vm.read_bytes(vm.cpc_vram_addr(20, yy), 4) == bytes([0x5A] * 4)
+    assert t_empty < 200
+
+    # 2. Non-empty string across 8-line boundary (Y=12) and Y=100: byte-identical to per-char clearing
+    codes = [16, 18, 5, 19, 19, 0, 1, 14, 25, 0, 11, 5, 25]  # "PRESS ANY KEY" (13 chars)
+    vm.write_bytes(msg_addr, codes + [99])
+    cpct_ptr = vm.addr("cpct_getScreenPtr_asm")
+
+    for y_pos in (0, 12, 100):
+        x_start = 34
+        vm_ref = TradAmsVM()
+        vm.write_bytes(0xC000, b"\xAA" * 0x4000)
+        vm_ref.write_bytes(0xC000, b"\xAA" * 0x4000)
+        vm.write_bytes(sv_addr, [x_start, y_pos, 0])
+
+        # Verify zero calls to cpct_getScreenPtr_asm when mask_lut_ready != 0
+        vm.cpu.set_breakpoint(cpct_ptr)
+        try:
+            t_clear = vm.call("clear_sentence", hl=msg_addr)
+        finally:
+            vm.cpu.clear_breakpoint(cpct_ptr)
+
+        assert vm.read_u8(first_x_addr) == x_start
+        assert vm.read_u8(sv_addr) == x_start + len(codes)
+
+        # Reference per-character clearing via cpct_getScreenPtr_asm + cpct_drawSolidBox_asm
+        t_ref = 0
+        for i in range(len(codes)):
+            t_ref += vm_ref.call("cpct_getScreenPtr_asm", de=0xC000, c=x_start + i, b=y_pos)
+            t_ref += vm_ref.call("cpct_drawSolidBox_asm", de=vm_ref.cpu.hl, a=0x00, bc=(6 << 8) | 1)
+
+        assert vm.read_bytes(0xC000, 0x4000) == vm_ref.read_bytes(0xC000, 0x4000)
+        assert t_clear * 3 < t_ref, (
+            f"Expected single-span clear_sentence ({t_clear}T) < 1/3 of per-char baseline ({t_ref}T)"
+        )
+
+
+def test_hud_static_chrome_split_and_incremental_update_tstates(vm: TradAmsVM) -> None:
+    """Verify static HUD icons & LV label draw only on hud_changes+5 and incremental updates skip draw_sprite_at_asm."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("initialize_player_hud_asm")
+    vm.call("clear_screen_asm")
+
+    changes_addr = vm.addr("hud_changes")
+    assert vm.read_u8(changes_addr + 5) == 1
+
+    # Initial full draw renders all static icons + LV label and clears hud_changes + 5
+    t_init = vm.call("draw_player_hud_asm")
+    assert vm.read_u8(changes_addr + 5) == 0
+
+    static_boxes = (
+        ("bit_coin", 20, 0, 3, 8),
+        ("TradamsKeys", 26, 0, 2, 8),
+        ("TradamsMina_0", 32, 0, 2, 8),
+        ("TradamsDMG", 50, 0, 2, 8),
+        ("TradamsFireRate", 58, 0, 2, 8),
+        ("TradamsSPD", 66, 0, 2, 8),
+        ("HUD_LBL_LV", 74, 0, 2, 6),
+    )
+    initial_chrome = {}
+    for label, x, y, w, h in static_boxes:
+        assert vm.read_box_nonzero_count(x, y, w, h) > 0, f"Static chrome {label} missing from VRAM"
+        initial_chrome[label] = b"".join(vm.read_bytes(vm.cpc_vram_addr(x, yy), w) for yy in range(y, y + h))
+
+    # Subsequent stat & consumable updates must NOT invoke draw_sprite_at_asm for static icons
+    spr_bp = vm.addr("draw_sprite_at_asm")
+    vm.cpu.set_breakpoint(spr_bp)
+    try:
+        # Stat update (DMG +1 -> hud_changes + 4 dirty, hud_changes + 5 clean)
+        dmg_before = b"".join(vm.read_bytes(vm.cpc_vram_addr(53, yy), 2) for yy in range(6))
+        vm.call("player_add_skills_values_asm", a=4, e=1)
+        assert vm.read_u8(changes_addr + 5) == 0
+        t_stat = vm.call("draw_player_hud_asm")
+        dmg_after = b"".join(vm.read_bytes(vm.cpc_vram_addr(53, yy), 2) for yy in range(6))
+        assert dmg_after != dmg_before, "DMG numeric value did not update in VRAM"
+
+        # Consumable update (Coins +1 -> hud_changes + 1 dirty, hud_changes + 5 clean)
+        coins_before = b"".join(vm.read_bytes(vm.cpc_vram_addr(23, yy), 2) for yy in range(6))
+        vm.call("player_add_consumables_values_asm", a=0, e=1)
+        assert vm.read_u8(changes_addr + 5) == 0
+        t_cons = vm.call("draw_player_hud_asm")
+        coins_after = b"".join(vm.read_bytes(vm.cpc_vram_addr(23, yy), 2) for yy in range(6))
+        assert coins_after != coins_before, "Coins numeric value did not update in VRAM"
+    finally:
+        vm.cpu.clear_breakpoint(spr_bp)
+
+    # All static icons and LV label remain untouched in VRAM
+    for label, x, y, w, h in static_boxes:
+        current = b"".join(vm.read_bytes(vm.cpc_vram_addr(x, yy), w) for yy in range(y, y + h))
+        assert current == initial_chrome[label], f"Static chrome {label} was modified during incremental update"
+
+    # T-state regression guards (baseline was ~13,150T stat / ~4,383T consumable / ~31,857T init)
+    assert t_init < 27_000, f"Initial draw_player_hud_asm took {t_init}T (expected <27,000T)"
+    assert t_stat < 7_000, f"Incremental stat HUD update took {t_stat}T (expected <7,000T)"
+    assert t_cons < 3_000, f"Incremental consumable HUD update took {t_cons}T (expected <3,000T)"
+
+
+

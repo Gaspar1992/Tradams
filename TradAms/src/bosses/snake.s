@@ -237,7 +237,6 @@ _shs_record_trail:
 
 	;; Drag body segments 1..snake_tail_slot (clean_moved_enemies_asm handles draw/dirty)
 	ld a  , (snake_tail_slot)
-	ld a  , (snake_tail_slot)
 	or a
 	ret z
 	ld b  , a                       ;; B = remaining segments

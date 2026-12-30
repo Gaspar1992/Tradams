@@ -57,6 +57,8 @@ _ovl_ent_ly2::   .db #0
 .globl mark_objects_dirty_if_overlap_aabb_asm
 .globl mark_enemies_dirty_if_overlap_aabb_asm
 .globl mark_mines_dirty_if_overlap_aabb_asm
+.globl enemy_mines_active
+.globl player_mines_active
 .globl player_position
 .globl set_stairs
 .globl exit_position
@@ -182,6 +184,11 @@ mark_overlap_dirty_entity_asm::
     call _mark_floor_heal_aabb
     ;; 2. Player overlap (reads HL=orig+5, D, E, B, C; preserves BC, DE)
     call _mark_player_dirty_aabb
+    ;; 3-5. Stairs (bit 3), Special room (bit 0), Objects (bit 1)
+    ld a  , (dirty_groups)
+    and #0x0B
+    cp #0x0B
+    jr z  , _mode_skip_dgroups
     ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE)
     ld a  , (set_stairs)
     or a
@@ -190,6 +197,7 @@ mark_overlap_dirty_entity_asm::
     call mark_special_dirty_if_overlap_aabb_asm
     ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
     call mark_objects_dirty_if_overlap_aabb_asm
+_mode_skip_dgroups:
     ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
     call mark_enemies_dirty_if_overlap_aabb_asm
     ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
@@ -201,6 +209,67 @@ mark_overlap_dirty_entity_asm::
     pop bc
     pop af
 ret
+
+;; ============================================================================
+;; mark_snake_interior_overlap_asm
+;;   Lightweight overlap dirty check for interior Snake body segments:
+;;   marks floor decor, player_dirty_after, and active mines dirty for a
+;;   TEntity's (last_x, last_y, width, height) rect while skipping stairs,
+;;   special rooms, objects, and enemy-to-enemy scans.
+;; Inputs: HL = TEntity ptr.
+;; Outputs: None.
+;; Preserves: HL, IX, IY (clobbers AF, BC, DE).
+;; ============================================================================
+mark_snake_interior_overlap_asm::
+    push hl
+    call _extract_last_aabb         ;; D=lx, E=lx+w, C=ly, B=ly+h, HL=orig+5
+    call _mark_floor_heal_aabb      ;; preserves BC, DE, HL, IX, IY
+    call _mark_player_dirty_aabb    ;; preserves BC, DE, IX, IY
+    ld a  , (enemy_mines_active)
+    ld hl , #player_mines_active
+    or (hl)
+    jr z  , _msio_done
+    push ix
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , bc
+    call mark_mines_dirty_if_overlap_aabb_asm
+    pop ix
+_msio_done:
+    pop hl
+ret
+
+;; ============================================================================
+;; mark_overlap_dirty_aabb_asm
+;;   Lightweight overlap-dirtying fast-path for non-player rects whose AABB
+;;   bounds are already in registers, skipping _extract_last_aabb, player
+;;   self-clean pointer comparison, and full register saves.
+;; Inputs: D = lx, E = lx + w, C = ly, B = ly + h.
+;; Outputs: None.
+;; Clobbers: AF, BC, DE, HL, IX, IY.
+;; ============================================================================
+mark_overlap_dirty_aabb_asm::
+    ld (_ovl_ent_lx2) , de
+    ld (_ovl_ent_ly)  , bc
+    ;; 1. Floor decor (reads D, E, B, C; preserves BC, DE, HL)
+    call _mark_floor_heal_aabb
+    ;; 2. Player overlap (reads D, E, B, C; preserves BC, DE)
+    ld a  , (player_dirty_after)
+    or a
+    call z , _mpd_aabb_test
+    ;; 3. Stairs overlap (reads D, E, B, C; preserves BC, DE)
+    ld a  , (set_stairs)
+    or a
+    call nz , _mark_stairs_dirty_aabb
+    ;; 4. Special room / spikes overlap (reads C=ly, B=ly+h; preserves BC, DE)
+    ld a  , (dirty_groups)
+    bit 0 , a
+    call z , mark_special_dirty_if_overlap_aabb_asm
+    ;; 5. Objects overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_objects_dirty_if_overlap_aabb_asm
+    ;; 6. Enemies overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    call mark_enemies_dirty_if_overlap_aabb_asm
+    ;; 7. Mines overlap (reads _ovl_ent_lx2.._ovl_ent_ly2)
+    jp mark_mines_dirty_if_overlap_aabb_asm
 
 ;; ============================================================================
 ;; clean_last_position_entity
@@ -495,6 +564,14 @@ _mark_floor_heal_aabb:
     cp  #0x7F
     ret z
 _mark_floor_heal_body:
+    ;; Band 1 (top): y in [44, 60) -> rects 0, 1, 6
+    ld  a , c
+    cp  #60
+    jr  nc , _mfh_band2
+    ld  a , #44
+    cp  b
+    jr  nc , _mfh_band2
+    ;; Rect 0: x=[6,10), y=[44,52)
     ld  a , #6
     cp  e
     jr  nc , _mfh_n0
@@ -511,6 +588,7 @@ _mark_floor_heal_body:
     or  #1
     ld  (floor_heal_needed) , a
 _mfh_n0:
+    ;; Rect 1: x=[70,74), y=[44,52)
     ld  a , #70
     cp  e
     jr  nc , _mfh_n1
@@ -527,38 +605,31 @@ _mfh_n0:
     or  #2
     ld  (floor_heal_needed) , a
 _mfh_n1:
-    ld  a , #6
+    ;; Rect 6: x=[39,40), y=[46,60)
+    ld  a , #39
     cp  e
-    jr  nc , _mfh_n2
+    jr  nc , _mfh_band2
     ld  a , d
-    cp  #10
-    jr  nc , _mfh_n2
-    ld  a , #170
+    cp  #40
+    jr  nc , _mfh_band2
+    ld  a , #46
     cp  b
-    jr  nc , _mfh_n2
+    jr  nc , _mfh_band2
     ld  a , c
-    cp  #178
-    jr  nc , _mfh_n2
+    cp  #60
+    jr  nc , _mfh_band2
     ld  a , (floor_heal_needed)
-    or  #4
+    or  #32
     ld  (floor_heal_needed) , a
-_mfh_n2:
-    ld  a , #70
-    cp  e
-    jr  nc , _mfh_n3
-    ld  a , d
-    cp  #74
-    jr  nc , _mfh_n3
-    ld  a , #170
+_mfh_band2:
+    ;; Band 2 (middle): y in [86, 114) -> rects 4, 5, 8
+    ld  a , c
+    cp  #114
+    jr  nc , _mfh_band3
+    ld  a , #86
     cp  b
-    jr  nc , _mfh_n3
-    ld  a , c
-    cp  #178
-    jr  nc , _mfh_n3
-    ld  a , (floor_heal_needed)
-    or  #8
-    ld  (floor_heal_needed) , a
-_mfh_n3:
+    jr  nc , _mfh_band3
+    ;; Rect 4: x=[10,20), y=[108,109)
     ld  a , #10
     cp  e
     jr  nc , _mfh_n4
@@ -575,6 +646,7 @@ _mfh_n3:
     or  #16
     ld  (floor_heal_needed) , a
 _mfh_n4:
+    ;; Rect 5: x=[60,70), y=[108,109)
     ld  a , #60
     cp  e
     jr  nc , _mfh_n5
@@ -591,54 +663,80 @@ _mfh_n4:
     or  #16
     ld  (floor_heal_needed) , a
 _mfh_n5:
-    ld  a , #39
-    cp  e
-    jr  nc , _mfh_n6
-    ld  a , d
-    cp  #40
-    jr  nc , _mfh_n6
-    ld  a , #46
-    cp  b
-    jr  nc , _mfh_n6
-    ld  a , c
-    cp  #60
-    jr  nc , _mfh_n6
-    ld  a , (floor_heal_needed)
-    or  #32
-    ld  (floor_heal_needed) , a
-_mfh_n6:
-    ld  a , #39
-    cp  e
-    jr  nc , _mfh_n7
-    ld  a , d
-    cp  #40
-    jr  nc , _mfh_n7
-    ld  a , #154
-    cp  b
-    jr  nc , _mfh_n7
-    ld  a , c
-    cp  #168
-    jr  nc , _mfh_n7
-    ld  a , (floor_heal_needed)
-    or  #32
-    ld  (floor_heal_needed) , a
-_mfh_n7:
+    ;; Rect 8: x=[35,45), y=[86,114)
     ld  a , #35
     cp  e
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , d
     cp  #45
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , #86
     cp  b
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , c
     cp  #114
-    jr  nc , _mfh_n8
+    jr  nc , _mfh_band3
     ld  a , (floor_heal_needed)
     or  #64
     ld  (floor_heal_needed) , a
-_mfh_n8:
+_mfh_band3:
+    ;; Band 3 (bottom): y in [154, 178) -> rects 2, 3, 7
+    ld  a , #154
+    cp  b
+    ret nc
+    ld  a , c
+    cp  #178
+    ret nc
+    ;; Rect 2: x=[6,10), y=[170,178)
+    ld  a , #6
+    cp  e
+    jr  nc , _mfh_n2
+    ld  a , d
+    cp  #10
+    jr  nc , _mfh_n2
+    ld  a , #170
+    cp  b
+    jr  nc , _mfh_n2
+    ld  a , c
+    cp  #178
+    jr  nc , _mfh_n2
+    ld  a , (floor_heal_needed)
+    or  #4
+    ld  (floor_heal_needed) , a
+_mfh_n2:
+    ;; Rect 3: x=[70,74), y=[170,178)
+    ld  a , #70
+    cp  e
+    jr  nc , _mfh_n3
+    ld  a , d
+    cp  #74
+    jr  nc , _mfh_n3
+    ld  a , #170
+    cp  b
+    jr  nc , _mfh_n3
+    ld  a , c
+    cp  #178
+    jr  nc , _mfh_n3
+    ld  a , (floor_heal_needed)
+    or  #8
+    ld  (floor_heal_needed) , a
+_mfh_n3:
+    ;; Rect 7: x=[39,40), y=[154,168)
+    ld  a , #39
+    cp  e
+    ret nc
+    ld  a , d
+    cp  #40
+    ret nc
+    ld  a , #154
+    cp  b
+    ret nc
+    ld  a , c
+    cp  #168
+    ret nc
+    ld  a , (floor_heal_needed)
+    or  #32
+    ld  (floor_heal_needed) , a
 ret
 ;;===============================================================================
 ;; FUNCTION POSITION_ENTITY
@@ -772,14 +870,107 @@ ret
 clear_solid_box_at_asm::
     xor a
 draw_solid_box_at_asm::
-    push af
-    push de
-    ld de , #0xC000
-    call cpct_getScreenPtr_asm
-    ex de , hl
+    push af                     ;; save color
+    push de                     ;; save D = height, E = width
+    call fast_get_screen_ptr_asm ;; HL = VRAM ptr (fallback-safe)
     pop bc                      ;; B = height, C = width
-    pop af
-    jp cpct_drawSolidBox_asm
+    pop af                      ;; A = color
+    ld e  , a                   ;; E = color
+    ld a  , c                   ;; A = width
+    cp #1
+    jp z  , _dsb_w1
+    cp #2
+    jp z  , _dsb_w2
+    cp #65
+    jp nc , _dsb_wide
+    ld a  , #128
+    sub c
+    sub c                       ;; A = (64 - width) * 2 (0..126)
+    ld (_dsb_jr_off) , a
+    ld c  , e                   ;; C = color
+    ld d  , h                   ;; DE = HL (row start)
+    ld e  , l
+_dsb_row:
+    .db #0x18                   ;; jr +rel8 (skips 64 - width pairs)
+_dsb_jr_off:
+    .db #0x00
+    .rept 64
+    ld (hl) , c
+    inc hl
+    .endm
+    dec b
+    ret z
+    ld a  , d
+    add #0x08
+    ld d  , a
+    ld h  , a
+    ld l  , e
+    jp nc , _dsb_row
+    ld a  , e
+    add #0x50
+    ld e  , a
+    ld l  , a
+    ld a  , d
+    adc #0xC0
+    ld d  , a
+    ld h  , a
+    jp _dsb_row
+_dsb_w1:
+    ld (hl) , e
+    dec b
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsb_w1
+    ld a  , l
+    add #0x50
+    ld l  , a
+    ld a  , h
+    adc #0xC0
+    ld h  , a
+    jr _dsb_w1
+_dsb_w2:
+    ld (hl) , e
+    inc hl
+    ld (hl) , e
+    dec hl
+    dec b
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsb_w2
+    ld a  , l
+    add #0x50
+    ld l  , a
+    ld a  , h
+    adc #0xC0
+    ld h  , a
+    jr _dsb_w2
+_dsb_wide:
+    push bc
+    ld b  , c
+    push hl
+_dsbw_col:
+    ld (hl) , e
+    inc hl
+    djnz _dsbw_col
+    pop hl
+    pop bc
+    dec b
+    ret z
+    ld a  , h
+    add #0x08
+    ld h  , a
+    jr nc , _dsb_wide
+    ld a  , l
+    add #0x50
+    ld l  , a
+    ld a  , h
+    adc #0xC0
+    ld h  , a
+    jr _dsb_wide
 
 ;; ============================================================================
 ;; draw_sprite_at_asm
@@ -950,38 +1141,19 @@ ret
 first_number = #27
 
 int_to_string_asm::
-    ld a , (hl)                     ;; E = INT(HL)
-    ld hl , #0
-    ld l , a                
-    ld c , #0x0A                    ;; C = Division Value
-    call Bit_division
-    ld ix , #StringBuffer           ;; HL = Pointer to String Value
-    ld a , l                        ;;  A = Result of Division
-    add #first_number               ;;  A += First Number of Charset
-    ld (ix) , a                     ;; First String Value
-    ld a , h                        ;;  A = Division MOD
-    add #first_number               ;;  A += First Number of Charset
-    ld 1(ix) , a                     ;; Second String Value
+    ld a  , (hl)                    ;; A = unsigned 8-bit value
+    ld b  , #first_number - 1       ;; B = tens tile index (pre-biased)
+_its_div10:
+    inc b
+    sub #10
+    jr nc , _its_div10
+    add #10 + first_number          ;; A = ones tile index
     ld hl , #StringBuffer
+    ld (hl) , b
+    inc hl
+    ld (hl) , a
+    dec hl
 ret
-;;===============================================================================
-;; FUNCTION Bit_division - (http://www.cpcwiki.eu/index.php/Programming:Integer_Division)
-;;
-;; Input parameters:   HL = Value 1 && C = Value 2
-;; Return parameters:  H  = Value 1 MOD Value 2 && L = Value 1 / 2
-;;===============================================================================
-Bit_division:
-        LD B , #8
-Div_Next:
-        ADD     HL,HL
-        LD      A,H
-        SUB     C
-        JR      C,Div_NXTB
-        LD      H,A
-        INC     L
-Div_NXTB:
-        DJNZ    Div_Next
-RET
 ;; ============================================================================
 ;; clear_screen_asm
 ;;   Zeroes the entire 16 KiB Amstrad CPC VRAM (0xC000..0xFFFF) directly
