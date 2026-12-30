@@ -606,9 +606,7 @@ def test_dr_patch_doors_matches_initial_room_construction(vm: TradAmsVM) -> None
 
 def test_locked_door_denial_banner_sfx_debounce_and_room_entry_reset(vm: TradAmsVM) -> None:
     """Verify locked door with 0 keys plays SFX_DENY (10), shows NEED KEY, debounces 25 ticks, and resets on room entry."""
-    ref = TradAmsVM()
-    ref.call("hud_show_msg_asm", hl=ref.addr("DOOR_MSG_NEED_KEY"))
-    expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    expected_row2 = TradAmsVM.render_hud_row2("DOOR_MSG_NEED_KEY")
 
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("player_bag") + 1, 0)  # 0 keys
@@ -631,7 +629,7 @@ def test_locked_door_denial_banner_sfx_debounce_and_room_entry_reset(vm: TradAms
     assert vm.read_u8(vm.addr("sfx_active")) == 10
     assert vm.read_u8(vm.addr("door_deny_cd")) == 25
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
-    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    row2 = vm.read_hud_row2()
     assert row2 == expected_row2
 
     # Next frame while still pushing into door: debounced (no SFX or banner spam)
@@ -730,9 +728,7 @@ def test_locked_door_key_unlock_preserves_hl_and_isolates_collided_door(
 
 def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAmsVM) -> None:
     """Verify confirming an unaffordable shop item plays SFX_DENY (10), shows NEED BITS, and debounces 25 ticks."""
-    ref = TradAmsVM()
-    ref.call("hud_show_msg_asm", hl=ref.addr("OBJ_MSG_NEED_BITS"))
-    expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    expected_row2 = TradAmsVM.render_hud_row2("OBJ_MSG_NEED_BITS")
 
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("actual_room"), 1)
@@ -760,7 +756,7 @@ def test_unaffordable_shop_item_denial_banner_sfx_debounce_and_reset(vm: TradAms
     assert vm.read_u8(vm.addr("sfx_active")) == 10
     assert vm.read_u8(vm.addr("shop_deny_cd")) == 25
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
-    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    row2 = vm.read_hud_row2()
     assert row2 == expected_row2
 
     # Next frame (release + re-press while shop_deny_cd > 0): debounced
@@ -800,7 +796,7 @@ def test_shop_hover_preview_no_flicker_and_zero_cost(vm: TradAmsVM) -> None:
         ref = TradAmsVM()
         ref.call("get_item_pickup_msg_asm", a=item_id)
         ref.call("hud_show_sticky_msg_asm", hl=ref.cpu.hl)
-        expected_row2 = [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+        expected_row2 = ref.read_hud_row2()
 
         vm.write_entity(vm.addr("player_position"), x=sx, w=4, y=92, h=16)
         vm.call("objects_collision_asm")
@@ -808,7 +804,7 @@ def test_shop_hover_preview_no_flicker_and_zero_cost(vm: TradAmsVM) -> None:
         assert vm.read_u8(vm.addr("shop_hover_slot")) == slot
         assert vm.read_u8(vm.addr("player_bag")) == 10
         assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-        row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+        row2 = vm.read_hud_row2()
         assert row2 == expected_row2
 
         # Subsequent frame on same slot must NOT redraw HUD row 2 (no flicker)
@@ -872,14 +868,9 @@ def test_shop_confirm_suppresses_player_shot_and_hold_does_not_autobuy(vm: TradA
 
 def test_shop_leave_pedestal_restores_banner_and_free_pickup_still_instant(vm: TradAmsVM) -> None:
     """Leaving a pedestal restores SR_LBL_SHOP / SR_LBL_SHOP_SALE (respecting timed messages), and free pickups stay instant."""
-    def _expected_row2(label: str) -> list[bytes]:
-        ref = TradAmsVM()
-        ref.call("hud_show_sticky_msg_asm", hl=ref.addr(label))
-        return [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
-    expected_shop = _expected_row2("SR_LBL_SHOP")
-    expected_sale = _expected_row2("SR_LBL_SHOP_SALE")
-    expected_need = _expected_row2("OBJ_MSG_NEED_BITS")
+    expected_shop = TradAmsVM.render_hud_row2("SR_LBL_SHOP", sticky=True)
+    expected_sale = TradAmsVM.render_hud_row2("SR_LBL_SHOP_SALE", sticky=True)
+    expected_need = TradAmsVM.render_hud_row2("OBJ_MSG_NEED_BITS", sticky=True)
 
     # 1. Normal store: hover -> leave -> immediately restores SR_LBL_SHOP
     vm.call("initialize_player_asm")
@@ -897,7 +888,7 @@ def test_shop_leave_pedestal_restores_banner_and_free_pickup_still_instant(vm: T
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_shop
+    assert vm.read_hud_row2() == expected_shop
 
     # 2. Sale store (object_room_variant bit 1): hover -> leave -> restores SR_LBL_SHOP_SALE
     vm.write_u8(vm.addr("object_room_variant"), 0x02)
@@ -906,7 +897,7 @@ def test_shop_leave_pedestal_restores_banner_and_free_pickup_still_instant(vm: T
     assert vm.read_u8(vm.addr("shop_hover_slot")) == 0
     vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
     vm.call("objects_collision_asm")
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+    assert vm.read_hud_row2() == expected_sale
 
     # 3. Timed NEED BITS message preserved on leave, then SR_LBL_SHOP_SALE restored on timer expiry
     vm.write_u8(vm.addr("player_bag"), 0)
@@ -922,14 +913,14 @@ def test_shop_leave_pedestal_restores_banner_and_free_pickup_still_instant(vm: T
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_need
+    assert vm.read_hud_row2() == expected_need
 
     for _ in range(49):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 1
     vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+    assert vm.read_hud_row2() == expected_sale
 
     # 4. Free pickup (price == 0) still collects immediately on contact with actual_action == 0
     vm.call("reset_objects_asm")
@@ -1246,6 +1237,59 @@ def _blast_locked_right_door(vm: TradAmsVM) -> None:
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
 
 
+@pytest.mark.parametrize(
+    ("dx", "dy", "expected_hit"),
+    [
+        (13, 0, True),
+        (-13, 0, True),
+        (14, 0, False),
+        (-14, 0, False),
+        (0, 25, True),
+        (0, -25, True),
+        (0, 26, False),
+        (0, -26, False),
+        (13, 25, True),
+        (-13, -25, True),
+        (13, 26, False),
+        (14, 25, False),
+    ],
+)
+def test_blast_locked_door_range_boundaries(
+    vm: TradAmsVM, dx: int, dy: int, expected_hit: bool
+) -> None:
+    """Verify locked-door blast proximity enforces strict |dx| < 14 and |dy| < 26 bounds."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_objects_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.write_u8(vm.addr("glitch_room_active"), 0)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_hard"), 0)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 2)
+    vm.write_bytes(vm.addr("generated_rooms"), [10, 0x20, 10, 1, 11, 0x11, 6, 0])
+    vm.write_bytes(vm.addr("actual_room"), [10, 0x20, 10, 1])
+    vm.write_u8(vm.addr("room_combat_locked"), 0)
+    vm.call("draw_connection_room")
+    assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 0  # RIGHT door locked
+
+    dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT (x=76, y=88)
+    door_x = vm.read_u8(dp_addr)
+    door_y = vm.read_u8(dp_addr + 1)
+    mine_ent = 0x9000
+    vm.write_entity(mine_ent, x=door_x + dx, w=4, y=door_y + dy, h=12)
+    vm.call("try_blast_locked_doors_asm", iy=mine_ent)
+
+    if expected_hit:
+        assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 1
+        assert (vm.read_u8(vm.addr("actual_room") + 1) & 0x02) != 0
+        assert vm.read_u8(vm.addr("breached_room_id")) == 11
+    else:
+        assert vm.read_u8(vm.addr("EXISTING_DOORS") + 1) == 0
+        assert (vm.read_u8(vm.addr("actual_room") + 1) & 0x02) == 0
+        assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+
+
 def test_breach_ambush_scoped_to_target_room_only(vm: TradAmsVM) -> None:
     """Verify blasting a locked door triggers the ambush only once when entering that breached room."""
     vm.call("initialize_player_asm")
@@ -1370,13 +1414,8 @@ def test_breached_room_id_cleared_on_floor_and_game_reset(vm: TradAmsVM) -> None
 
 def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradAmsVM) -> None:
     """Verify discounted STORE_ROOM recomputes OVAR_STORE_DISCOUNT on re-entry and keeps SR_LBL_SHOP_SALE across hover/toast restore."""
-    def _expected_row2(label: str) -> list[bytes]:
-        ref = TradAmsVM()
-        ref.call("hud_show_sticky_msg_asm", hl=ref.addr(label))
-        return [ref.read_bytes(ref.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
-    expected_sale = _expected_row2("SR_LBL_SHOP_SALE")
-    expected_shop = _expected_row2("SR_LBL_SHOP")
+    expected_sale = TradAmsVM.render_hud_row2("SR_LBL_SHOP_SALE", sticky=True)
+    expected_shop = TradAmsVM.render_hud_row2("SR_LBL_SHOP", sticky=True)
 
     # 1. Discounted store: room_id=11, actual_level=2 -> (11 + 2) & 1 == 1
     _setup_two_room_floor(vm, 6)  # STORE_ROOM
@@ -1390,7 +1429,7 @@ def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradA
     assert vm.read_u8(vm.addr("active_objects_count")) == 3
     assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [1, 2, 4]
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+    assert vm.read_hud_row2() == expected_sale
 
     # Exit to INITIAL_ROOM -> clears object_room_variant
     vm.write_u8(vm.addr("change_room"), 0xFF)
@@ -1407,7 +1446,7 @@ def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradA
     assert vm.read_u8(vm.addr("active_objects_count")) == 3
     assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [1, 2, 4]
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+    assert vm.read_hud_row2() == expected_sale
 
     # Hover slot 0 then step off -> restores SR_LBL_SHOP_SALE
     vm.write_u8(vm.addr("actual_action"), 0)
@@ -1417,7 +1456,7 @@ def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradA
     vm.write_entity(vm.addr("player_position"), x=10, w=4, y=50, h=16)
     vm.call("objects_collision_asm")
     assert vm.read_u8(vm.addr("shop_hover_slot")) == 0xFF
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+    assert vm.read_hud_row2() == expected_sale
 
     # Timed NEED BITS toast expiry calls restore_shop_hud_msg_asm -> restores SR_LBL_SHOP_SALE
     vm.write_u8(vm.addr("player_bag"), 0)
@@ -1433,7 +1472,7 @@ def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradA
     for _ in range(50):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_sale
+    assert vm.read_hud_row2() == expected_sale
 
     # 2. Non-discounted store: room_id=11, actual_level=1 -> (11 + 1) & 1 == 0
     _setup_two_room_floor(vm, 6)  # STORE_ROOM
@@ -1442,7 +1481,7 @@ def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradA
     vm.call("change_room_asm", max_ticks=500_000)
     assert vm.read_u8(vm.addr("object_room_variant")) == 0
     assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [2, 3, 5]
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_shop
+    assert vm.read_hud_row2() == expected_shop
 
     vm.write_u8(vm.addr("change_room"), 0xFF)
     vm.call("change_room_asm", max_ticks=500_000)
@@ -1450,7 +1489,7 @@ def test_store_room_reentry_preserves_discount_variant_and_sale_banner(vm: TradA
     vm.call("change_room_asm", max_ticks=500_000)
     assert vm.read_u8(vm.addr("object_room_variant")) == 0
     assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [2, 3, 5]
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == expected_shop
+    assert vm.read_hud_row2() == expected_shop
 
 
 def test_glitch_room_entry_and_reentry_keep_object_room_variant_zero(vm: TradAmsVM) -> None:
