@@ -19,6 +19,7 @@ import {
   writeStoredLocale,
 } from '../src/utils/i18n.ts';
 import { ACTIONS, getActionLabel } from '../src/utils/controlsConfig.ts';
+import { bindGuideFilterController } from '../src/utils/guideDrawer.ts';
 import { createVirtualGamepadController } from '../src/utils/virtualGamepad.ts';
 import {
   createMemoryStorage,
@@ -420,10 +421,11 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.match(indexSource, /id="volume-slider"[\s\S]*?data-i18n-aria="audio\.volumeAria"/);
     assert.match(indexSource, /function syncFullscreenState[\s\S]*?tr\(nextKey\)/);
     assert.match(indexSource, /function syncCrtUi[\s\S]*?tr\(nextKey\)/);
+    assert.match(indexSource, /const guideFilterController = bindGuideFilterController\(\{[\s\S]*?formatStatus:\s*\(visible,\s*total\)\s*=>\s*tr\('guide\.resultsStatus',\s*\{\s*visible,\s*total\s*\}\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncFullscreenState\(\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncCrtUi\(displayConfig\.crtEnabled\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncOfflineIndicator\(\)/);
-    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?applyGuideFilters\(\)/);
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?guideFilterController\.applyFilters\(\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncGuidePauseIndicator\(\)/);
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?syncAudioUI\(\)/);
 
@@ -431,5 +433,37 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.match(guideDrawerSource, /class="guide-item-card"[\s\S]*?data-i18n-lang-part="es"/);
     assert.match(guideDrawerSource, /class="guide-boss-card"[^>]*data-i18n-lang-part="es"/);
     assert.match(guideDrawerSource, /class="guide-cue-card"[^>]*data-i18n-lang-part="es"/);
+  });
+
+  it('localizes guide filter status text across an ES to EN locale switch without throwing', () => {
+    let activeLocale = 'es';
+    const statusEl = { textContent: 'Mostrando 2 de 2 objetos' };
+    const cards = [
+      { dataset: { category: 'Base', search: 'botiquín #1' }, hidden: false },
+      { dataset: { category: 'Reliquia de Jefe', search: 'cañón railgun #28' }, hidden: false },
+    ];
+
+    const guideFilterController = bindGuideFilterController({
+      searchInput: null,
+      filterChips: [],
+      itemCards: cards,
+      statusEl,
+      emptyStateEl: null,
+      resetBtn: null,
+      chipDatasetKey: 'guideFilter',
+      formatStatus: (visible, total) => t('guide.resultsStatus', activeLocale, { visible, total }),
+    });
+
+    assert.equal(guideFilterController.applyFilters(), 2);
+    assert.equal(statusEl.textContent, 'Mostrando 2 de 2 objetos');
+
+    activeLocale = 'en';
+    assert.doesNotThrow(() => {
+      guideFilterController.applyFilters();
+    });
+    assert.equal(statusEl.textContent, 'Showing 2 of 2 items');
+
+    guideFilterController.setCategory('Reliquia de Jefe');
+    assert.equal(statusEl.textContent, 'Showing 1 of 2 items');
   });
 });

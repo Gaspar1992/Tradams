@@ -8,6 +8,7 @@ import {
   matchesGuideItem,
   shouldInterceptGuideNavClick,
 } from '../src/utils/guideDrawer.ts';
+import { t } from '../src/utils/i18n.ts';
 
 const guideDrawerPath = new URL('../src/components/GuideDrawer.astro', import.meta.url).pathname;
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
@@ -285,6 +286,57 @@ describe('bindGuideFilterController', () => {
       cards.map((c) => c.hidden),
       [false, false],
     );
+  });
+
+  it('uses custom formatStatus with i18n guide.resultsStatus across ES to EN switches and skips formatting when statusEl is null', () => {
+    const searchInput = createFakeInput();
+    const relicChip = createFakeChip({ guideFilter: 'Reliquia de Jefe' });
+    const statusEl = { textContent: 'Mostrando 3 de 3 objetos' };
+    const cards = [
+      { dataset: { category: 'Base', search: 'botiquín #1' }, hidden: false },
+      { dataset: { category: 'Reliquia de Jefe', search: 'cañón railgun #28' }, hidden: false },
+      { dataset: { category: 'Reliquia de Jefe', search: 'escudo cuántico #31' }, hidden: false },
+    ];
+
+    let locale = 'es';
+    const controller = bindGuideFilterController({
+      searchInput,
+      filterChips: [relicChip],
+      itemCards: cards,
+      statusEl,
+      chipDatasetKey: 'guideFilter',
+      formatStatus: (visible, total) => t('guide.resultsStatus', locale, { visible, total }),
+    });
+
+    assert.equal(controller.applyFilters(), 3);
+    assert.equal(statusEl.textContent, 'Mostrando 3 de 3 objetos');
+
+    locale = 'en';
+    assert.doesNotThrow(() => {
+      assert.equal(controller.applyFilters(), 3);
+    });
+    assert.equal(statusEl.textContent, 'Showing 3 of 3 items');
+
+    relicChip.click();
+    assert.equal(statusEl.textContent, 'Showing 2 of 3 items');
+
+    locale = 'es';
+    assert.equal(controller.applyFilters(), 2);
+    assert.equal(statusEl.textContent, 'Mostrando 2 de 3 objetos');
+
+    let formatCalls = 0;
+    const nullStatusController = bindGuideFilterController({
+      filterChips: [],
+      itemCards: cards,
+      statusEl: null,
+      chipDatasetKey: 'guideFilter',
+      formatStatus: (visible, total) => {
+        formatCalls += 1;
+        return t('guide.resultsStatus', locale, { visible, total });
+      },
+    });
+    assert.equal(nullStatusController.applyFilters(), 3);
+    assert.equal(formatCalls, 0);
   });
 });
 
