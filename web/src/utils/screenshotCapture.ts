@@ -1,4 +1,11 @@
+export interface ScreenshotCanvas2DContextLike {
+  drawImage: (image: unknown, dx: number, dy: number) => void;
+}
+
 export interface ScreenshotCanvasLike {
+  width?: number;
+  height?: number;
+  getContext?: (contextId: '2d') => ScreenshotCanvas2DContextLike | null;
   toBlob?: (callback: (blob: Blob | null) => void, type?: string, quality?: number) => void;
   toDataURL?: (type?: string, quality?: number) => string;
 }
@@ -16,15 +23,17 @@ export interface ScreenshotUrlApiLike {
   revokeObjectURL: (url: string) => void;
 }
 
+export interface ScreenshotAnchorLike {
+  href: string;
+  download: string;
+  rel?: string;
+  style?: { display?: string };
+  click: () => void;
+  remove?: () => void;
+}
+
 export interface ScreenshotDocumentLike {
-  createElement: (tagName: string) => {
-    href: string;
-    download: string;
-    rel?: string;
-    style?: { display?: string };
-    click: () => void;
-    remove?: () => void;
-  };
+  createElement: (tagName: string) => ScreenshotAnchorLike | ScreenshotCanvasLike;
   body?: {
     appendChild?: (node: unknown) => unknown;
     removeChild?: (node: unknown) => unknown;
@@ -131,7 +140,7 @@ function triggerBrowserDownload(
     return false;
   }
 
-  const link = doc.createElement('a');
+  const link = doc.createElement('a') as ScreenshotAnchorLike;
   link.href = href;
   link.download = filename;
   if ('rel' in link) {
@@ -168,9 +177,80 @@ function triggerBrowserDownload(
   return true;
 }
 
+interface ExportedCanvasFrame {
+  blob: Blob | null;
+  dataUrl: string | null;
+  method: 'toBlob' | 'toDataURL';
+}
+
+function releaseOffscreenCanvas(snapshotCanvas: ScreenshotCanvasLike): void {
+  try {
+    snapshotCanvas.width = 0;
+    snapshotCanvas.height = 0;
+  } catch {
+    // Ignore read-only dimensions on mock canvases.
+  }
+}
+
+function blitCanvasToOffscreen2D(
+  sourceCanvas: ScreenshotCanvasLike,
+  doc: ScreenshotDocumentLike | null | undefined,
+): ScreenshotCanvasLike | null {
+  if (!doc || typeof doc.createElement !== 'function') {
+    return null;
+  }
+  const width = sourceCanvas.width;
+  const height = sourceCanvas.height;
+  if (typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0) {
+    return null;
+  }
+
+  let snapshotCanvas: ScreenshotCanvasLike | null = null;
+  try {
+    const candidate = doc.createElement('canvas') as ScreenshotCanvasLike | null | undefined;
+    if (!candidate || typeof candidate.getContext !== 'function') {
+      return null;
+    }
+    snapshotCanvas = candidate;
+    snapshotCanvas.width = width;
+    snapshotCanvas.height = height;
+    const ctx2d = candidate.getContext('2d');
+    if (!ctx2d || typeof ctx2d.drawImage !== 'function') {
+      releaseOffscreenCanvas(snapshotCanvas);
+      return null;
+    }
+    ctx2d.drawImage(sourceCanvas, 0, 0);
+    return snapshotCanvas;
+  } catch {
+    if (snapshotCanvas) {
+      releaseOffscreenCanvas(snapshotCanvas);
+    }
+    return null;
+  }
+}
+
+function exportCanvasViaDataUrl(canvas: ScreenshotCanvasLike): ExportedCanvasFrame | null {
+  if (typeof canvas.toDataURL !== 'function') {
+    return null;
+  }
+  try {
+    const dataUrl = canvas.toDataURL('image/png');
+    if (dataUrl && dataUrl.startsWith('data:') && dataUrl !== 'data:,') {
+      return {
+        blob: dataUrlToPngBlob(dataUrl),
+        dataUrl,
+        method: 'toDataURL',
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 async function exportCanvasFrame(
   canvas: ScreenshotCanvasLike,
-): Promise<{ blob: Blob | null; dataUrl: string | null; method: 'toBlob' | 'toDataURL' } | null> {
+): Promise<ExportedCanvasFrame | null> {
   if (typeof canvas.toBlob === 'function') {
     const blob = await new Promise<Blob | null>((resolve) => {
       try {
@@ -184,22 +264,40 @@ async function exportCanvasFrame(
     }
   }
 
-  if (typeof canvas.toDataURL === 'function') {
-    try {
-      const dataUrl = canvas.toDataURL('image/png');
-      if (dataUrl && dataUrl.startsWith('data:') && dataUrl !== 'data:,') {
-        return {
-          blob: dataUrlToPngBlob(dataUrl),
-          dataUrl,
-          method: 'toDataURL',
-        };
-      }
-    } catch {
-      return null;
-    }
+  return exportCanvasViaDataUrl(canvas);
+}
+
+function captureAndExportFrame(
+  canvas: ScreenshotCanvasLike,
+  doc: ScreenshotDocumentLike | null | undefined,
+): Promise<ExportedCanvasFrame | null> {
+  const snapshotCanvas = blitCanvasToOffscreen2D(canvas, doc);
+  if (snapshotCanvas) {
+    return exportCanvasFrame(snapshotCanvas).finally(() => {
+      releaseOffscreenCanvas(snapshotCanvas);
+    });
   }
 
-  return null;
+  // Fallback when offscreen 2D canvas creation or drawImage is unavailable:
+  // read synchronously via toDataURL within the same frame turn before the compositor clears WebGL.
+  const syncDataUrlExport = exportCanvasViaDataUrl(canvas);
+  if (syncDataUrlExport) {
+    return Promise.resolve(syncDataUrlExport);
+  }
+
+  if (typeof canvas.toBlob === 'function') {
+    return new Promise<ExportedCanvasFrame | null>((resolve) => {
+      try {
+        canvas.toBlob!((blob) => {
+          resolve(blob ? { blob, dataUrl: null, method: 'toBlob' } : null);
+        }, 'image/png');
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  return Promise.resolve(null);
 }
 
 export async function captureWebGLScreenshot(
@@ -296,7 +394,7 @@ export async function captureWebGLScreenshot(
     }
 
     const startExport = () => {
-      void exportCanvasFrame(canvas).then(finish, () => finish(null));
+      void captureAndExportFrame(canvas, doc).then(finish, () => finish(null));
     };
 
     const runRequestFrameFallback = () => {

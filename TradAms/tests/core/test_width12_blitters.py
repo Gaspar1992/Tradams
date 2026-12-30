@@ -7,10 +7,6 @@ VRAM_BASE = 0xC000
 VRAM_SIZE = 0x4000
 
 
-def _cpc_vram_addr(x: int, y: int) -> int:
-    return VRAM_BASE + (y >> 3) * 80 + (y & 7) * 0x800 + x
-
-
 def _make_12x48_pattern() -> bytes:
     return bytes(((row * 17 + col * 31 + 1) & 0xFF) for row in range(48) for col in range(12))
 
@@ -143,7 +139,7 @@ def test_draw_sprite_masked_at_asm_width12_matches_reference_and_preserves_ix_iy
     # Compute exact reference Mode 1 masked composition (identical to _dsm_row_4)
     expected = bytearray(bg)
     for row in range(48):
-        row_vram = _cpc_vram_addr(x, y + row) - VRAM_BASE
+        row_vram = TradAmsVM.cpc_vram_addr(x, y + row) - VRAM_BASE
         for col in range(12):
             s = pattern[row * 12 + col]
             if s != 0:
@@ -163,7 +159,7 @@ def test_draw_sprite_masked_at_asm_width12_matches_reference_and_preserves_ix_iy
     assert vm.cpu.iy == 0x1357
     assert vm.read_bytes(VRAM_BASE, VRAM_SIZE) == bytes(expected)
     # Must run significantly faster than the ~42,500T _dsm_row_4 cost on the same dense pattern
-    assert t_exact12 < 37_000, f"_dsm_row_exact12 took {t_exact12:,}T (expected < 37,000T)"
+    assert t_exact12 < 35_800, f"_dsm_row_exact12 took {t_exact12:,}T (expected < 35,800T)"
 
 
 def test_draw_sprite_masked_at_asm_width12_beats_baseline_on_jumper(vm: TradAmsVM) -> None:
@@ -176,7 +172,7 @@ def test_draw_sprite_masked_at_asm_width12_beats_baseline_on_jumper(vm: TradAmsV
         bc=(60 << 8) | 34,
         de=(48 << 8) | 12,
     )
-    assert t_exact12 < 35_000, f"Width-12 masked Jumper draw took {t_exact12:,}T (baseline 39,745T)"
+    assert t_exact12 < 33_500, f"Width-12 masked Jumper draw took {t_exact12:,}T (baseline 39,745T)"
 
 
 def test_overlord_fast_unmasked_draw_on_center_and_player_overlap_masked_on_minion(vm: TradAmsVM) -> None:
@@ -201,7 +197,7 @@ def test_overlord_fast_unmasked_draw_on_center_and_player_overlap_masked_on_mini
     zero_idx = spr_bytes.index(0x00)
     zero_x = ex + (zero_idx % ew)
     zero_y = ey + (zero_idx // ew)
-    zero_vram = _cpc_vram_addr(zero_x, zero_y)
+    zero_vram = TradAmsVM.cpc_vram_addr(zero_x, zero_y)
 
     # Case 1: Player clear of Overlord -> fast unmasked draw overwrites 0xFF with 0x00
     vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
@@ -256,7 +252,7 @@ def test_burrower_and_jumper_unmasked_over_center_emblem_and_player_intact(
     spr_ptr = (vm.read_u8(def_addr + 1) << 8) | vm.read_u8(def_addr + 2)
     spr_bytes = vm.read_bytes(spr_ptr, 12 * 48)
     zero_idx = spr_bytes.index(0x00)
-    zero_vram = _cpc_vram_addr(34 + (zero_idx % 12), 76 + (zero_idx // 12))
+    zero_vram = TradAmsVM.cpc_vram_addr(34 + (zero_idx % 12), 76 + (zero_idx // 12))
 
     # 1. Visible boss over center emblem takes fast unmasked draw in draw_all_enemies_asm
     vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
@@ -287,26 +283,26 @@ def test_burrower_and_jumper_unmasked_over_center_emblem_and_player_intact(
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
-    boss_only_snap = [vm.read_bytes(_cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
+    boss_only_snap = [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    expected_overlap = [vm.read_bytes(_cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
+    expected_overlap = [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
     assert expected_overlap != boss_only_snap
 
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
     vm.call("redraw_player_if_enemy_overlap_asm")
-    assert [vm.read_bytes(_cpc_vram_addr(38, 96 + r), 4) for r in range(16)] == expected_overlap
+    assert [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)] == expected_overlap
 
     # 5. Player invulnerability blink-off frame (cooldown & 2 != 0) leaves boss intact with zero player ghost
     vm.write_u8(vm.addr("player_damage_cooldown"), 2)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
-    boss_snap = [vm.read_bytes(_cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
+    boss_snap = [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
     vm.call("redraw_player_if_enemy_overlap_asm")
-    assert [vm.read_bytes(_cpc_vram_addr(38, 96 + r), 4) for r in range(16)] == boss_snap
+    assert [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)] == boss_snap
 
     # 6. After boss defeat (slot 0 inactive), bit-6 center-emblem healing is restored
     vm.clear_playfield_vram()

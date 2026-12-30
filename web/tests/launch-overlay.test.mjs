@@ -548,8 +548,15 @@ describe('click-to-play launch overlay and focus cue', () => {
   });
 
   it('transfers focus to #launch-boot before hiding #launch-idle and focuses recovery actions on boot failure', () => {
+    const launchKeysTagMatch = source.match(/<div[^>]*class="launch-keys"[^>]*>/);
+    assert.ok(launchKeysTagMatch, 'Expected .launch-keys element in index.astro');
+    assert.match(launchKeysTagMatch[0], /role="group"/);
+    assert.match(launchKeysTagMatch[0], /aria-label="/);
+    assert.match(launchKeysTagMatch[0], /data-i18n-aria="launch\.keysAria"/);
+
     const launchBootTagMatch = source.match(/<div[^>]*id="launch-boot"[^>]*>/);
     assert.ok(launchBootTagMatch, 'Expected #launch-boot element in index.astro');
+    assert.match(launchBootTagMatch[0], /role="group"/);
     assert.match(launchBootTagMatch[0], /tabindex="-1"/);
     assert.match(launchBootTagMatch[0], /aria-labelledby="boot-phase-label"/);
 

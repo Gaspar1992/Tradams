@@ -102,25 +102,10 @@ const maxTests = Math.max(...releases.map((r) => r.data.testsCount));
   </section>
 
   <style>
-    .page-head { margin-bottom: 20px; }
-    .page-head h1 { margin: 0 0 6px; color: var(--accent); letter-spacing: 0.08em; }
-    .page-head p { margin: 0; color: var(--muted); font-size: 0.9rem; }
     .releases-table-card { margin-bottom: 24px; max-width: 100%; min-width: 0; }
     .releases-table-card h2 { margin: 0 0 12px; font-size: 0.95rem; color: var(--cyan); }
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-    thead th { color: var(--muted); font-weight: 600; }
-    .bar-bg {
-      margin-top: 4px;
-      width: 90px;
-      height: 5px;
-      background: #1a2430;
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .bar-fill { height: 100%; background: var(--accent); }
-    .bar-fill.cyan { background: var(--cyan); }
+    table { font-size: 0.83rem; }
+    .bar-bg { width: 90px; }
     .timeline { display: flex; flex-direction: column; gap: 16px; }
     .timeline-heading { margin: 0; font-size: 0.95rem; color: var(--cyan); letter-spacing: 0.06em; }
     .rc-top {

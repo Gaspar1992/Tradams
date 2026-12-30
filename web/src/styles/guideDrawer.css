@@ -432,6 +432,7 @@ dialog.guide-drawer-dialog::backdrop {
   line-height: 1.45;
 }
 .guide-hud-preview {
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;

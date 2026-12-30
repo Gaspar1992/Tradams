@@ -62,6 +62,20 @@ class CPCKeyboardMatrix:
             self.matrix[i] = 0xFF
 
 
+class CPCGateArrayCapture:
+    """Captures Amstrad CPC Gate Array (port 0x7F) pen selections and hardware ink writes."""
+
+    def __init__(self) -> None:
+        self.selected_pen: int = -1
+        self.pens: dict[int, int] = {}
+        self.writes: list[tuple[int, int]] = []
+
+    def clear(self) -> None:
+        """Clear recorded pen state and write log."""
+        self.pens.clear()
+        self.writes.clear()
+
+
 class TradAmsVM:
     """Isolated headless Z80 machine loaded with TradAms.bin."""
 
@@ -70,9 +84,18 @@ class TradAmsVM:
         self.symbols = load_symbols(noi_path)
         self.cpu = z80.Z80Machine()
         self.cpu.set_memory_block(LOAD_ADDR, bin_path.read_bytes())
-        # Ignore I/O writes (PSG / Gate Array) cleanly
+        # Ignore I/O writes (PSG / Gate Array) cleanly; dispatch keyed output hooks
+        self._output_hooks: dict[str, Callable[[int, int], None]] = {}
         self.cpu.set_input_callback(lambda port: 0xFF)
-        self.cpu.set_output_callback(lambda port, val: None)
+        self.cpu.set_output_callback(self._dispatch_output)
+
+    def _dispatch_output(self, port: int, val: int) -> None:
+        for hook in self._output_hooks.values():
+            hook(port, val)
+
+    def _register_output_hook(self, name: str, handler: Callable[[int, int], None]) -> None:
+        self._output_hooks[name] = handler
+        self.cpu.set_output_callback(self._dispatch_output)
 
     def attach_keyboard(
         self,
@@ -105,9 +128,26 @@ class TradAmsVM:
                 return kbd.matrix[kbd.selected_row]
             return 0xFF
 
-        self.cpu.set_output_callback(on_out)
+        self._register_output_hook("keyboard", on_out)
         self.cpu.set_input_callback(on_in)
         return kbd
+
+    def attach_gate_array(self) -> CPCGateArrayCapture:
+        """Capture CPC Gate Array (port 0x7F) pen selections and hardware ink writes."""
+        ga = CPCGateArrayCapture()
+
+        def on_out(port: int, val: int) -> None:
+            if ((port >> 8) & 0xFF) != 0x7F:
+                return
+            b = val & 0xFF
+            if (b & 0xC0) == 0x00:
+                ga.selected_pen = b & 0x1F
+            elif (b & 0xC0) == 0x40 and ga.selected_pen >= 0:
+                ga.pens[ga.selected_pen] = b
+                ga.writes.append((ga.selected_pen, b))
+
+        self._register_output_hook("gate_array", on_out)
+        return ga
 
     def addr(self, symbol: str) -> int:
         """Return the 16-bit memory address for an exported Z80 symbol."""
@@ -208,3 +248,21 @@ class TradAmsVM:
                     if len(leftovers) >= 8:
                         return leftovers
         return leftovers
+
+    def read_hud_row2(self) -> list[bytes]:
+        """Snapshot HUD row-2 VRAM (x=2..77, y=12..17) as 6 scanline byte rows."""
+        return [self.read_bytes(self.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    @classmethod
+    def render_hud_row2(cls, msg: str | bytes | list[int], *, sticky: bool = False) -> list[bytes]:
+        """Render a HUD row-2 message symbol or raw glyph sequence on a fresh VM and return its VRAM snapshot."""
+        vm = cls()
+        if isinstance(msg, str):
+            msg_addr = vm.addr(msg)
+        else:
+            msg_addr = 0x9000
+            vm.write_bytes(msg_addr, msg)
+        routine = "hud_show_sticky_msg_asm" if sticky else "hud_show_msg_asm"
+        vm.call(routine, hl=msg_addr)
+        return vm.read_hud_row2()
+

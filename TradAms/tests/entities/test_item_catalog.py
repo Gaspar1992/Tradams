@@ -566,8 +566,8 @@ def test_locked_boss_room_skips_pickup_banner_and_cleared_boss_room_shows_relic(
 
     # Snapshot row-2 boss HP bar VRAM while room_combat_locked == 1
     assert vm.read_u8(vm.addr("room_combat_locked")) == 1
-    boss_bar_before = b"".join(vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18))
-    assert any(boss_bar_before)
+    boss_bar_before = vm.read_hud_row2()
+    assert any(any(row) for row in boss_bar_before)
 
     # Picking up an item while boss fight is locked must skip the banner and preserve the boss HP bar
     pos_hl = vm.addr("all_position_objects")
@@ -575,7 +575,7 @@ def test_locked_boss_room_skips_pickup_banner_and_cleared_boss_room_shows_relic(
     vm.call("set_object_screen_asm", de=(2 << 8), bc=0x5028)
     vm.call("use_object_asm", de=(2 << 8), bc=0, hl=pos_hl)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0
-    boss_bar_after = b"".join(vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18))
+    boss_bar_after = vm.read_hud_row2()
     assert boss_bar_after == boss_bar_before
 
     # Once the boss is defeated (room_combat_locked == 0), picking up a boss relic shows its banner

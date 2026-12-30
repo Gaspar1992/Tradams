@@ -39,7 +39,7 @@ set_stairs:: .db #0
 .globl exit_position
 .globl collision_entities_asm
 .globl position_entity
-.globl cpct_drawSprite_asm
+.globl draw_sprite_4w_vram_asm
 .globl dirty_groups
 .globl change_level
 .globl clean_last_position_entity
@@ -72,9 +72,9 @@ draw_stairs_asm::
     res 3 , (hl)
     ld hl , #exit_position
     call position_entity
-    ld bc , #0x1004
+    ld b  , #16
     ld hl , #Stairs
-    jp cpct_drawSprite_asm
+    jp draw_sprite_4w_vram_asm
 ;;===============================================================================
 ;; FUNCTION UNSET_STAIRS_ASM
 ;; Deactivates the exit trapdoor (set_stairs = 0), clears dirty_groups bit 3,

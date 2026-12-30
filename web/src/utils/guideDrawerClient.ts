@@ -588,7 +588,7 @@ export function mountGuideDrawer(options: MountGuideDrawerOptions): GuideDrawerC
   hudPanel.setAttribute('tabindex', '0');
   hudPanel.hidden = true;
 
-  const hudPreview = doc.createElement('div');
+  const hudPreview = doc.createElement('figure');
   hudPreview.className = 'guide-hud-preview';
   hudPreview.setAttribute('aria-label', 'Vista previa del banner de recogida en el HUD Mode 1');
   hudPreview.dataset.i18nAria = 'guide.hudPreviewAria';
@@ -618,7 +618,7 @@ export function mountGuideDrawer(options: MountGuideDrawerOptions): GuideDrawerC
   hudBanner.appendChild(hudBannerText);
   hudPreview.appendChild(hudBanner);
 
-  const hudCaption = doc.createElement('p');
+  const hudCaption = doc.createElement('figcaption');
   hudCaption.className = 'guide-hud-caption';
   hudCaption.dataset.i18n = 'guide.hudCaption';
   hudCaption.textContent =

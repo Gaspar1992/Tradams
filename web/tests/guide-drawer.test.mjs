@@ -434,6 +434,21 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
       /\.guide-filter-chip\s*\{[\s\S]*?border:\s*1px solid var\(--btn-border\);[\s\S]*?\}/,
       'Expected .guide-filter-chip to use var(--btn-border) for >= 3:1 border contrast',
     );
+    assert.match(
+      clientSource,
+      /const hudPreview = doc\.createElement\('figure'\);[\s\S]*?hudPreview\.className = 'guide-hud-preview';[\s\S]*?hudPreview\.setAttribute\('aria-label',\s*'[^']+'\);[\s\S]*?hudPreview\.dataset\.i18nAria = 'guide\.hudPreviewAria';/,
+      'Expected .guide-hud-preview to render as a semantic <figure> element with aria-label and data-i18n-aria="guide.hudPreviewAria"',
+    );
+    assert.match(
+      clientSource,
+      /const hudCaption = doc\.createElement\('figcaption'\);[\s\S]*?hudCaption\.className = 'guide-hud-caption';[\s\S]*?hudCaption\.dataset\.i18n = 'guide\.hudCaption';/,
+      'Expected .guide-hud-caption to render as a semantic <figcaption> with data-i18n="guide.hudCaption"',
+    );
+    assert.match(
+      cssSource,
+      /\.guide-hud-preview\s*\{[\s\S]*?margin:\s*0;[\s\S]*?\}/,
+      'Expected .guide-hud-preview to neutralize default browser <figure> margin',
+    );
   });
 
   it('wires toolbar button, header link interception, lazy dynamic import, modal auto-pause/resume, and keyboard isolation in index.astro', () => {

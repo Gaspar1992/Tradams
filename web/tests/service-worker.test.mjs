@@ -137,6 +137,12 @@ function evaluateServiceWorker(swSource, { caches, fetchImpl, clientsList = [] }
   return {
     dispatchLifecycle,
     dispatchFetch,
+    hasListener(type) {
+      return listeners.has(type);
+    },
+    get registeredListeners() {
+      return Array.from(listeners.keys());
+    },
     get skipWaitingCalled() {
       return skipWaitingCalled;
     },
@@ -222,6 +228,12 @@ describe('generateServiceWorker and sw.js runtime behavior', () => {
           return makeResponse(`asset:${url}`, { type: 'basic' });
         },
       });
+
+      // Verify generated sw.js omits dead TRADAMS_SW_PING message listener
+      assert.doesNotMatch(swSource, /TRADAMS_SW_PING/);
+      assert.doesNotMatch(swSource, /addEventListener\(\s*['"]message['"]/);
+      assert.equal(runtime.hasListener('message'), false);
+      assert.deepEqual(runtime.registeredListeners, ['install', 'activate', 'fetch']);
 
       // 1. Install precaches app shell, TradAms.dsk, and CORS CDN
       await runtime.dispatchLifecycle('install');

@@ -107,7 +107,7 @@ EXT_OBJ_PACK_ZX7B::
 EXT_OBJ_PACK_ZX7B_END::
 	.db #0x00
 
-.globl cpct_zx7b_decrunch_s_asm
+.globl zx7b_decrunch_preserve_asm
 
 .area _CODE
 
@@ -120,21 +120,13 @@ init_extra_objects_sprites_asm::
 	ld a  , (ext_obj_sprites_ready)
 	or a
 	jr nz , _ieos_done
-	push bc
-	push de
-	push hl
-	push ix
-	push iy
-	ld a  , #1
+	inc a
 	ld (ext_obj_sprites_ready) , a
+	push hl
+	push de
 	ld hl , #EXT_OBJ_PACK_ZX7B_END
 	ld de , #0xB37F
-	call cpct_zx7b_decrunch_s_asm
-	pop iy
-	pop ix
-	pop hl
-	pop de
-	pop bc
+	jp zx7b_decrunch_preserve_asm
 _ieos_done:
 	pop af
 ret

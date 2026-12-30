@@ -166,7 +166,7 @@ glitch_return_dir::   .db #0
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
-.globl cpct_zx7b_decrunch_s_asm
+.globl zx7b_decrunch_preserve_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl collision_entities_asm
 
@@ -386,21 +386,13 @@ init_doors_sprites_asm::
 	ld a  , (doors_sprites_ready)
 	or a
 	jr nz , _ids_done
-	push bc
-	push de
-	push hl
-	push ix
-	push iy
-	ld a  , #1
+	inc a
 	ld (doors_sprites_ready) , a
+	push hl
+	push de
 	ld hl , #DOOR_PACK_ZX7B_END
 	ld de , #0xAD7F
-	call cpct_zx7b_decrunch_s_asm
-	pop iy
-	pop ix
-	pop hl
-	pop de
-	pop bc
+	jp zx7b_decrunch_preserve_asm
 _ids_done:
 	pop af
 ret
@@ -576,24 +568,7 @@ _loop_blast_door:
 	push bc
 	ld a  , b
 	dec a
-	add a
-	ld hl , #DOORS_POSITIONS
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	inc hl
-	ld h  , (hl)				;; A = door_x, H = door_y
-	sub 0(iy)
-	jr nc , _bd_dx_ok
-	neg
-_bd_dx_ok:
-	cp #14
-	jr nc , _bd_no_hit
-	ld a  , h
-	sub 3(iy)
-	jr nc , _bd_dy_ok
-	neg
-_bd_dy_ok:
-	cp #26
+	call _door_in_blast_range
 	jr nc , _bd_no_hit
 	;; Breach this locked door!
 	ld (ix) , #1
@@ -647,24 +622,7 @@ _next_blast_door:
 	ret nz
 	ld a  , (secret_wall_dir)
 	ld b  , a
-	add a
-	ld hl , #DOORS_POSITIONS
-	call get_indexed_ptr_asm
-	ld a  , (hl)
-	inc hl
-	ld h  , (hl)					;; A = wall_x, H = wall_y
-	sub 0(iy)
-	jr nc , _sw_dx_ok
-	neg
-_sw_dx_ok:
-	cp #14
-	ret nc
-	ld a  , h
-	sub 3(iy)
-	jr nc , _sw_dy_ok
-	neg
-_sw_dy_ok:
-	cp #26
+	call _door_in_blast_range
 	ret nc
 	;; Blast open secret wall!
 	ld a  , #1
@@ -680,6 +638,33 @@ _sw_dy_ok:
 	call hud_show_msg_asm
 	ld a  , #8
 	jp sfx_play_id_asm
+
+;;===============================================================================
+;; _DOOR_IN_BLAST_RANGE (Checks if mine entity IY is within 14x26 box of door)
+;; Input:     A = door direction index (0..3), IY = player mine TEntity
+;; Output:    Carry set (C) on hit, carry clear (NC) on miss
+;; Preserves: BC, DE, IX, IY (clobbers AF, HL)
+;;===============================================================================
+_door_in_blast_range:
+	add a
+	ld hl , #DOORS_POSITIONS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	inc hl
+	ld h  , (hl)				;; A = door_x, H = door_y
+	sub 0(iy)
+	jr nc , _dibr_dx_ok
+	neg
+_dibr_dx_ok:
+	cp #14
+	ret nc
+	ld a  , h
+	sub 3(iy)
+	jr nc , _dibr_dy_ok
+	neg
+_dibr_dy_ok:
+	cp #26
+	ret
 
 ;;===============================================================================
 ;; INIT_SECRET_WALL_ASM
