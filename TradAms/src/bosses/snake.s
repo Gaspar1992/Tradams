@@ -19,6 +19,7 @@
 .area _DATA
 
 .globl all_defined_enemies
+.globl all_enemy_position
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
 .globl get_enemy_skills
@@ -140,10 +141,7 @@ _shs_cd_nz:
 _shs_cd_store:
 	ld (hl) , a
 
-	ld c  , #0
-	call get_enemy_position
-	push hl
-	pop iy                          ;; IY = head position
+	ld iy , #all_enemy_position     ;; IY = head position (slot 0)
 
 	ld a  , (snake_turn_timer)
 	or a
@@ -240,38 +238,39 @@ _shs_record_trail:
 	ld a  , (snake_tail_slot)
 	or a
 	ret z
-	ld b  , a                       ;; B = remaining segments
-	ld c  , #1                      ;; C = slot index (1..tail)
-_shs_body_loop:
-	push bc
-	ld a  , c
-	add a
-	add c                           ;; A = k * 3
-	ld e  , a
+	ld b  , a                       ;; B = remaining segments (1..tail)
 	ld a  , (snake_trail_head)
 	dec a
-	sub e
+	ld c  , a                       ;; C = running trail index base (head - 1)
+	ld de , #all_enemy_position + 6 ;; DE = &all_enemy_position[1] (slot 1)
+_shs_body_loop:
+	ld a  , c
+	sub #3
 	and #0x1F
-	ld e  , a
-	ld d  , #0
+	ld c  , a                       ;; C = (trail_head - 1 - k * 3) & 0x1F
 	ld hl , #snake_trail_x
-	add hl , de
-	ld b  , (hl)                    ;; B = trail X
-	ld hl , #snake_trail_y
-	add hl , de
-	ld d  , (hl)                    ;; D = trail Y
-	call get_enemy_position
-	push hl
-	pop iy
-	ld 0(iy) , b
-	ld 3(iy) , d
-	pop bc
-	inc c
+	add l
+	ld l  , a
+	jr nc , _shs_tx_ok
+	inc h
+_shs_tx_ok:
+	ld a  , (hl)                    ;; A = trail X
+	ld (de) , a                     ;; segment.x = trail X
+	ld a  , l
+	add #32                         ;; snake_trail_y is 32 bytes after snake_trail_x
+	ld l  , a
+	jr nc , _shs_ty_ok
+	inc h
+_shs_ty_ok:
+	ld a  , (hl)                    ;; A = trail Y
+	inc de
+	inc de
+	inc de                          ;; DE = &segment.y (+3)
+	ld (de) , a                     ;; segment.y = trail Y
+	inc de
+	inc de
+	inc de                          ;; DE = &next_segment.x (+6)
 	djnz _shs_body_loop
-	ld c  , #0
-	call get_enemy_position
-	push hl
-	pop iy                          ;; restore IY = head position
 	jp _snake_check_self_eat
 
 ;; Picks a new direction toward player_position without 180-degree reversal
@@ -309,17 +308,15 @@ _spd_go_up:
 _spd_compare:
 	srl a                           ;; scale Y delta (1 byte ~ 1 px vs X 1 byte = 4 px)
 	cp d
-	jr c  , _spd_horiz_first
-	ld a  , b
-	ld (snake_cand_p1) , a
-	ld a  , c
-	ld (snake_cand_p2) , a
-	jr _spd_search_safe
-_spd_horiz_first:
-	ld a  , c
-	ld (snake_cand_p1) , a
-	ld a  , b
-	ld (snake_cand_p2) , a
+	jr nc , _spd_vert_first
+	ld a  , b                       ;; horizontal first: swap B and C
+	ld b  , c
+	ld c  , a
+_spd_vert_first:
+	ld hl , #snake_cand_p1
+	ld (hl) , b
+	inc hl
+	ld (hl) , c
 
 _spd_search_safe:
 	;; Pass 1: valid (non-opposite, non-wall) AND body-free
@@ -332,9 +329,16 @@ _spd_search_safe:
 	ld b  , #4
 	ld c  , #0
 _spd_safe_loop:
+	ld hl , #snake_cand_p1
 	ld a  , c
+	cp (hl)
+	jr z  , _spd_safe_next
+	inc hl
+	cp (hl)
+	jr z  , _spd_safe_next
 	call _is_dir_safe_and_free
 	jr nz , _spd_commit
+_spd_safe_next:
 	inc c
 	djnz _spd_safe_loop
 
@@ -348,9 +352,16 @@ _spd_safe_loop:
 	ld b  , #4
 	ld c  , #0
 _spd_valid_loop:
+	ld hl , #snake_cand_p1
 	ld a  , c
+	cp (hl)
+	jr z  , _spd_valid_next
+	inc hl
+	cp (hl)
+	jr z  , _spd_valid_next
 	call _is_dir_valid
 	jr nz , _spd_commit
+_spd_valid_next:
 	inc c
 	djnz _spd_valid_loop
 
@@ -473,19 +484,15 @@ _ins_chk:
 	jr c  , _ins_free
 	dec a                           ;; count = tail - 1 (slots 2..tail)
 	ld b  , a
-	ld c  , #2
+	ld hl , #all_enemy_position + 12 ;; HL = &all_enemy_position[2] (slot 2)
 _ins_loop:
-	push bc
-	push de
-	call get_enemy_position
-	pop de
 	ld a  , (hl)
 	sub d
 	jr nc , _ins_dx_ok
 	neg
 _ins_dx_ok:
 	cp #4
-	jr nc , _ins_next
+	jr nc , _ins_next_x
 	inc hl
 	inc hl
 	inc hl
@@ -495,13 +502,17 @@ _ins_dx_ok:
 	neg
 _ins_dy_ok:
 	cp #12
-	jr nc , _ins_next
-	pop bc
+	jr nc , _ins_next_y
 	xor a                           ;; Z = hits body
 ret
-_ins_next:
-	pop bc
-	inc c
+_ins_next_x:
+	inc hl
+	inc hl
+	inc hl
+_ins_next_y:
+	inc hl
+	inc hl
+	inc hl
 	djnz _ins_loop
 _ins_free:
 	ld a  , #1
@@ -524,34 +535,38 @@ _snake_check_self_eat:
 	ld a  , (snake_tail_slot)
 	cp #2
 	ret c
-	dec a
+	dec a                           ;; count = tail - 1 (slots 2..tail)
 	ld b  , a
-	ld c  , #2
+	ld d  , 0(iy)                   ;; D = head X
+	ld e  , 3(iy)                   ;; E = head Y
+	ld hl , #all_enemy_position + 12 ;; HL = &all_enemy_position[2] (slot 2)
 _scse_loop:
-	push bc
-	call get_enemy_position
 	ld a  , (hl)
-	sub 0(iy)
+	sub d
 	jr nc , _scse_dx_ok
 	neg
 _scse_dx_ok:
 	cp #4
-	jr nc , _scse_next
+	jr nc , _scse_next_x
 	inc hl
 	inc hl
 	inc hl
 	ld a  , (hl)
-	sub 3(iy)
+	sub e
 	jr nc , _scse_dy_ok
 	neg
 _scse_dy_ok:
 	cp #12
-	jr nc , _scse_next
-	pop bc
+	jr nc , _scse_next_y
 	jr _snake_self_eat_instakill
-_scse_next:
-	pop bc
-	inc c
+_scse_next_x:
+	inc hl
+	inc hl
+	inc hl
+_scse_next_y:
+	inc hl
+	inc hl
+	inc hl
 	djnz _scse_loop
 ret
 

@@ -609,4 +609,184 @@ def test_snake_interior_erasure_vram_integrity_over_400_frames(vm: TradAmsVM) ->
     assert saw_mine_overlap, "Expected Snake interior segments to overlap mine during 400-frame run"
 
 
+def test_snake_blocked_turn_fallback_order(vm: TradAmsVM) -> None:
+    """Verify _spd_search_safe preserves ascending 0..3 fallback tie-breaking in Pass 1 and Pass 2."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+
+    # Case 1 (Pass 1 fallback): head at (36, 92) moving LEFT (3).
+    # Player at (60, 44) -> p1=UP(1), p2=RIGHT(2) (opposite to LEFT).
+    # Place slot 2 at (36, 78): |dy|=10<12 for UP(36,88), but >=14 for DOWN(36,96) and LEFT(34,92).
+    # Remaining safe-and-free dirs are DOWN(0) and LEFT(3) -> ascending 0..3 picks DOWN(0).
+    vm.call("set_snake_boss_asm")
+    head = vm.addr("all_enemy_position")
+    vm.write_entity(head, x=36, w=6, y=92, h=16, lx=36, ly=92)
+    vm.write_entity(head + 2 * 6, x=36, w=4, y=78, h=16, lx=36, ly=78)
+    for slot in (3, 4, 5):
+        vm.write_entity(head + slot * 6, x=10, w=4, y=150, h=16, lx=10, ly=150)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=44, h=16)
+    vm.write_u8(vm.addr("snake_dir"), 3)  # LEFT
+    vm.write_u8(vm.addr("snake_turn_timer"), 0)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    vm.call("snake_head_state_machine")
+    assert vm.read_u8(vm.addr("snake_dir")) == 0  # DOWN
+
+    # Case 2 (Pass 1 fallback skipping p1, p2, and body-blocked 0):
+    # Same setup, plus slot 3 at (36, 106) blocking DOWN(36,96) (|dy|=10) while leaving LEFT(34,92) free (|dy|=14).
+    vm.call("set_snake_boss_asm")
+    vm.write_entity(head, x=36, w=6, y=92, h=16, lx=36, ly=92)
+    vm.write_entity(head + 2 * 6, x=36, w=4, y=78, h=16, lx=36, ly=78)
+    vm.write_entity(head + 3 * 6, x=36, w=4, y=106, h=16, lx=36, ly=106)
+    for slot in (4, 5):
+        vm.write_entity(head + slot * 6, x=10, w=4, y=150, h=16, lx=10, ly=150)
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=44, h=16)
+    vm.write_u8(vm.addr("snake_dir"), 3)  # LEFT
+    vm.write_u8(vm.addr("snake_turn_timer"), 0)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    vm.call("snake_head_state_machine")
+    assert vm.read_u8(vm.addr("snake_dir")) == 3  # LEFT
+
+    # Case 3 (Pass 2 valid-only fallback when all safe-and-free dirs are blocked):
+    # Head at top-left corner (6, 44) moving UP (1) -> DOWN(0) is opposite, UP(1) & LEFT(3) wall-blocked.
+    # Player at (6, 44) -> p1=DOWN(0) (opposite), p2=RIGHT(2).
+    # Instead place player at (4, 40) so p1=UP(1) (wall) and p2=LEFT(3) (wall), and block RIGHT(2) with body at (8, 44).
+    # Pass 1 fails all 4; Pass 2 skips p1=1 & p2=3, rejects 0 (opposite), picks 2 (RIGHT).
+    vm.call("set_snake_boss_asm")
+    vm.write_entity(head, x=6, w=6, y=44, h=16, lx=6, ly=44)
+    vm.write_entity(head + 2 * 6, x=8, w=4, y=44, h=16, lx=8, ly=44)
+    for slot in (3, 4, 5):
+        vm.write_entity(head + slot * 6, x=50, w=4, y=150, h=16, lx=50, ly=150)
+    vm.write_entity(vm.addr("player_position"), x=4, w=4, y=40, h=16)
+    vm.write_u8(vm.addr("snake_dir"), 1)  # UP
+    vm.write_u8(vm.addr("snake_turn_timer"), 0)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    vm.call("snake_head_state_machine")
+    assert vm.read_u8(vm.addr("snake_dir")) == 2  # RIGHT
+
+
+def test_snake_segment_dragging_across_tail_counts_0_to_5(vm: TradAmsVM) -> None:
+    """Verify _shs_body_loop drags exact trail coordinates for tail counts 0..5 and handles wrap-around."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+
+    head = vm.addr("all_enemy_position")
+    trail_x_addr = vm.addr("snake_trail_x")
+    trail_y_addr = vm.addr("snake_trail_y")
+
+    for tail_slot in range(6):
+        vm.call("set_snake_boss_asm")
+        vm.write_u8(vm.addr("snake_tail_slot"), tail_slot)
+        # Seed unique non-colliding trail coordinates far from head (38, 92)
+        for idx in range(32):
+            vm.write_u8(trail_x_addr + idx, 10 + (idx % 10) * 2)
+            vm.write_u8(trail_y_addr + idx, 130 + (idx // 10) * 4)
+        # Exercise ring-buffer wrap when tail_slot is even (head=0 wraps to 31, 28, 25...)
+        init_trail_head = 0 if (tail_slot % 2 == 0) else 16
+        vm.write_u8(vm.addr("snake_trail_head"), init_trail_head)
+
+        # Write sentinel positions into body slots 1..5
+        for slot in range(1, 6):
+            vm.write_entity(head + slot * 6, x=0x55, w=4, y=0xAA, h=16, lx=0x55, ly=0xAA)
+
+        vm.write_u8(vm.addr("snake_dir"), 2)  # RIGHT
+        vm.write_u8(vm.addr("snake_turn_timer"), 10)
+        vm.write_u8(vm.addr("snake_move_cd"), 1)
+        vm.call("snake_head_state_machine")
+
+        assert vm.read_u8(head) == 38
+        assert vm.read_u8(head + 3) == 92
+        new_trail_head = (init_trail_head + 1) & 0x1F
+        assert vm.read_u8(vm.addr("snake_trail_head")) == new_trail_head
+
+        for slot in range(1, tail_slot + 1):
+            t_idx = (new_trail_head - 1 - slot * 3) & 0x1F
+            exp_x = vm.read_u8(trail_x_addr + t_idx)
+            exp_y = vm.read_u8(trail_y_addr + t_idx)
+            assert vm.read_u8(head + slot * 6) == exp_x
+            assert vm.read_u8(head + slot * 6 + 3) == exp_y
+
+        for slot in range(tail_slot + 1, 6):
+            assert vm.read_u8(head + slot * 6) == 0x55
+            assert vm.read_u8(head + slot * 6 + 3) == 0xAA
+
+
+def test_snake_self_eat_boundaries_and_short_tail_guard(vm: TradAmsVM) -> None:
+    """Verify _snake_check_self_eat hitbox boundaries, slot 2..tail coverage, and tail<2 guard."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+
+    head = vm.addr("all_enemy_position")
+    trail_x_addr = vm.addr("snake_trail_x")
+    trail_y_addr = vm.addr("snake_trail_y")
+
+    def _run_step(tail_slot: int, target_slot: int, seg_x: int, seg_y: int) -> int:
+        vm.call("set_snake_boss_asm")
+        vm.write_u8(vm.addr("snake_tail_slot"), tail_slot)
+        # Keep all trail entries far from head (38, 92)
+        for idx in range(32):
+            vm.write_u8(trail_x_addr + idx, 10)
+            vm.write_u8(trail_y_addr + idx, 150)
+        # Also set stale slot 2 position directly for tail<2 guard checks
+        vm.write_entity(head + 2 * 6, x=seg_x, w=4, y=seg_y, h=16, lx=seg_x, ly=seg_y)
+        trail_head = vm.read_u8(vm.addr("snake_trail_head"))
+        if target_slot >= 1:
+            t_idx = (trail_head - target_slot * 3) & 0x1F
+            vm.write_u8(trail_x_addr + t_idx, seg_x)
+            vm.write_u8(trail_y_addr + t_idx, seg_y)
+        vm.write_u8(vm.addr("snake_dir"), 2)  # RIGHT -> head moves (36, 92) -> (38, 92)
+        vm.write_u8(vm.addr("snake_turn_timer"), 10)
+        vm.write_u8(vm.addr("snake_move_cd"), 1)
+        vm.call("snake_head_state_machine")
+        return vm.read_u8(vm.addr("snake_self_eat_triggered"))
+
+    # tail=0 and tail=1 must never trigger self-eat even with stale slot 2 at (38, 92)
+    assert _run_step(tail_slot=0, target_slot=0, seg_x=38, seg_y=92) == 0
+    assert _run_step(tail_slot=1, target_slot=1, seg_x=38, seg_y=92) == 0
+
+    # Exact hitbox boundaries: |dx| < 4 and |dy| < 12 triggers; |dx| == 4 or |dy| == 12 does not
+    assert _run_step(tail_slot=2, target_slot=2, seg_x=38 + 3, seg_y=92 + 11) == 1
+    assert _run_step(tail_slot=5, target_slot=5, seg_x=38 - 3, seg_y=92 - 11) == 1
+    assert _run_step(tail_slot=5, target_slot=5, seg_x=38 + 4, seg_y=92) == 0
+    assert _run_step(tail_slot=5, target_slot=5, seg_x=38, seg_y=92 + 12) == 0
+
+
+def test_snake_head_state_machine_tstate_budget(vm: TradAmsVM) -> None:
+    """Verify snake_head_state_machine T-state cost stays well below pre-optimization baselines."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 15)
+
+    # 1. Straight step (no turn) with 5 body segments (pre-opt baseline: 3,086 T)
+    vm.call("set_snake_boss_asm")
+    vm.write_u8(vm.addr("snake_turn_timer"), 10)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    t_straight = vm.call("snake_head_state_machine")
+    assert t_straight < 2_400, f"Straight step regressed to {t_straight} T"
+
+    # 2. Open turn with 5 body segments (pre-opt baseline: 4,411 T)
+    vm.call("set_snake_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=60, w=4, y=92, h=16)
+    vm.write_u8(vm.addr("snake_turn_timer"), 0)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    t_turn_open = vm.call("snake_head_state_machine")
+    assert t_turn_open < 3_400, f"Open turn regressed to {t_turn_open} T"
+
+    # 3. Blocked turn falling back across Pass 1 + Pass 2 (pre-opt baseline: 5,924 T)
+    vm.call("set_snake_boss_asm")
+    head = vm.addr("all_enemy_position")
+    vm.write_entity(head, x=66, w=6, y=44, h=16, lx=66, ly=44)
+    for slot, (bx, by) in [(2, (64, 44)), (3, (66, 48)), (4, (64, 48)), (5, (62, 44))]:
+        vm.write_entity(head + slot * 6, x=bx, w=4, y=by, h=16, lx=bx, ly=by)
+    vm.write_entity(vm.addr("player_position"), x=66, w=4, y=44, h=16)
+    vm.write_u8(vm.addr("snake_dir"), 1)
+    vm.write_u8(vm.addr("snake_turn_timer"), 0)
+    vm.write_u8(vm.addr("snake_move_cd"), 1)
+    t_turn_blocked = vm.call("snake_head_state_machine")
+    assert t_turn_blocked < 4_900, f"Blocked turn regressed to {t_turn_blocked} T"
+
+
+
 
