@@ -2409,10 +2409,8 @@ const latest = allReleases[0];
       writeDisplayConfig,
       type DisplayConfig,
     } from '../utils/displayConfig';
-    import {
-      bindGuideFilterController,
-      shouldInterceptGuideNavClick,
-    } from '../utils/guideDrawer';
+    import { shouldInterceptGuideNavClick } from '../utils/guideDrawer';
+    import type { GuideDrawerController } from '../utils/guideDrawerClient';
     import { getLocalStorage } from '../utils/storage';
 
     let currentLocale: Locale = resolveInitialLocale();
@@ -4856,75 +4854,47 @@ const latest = allReleases[0];
       }
     });
 
-    // In-page Guide Drawer (<dialog>) with modal auto-pause and search/filter
+    // In-page Guide Drawer (<dialog>) lazy-loaded on first open with modal auto-pause and search/filter
     const guideDrawer = document.getElementById('guide-drawer') as HTMLDialogElement | null;
     const guideBtn = document.getElementById('btn-guide') as HTMLButtonElement | null;
     const navGuideLink = document.querySelector<HTMLAnchorElement>('a[data-nav-guide]');
-    const guideCloseBtn = document.getElementById('guide-drawer-close-btn') as HTMLButtonElement | null;
-    const guideResumeBtn = document.getElementById('guide-drawer-resume-btn') as HTMLButtonElement | null;
-    const guideSearchInput = document.getElementById('guide-drawer-search') as HTMLInputElement | null;
-    const guideStatusEl = document.getElementById('guide-drawer-status');
-    const guideEmptyEl = document.getElementById('guide-drawer-empty');
-    const guideResetBtn = document.getElementById('guide-drawer-reset-btn') as HTMLButtonElement | null;
-    const guidePauseStatusEl = document.getElementById('guide-drawer-pause-status');
-    const guideTablist = document.getElementById('guide-drawer-tablist');
-    const guideTabBtns = Array.from(
-      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-tab]') ?? [],
-    );
-    const guideFilterChips = Array.from(
-      guideDrawer?.querySelectorAll<HTMLButtonElement>('[data-guide-filter]') ?? [],
-    );
-    const guideItemCards = Array.from(
-      guideDrawer?.querySelectorAll<HTMLElement>('.guide-item-card') ?? [],
-    );
-    const guidePanels: Record<'items' | 'bosses' | 'hud', HTMLElement | null> = {
-      items: document.getElementById('guide-panel-items'),
-      bosses: document.getElementById('guide-panel-bosses'),
-      hud: document.getElementById('guide-panel-hud'),
-    };
 
     let isGuideDrawerOpen = false;
     let lastFocusedBeforeGuide: HTMLElement | null = null;
-    let activeGuideTab: 'items' | 'bosses' | 'hud' = 'items';
+    let mountedGuideDrawer: GuideDrawerController | null = null;
+    let guideDrawerMountPromise: Promise<GuideDrawerController> | null = null;
 
-    const guideFilterController = bindGuideFilterController({
-      searchInput: guideSearchInput,
-      filterChips: guideFilterChips,
-      itemCards: guideItemCards,
-      statusEl: guideStatusEl,
-      emptyStateEl: guideEmptyEl,
-      resetBtn: guideResetBtn,
-      chipDatasetKey: 'guideFilter',
-      formatStatus: (visible, total) => tr('guide.resultsStatus', { visible, total }),
-    });
-    guideFilterController.applyFilters();
-
-    function switchGuideTab(nextTab: 'items' | 'bosses' | 'hud', focusTab = false) {
-      activeGuideTab = nextTab;
-      for (const btn of guideTabBtns) {
-        const isSelected = btn.dataset.guideTab === nextTab;
-        btn.classList.toggle('active', isSelected);
-        btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-        btn.setAttribute('tabindex', isSelected ? '0' : '-1');
-        if (isSelected && focusTab) {
-          btn.focus();
-        }
+    function ensureGuideDrawerMounted(): Promise<GuideDrawerController> {
+      if (mountedGuideDrawer) {
+        return Promise.resolve(mountedGuideDrawer);
       }
-      (Object.keys(guidePanels) as Array<'items' | 'bosses' | 'hud'>).forEach((key) => {
-        const panel = guidePanels[key];
-        if (panel) {
-          panel.hidden = key !== nextTab;
-        }
-      });
+      if (!guideDrawerMountPromise) {
+        guideDrawerMountPromise = import('../utils/guideDrawerLazy')
+          .then(({ loadAndMountGuideDrawer }) =>
+            loadAndMountGuideDrawer({
+              dialog: guideDrawer!,
+              base: guideDrawer?.dataset.guideBase ?? '',
+              getLocale: () => currentLocale,
+              onRequestClose: closeGuideDrawer,
+            }),
+          )
+          .then((controller) => {
+            mountedGuideDrawer = controller;
+            return controller;
+          })
+          .catch((err) => {
+            guideDrawerMountPromise = null;
+            throw err;
+          });
+      }
+      return guideDrawerMountPromise;
     }
 
     function syncGuidePauseIndicator() {
-      if (!guidePauseStatusEl) return;
+      if (!mountedGuideDrawer) return;
       const isPausedRunning =
         emulatorState === 'running' && (autoPausedByPortal !== 'none' || isEmulatorPaused());
-      const nextKey: TranslationKey = isPausedRunning ? 'guide.pauseRunning' : 'guide.pauseIdle';
-      guidePauseStatusEl.dataset.i18n = nextKey;
-      guidePauseStatusEl.textContent = tr(nextKey);
+      mountedGuideDrawer.syncPauseIndicator(isPausedRunning);
     }
 
     function handleGuideDrawerClosed() {
@@ -4944,7 +4914,7 @@ const latest = allReleases[0];
       }
     }
 
-    function openGuideDrawer(triggerEl: HTMLElement | null = null) {
+    async function openGuideDrawer(triggerEl: HTMLElement | null = null) {
       if (!guideDrawer || isGuideDrawerOpen || isModalOpen) return;
       lastFocusedBeforeGuide =
         triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
@@ -4953,9 +4923,23 @@ const latest = allReleases[0];
       virtualGamepadController?.releaseAllKeys();
       stopGamepadLoop();
       requestAutoPause('modal');
-      syncGuidePauseIndicator();
       guideBtn?.setAttribute('aria-expanded', 'true');
       guideBtn?.classList.add('active');
+
+      let controller = mountedGuideDrawer;
+      if (!controller) {
+        try {
+          controller = await ensureGuideDrawerMounted();
+        } catch {
+          handleGuideDrawerClosed();
+          return;
+        }
+        if (!isGuideDrawerOpen) {
+          return;
+        }
+      }
+
+      syncGuidePauseIndicator();
       if (typeof guideDrawer.showModal === 'function') {
         if (!guideDrawer.open) {
           guideDrawer.showModal();
@@ -4963,11 +4947,7 @@ const latest = allReleases[0];
       } else {
         guideDrawer.setAttribute('open', '');
       }
-      if (activeGuideTab === 'items' && guideSearchInput) {
-        guideSearchInput.focus();
-      } else {
-        guideCloseBtn?.focus();
-      }
+      controller.focusInitial();
       announce(tr('guide.openedAnnounce'));
     }
 
@@ -4981,45 +4961,18 @@ const latest = allReleases[0];
       }
     }
 
-    guideBtn?.addEventListener('click', () => openGuideDrawer(guideBtn));
+    guideBtn?.addEventListener('click', () => {
+      void openGuideDrawer(guideBtn);
+    });
     navGuideLink?.addEventListener('click', (e: MouseEvent) => {
       if (!shouldInterceptGuideNavClick(e)) return;
       e.preventDefault();
-      openGuideDrawer(navGuideLink);
+      void openGuideDrawer(navGuideLink);
     });
-    guideCloseBtn?.addEventListener('click', closeGuideDrawer);
-    guideResumeBtn?.addEventListener('click', closeGuideDrawer);
     guideDrawer?.addEventListener('close', handleGuideDrawerClosed);
     guideDrawer?.addEventListener('click', (e) => {
       if (e.target === guideDrawer) {
         closeGuideDrawer();
-      }
-    });
-
-    for (const tabBtn of guideTabBtns) {
-      tabBtn.addEventListener('click', () => {
-        const tab = tabBtn.dataset.guideTab;
-        if (tab === 'items' || tab === 'bosses' || tab === 'hud') {
-          switchGuideTab(tab, false);
-        }
-      });
-    }
-
-    guideTablist?.addEventListener('keydown', (e: KeyboardEvent) => {
-      const order: Array<'items' | 'bosses' | 'hud'> = ['items', 'bosses', 'hud'];
-      const currentIdx = order.indexOf(activeGuideTab);
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        switchGuideTab(order[(currentIdx + 1) % order.length], true);
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        switchGuideTab(order[(currentIdx - 1 + order.length) % order.length], true);
-      } else if (e.key === 'Home') {
-        e.preventDefault();
-        switchGuideTab(order[0], true);
-      } else if (e.key === 'End') {
-        e.preventDefault();
-        switchGuideTab(order[order.length - 1], true);
       }
     });
 
@@ -5705,7 +5658,7 @@ const latest = allReleases[0];
       syncFullscreenState();
       syncCrtUi(displayConfig.crtEnabled);
       syncOfflineIndicator();
-      guideFilterController.applyFilters();
+      mountedGuideDrawer?.applyFilters();
       syncGuidePauseIndicator();
       syncAudioUI();
       patchEmulatorA11y(screenEl);
