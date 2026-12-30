@@ -646,14 +646,10 @@ def test_boss_bar_respects_active_banner_and_redraws_on_expiry(vm: TradAmsVM) ->
     assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
 
     # While banner is active, hud_draw_boss_bar_asm must not overwrite row 2
-    banner_vram_before = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_before = vm.read_hud_row2()
     vm.call("hud_draw_boss_bar_asm")
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
-    banner_vram_after = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_after = vm.read_hud_row2()
     assert banner_vram_after == banner_vram_before
 
     # Tick banner to expiry -> clears row 2 and leaves boss-bar cache invalidated
@@ -686,9 +682,7 @@ def test_boss_bar_inactive_preserves_active_banner_on_room_unlock(vm: TradAmsVM)
     vm.write_u8(vm.addr("boss_bar_last_fill"), 32)
     vm.write_u8(vm.addr("boss_bar_last_hp"), 10)
     vm.write_u8(vm.addr("boss_bar_last_enrage"), 0)
-    banner_vram_before = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_before = vm.read_hud_row2()
 
     # Room unlocks -> hud_draw_boss_bar_asm enters _hdb_inactive
     vm.write_u8(vm.addr("room_combat_locked"), 0)
@@ -699,9 +693,7 @@ def test_boss_bar_inactive_preserves_active_banner_on_room_unlock(vm: TradAmsVM)
     assert vm.read_u8(vm.addr("boss_bar_last_hp")) == 0xFF
     assert vm.read_u8(vm.addr("boss_bar_last_fill")) == 0xFF
     assert vm.read_u8(vm.addr("boss_bar_last_enrage")) == 0xFF
-    banner_vram_after = [
-        vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)
-    ]
+    banner_vram_after = vm.read_hud_row2()
     assert banner_vram_after == banner_vram_before
 
 
@@ -1251,9 +1243,6 @@ def test_game_over_killer_attribution_renders_within_budget_and_skips_invalid(vm
 
 def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_clear(vm: TradAmsVM) -> None:
     """Verify timed toasts restore saved sticky banners on expiry, while hud_clear_msg_asm clears the pointer."""
-    def read_row2() -> list[bytes]:
-        return [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
     def read_sticky_ptr() -> int:
         addr = vm.addr("hud_sticky_msg_ptr")
         return vm.read_u8(addr) | (vm.read_u8(addr + 1) << 8)
@@ -1266,7 +1255,7 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("hud_show_sticky_msg_asm", hl=sticky_addr)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
     assert read_sticky_ptr() == sticky_addr
-    sticky_vram = read_row2()
+    sticky_vram = vm.read_hud_row2()
     assert any(any(row) for row in sticky_vram)
 
     # 1. Timed toast overwrites row 2 for 50 ticks, then restores sticky banner
@@ -1275,17 +1264,17 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("hud_show_msg_asm", hl=toast_addr)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     assert read_sticky_ptr() == sticky_addr
-    assert read_row2() != sticky_vram
+    assert vm.read_hud_row2() != sticky_vram
 
     for _ in range(49):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 1
-    assert read_row2() != sticky_vram
+    assert vm.read_hud_row2() != sticky_vram
 
     vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
     assert read_sticky_ptr() == sticky_addr
-    assert read_row2() == sticky_vram
+    assert vm.read_hud_row2() == sticky_vram
 
     # 2. Audio mute toast via hud_update_msg_asm also restores sticky banner after 50 ticks
     vm.write_u8(vm.addr("audio_muted"), 1)
@@ -1293,12 +1282,12 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     assert read_sticky_ptr() == sticky_addr
-    assert read_row2() != sticky_vram
+    assert vm.read_hud_row2() != sticky_vram
 
     for _ in range(50):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert read_row2() == sticky_vram
+    assert vm.read_hud_row2() == sticky_vram
 
     # 3. Explicit hud_clear_msg_asm zeroes hud_sticky_msg_ptr so future timed toasts clear cleanly
     vm.call("hud_clear_msg_asm")
@@ -1320,14 +1309,14 @@ def test_hud_sticky_banner_restores_after_timed_toast_and_clears_on_explicit_cle
     vm.call("enter_store_banner_asm")
     assert vm.read_u8(vm.addr("sr_mode")) == 4
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    shop_vram = read_row2()
+    shop_vram = vm.read_hud_row2()
 
     vm.call("hud_show_msg_asm", hl=toast_addr)
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     for _ in range(50):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert read_row2() == shop_vram
+    assert vm.read_hud_row2() == shop_vram
 def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_saves_cycles(
     vm: TradAmsVM,
 ) -> None:

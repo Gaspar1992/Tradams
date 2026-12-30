@@ -208,3 +208,21 @@ class TradAmsVM:
                     if len(leftovers) >= 8:
                         return leftovers
         return leftovers
+
+    def read_hud_row2(self) -> list[bytes]:
+        """Snapshot HUD row-2 VRAM (x=2..77, y=12..17) as 6 scanline byte rows."""
+        return [self.read_bytes(self.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+
+    @classmethod
+    def render_hud_row2(cls, msg: str | bytes | list[int], *, sticky: bool = False) -> list[bytes]:
+        """Render a HUD row-2 message symbol or raw glyph sequence on a fresh VM and return its VRAM snapshot."""
+        vm = cls()
+        if isinstance(msg, str):
+            msg_addr = vm.addr(msg)
+        else:
+            msg_addr = 0x9000
+            vm.write_bytes(msg_addr, msg)
+        routine = "hud_show_sticky_msg_asm" if sticky else "hud_show_msg_asm"
+        vm.call(routine, hl=msg_addr)
+        return vm.read_hud_row2()
+

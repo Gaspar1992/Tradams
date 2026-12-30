@@ -208,17 +208,11 @@ def test_destroy_obstacles_near_mine_compacts_and_clears_collision(vm: TradAmsVM
 
 def test_bet_room_third_gamble_preserves_outcome_message(vm: TradAmsVM) -> None:
     """Verify the third Bet Room gamble keeps its win/loss banner on HUD row 2 instead of SR_MSG_SAC."""
-    def _render_row2(msg_bytes: list[int]) -> list[bytes]:
-        tmp = TradAmsVM()
-        tmp.write_bytes(0x9000, msg_bytes)
-        tmp.call("hud_show_msg_asm", hl=0x9000)
-        return [tmp.read_bytes(tmp.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
-    sac_vram = _render_row2([19, 1, 3, 18, 9, 6, 9, 3, 5, 0, 15, 11, 99])       # "SACRIFICE OK"
+    sac_vram = TradAmsVM.render_hud_row2([19, 1, 3, 18, 9, 6, 9, 3, 5, 0, 15, 11, 99])       # "SACRIFICE OK"
     valid_outcomes = [
-        _render_row2([23, 9, 14, 0, 31, 0, 2, 9, 20, 19, 99]),                   # "WIN 4 BITS"
-        _render_row2([23, 9, 14, 0, 9, 20, 5, 13, 99]),                          # "WIN ITEM"
-        _render_row2([14, 15, 0, 12, 21, 3, 11, 99]),                            # "NO LUCK"
+        TradAmsVM.render_hud_row2([23, 9, 14, 0, 31, 0, 2, 9, 20, 19, 99]),                   # "WIN 4 BITS"
+        TradAmsVM.render_hud_row2([23, 9, 14, 0, 9, 20, 5, 13, 99]),                          # "WIN ITEM"
+        TradAmsVM.render_hud_row2([14, 15, 0, 12, 21, 3, 11, 99]),                            # "NO LUCK"
     ]
 
     vm.call("initialize_player_asm")
@@ -233,7 +227,7 @@ def test_bet_room_third_gamble_preserves_outcome_message(vm: TradAmsVM) -> None:
 
     assert vm.read_u8(sr_mode_addr) == 0      # Bet room finished
     assert vm.read_u8(sr_mode_addr + 2) == 0  # sr_uses decremented to 0
-    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    row2 = vm.read_hud_row2()
     assert row2 != sac_vram, "Third gamble must not overwrite outcome with SACRIFICE OK"
     assert row2 in valid_outcomes, "Row 2 must preserve WIN 4 BITS, WIN ITEM, or NO LUCK"
 
@@ -325,13 +319,8 @@ def test_exit_glitch_room_erases_all_four_glitch_bars_in_vram(vm: TradAmsVM) -> 
 
 def test_temple_and_bet_denial_banners_sfx_and_debounce(vm: TradAmsVM) -> None:
     """Verify Temple (<2 HP) and Bet (<2 bits) set sr_cooldown=25, play SFX_DENY (10), and show NEED 2HP / NEED BITS."""
-    def _render_symbol_row2(sym: str) -> list[bytes]:
-        tmp = TradAmsVM()
-        tmp.call("hud_show_msg_asm", hl=tmp.addr(sym))
-        return [tmp.read_bytes(tmp.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
-    need_hp_vram = _render_symbol_row2("SR_MSG_NEED_HP")
-    need_bits_vram = _render_symbol_row2("SR_MSG_NEED_BITS")
+    need_hp_vram = TradAmsVM.render_hud_row2("SR_MSG_NEED_HP")
+    need_bits_vram = TradAmsVM.render_hud_row2("SR_MSG_NEED_BITS")
 
     # Temple denial with 1 HP (< 2)
     vm.call("initialize_player_asm")
@@ -350,7 +339,7 @@ def test_temple_and_bet_denial_banners_sfx_and_debounce(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("sr_cooldown")) == 25
     assert vm.read_u8(vm.addr("sfx_active")) == 10
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
-    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    row2 = vm.read_hud_row2()
     assert row2 == need_hp_vram
 
     # Next frame in Temple: debounced by sr_cooldown
@@ -379,7 +368,7 @@ def test_temple_and_bet_denial_banners_sfx_and_debounce(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("sr_cooldown")) == 25
     assert vm.read_u8(vm.addr("sfx_active")) == 10
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
-    row2 = [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+    row2 = vm.read_hud_row2()
     assert row2 == need_bits_vram
 
     # Next frame in Bet: debounced by sr_cooldown
@@ -452,16 +441,11 @@ def test_tier3_and_tier4_obstacle_templates_distinct_and_door_safe(vm: TradAmsVM
 
 def test_room_variants_hud_badges_and_reset_on_entry(vm: TradAmsVM) -> None:
     """Verify room_env_variant and object_room_variant activate with HUD badges and reset cleanly on room entry."""
-    def _render_row2(sym: str) -> list[bytes]:
-        tmp = TradAmsVM()
-        tmp.call("hud_show_msg_asm", hl=tmp.addr(sym))
-        return [tmp.read_bytes(tmp.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
-    vram_fast = _render_row2("VAR_MSG_FAST")
-    vram_armor = _render_row2("VAR_MSG_ARMOR")
-    vram_over = _render_row2("VAR_MSG_OVER")
-    vram_dbl = _render_row2("VAR_MSG_DBL")
-    vram_sale = _render_row2("SR_LBL_SHOP_SALE")
+    vram_fast = TradAmsVM.render_hud_row2("VAR_MSG_FAST")
+    vram_armor = TradAmsVM.render_hud_row2("VAR_MSG_ARMOR")
+    vram_over = TradAmsVM.render_hud_row2("VAR_MSG_OVER")
+    vram_dbl = TradAmsVM.render_hud_row2("VAR_MSG_DBL")
+    vram_sale = TradAmsVM.render_hud_row2("SR_LBL_SHOP_SALE")
 
     vm.call("initialize_player_asm")
 
@@ -472,20 +456,20 @@ def test_room_variants_hud_badges_and_reset_on_entry(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("room_env_variant")) == 0x01
     assert vm.read_u8(vm.addr("object_room_variant")) == 0
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_fast
+    assert vm.read_hud_row2() == vram_fast
 
     # 2. Combat room EVAR_ARMORED: (room=0 + lvl=2) & 7 == 2
     vm.write_bytes(vm.addr("actual_room"), [0, 0x0F, 1, 0])
     vm.call("set_specific_setting_room")
     assert vm.read_u8(vm.addr("room_env_variant")) == 0x02
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_armor
+    assert vm.read_hud_row2() == vram_armor
 
     # 3. Combat room EVAR_OVERDRIVE (lv >= 5): (room=6 + lvl=5) & 7 == 3
     vm.write_u8(vm.addr("actual_level"), 5)
     vm.write_bytes(vm.addr("actual_room"), [6, 0x0F, 1, 0])
     vm.call("set_specific_setting_room")
     assert vm.read_u8(vm.addr("room_env_variant")) == 0x04
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_over
+    assert vm.read_hud_row2() == vram_over
 
     # 4. Store room OVAR_STORE_DISCOUNT: (room=2 + lvl=5) & 1 == 1 -> prices 1, 2, 4 & sticky SHOP SALE
     vm.call("reset_objects_asm")
@@ -495,7 +479,7 @@ def test_room_variants_hud_badges_and_reset_on_entry(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("object_room_variant")) == 0x02
     assert list(vm.read_bytes(vm.addr("all_objects_price"), 3)) == [1, 2, 4]
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_sale
+    assert vm.read_hud_row2() == vram_sale
 
     # 5. Object room OVAR_DOUBLE_EFFECT: (room=2 + lvl=5) & 1 == 1 -> "2X ITEM"
     vm.call("reset_objects_asm")
@@ -503,7 +487,7 @@ def test_room_variants_hud_badges_and_reset_on_entry(vm: TradAmsVM) -> None:
     vm.call("set_specific_setting_room")
     assert vm.read_u8(vm.addr("object_room_variant")) == 0x01
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
-    assert [vm.read_bytes(vm.cpc_vram_addr(2, y), 76) for y in range(12, 18)] == vram_dbl
+    assert vm.read_hud_row2() == vram_dbl
 
     # 6. Entering INITIAL_ROOM resets both variants cleanly (no cross-room leak)
     vm.write_bytes(vm.addr("actual_room"), [0, 0x0F, 10, 0])  # INITIAL_ROOM
@@ -522,16 +506,11 @@ def test_room_variants_hud_badges_and_reset_on_entry(vm: TradAmsVM) -> None:
 
 def test_glitch_room_banner_persists_across_pickup_and_restores_on_reentry(vm: TradAmsVM) -> None:
     """Verify Glitch Room banner survives pickup toasts, does not leak on exit, and restores on re-entry without respawning items."""
-    def read_row2(m: TradAmsVM) -> list[bytes]:
-        return [m.read_bytes(m.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
-
     def read_sticky_ptr(m: TradAmsVM) -> int:
         addr = m.addr("hud_sticky_msg_ptr")
         return m.read_u8(addr) | (m.read_u8(addr + 1) << 8)
 
-    ref_vm = TradAmsVM()
-    ref_vm.call("hud_show_sticky_msg_asm", hl=ref_vm.addr("GLITCH_ROOM_BANNER"))
-    glitch_banner_vram = read_row2(ref_vm)
+    glitch_banner_vram = TradAmsVM.render_hud_row2("GLITCH_ROOM_BANNER", sticky=True)
 
     vm.call("initialize_player_asm")
     vm.call("initialize_player_hud_asm")
@@ -553,7 +532,7 @@ def test_glitch_room_banner_persists_across_pickup_and_restores_on_reentry(vm: T
     assert vm.read_u8(vm.addr("glitch_room_cleared")) == 1
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
     assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
-    assert read_row2(vm) == glitch_banner_vram
+    assert vm.read_hud_row2() == glitch_banner_vram
     assert vm.read_u8(vm.addr("active_objects_count")) == 1
     shot_flags_after_first = vm.read_u8(vm.addr("player_shot_flags"))
     assert shot_flags_after_first != 0
@@ -564,13 +543,13 @@ def test_glitch_room_banner_persists_across_pickup_and_restores_on_reentry(vm: T
     assert vm.read_u8(vm.addr("active_objects_count")) == 0
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 50
     assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
-    assert read_row2(vm) != glitch_banner_vram
+    assert vm.read_hud_row2() != glitch_banner_vram
 
     for _ in range(50):
         vm.call("hud_update_msg_asm")
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
     assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
-    assert read_row2(vm) == glitch_banner_vram
+    assert vm.read_hud_row2() == glitch_banner_vram
 
     # 3. Leaving Glitch Room during an active timed toast clears hud_sticky_msg_ptr so banner never leaks
     vm.call("hud_show_msg_asm", hl=vm.addr("HUD_MSG_AUDIO_OFF"))
@@ -597,7 +576,7 @@ def test_glitch_room_banner_persists_across_pickup_and_restores_on_reentry(vm: T
     assert vm.read_u8(vm.addr("actual_room") + 3) == 1  # finished
     assert vm.read_u8(vm.addr("hud_msg_timer")) == 0xFF
     assert read_sticky_ptr(vm) == vm.addr("GLITCH_ROOM_BANNER")
-    assert read_row2(vm) == glitch_banner_vram
+    assert vm.read_hud_row2() == glitch_banner_vram
     assert vm.read_u8(vm.addr("active_objects_count")) == 0
     assert vm.read_u8(vm.addr("player_shot_flags")) == shot_flags_after_first
 
