@@ -46,16 +46,17 @@ def _reference_masked_blit(
 @pytest.mark.parametrize(
     "width,height,t_ceiling",
     [
-        (6, 16, 7_200),
-        (3, 12, 3_500),
-        (2, 8, 2_000),
+        (6, 16, 6_600),
+        (4, 16, 4_800),
+        (3, 12, 3_000),
+        (2, 8, 1_650),
     ],
 )
 @pytest.mark.parametrize("x,y", [(12, 76), (12, 79), (12, 80), (40, 149)])
 def test_draw_sprite_masked_at_asm_unrolled_widths_parity_and_cycles(
     width: int, height: int, t_ceiling: int, x: int, y: int
 ) -> None:
-    """Verify unrolled width-6, width-3, and width-2 masked blitters match Mode 1 reference, preserve IX/IY, and meet T-state ceilings."""
+    """Verify unrolled width-6, width-4, width-3, and width-2 masked blitters match Mode 1 reference, preserve IX/IY, and meet T-state ceilings."""
     pattern = _make_masked_pattern(width, height)
     spr_addr = 0x9000
     bg = bytes(((i * 37 + 0x5A) & 0xFF) for i in range(VRAM_SIZE))

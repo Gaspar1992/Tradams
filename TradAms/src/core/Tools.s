@@ -24,6 +24,7 @@
 ;;===============================================================================
 
 .include "src/constants.inc"
+.include "macros/cpct_undocumentedOpcodes.h.s"
 
 frame_redraw_dirty:: .db #1
 player_dirty_after:: .db #0
@@ -33,7 +34,6 @@ MODE1_MASK_LUT_HI = #0x97       ;; 256-byte aligned mask LUT at 0x9700..0x97FF
 VRAM_ROW_LO_HI    = #0x98       ;; High-RAM VRAM row low bytes (0x9800..0x98C7)
 mask_lut_ready:: .db #0
 _dmb_fill:       .db #0
-_dsm_rows:       .db #0
 ;; Shared precomputed AABB scratch for mark_overlap_dirty_entity_asm fast-paths.
 ;; Kept separate from enemy_render.s (_ovl_ly/_ovl_ly2) so non-erase enemy
 ;; overlap checks cannot collide with erase bookkeeping.
@@ -1382,8 +1382,8 @@ draw_sprite_masked_at_asm::
     jp nz , _dsm_row_generic
     jp _dsm_row_4
 _dsm_row_exact4:
-    ld a  , b
-    ld (_dsm_rows) , a
+    push ix
+    ld__ixl_b
     ld b  , #MODE1_MASK_LUT_HI
 _dsme4_loop:
     ld a  , (de)
@@ -1429,28 +1429,30 @@ _dsme4_2:
     or c
     ld (hl) , a
 _dsme4_3:
-    ld a  , (_dsm_rows)
-    dec a
-    ret z
-    ld (_dsm_rows) , a
+    dec__ixl
+    jr z  , _dsme4_done
     dec hl
     dec hl
     dec hl
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dsme4_loop
+    jp nc , _dsme4_loop
     push de
     ld de , #0xC050
     add hl , de
     pop de
-    jr _dsme4_loop
+    jp _dsme4_loop
+_dsme4_done:
+    pop ix
+    ret
 
 _dsm_row_exact6:
-    ld a  , b
-    ld (_dsm_rows) , a
+    push ix
+    ld__ixl_b
     ld b  , #MODE1_MASK_LUT_HI
 _dsme6_loop:
+    push hl
     ld a  , (de)
     inc de
     or a
@@ -1516,28 +1518,25 @@ _dsme6_4:
     or c
     ld (hl) , a
 _dsme6_5:
-    ld a  , (_dsm_rows)
-    dec a
-    ret z
-    ld (_dsm_rows) , a
-    dec hl
-    dec hl
-    dec hl
-    dec hl
-    dec hl
+    pop hl
+    dec__ixl
+    jr z  , _dsme6_done
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dsme6_loop
+    jp nc , _dsme6_loop
     push de
     ld de , #0xC050
     add hl , de
     pop de
-    jr _dsme6_loop
+    jp _dsme6_loop
+_dsme6_done:
+    pop ix
+    ret
 
 _dsm_row_exact3:
-    ld a  , b
-    ld (_dsm_rows) , a
+    push ix
+    ld__ixl_b
     ld b  , #MODE1_MASK_LUT_HI
 _dsme3_loop:
     ld a  , (de)
@@ -1572,25 +1571,23 @@ _dsme3_1:
     or c
     ld (hl) , a
 _dsme3_2:
-    ld a  , (_dsm_rows)
-    dec a
-    ret z
-    ld (_dsm_rows) , a
+    dec__ixl
+    jr z  , _dsme2_done
     dec hl
     dec hl
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dsme3_loop
+    jp nc , _dsme3_loop
     push de
     ld de , #0xC050
     add hl , de
     pop de
-    jr _dsme3_loop
+    jp _dsme3_loop
 
 _dsm_row_exact2:
-    ld a  , b
-    ld (_dsm_rows) , a
+    push ix
+    ld__ixl_b
     ld b  , #MODE1_MASK_LUT_HI
 _dsme2_loop:
     ld a  , (de)
@@ -1614,26 +1611,28 @@ _dsme2_0:
     or c
     ld (hl) , a
 _dsme2_1:
-    ld a  , (_dsm_rows)
-    dec a
-    ret z
-    ld (_dsm_rows) , a
+    dec__ixl
+    jr z  , _dsme2_done
     dec hl
     ld a  , h
     add #0x08
     ld h  , a
-    jr nc , _dsme2_loop
+    jp nc , _dsme2_loop
     push de
     ld de , #0xC050
     add hl , de
     pop de
-    jr _dsme2_loop
+    jp _dsme2_loop
+_dsme2_done:
+    pop ix
+    ret
 
 _dsm_row_exact12:
-    ld a  , b
-    ld (_dsm_rows) , a
+    push ix
+    ld__ixl_b
     ld b  , #MODE1_MASK_LUT_HI
 _dsme12_loop:
+    push hl
     ld a  , (de)
     inc de
     or a
@@ -1765,15 +1764,10 @@ _dsme12_10:
     or c
     ld (hl) , a
 _dsme12_11:
-    ld a  , (_dsm_rows)
-    dec a
-    ret z
-    ld (_dsm_rows) , a
-    ld a  , l
-    sub #11
-    ld l  , a
+    pop hl
+    dec__ixl
+    jr z  , _dsme12_done
     ld a  , h
-    sbc #0
     add #0x08
     ld h  , a
     jp nc , _dsme12_loop
@@ -1782,6 +1776,9 @@ _dsme12_11:
     add hl , de
     pop de
     jp _dsme12_loop
+_dsme12_done:
+    pop ix
+    ret
 
 _dsm_row_4:
     push bc
