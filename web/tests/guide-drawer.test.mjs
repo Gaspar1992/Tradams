@@ -405,6 +405,28 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
       /\.guide-filter-chip\s*\{[\s\S]*?border:\s*1px solid var\(--btn-border\);[\s\S]*?\}/,
       'Expected .guide-filter-chip to use var(--btn-border) for >= 3:1 border contrast',
     );
+    const hudPreviewFigureMatch = drawerSource.match(/<figure[^>]*class="guide-hud-preview"[^>]*>/);
+    assert.ok(hudPreviewFigureMatch, 'Expected .guide-hud-preview to render as a semantic <figure> element');
+    assert.match(
+      hudPreviewFigureMatch[0],
+      /aria-label="[^"]+"/,
+      'Expected figure.guide-hud-preview to retain aria-label',
+    );
+    assert.match(
+      hudPreviewFigureMatch[0],
+      /data-i18n-aria="guide\.hudPreviewAria"/,
+      'Expected figure.guide-hud-preview to retain data-i18n-aria="guide.hudPreviewAria"',
+    );
+    assert.match(
+      drawerSource,
+      /<figcaption[^>]*class="guide-hud-caption"[^>]*data-i18n="guide\.hudCaption"[^>]*>/,
+      'Expected .guide-hud-caption to render as a semantic <figcaption> with data-i18n="guide.hudCaption"',
+    );
+    assert.match(
+      drawerSource,
+      /\.guide-hud-preview\s*\{[\s\S]*?margin:\s*0;[\s\S]*?\}/,
+      'Expected .guide-hud-preview to neutralize default browser <figure> margin',
+    );
   });
 
   it('wires toolbar button, header link interception, modal auto-pause/resume, and keyboard isolation in index.astro', () => {
