@@ -576,7 +576,14 @@ _loop_chk_obs:
 	jr nc , _obs_skip_4
 	jr _obs_collided
 _obs_skip_0:
-	inc hl
+	ld a  , l
+	add #6
+	ld l  , a
+	jr nc , _obs_next
+	inc h
+_obs_next:
+	djnz _loop_chk_obs
+	jr _obs_no_collision
 _obs_skip_1:
 	inc hl
 	inc hl
