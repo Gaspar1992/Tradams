@@ -424,22 +424,22 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
     assert.match(indexSource, /<GuideDrawer \/>/, 'Expected <GuideDrawer /> mounted in index.astro');
     assert.match(
       indexSource,
-      /function openGuideDrawer\([\s\S]*?releaseAllSyntheticKeys\(\);[\s\S]*?virtualGamepadController\?\.releaseAllKeys\(\);[\s\S]*?stopGamepadLoop\(\);[\s\S]*?requestAutoPause\('modal'\);[\s\S]*?guideDrawer\.showModal\(\)/,
-      'Expected openGuideDrawer() to release synthetic and virtual gamepad keys, stop gamepad loop, request modal auto-pause, and call showModal()',
+      /const guideTablistController = bindRovingTablistController<'items' \| 'bosses' \| 'hud'>\(\{[\s\S]*?tablist:\s*guideTablist,[\s\S]*?tabs:\s*guideTabBtns,[\s\S]*?panels:\s*guidePanels,[\s\S]*?tabDatasetKey:\s*'guideTab',/,
+      'Expected GuideDrawer tablist to delegate tab switching and keyboard navigation to bindRovingTablistController',
     );
     assert.match(
       indexSource,
-      /function handleGuideDrawerClosed\(\)[\s\S]*?autoPausedByPortal === 'modal'[\s\S]*?resumeFromAutoPause\(\{ focusCanvas: true \}\)/,
-      'Expected handleGuideDrawerClosed() to resume only when autoPausedByPortal === "modal"',
+      /const guideDialog = bindPortalDialogController\(\{[\s\S]*?dialog:\s*guideDrawer,[\s\S]*?releaseSyntheticKeys:\s*releaseAllSyntheticKeys,[\s\S]*?releaseVirtualGamepadKeys:\s*\(\)\s*=>\s*virtualGamepadController\?\.releaseAllKeys\(\),[\s\S]*?stopGamepadLoop,[\s\S]*?requestAutoPause:\s*\(\)\s*=>\s*requestAutoPause\('modal'\),[\s\S]*?isModalAutoPaused:\s*\(\)\s*=>\s*autoPausedByPortal === 'modal',[\s\S]*?resumeFromAutoPause,/,
+      'Expected guideDialog to delegate synthetic/virtual key release, gamepad stop, modal auto-pause, and resume to bindPortalDialogController',
     );
     assert.match(
       indexSource,
-      /navGuideLink\?\.addEventListener\('click'[\s\S]*?shouldInterceptGuideNavClick\(e\)[\s\S]*?e\.preventDefault\(\)[\s\S]*?openGuideDrawer\(navGuideLink\)/,
+      /navGuideLink\?\.addEventListener\('click'[\s\S]*?shouldInterceptGuideNavClick\(e\)[\s\S]*?e\.preventDefault\(\)[\s\S]*?guideDialog\.open\(navGuideLink\)/,
       'Expected unmodified clicks on header Guía link to open drawer without navigation',
     );
     assert.match(
       indexSource,
-      /if \(isGuideDrawerOpen\) \{[\s\S]*?return;\s*\}/,
+      /if \(guideDialog\.isOpen\(\)\) \{[\s\S]*?guideDialog\.handleEscapeFallback\(e\);[\s\S]*?return;\s*\}/,
       'Expected capture-phase keydown handler to isolate keystrokes while GuideDrawer is open',
     );
   });
