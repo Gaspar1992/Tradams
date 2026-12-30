@@ -52,6 +52,7 @@ SNAKE_DIR_RIGHT = #2
 SNAKE_DIR_LEFT  = #3
 
 snake_tail_slot::         .db #SNAKE_INIT_SEGMENTS
+snake_total_hp::          .db #0
 snake_dir::               .db #SNAKE_DIR_RIGHT
 snake_turn_timer::        .db #14
 snake_turn_base::         .db #12
@@ -619,6 +620,13 @@ snake_damage_tail_asm::
 	jr c  , _sdt_killed
 	jr z  , _sdt_killed
 	ld 2(ix) , a
+	ld hl , #snake_total_hp
+	ld a  , (hl)
+	sub d
+	jr nc , _sdt_hp_ok
+	xor a
+_sdt_hp_ok:
+	ld (hl) , a
 	pop bc
 	ld a  , c
 	ld hl , #enemy_hit_flash
@@ -630,7 +638,15 @@ snake_damage_tail_asm::
 	jp sfx_play_id_asm
 
 _sdt_killed:
+	ld d  , 2(ix)                   ;; D = killed segment's prior HP
 	ld 2(ix) , #0
+	ld hl , #snake_total_hp
+	ld a  , (hl)
+	sub d
+	jr nc , _sdt_kill_hp_ok
+	xor a
+_sdt_kill_hp_ok:
+	ld (hl) , a
 	pop bc                          ;; C = killed tail slot
 	call get_enemy_def_ptr_asm
 	ld (hl) , #0                    ;; deactivate tail slot
@@ -657,6 +673,8 @@ _sdt_killed:
 	jr _sdt_dirty_kill_sfx
 
 _sdt_kill_head:
+	xor a
+	ld (snake_total_hp) , a
 	ld hl , #all_defined_enemies
 	ld (hl) , #0
 	ld c  , #0

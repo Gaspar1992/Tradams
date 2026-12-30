@@ -169,7 +169,7 @@ objects_position: .db #bit_coin_pos , #keys_position , #mina_position
 .globl room_combat_locked
 .globl all_defined_enemies
 .globl all_enemy_skills
-.globl snake_tail_slot
+.globl snake_total_hp
 .globl overlord_enraged
 
 .globl player_skills
@@ -605,45 +605,7 @@ _hdb_active:
 	ld a  , (all_defined_enemies + 3)
 	cp #5                           ;; ENEMY_SNAKE_HEAD
 	jr nz , _hdb_single_boss
-	;; Sum HP across active Snake body slots 1..snake_tail_slot via direct stride-8 walk
-	ld a  , (snake_tail_slot)
-	or a
-	jr z  , _hdb_snake_done
-	ld b  , a                       ;; B = 1..5
-	ld c  , a
-	add a
-	add a
-	add c                           ;; A = tail * 5
-	ld e  , a
-	ld d  , #0
-	ld hl , #all_defined_enemies
-	add hl , de                     ;; HL = &all_defined_enemies[tail]
-	ld a  , (hl)
-	or a
-	jr nz , _hdb_sn_sum
-	ld de , #-5
-_hdb_sn_trim:
-	add hl , de
-	dec b
-	jr z  , _hdb_snake_zero
-	ld a  , (hl)
-	or a
-	jr z  , _hdb_sn_trim
-_hdb_sn_sum:
-	ld hl , #all_enemy_skills + 10  ;; slot 1 HP (+2)
-	ld de , #8                      ;; stride 8 bytes per enemy skill slot
-	xor a                           ;; A = accumulated HP
-_hdb_snake_loop:
-	add (hl)
-	jr nc , _hdb_sn_nocap
-	ld a  , #255
-_hdb_sn_nocap:
-	add hl , de
-	djnz _hdb_snake_loop
-	jr _hdb_snake_done
-_hdb_snake_zero:
-	xor a
-_hdb_snake_done:
+	ld a  , (snake_total_hp)
 	ld e  , #0                      ;; Snake never enrages
 	jr _hdb_have_hp
 
