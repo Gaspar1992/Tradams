@@ -149,6 +149,7 @@ const latest = allReleases[0];
         <div
           class="auto-pause-card"
           role="dialog"
+          aria-modal="true"
           aria-labelledby="auto-pause-heading"
           aria-describedby="auto-pause-subtitle"
         >
@@ -888,7 +889,7 @@ const latest = allReleases[0];
     .auto-pause-footer {
       margin: 0;
       font-size: 0.7rem;
-      color: #64748b;
+      color: var(--muted);
     }
     .launch-overlay {
       grid-area: 1 / 1;
@@ -2662,14 +2663,20 @@ const latest = allReleases[0];
       }
     }
 
+    function syncScreenInertState() {
+      if (!screenEl) return;
+      const obscured =
+        Boolean(launchOverlayEl && !launchOverlayEl.hidden) ||
+        Boolean(autoPauseOverlayEl && !autoPauseOverlayEl.hidden);
+      screenEl.inert = obscured;
+      setAttrIfChanged(screenEl, 'aria-hidden', obscured ? 'true' : null);
+    }
+
     function setLaunchOverlayVisible(visible: boolean) {
       if (launchOverlayEl) {
         launchOverlayEl.hidden = !visible;
       }
-      if (screenEl) {
-        screenEl.inert = visible;
-        setAttrIfChanged(screenEl, 'aria-hidden', visible ? 'true' : null);
-      }
+      syncScreenInertState();
     }
 
     function focusRecoveryAction() {
@@ -3495,12 +3502,14 @@ const latest = allReleases[0];
       if (autoPauseOverlayEl) {
         autoPauseOverlayEl.hidden = false;
       }
+      syncScreenInertState();
     }
 
     function hideAutoPauseOverlay() {
       if (autoPauseOverlayEl) {
         autoPauseOverlayEl.hidden = true;
       }
+      syncScreenInertState();
     }
 
     function clearAutoPauseState() {
@@ -5304,6 +5313,14 @@ const latest = allReleases[0];
           !e.metaKey &&
           !e.altKey
         ) {
+          const target = e.target as HTMLElement | null;
+          if (
+            target === btnResumeAutoPause ||
+            (typeof target?.closest === 'function' &&
+              target.closest('a, button, input, select, textarea, [contenteditable="true"]'))
+          ) {
+            return;
+          }
           e.preventDefault();
           e.stopImmediatePropagation();
           if (!e.repeat) {
