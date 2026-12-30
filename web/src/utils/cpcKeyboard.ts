@@ -254,3 +254,22 @@ export function resolveEmulatorDispatchTarget(
   if (fallback !== undefined) return fallback;
   return typeof window !== 'undefined' ? window : null;
 }
+
+export interface EmulatorKeydownGuardInput {
+  readonly key: string;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly altKey?: boolean;
+  readonly isSynthetic?: boolean;
+  readonly isDialogOpen?: boolean;
+  readonly isEmulatorStageFocused: boolean;
+}
+
+export function shouldBlockEmulatorKeydown(input: EmulatorKeydownGuardInput): boolean {
+  if (input.isSynthetic) return false;
+  if (input.isDialogOpen) return true;
+  if (!input.isEmulatorStageFocused) return true;
+  if (input.ctrlKey || input.metaKey || input.altKey) return true;
+  if (input.key === 'Tab' || input.key === 'F6') return true;
+  return false;
+}

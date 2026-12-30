@@ -238,4 +238,52 @@ describe('emulator toolbar and fullscreen controls', () => {
       'Expected btnPause to dispatch delayed keyup CPC_KEYS.p via dispatchEmulatorKey',
     );
   });
+
+  it('registers a bubble-phase document keydown guard that stops propagation without preventing default on Tab', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(
+      source,
+      /import\s*\{[\s\S]*?\bshouldBlockEmulatorKeydown\b[\s\S]*?\}\s*from\s*'\.\.\/utils\/cpcKeyboard';/,
+      'Expected index.astro to import shouldBlockEmulatorKeydown from ../utils/cpcKeyboard',
+    );
+
+    const guardMatch = source.match(
+      /document\.addEventListener\('keydown',\s*\(e:\s*KeyboardEvent\)\s*=>\s*\{([\s\S]*?)\n\s*\}\);/,
+    );
+    assert.ok(guardMatch, 'Expected bubble-phase document.addEventListener("keydown", ...) guard in index.astro');
+
+    const guardBody = guardMatch[1];
+    assert.match(
+      guardBody,
+      /if\s*\(\s*syntheticEvents\.has\(e\)\s*\)\s*return;/,
+      'Expected bubble-phase document guard to skip syntheticEvents',
+    );
+    assert.match(
+      guardBody,
+      /shouldBlockEmulatorKeydown\(/,
+      'Expected bubble-phase document guard to delegate to shouldBlockEmulatorKeydown',
+    );
+    assert.match(
+      guardBody,
+      /isEmulatorStageFocused\(e\.target\)/,
+      'Expected bubble-phase document guard to reuse isEmulatorStageFocused(e.target)',
+    );
+    assert.match(
+      guardBody,
+      /e\.stopPropagation\(\);/,
+      'Expected bubble-phase document guard to call e.stopPropagation()',
+    );
+    assert.doesNotMatch(
+      guardBody,
+      /preventDefault\s*\(/,
+      'Expected bubble-phase document guard NOT to call preventDefault() so native Tab/Shift+Tab/F6 focus navigation works',
+    );
+
+    assert.match(
+      source,
+      /if\s*\(\s*e\.key\s*===\s*'Tab'\s*\)\s*return;/,
+      'Expected window capture-phase keydown handler to return early on Tab without calling preventDefault()',
+    );
+  });
 });
