@@ -475,26 +475,14 @@ _next_upd_puz:
 ret
 
 _upd_temple:
-    ld c  , #38
-    ld b  , #92
-    ld e  , #4
-    ld d  , #12
-    call _sr_set_box
-    ld ix , #sr_box_ent
-    ld iy , #player_position
-    call collision_entities_asm
-    or a
+    call _sr_check_center_pad
     ret z
     ld hl , #player_life
     ld a  , (hl)
     cp #2
     jr nc , _upd_temple_ok
-    ld hl , #sr_cooldown
-    ld (hl) , #25
-    ld a  , #10                 ;; SFX_DENY
-    call sfx_play_id_asm
-    ld hl , #SR_MSG_NEED_HP
-    jp hud_show_msg_asm
+    ld de , #SR_MSG_NEED_HP
+    jp _sr_deny_feedback
 _upd_temple_ok:
     ld a  , #2
     ld e  , #-1
@@ -507,36 +495,20 @@ _upd_temple_ok:
     ld bc , #0x7226             ;; B=114, C=38
     call set_object_screen_asm
     ;; Erase altar & label
-    call _sr_erase_center_pad
-    xor a
-    ld hl , #sr_mode
-    ld (hl) , a
-    call _sr_mark_finished
+    call _sr_finish_center_pad
     ld hl , #SR_MSG_SAC
     call hud_show_msg_asm
 ret
 
 _upd_bet:
-    ld c  , #38
-    ld b  , #92
-    ld e  , #4
-    ld d  , #12
-    call _sr_set_box
-    ld ix , #sr_box_ent
-    ld iy , #player_position
-    call collision_entities_asm
-    or a
+    call _sr_check_center_pad
     ret z
     ld hl , #player_bag
     ld a  , (hl)
     cp #2
     jr nc , _upd_bet_ok
-    ld hl , #sr_cooldown
-    ld (hl) , #25
-    ld a  , #10                 ;; SFX_DENY
-    call sfx_play_id_asm
-    ld hl , #SR_MSG_NEED_BITS
-    jp hud_show_msg_asm
+    ld de , #SR_MSG_NEED_BITS
+    jp _sr_deny_feedback
 _upd_bet_ok:
     xor a
     ld e  , #-2
@@ -583,12 +555,7 @@ _bet_check_done:
     ld a  , (hl)
     or a
     ret nz
-    call _sr_erase_center_pad
-    xor a
-    ld hl , #sr_mode
-    ld (hl) , a
-    call _sr_mark_finished
-ret
+    jp _sr_finish_center_pad
 
 ;;===============================================================================
 ;; DRAW_SPECIAL_ROOM_ASM
@@ -735,6 +702,36 @@ _sr_erase_center_pad:
     ld e  , #8
     ld d  , #6
     jp clear_solid_box_at_asm
+
+;; Checks player collision against the center pad (38, 92, 4x12).
+;; Output: A != 0 (NZ) on hit, A = 0 (Z) on miss.
+_sr_check_center_pad:
+    ld c  , #38
+    ld b  , #92
+    ld e  , #4
+    ld d  , #12
+    call _sr_set_box
+    ld ix , #sr_box_ent
+    ld iy , #player_position
+    call collision_entities_asm
+    or a
+ret
+
+;; Input: DE = HUD message pointer (preserved across sfx_play_id_asm)
+_sr_deny_feedback:
+    ld hl , #sr_cooldown
+    ld (hl) , #25
+    ld a  , #10                 ;; SFX_DENY
+    call sfx_play_id_asm
+    ex de , hl
+    jp hud_show_msg_asm
+
+_sr_finish_center_pad:
+    call _sr_erase_center_pad
+    xor a
+    ld hl , #sr_mode
+    ld (hl) , a
+    jp _sr_mark_finished
 
 ;; Input: C = x, B = y, E = w, D = h, A = inner color
 _sr_draw_framed_pad:
