@@ -353,18 +353,7 @@ def test_main_relocates_stack_pointer_to_0xc000(vm: TradAmsVM) -> None:
 
 def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: TradAmsVM) -> None:
     """Verify border-flash triggers set timer, emit Gate Array colour, and restore black (#0x1410)."""
-    ga_writes: list[tuple[int, int]] = []
-    selected_pen = -1
-
-    def on_out(port: int, val: int) -> None:
-        nonlocal selected_pen
-        if (port >> 8) == 0x7F:
-            if (val & 0xC0) == 0x00:
-                selected_pen = val & 0x1F
-            elif (val & 0xC0) == 0x40:
-                ga_writes.append((selected_pen, val))
-
-    vm.cpu.set_output_callback(on_out)
+    ga = vm.attach_gate_array()
 
     # 1. Player damage trigger (set_damage_cooldown -> red 0x0C, hw byte 0x4C)
     vm.call("set_damage_cooldown")
@@ -372,22 +361,22 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
     assert vm.read_u8(vm.addr("border_flash_timer")) == 6
     assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0C
 
-    ga_writes.clear()
+    ga.clear()
     for expected_timer in range(5, 0, -1):
         vm.call("update_border_flash_asm")
         assert vm.read_u8(vm.addr("border_flash_timer")) == expected_timer
-        assert ga_writes[-1] == (0x10, 0x4C)
+        assert ga.writes[-1] == (0x10, 0x4C)
 
     # Expiry frame restores black (#0x1410 -> pen 0x10, hw ink 0x54)
     vm.call("update_border_flash_asm")
     assert vm.read_u8(vm.addr("border_flash_timer")) == 0
     assert vm.read_u8(vm.addr("border_flash_colour")) == 0x14
-    assert ga_writes[-1] == (0x10, 0x54)
+    assert ga.writes[-1] == (0x10, 0x54)
 
     # Subsequent idle frame performs no Gate Array writes
-    ga_writes.clear()
+    ga.clear()
     vm.call("update_border_flash_asm")
-    assert ga_writes == []
+    assert ga.writes == []
 
     # 2. Overlord enrage trigger (<= 50% HP -> bright red 0x0C, hw byte 0x4C)
     vm.write_u8(vm.addr("actual_level"), 8)
@@ -401,11 +390,11 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
     assert vm.read_u8(vm.addr("border_flash_timer")) == 6
     assert vm.read_u8(vm.addr("border_flash_colour")) == 0x0C
     vm.call("update_border_flash_asm")
-    assert ga_writes[-1] == (0x10, 0x4C)
+    assert ga.writes[-1] == (0x10, 0x4C)
 
     # 3. Room clear trigger (check_room_clear_asm -> green 0x12, hw byte 0x52)
     vm.call("reset_border_flash_asm")
-    assert ga_writes[-1] == (0x10, 0x54)
+    assert ga.writes[-1] == (0x10, 0x54)
     vm.call("reset_enemies_room_asm")
     vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
     vm.write_u8(vm.addr("room_combat_locked"), 1)
@@ -413,14 +402,14 @@ def test_border_flash_triggers_decrement_to_black_and_reset_on_transitions(vm: T
     assert vm.read_u8(vm.addr("border_flash_timer")) == 6
     assert vm.read_u8(vm.addr("border_flash_colour")) == 0x12
     vm.call("update_border_flash_asm")
-    assert ga_writes[-1] == (0x10, 0x52)
+    assert ga.writes[-1] == (0x10, 0x52)
 
     # 4. Transition reset (reset_room_state) cancels active flash and restores black (#0x1410)
-    ga_writes.clear()
+    ga.clear()
     vm.call("reset_room_state")
     assert vm.read_u8(vm.addr("border_flash_timer")) == 0
     assert vm.read_u8(vm.addr("border_flash_colour")) == 0x14
-    assert (0x10, 0x54) in ga_writes
+    assert (0x10, 0x54) in ga.writes
 
 
 def test_keyboard_function_maps_joy0_inputs_and_preserves_ix_iy(vm: TradAmsVM) -> None:
@@ -1054,19 +1043,8 @@ def test_main_menu_ignores_key_m_until_another_key_or_joy0_fire_starts(vm: TradA
 
 def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm: TradAmsVM) -> None:
     """Verify pause_restart_prepare_asm and pause_exit_to_title_asm reset run state and keep max_unlocked_tier."""
-    ga_writes: list[tuple[int, int]] = []
-    ga_pen = 0
-
-    def on_out(port: int, val: int) -> None:
-        nonlocal ga_pen
-        if (port >> 8) == 0x7F:
-            if (val & 0xC0) == 0x00:
-                ga_pen = val & 0x1F
-            elif (val & 0xC0) == 0x40:
-                ga_writes.append((ga_pen, val))
-
     # 1. Restart preparation (A = 1 path)
-    vm.cpu.set_output_callback(on_out)
+    ga = vm.attach_gate_array()
     vm.call("initialize_player_asm")
     init_life = vm.read_u8(vm.addr("player_life"))
     vm.write_u8(vm.addr("max_unlocked_tier"), 3)
@@ -1076,7 +1054,7 @@ def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm:
     vm.write_u8(vm.addr("SEED"), 0x42)
     vm.write_u8(vm.addr("player_life"), 1)
     vm.call("player_add_shot_flag_asm", a=0x07)
-    ga_writes.clear()
+    ga.clear()
 
     vm.call("pause_restart_prepare_asm")
     assert vm.read_u8(vm.addr("music_pause_duck")) == 0
@@ -1088,12 +1066,11 @@ def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm:
     assert vm.read_u8(vm.addr("max_unlocked_tier")) == 3
     # palette_GREEN inks written: (0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)
     for pen, hw_color in ((0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)):
-        assert (pen, hw_color) in ga_writes
+        assert (pen, hw_color) in ga.writes
 
     # 2. Title exit preparation (A = 2 path)
     vm2 = TradAmsVM()
-    ga_writes.clear()
-    vm2.cpu.set_output_callback(on_out)
+    ga2 = vm2.attach_gate_array()
     vm2.write_u8(vm2.addr("max_unlocked_tier"), 4)
     vm2.write_u8(vm2.addr("actual_level"), 9)
     vm2.write_u8(vm2.addr("change_level"), 1)
@@ -1107,7 +1084,7 @@ def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm:
     assert vm2.read_u8(vm2.addr("max_unlocked_tier")) == 4
     assert vm2.read_bytes(0xC000, 0x4000) == b"\x00" * 0x4000
     for pen, hw_color in ((0, 0x54), (1, 0x44), (2, 0x52), (3, 0x40)):
-        assert (pen, hw_color) in ga_writes
+        assert (pen, hw_color) in ga2.writes
 
 
 def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> None:

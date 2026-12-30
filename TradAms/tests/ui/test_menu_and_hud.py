@@ -1,6 +1,6 @@
 """Tests for main menu keycaps, ZX7B menu decrunch, sticky/timed HUD messages, and UI screens."""
 
-from z80_harness import TradAmsVM
+from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
 def test_main_menu_keycaps_draw_and_clear_cleanly(vm: TradAmsVM) -> None:
@@ -351,69 +351,31 @@ def test_non_gameplay_screens_restore_palette_green(vm: TradAmsVM) -> None:
     expected_green = list(vm.read_bytes(vm.addr("palette_GREEN"), 4))
     assert expected_green == [0x54, 0x44, 0x52, 0x40]
 
-    def attach_ga_capture() -> dict[int, int]:
-        pens: dict[int, int] = {}
-        selected_pen = -1
-
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_pen
-            if (port >> 8) == 0x7F:
-                if (val & 0xC0) == 0x00:
-                    selected_pen = val & 0x1F
-                elif (val & 0xC0) == 0x40 and 0 <= selected_pen < 4:
-                    pens[selected_pen] = val
-
-        vm.cpu.set_output_callback(on_out)
-        vm.cpu.set_input_callback(lambda port: 0xFF)
-        return pens
-
     # 1. draw_main_menu
-    pens = attach_ga_capture()
+    ga = vm.attach_gate_array()
     vm.call("draw_main_menu")
-    assert [pens.get(i) for i in range(4)] == expected_green
+    assert [ga.pens.get(i) for i in range(4)] == expected_green
 
     # 2. level_transition_screen
-    pens = attach_ga_capture()
+    ga.clear()
     vm.write_u8(vm.addr("actual_level"), 2)
     vm.call("level_transition_screen", max_ticks=5_000_000)
-    assert [pens.get(i) for i in range(4)] == expected_green
+    assert [ga.pens.get(i) for i in range(4)] == expected_green
 
     # 3. game_over_bucle (simulate Joy0_Fire1 press & release)
-    pens = {}
-    selected_pen = -1
-    selected_row = 0
+    ga.clear()
     vsync_ticks = 0
-    matrix = [0xFF] * 10
 
-    def on_out_gob(port: int, val: int) -> None:
-        nonlocal selected_pen, selected_row
-        hi = port >> 8
-        if hi == 0x7F:
-            if (val & 0xC0) == 0x00:
-                selected_pen = val & 0x1F
-            elif (val & 0xC0) == 0x40 and 0 <= selected_pen < 4:
-                pens[selected_pen] = val
-        elif hi == 0xF6 and (val & 0xC0) == 0x40:
-            selected_row = val & 0x0F
-
-    def on_in_gob(port: int) -> int:
+    def handle_vsync(kbd: CPCKeyboardMatrix) -> None:
         nonlocal vsync_ticks
-        hi = port >> 8
-        if hi == 0xF5:
-            vsync_ticks += 1
-            for i in range(10):
-                matrix[i] = 0xFF
-            if vsync_ticks in (4, 5):
-                matrix[9] &= ~0x10 & 0xFF
-            return 0xFF
-        if hi == 0xF4 and 0 <= selected_row < 10:
-            return matrix[selected_row]
-        return 0xFF
+        vsync_ticks += 1
+        kbd.reset()
+        if vsync_ticks in (4, 5):
+            kbd.press(0x1009)  # Joy0_Fire1 (row 9, bit 4)
 
-    vm.cpu.set_output_callback(on_out_gob)
-    vm.cpu.set_input_callback(on_in_gob)
+    vm.attach_keyboard(on_vsync=handle_vsync)
     vm.call("game_over_bucle", max_ticks=5_000_000)
-    assert [pens.get(i) for i in range(4)] == expected_green
+    assert [ga.pens.get(i) for i in range(4)] == expected_green
 
 
 def test_victory_screen_centering_and_tier_unlocked_gating(vm: TradAmsVM) -> None:
