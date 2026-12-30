@@ -312,7 +312,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
         tabindex="0"
         hidden
       >
-        <div
+        <figure
           class="guide-hud-preview"
           aria-label="Vista previa del banner de recogida en el HUD Mode 1"
           data-i18n-aria="guide.hudPreviewAria"
@@ -324,10 +324,10 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
           <div class="guide-hud-banner">
             <span>RAILGUN PIERCE</span>
           </div>
-          <p class="guide-hud-caption" data-i18n="guide.hudCaption">
+          <figcaption class="guide-hud-caption" data-i18n="guide.hudCaption">
             Banner centrado en fila 2 durante 1 s al recoger objetos, comprar en tienda o reclamar reliquias.
-          </p>
-        </div>
+          </figcaption>
+        </figure>
 
         <div class="guide-cues-list">
           {HUD_CUES.map((cue) => (
@@ -783,6 +783,7 @@ function getItemIconKind(item: GuideItem): 'heart' | 'bolt' | 'relic' | 'shot' |
     line-height: 1.45;
   }
   .guide-hud-preview {
+    margin: 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
