@@ -901,20 +901,19 @@ objects_collision_asm::
 _oc_cd_ok:
     ld a  , (actual_action)
     and #0x10
-    ld b  , a
     ld hl , #shop_confirm_prev
     ld c  , (hl)
-    ld (hl) , b
-    xor a
-    or b
+    ld (hl) , a
     jr z  , _oc_store_edge
     ld a  , c
-    or a
-    ld a  , #0
-    jr nz , _oc_store_edge
-    inc a
+    sub #1
+    sbc a , a
+    and #1
 _oc_store_edge:
     ld (_shop_confirm_edge) , a
+    ld a  , (active_objects_count)
+    or a
+    jr z  , _oc_no_hover
     ld a  , #0xFF
     ld (_shop_frame_hover) , a
     ld ix , #collision_single_object
