@@ -7,6 +7,7 @@ import {
   createSyntheticKeyboardEvent,
   injectCpcKeySequence,
   resolveEmulatorDispatchTarget,
+  shouldBlockEmulatorKeydown,
 } from '../src/utils/cpcKeyboard.ts';
 import { ACTION_BY_ID } from '../src/utils/controlsConfig.ts';
 import { VIRTUAL_KEYS, createSyntheticKeyboardEvent as createVirtualEvent } from '../src/utils/virtualGamepad.ts';
@@ -342,5 +343,85 @@ describe('buildTierCodeKeySequence & injectCpcKeySequence', () => {
     const result = await promise;
     assert.deepEqual(result, { completed: false, dispatchedCount: 0 });
     assert.deepEqual(events, ['keydown:KeyC', 'keyup:KeyC']);
+  });
+});
+
+describe('shouldBlockEmulatorKeydown', () => {
+  it('blocks Tab, Shift+Tab, and F6 even when the emulator stage is focused', () => {
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'Tab', isEmulatorStageFocused: true }),
+      true,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'Tab', isEmulatorStageFocused: true, isDialogOpen: false }),
+      true,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'F6', isEmulatorStageFocused: true }),
+      true,
+    );
+  });
+
+  it('blocks modifier key combinations (Ctrl, Meta, Alt) for browser shortcuts', () => {
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'l', ctrlKey: true, isEmulatorStageFocused: true }),
+      true,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 't', metaKey: true, isEmulatorStageFocused: true }),
+      true,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'ArrowLeft', altKey: true, isEmulatorStageFocused: true }),
+      true,
+    );
+  });
+
+  it('blocks non-synthetic keys when a dialog is open or emulator stage is not focused', () => {
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'w', isDialogOpen: true, isEmulatorStageFocused: true }),
+      true,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'Enter', isDialogOpen: true, isEmulatorStageFocused: true }),
+      true,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: ' ', isDialogOpen: false, isEmulatorStageFocused: false }),
+      true,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'w', isEmulatorStageFocused: false }),
+      true,
+    );
+  });
+
+  it('allows synthetic emulator events even when focus left the emulator stage or a dialog is open', () => {
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'p', isSynthetic: true, isEmulatorStageFocused: false }),
+      false,
+    );
+    assert.equal(
+      shouldBlockEmulatorKeydown({ key: 'Tab', isSynthetic: true, isDialogOpen: true, isEmulatorStageFocused: false }),
+      false,
+    );
+  });
+
+  it('allows active CPC gameplay keys when the emulator stage is focused and no dialog is open', () => {
+    for (const key of ['w', 'a', 's', 'd', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'p', 'Escape', 'Enter', 'm', '1', 'k']) {
+      assert.equal(
+        shouldBlockEmulatorKeydown({
+          key,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          isSynthetic: false,
+          isDialogOpen: false,
+          isEmulatorStageFocused: true,
+        }),
+        false,
+        `Expected gameplay key "${key}" to reach RVMPlayer`,
+      );
+    }
   });
 });

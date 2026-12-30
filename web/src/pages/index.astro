@@ -2340,6 +2340,7 @@ const latest = allReleases[0];
       createSyntheticKeyboardEvent,
       injectCpcKeySequence,
       resolveEmulatorDispatchTarget,
+      shouldBlockEmulatorKeydown,
     } from '../utils/cpcKeyboard';
     import {
       TIER_DEFINITIONS,
@@ -5350,6 +5351,29 @@ const latest = allReleases[0];
       },
       true,
     );
+
+    // Bubble-phase document guard: stop navigation keys, modifier shortcuts, open dialogs,
+    // and non-emulator focus from bubbling to RVMPlayer's window keydown listener without
+    // calling preventDefault(), so native keyboard focus traversal (WCAG 2.2 SC 2.1.2) works.
+    document.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (syntheticEvents.has(e)) return;
+      const isAboutDialogOpen = Boolean(screenEl?.querySelector('.rvmAboutBackground.rvmShow'));
+      const isDialogOpen =
+        isModalOpen || isGuideDrawerOpen || Boolean(restartDialog?.open) || isAboutDialogOpen;
+      if (
+        shouldBlockEmulatorKeydown({
+          key: e.key,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          isSynthetic: false,
+          isDialogOpen,
+          isEmulatorStageFocused: isEmulatorStageFocused(e.target),
+        })
+      ) {
+        e.stopPropagation();
+      }
+    });
 
     window.addEventListener(
       'keyup',
