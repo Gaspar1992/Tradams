@@ -132,7 +132,7 @@ describe('auto-pause overlay accessibility and contrast', () => {
 
   it('scopes global auto-pause Enter handler so outside interactive controls and #btn-resume-auto-pause pass through', () => {
     const enterBlockMatch = source.match(
-      /if\s*\(\s*!isModalOpen\s*&&\s*!restartDialog\?\.open\s*&&\s*autoPausedByPortal === 'focus'[\s\S]*?\n        \}/,
+      /if\s*\(\s*!controlsDialog\.isOpen\(\)\s*&&\s*!restartDialog\?\.open\s*&&\s*autoPausedByPortal === 'focus'[\s\S]*?\n        \}/,
     );
     assert.ok(enterBlockMatch, 'Expected global auto-pause Enter handler block in index.astro');
 
@@ -150,6 +150,7 @@ describe('auto-pause overlay accessibility and contrast', () => {
         'onResume',
         `
         let isModalOpen = false;
+        const controlsDialog = { isOpen: () => isModalOpen };
         const restartDialog = { open: false };
         let autoPausedByPortal = 'focus';
         const autoPauseOverlayEl = { hidden: false };
