@@ -1112,5 +1112,119 @@ def test_enemy_bullet_1x4_vram_wrap_and_full_layer_overlap_dirtying(vm: TradAmsV
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0  # stairs
 
 
+def test_check_mine_collision_hoisted_aabb_edges_and_active_early_exit(vm: TradAmsVM) -> None:
+    """Verify check_mine_collision_asm enforces strict 4-edge unsigned AABB inequality in both
+    mine pools, early-exits once remaining active mines finish, skips enemy bullets cleanly,
+    and preserves BC/DE/HL/IX/IY."""
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+
+    ent = 0x9000
+    hz = vm.addr("enemy_hazards")
+    pm = vm.addr("player_mines")
+
+    # Enemy fixed at x=40..44, y=80..96 (w=4, h=16); mine is w=2, h=8
+    vm.write_entity(ent, x=40, w=4, y=80, h=16)
+    edge_cases = [
+        # (mx, my, expected_hit)
+        (39, 84, True),   # overlaps left edge (39+2=41 > 40)
+        (43, 84, True),   # overlaps right edge (43 < 44)
+        (40, 73, True),   # overlaps top edge (73+8=81 > 80)
+        (40, 95, True),   # overlaps bottom edge (95 < 96)
+        (38, 84, False),  # exact left adjacency (38+2 == 40)
+        (44, 84, False),  # exact right adjacency (40+4 == 44)
+        (40, 72, False),  # exact top adjacency (72+8 == 80)
+        (40, 96, False),  # exact bottom adjacency (80+16 == 96)
+    ]
+
+    # 1. Enemy mine pool (enemy_hazards, active == 2)
+    for mx, my, expected_hit in edge_cases:
+        vm.call("reset_enemy_hazards_asm")
+        vm.call("reset_player_mines_asm")
+        vm.write_bytes(hz, [2, 0, 0, 120, mx, 2, mx, my, 8, my])
+        vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+        vm.write_u8(vm.addr("enemy_mines_active"), 1)
+        vm.call("check_mine_collision_asm", bc=0x1122, de=0x3344, hl=0x5566, ix=0x7788, iy=ent)
+        assert vm.cpu.a == (1 if expected_hit else 0), f"enemy mine edge mismatch at {(mx, my)}"
+        assert ((vm.cpu.f & 0x40) == 0) == expected_hit
+        assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+            0x1122, 0x3344, 0x5566, 0x7788, ent
+        )
+
+    # 2. Player mine pool (player_mines, active == 1)
+    for mx, my, expected_hit in edge_cases:
+        vm.call("reset_enemy_hazards_asm")
+        vm.call("reset_player_mines_asm")
+        vm.write_bytes(pm, [1, 30, mx, 2, mx, my, 8, my])
+        vm.write_u8(vm.addr("player_mines_active"), 1)
+        vm.call("check_mine_collision_asm", bc=0xA1B2, de=0xC3D4, hl=0xE5F6, ix=0x0102, iy=ent)
+        assert vm.cpu.a == (1 if expected_hit else 0), f"player mine edge mismatch at {(mx, my)}"
+        assert ((vm.cpu.f & 0x40) == 0) == expected_hit
+        assert (vm.cpu.bc, vm.cpu.de, vm.cpu.hl, vm.cpu.ix, vm.cpu.iy) == (
+            0xA1B2, 0xC3D4, 0xE5F6, 0x0102, ent
+        )
+
+    # 3. Active-count early exit (slot 0 faster than trailing slot) + trailing slot hit detection
+    vm.write_entity(ent, x=60, w=4, y=150, h=16)
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.write_bytes(hz + 0, [2, 0, 0, 120, 20, 2, 20, 80, 8, 80])
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+    t_em_slot0 = vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 0
+
+    vm.call("reset_enemy_hazards_asm")
+    # Put bullets in slots 0..4 and a mine in slot 5: bullets must not decrement enemy_mines_active countdown
+    for s in range(5):
+        vm.write_bytes(hz + s * 10, [1, 2, 0, 45, 60, 1, 60, 150, 4, 150])
+    vm.write_bytes(hz + 5 * 10, [2, 0, 0, 120, 20, 2, 20, 80, 8, 80])
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+    t_em_slot5 = vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 0
+    assert t_em_slot0 < t_em_slot5, f"expected enemy mine early exit ({t_em_slot0}T vs {t_em_slot5}T)"
+
+    # Trailing slot 5 enemy mine overlapping enemy must still register as a hit despite bullets in slots 0..4
+    vm.write_bytes(hz + 5 * 10, [2, 0, 0, 120, 60, 2, 60, 150, 8, 150])
+    vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 1
+
+    # Player mines: slot 0 early exit vs slot 2 trailing hit
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.write_bytes(pm + 0, [1, 30, 20, 2, 20, 80, 8, 80])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    t_pm_slot0 = vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 0
+
+    vm.call("reset_player_mines_asm")
+    vm.write_bytes(pm + 2 * 8, [1, 30, 20, 2, 20, 80, 8, 80])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+    t_pm_slot2 = vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 0
+    assert t_pm_slot0 < t_pm_slot2, f"expected player mine early exit ({t_pm_slot0}T vs {t_pm_slot2}T)"
+
+    vm.write_bytes(pm + 2 * 8, [1, 30, 60, 2, 60, 150, 8, 150])
+    vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 1
+
+    # 4. Multi-mine scan cycle budgets (3 player mines & 3 enemy + 3 player mines)
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    for m in range(3):
+        vm.write_bytes(pm + m * 8, [1, 30, 20 + m * 14, 2, 20 + m * 14, 110, 8, 110])
+    vm.write_u8(vm.addr("player_mines_active"), 3)
+    t_3pm = vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 0
+    assert t_3pm < 900, f"3 player mines scan too slow: {t_3pm}T (expected <900T)"
+
+    for m in range(3):
+        vm.write_bytes(hz + m * 10, [2, 0, 0, 120, 16 + m * 12, 2, 16 + m * 12, 80, 8, 80])
+    vm.write_u8(vm.addr("enemy_mines_active"), 3)
+    t_3e3p = vm.call("check_mine_collision_asm", iy=ent)
+    assert vm.cpu.a == 0
+    assert t_3e3p < 1_500, f"3 enemy + 3 player mines scan too slow: {t_3e3p}T (expected <1500T)"
+
+
 
 

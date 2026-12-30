@@ -151,14 +151,18 @@ def test_perf_scaling_1_to_8_enemies_with_player_and_bullets(
 
 
 def test_perf_stress_bullet_hell_max_projectiles(vm: TradAmsVM) -> None:
-    """Verify saturated projectile load (6 enemy bullets + 3 mines + 4 enemies + dash) stays within 25Hz."""
+    """Verify saturated projectile load (6 enemy bullets + 3 mines + 4 enemies + dash) stays within 50Hz."""
     frames = run_bullet_hell_scenario(vm)
 
+    summary = summarize_frames(frames)
     _, _, steady_mean, steady_peak = _report(
         "Bullet Hell (6 enemy bullets + 3 mines + 4 enemies + player dash/shots)", frames
     )
-    assert steady_mean < CPC_25HZ_FRAME_T
-    assert steady_peak < 235_000
+    assert steady_mean < CPC_50HZ_FRAME_T
+    assert steady_peak < CPC_50HZ_FRAME_T
+    assert summary["updateT"] < 18_000, (
+        f"Bullet Hell updateT regressed: {summary['updateT']}T (expected <18,000T vs 18,745T baseline)"
+    )
 
 
 def test_perf_micro_optimizations_impact(vm: TradAmsVM) -> None:
