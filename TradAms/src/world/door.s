@@ -318,14 +318,14 @@ ret
 ;;   - Redraws the door open via draw_door_room (B = B-1, C = 1).
 ;;   - Sets the open-door bit from CONNECTIONS_OPENED in actual_room+1.
 ;; Input:  IX = &EXISTING_DOORS[4-B], B = loop counter (4..1)
-;; Output: IX = &actual_room (on unlock)
+;; Output: IX = &actual_room (on unlock). Preserves HL and BC.
 ;;======================================================================================
 check_door_changes::
+	push hl
 	ld iy , #player_bag						;; IY = PLAYER BAG
 	ld  a , 1(iy)							;;  A = Number of Player keys
 	or  a 									;; Active Flags
 	jr nz , _cdc_unlock
-	push hl
 	ld hl , #door_deny_cd
 	ld a  , (hl)
 	or a
@@ -359,7 +359,6 @@ _cdc_unlock:
 	ld c , #1								;; Open Door
 	call draw_door_room 					;; Draw Door ROOM
 	pop bc 									;; Recover BC
-	push hl 								;; Save HL Values
 	ld hl , #CONNECTIONS_OPENED				;; HL = Connections Opened Pointer
 	push bc 								;; Save BC Values
 	dec b 									;; Decrement B to Adapt
