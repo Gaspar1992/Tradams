@@ -829,6 +829,7 @@ _loop_reset_ai_mod:
 	ld (enemy_masked_draw_mask) , a
 	ld (enemy_timers_mask) , a
 	ld (active_enemy_count) , a
+	ld (_dae_draw_count) , a
 	ld (active_enemy_mask) , a
 	ld (solid_enemy_mask) , a
 	ld a  , #1

@@ -142,6 +142,7 @@ def test_mines_stay_solid_visible_without_blinking_and_explode_at_2_5s(vm: TradA
     for tick in range(124):
         vm.call("update_enemy_hazards_asm")
         vm.call("draw_enemy_hazards_asm")
+        vm.call("draw_front_mines_asm")
         assert vm.read_u8(hz) == 2
         assert vm.read_box_nonzero_count(emx, emy, 2, 8) > 0, f"enemy mine blinked/vanished at tick {tick}"
     vm.call("update_enemy_hazards_asm")
@@ -1105,11 +1106,151 @@ def test_enemy_bullet_1x4_vram_wrap_and_full_layer_overlap_dirtying(vm: TradAmsV
     # Old position (38, 62..65) erased across 0xC050 wrap; new position (42, 62..65) drawn with exact sprite bytes
     for dy, expected in enumerate((0x66, 0xFF, 0xFF, 0x66)):
         assert vm.read_u8(cpc_vram_addr(42, 62 + dy)) == expected
-    # Slot 1 enemy mine was dirtied by slot 0's overlap and immediately repainted in the same draw pass!
+    # Slot 1 enemy mine was dirtied by slot 0's overlap and is repainted in the post-enemy pass
+    assert vm.read_u8(hz + 11) == 1
+    assert vm.read_u8(vm.addr("enemy_mine_dirty")) != 0
+    vm.call("draw_front_mines_asm")
+    assert vm.read_u8(hz + 11) == 0
     assert vm.read_box_nonzero_count(37, 60, 2, 8) > 0
     assert vm.read_u8(vm.addr("player_dirty_after")) == 1
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x01) != 0  # special room
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0  # stairs
+
+
+def test_post_enemy_mine_pass_early_exit_and_depth_occlusion(vm: TradAmsVM) -> None:
+    """Verify draw_front_mines_asm early-exits on enemy_mines_active, Pass 2 skips mines,
+    and dirty mines behind a drawn enemy remain occluded while front/clear mines draw once."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.clear_playfield_vram()
+
+    hz = vm.addr("enemy_hazards")
+    # 1. Early-exit: 1 active dirty enemy mine in slot 0 vs slot 5
+    vm.write_bytes(hz + 0 * 10, [2, 1, 0, 125, 20, 2, 20, 80, 8, 80])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+    vm.write_u8(vm.addr("enemy_mine_dirty"), 1)
+    # Pass 2 draw_enemy_hazards_asm must early-exit without blitting the enemy mine
+    t_eh_mines_only = vm.call("draw_enemy_hazards_asm")
+    assert t_eh_mines_only < 60, f"draw_enemy_hazards_asm did not early-exit with mines only: {t_eh_mines_only}T"
+    assert vm.read_u8(hz + 1) == 1
+    assert vm.read_box_nonzero_count(20, 80, 2, 8) == 0
+
+    t_fm_slot0 = vm.call("draw_front_mines_asm")
+    assert vm.read_u8(hz + 1) == 0
+    assert vm.read_box_nonzero_count(20, 80, 2, 8) > 0
+
+    vm.call("reset_enemy_hazards_asm")
+    vm.clear_playfield_vram()
+    vm.write_bytes(hz + 5 * 10, [2, 1, 0, 125, 20, 2, 20, 80, 8, 80])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 1)
+    vm.write_u8(vm.addr("enemy_mines_active"), 1)
+    vm.write_u8(vm.addr("enemy_mine_dirty"), 1)
+    t_fm_slot5 = vm.call("draw_front_mines_asm")
+    assert vm.read_u8(hz + 5 * 10 + 1) == 0
+    assert vm.read_box_nonzero_count(20, 80, 2, 8) > 0
+    assert t_fm_slot0 < t_fm_slot5, f"expected draw_front_mines_asm early exit ({t_fm_slot0}T vs {t_fm_slot5}T)"
+
+    # 2. Depth occlusion: dirty mine behind drawn enemy (my <= ey + 8) stays occluded;
+    #    dirty mine in front (ey + 8 < my <= ey + 24) draws over enemy; clear mine draws normally.
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.call("reset_player_mines_asm")
+    vm.clear_playfield_vram()
+
+    solid_enemy_spr = 0xB420
+    vm.write_bytes(solid_enemy_spr, b"\xFF" * (4 * 16))
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, (solid_enemy_spr >> 8) & 0xFF, solid_enemy_spr & 0xFF, 1, 0],
+    )
+    vm.call("get_enemy_position", c=0)
+    vm.write_entity(vm.cpu.hl, x=30, w=4, y=100, h=16, lx=30, ly=100)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(vm.addr("_dae_draw_count")) == 1
+    assert list(vm.read_bytes(vm.addr("enemy_draw_xy_cache"), 2)) == [30, 100]
+
+    # Slot 0: dirty enemy mine BEHIND enemy at (31, 104) -> my=104 <= ey+8=108 & overlaps [30..34)x[100..116)
+    vm.write_bytes(hz + 0 * 10, [2, 1, 0, 125, 31, 2, 31, 104, 8, 104])
+    # Slot 1: dirty enemy mine IN FRONT of enemy at (31, 112) -> my=112 > ey+8=108
+    vm.write_bytes(hz + 1 * 10, [2, 1, 0, 125, 31, 2, 31, 112, 8, 112])
+    # Slot 2: dirty enemy mine CLEAR of enemy at (52, 104)
+    vm.write_bytes(hz + 2 * 10, [2, 1, 0, 125, 52, 2, 52, 104, 8, 104])
+    vm.write_u8(vm.addr("enemy_hazards_active"), 3)
+    vm.write_u8(vm.addr("enemy_mines_active"), 3)
+    vm.write_u8(vm.addr("enemy_mine_dirty"), 1)
+
+    vm.call("draw_front_mines_asm")
+
+    # Behind mine: enemy's solid 0xFF pixels at (31, 104..111) must remain untouched!
+    for dy in range(8):
+        assert vm.read_bytes(vm.cpc_vram_addr(31, 104 + dy), 2) == b"\xFF\xFF", (
+            f"Occluded dirty mine popped in front of covering enemy at row {dy}"
+        )
+    # Front mine: mine sprite pixels drawn over enemy at (31, 112..115)
+    mine_spr = vm.read_bytes(vm.addr("TradamsMina_0"), 16)
+    mask_lut = vm.read_bytes(0x9700, 256)
+    for dy in range(4):
+        vram_row = vm.read_bytes(vm.cpc_vram_addr(31, 112 + dy), 2)
+        for col in range(2):
+            sb = mine_spr[dy * 2 + col]
+            assert vram_row[col] == ((0xFF & mask_lut[sb]) | sb)
+    # Clear mine: drawn normally at (52, 104)
+    assert vm.read_box_nonzero_count(52, 104, 2, 8) > 0
+
+
+def test_floor_heal_propagates_enemy_masked_draw_mask_and_bypasses_fallback(vm: TradAmsVM) -> None:
+    """Verify mark_enemies_dirty_for_floor_mask_asm sets enemy_masked_draw_mask,
+    clean_moved_enemies_asm preserves it, and draw_all_enemies_asm bypasses _dse_fallback_chk."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+
+    spr = vm.addr("Tradams_Robot_0")
+    spr_bytes = vm.read_bytes(spr, 4 * 16)
+    zero_idx = spr_bytes.index(0x00)
+    zero_dx, zero_dy = zero_idx % 4, zero_idx // 4
+
+    # Stationary Robot at center emblem (38, 100) overlapping floor bit 6 (0x40)
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
+    vm.call("get_enemy_position", c=0)
+    vm.write_entity(vm.cpu.hl, x=38, w=4, y=100, h=16, lx=38, ly=100)
+    vm.call("rebuild_active_enemies_asm")
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("enemy_masked_draw_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+
+    vm.call("mark_enemies_dirty_for_floor_mask_asm", a=0x40)
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x01
+    assert vm.read_u8(vm.addr("enemy_masked_draw_mask")) == 0x01
+
+    # Pass 3 clean_moved_enemies_asm must preserve externally propagated masked-draw hint
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_masked_draw_mask")) == 0x01
+
+    sentinel = vm.cpc_vram_addr(38 + zero_dx, 100 + zero_dy)
+    vm.write_u8(sentinel, 0xFF)
+    t_hinted = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(sentinel) == 0xFF
+    assert vm.read_u8(vm.addr("enemy_masked_draw_mask")) == 0x00
+
+    # Compare against unhinted fallback path
+    vm.write_u8(sentinel, 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_fallback = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(sentinel) == 0xFF
+    assert t_hinted < t_fallback, f"Hinted masked draw ({t_hinted}T) should beat fallback ({t_fallback}T)"
+
 
 
 

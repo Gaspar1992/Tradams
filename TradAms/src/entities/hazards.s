@@ -22,9 +22,7 @@
 .globl fast_get_screen_ptr_asm
 .globl draw_merged_box_asm
 .globl draw_sprite_masked_at_asm
-.globl active_enemy_count
-.globl enemy_draw_order
-.globl get_enemy_position
+.globl enemy_draw_xy_cache
 .globl _dae_draw_count
 .globl sfx_play_explosion_asm
 .globl try_blast_locked_doors_asm
@@ -45,6 +43,7 @@ player_mines::
 
 enemy_hazards_active::   .db #0
 enemy_mines_active::     .db #0
+enemy_mine_dirty::       .db #0
 player_mines_active::    .db #0
 player_mine_dirty_mask:: .db #0
 
@@ -95,6 +94,7 @@ reset_enemy_hazards_asm::
     xor a
     ld (enemy_hazards_active) , a
     ld (enemy_mines_active) , a
+    ld (enemy_mine_dirty) , a
     ld b  , #MAX_ENEMY_HAZARDS
     ld hl , #enemy_hazards
 _loop_reset_eh:
@@ -216,8 +216,10 @@ spawn_enemy_mine_asm::
     push hl
     pop ix
     ld 0(ix) , #2
-    ld 1(ix) , #1                   ;; Dirty on spawn so first draw paints it
+    ld 1(ix) , #1                   ;; Dirty on spawn so first post-enemy draw paints it
     ld 2(ix) , #0
+    ld a  , #1
+    ld (enemy_mine_dirty) , a
     ld hl , #enemy_hazards_active
     inc (hl)
     ld hl , #enemy_mines_active
@@ -466,23 +468,24 @@ ret
 
 ;;===============================================================================
 ;; DRAW_ENEMY_HAZARDS_ASM
-;; Renders active enemy bullets (1x4 fast-path) and mines (masked 2x8 sprite).
+;; Renders active 1x4 enemy bullets in Pass 2. Enemy mines are deferred to the
+;; single post-enemy pass in draw_front_mines_asm to avoid duplicate blits.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 draw_enemy_hazards_asm::
     ld a  , (enemy_hazards_active)
-    or a
+    ld hl , #enemy_mines_active
+    sub (hl)
     ret z
-    ld c  , a                       ;; C = remaining active hazards to visit
+    ret c
+    ld c  , a                       ;; C = remaining active bullets to visit
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_eh_draw:
     ld a  , 0(ix)
-    or a
-    jr z , _next_eh_draw_inactive
     cp #1
-    jr nz , _draw_eh_mine
+    jr nz , _next_eh_draw_inactive
     push bc
     ;; 1x4 enemy bullet fast-path: erase old (lx,ly) only if moved, then draw (x,y)
     ld a  , 4(ix)                   ;; x
@@ -519,28 +522,12 @@ _eh_b_draw:
 _eh_b_draw_cb:
     call _eh_draw_1x4_at
     pop bc
-    jr _eh_draw_active_done
-_draw_eh_mine:
-    ld a  , 1(ix)
-    or a
-    jr z  , _eh_draw_active_done
-    ld 1(ix) , #0
-    push bc
-    ld c  , 4(ix)
-    ld b  , 7(ix)
-    ld e  , #2
-    ld d  , #8
-    ld hl , #TradamsMina_0
-    call draw_sprite_masked_at_asm
-    pop bc
-_eh_draw_active_done:
     dec c
     ret z
 _next_eh_draw_inactive:
     ld de , #HAZARD_STRIDE
     add ix , de
-    dec b
-    jp nz , _loop_eh_draw
+    djnz _loop_eh_draw
 ret
 
 ;;===============================================================================
@@ -710,170 +697,200 @@ _pm_update_finish:
     jp start_blast_fx_at
 
 ;;===============================================================================
-;; DRAW_PLAYER_MINES_ASM
-;; Renders dirty active player mines using masked 2x8 sprite draws, then clears
-;; player_mine_dirty_mask. Early-exits in ~28T when no player mine is dirty.
+;; DRAW_FRONT_MINES_ASM (aliased by DRAW_PLAYER_MINES_ASM for direct test callers)
+;; Single post-enemy mine rendering pass for both enemy mines and player mines.
+;; Blits each qualifying mine at most once per frame:
+;;   - Dirty mines: clear dirty flag and blit unless occluded behind a drawn enemy
+;;     (mine_y <= enemy_y + 8 and overlapping enemy AABB).
+;;   - Clean mines: blit only when in front of a drawn enemy
+;;     (|enemy_x - mine_x| < 12 and enemy_y + 8 < mine_y <= enemy_y + 24).
+;; Early-exits when no mines are active, when no mines are dirty and no enemies
+;; were drawn, and as soon as all active mines in each pool have been visited.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 draw_player_mines_asm::
-    ld a  , (player_mine_dirty_mask)
-    or a
-    ret z
-    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
-    ld ix , #player_mines
-_loop_pm_draw:
-    ld a  , (player_mine_dirty_mask)
-    and c
-    jr z  , _next_pm_draw
-    ld a  , 0(ix)
-    or a
-    jr z  , _next_pm_draw
-    push bc
-    push ix
-_draw_pm_sprite:
-    ld c  , 2(ix)
-    ld b  , 5(ix)
-    ld e  , #2
-    ld d  , #8
-    ld hl , #TradamsMina_0
-    call draw_sprite_masked_at_asm
-_pm_draw_done:
-    pop ix
-    pop bc
-_next_pm_draw:
-    ld de , #MINE_STRIDE
-    add ix , de
-    sla c
-    djnz _loop_pm_draw
-    xor a
-    ld (player_mine_dirty_mask) , a
-ret
-
-;;===============================================================================
-;; DRAW_FRONT_MINES_ASM
-;; Re-renders active enemy and player mines positioned near drawn enemies so
-;; mines remain visible in front of overlapping enemy sprites.
-;; Input:  None
-;; Output: None
-;;===============================================================================
 draw_front_mines_asm::
-    ld a  , (enemy_mines_active)
-    ld hl , #player_mines_active
+    ld a  , (_dae_draw_count)
+    ld hl , #enemy_mine_dirty
+    or (hl)
+    ld hl , #player_mine_dirty_mask
     or (hl)
     ret z
-    ld a  , (active_enemy_count)
-    or a
-    ret z
-    ld a  , (_dae_draw_count)
-    or a
-    ret z
+    ;; --- Enemy mines pass ---
     ld a  , (enemy_mines_active)
     or a
+    jr z  , _fm_check_pm
+    ld c  , a                       ;; C = remaining active enemy mines
+    ld a  , (_dae_draw_count)
+    ld hl , #enemy_mine_dirty
+    or (hl)
     jr z  , _fm_check_pm
     ld b  , #MAX_ENEMY_HAZARDS
     ld ix , #enemy_hazards
 _loop_fm_eh:
     ld a  , 0(ix)
     cp #2
-    jr nz , _next_fm_eh
-_chk_fm_eh:
-    push bc
-    push ix
+    jr nz , _next_fm_eh_inactive
+    ld a  , 1(ix)                   ;; dirty?
+    or a
+    jr nz , _fm_eh_do_dirty
+    ld a  , (_dae_draw_count)
+    or a
+    jr z  , _fm_eh_active_done
+    xor a
+    jr _fm_eh_go
+_fm_eh_do_dirty:
+    ld 1(ix) , #0
+_fm_eh_go:
     ld d  , 7(ix)
     ld e  , 4(ix)
-    call _is_mine_near_enemy_xy
-    or a
-    jr z  , _skip_fm_eh
-    ld c  , 4(ix)
-    ld b  , 7(ix)
-    ld e  , #2
-    ld d  , #8
-    ld hl , #TradamsMina_0
-    call draw_sprite_masked_at_asm
-_skip_fm_eh:
-    pop ix
-    pop bc
-_next_fm_eh:
+    call _fm_draw_one_mine
+_fm_eh_active_done:
+    dec c
+    jr z  , _fm_eh_done
+_next_fm_eh_inactive:
     ld de , #HAZARD_STRIDE
     add ix , de
     djnz _loop_fm_eh
+_fm_eh_done:
+    xor a
+    ld (enemy_mine_dirty) , a
 _fm_check_pm:
+    ;; --- Player mines pass ---
     ld a  , (player_mines_active)
     or a
     ret z
-    ld b  , #MAX_PLAYER_MINES
+    ld (_pm_rem) , a
+    ld a  , (_dae_draw_count)
+    ld hl , #player_mine_dirty_mask
+    or (hl)
+    ret z
+    ld bc , #(MAX_PLAYER_MINES << 8) | 0x01
     ld ix , #player_mines
 _loop_fm_pm:
     ld a  , 0(ix)
     or a
-    jr z  , _next_fm_pm
-_chk_fm_pm:
-    push bc
-    push ix
+    jr z  , _next_fm_pm_inactive
+    ld a  , (player_mine_dirty_mask)
+    and c
+    jr nz , _fm_pm_go
+    ld a  , (_dae_draw_count)
+    or a
+    jr z  , _fm_pm_active_done
+    xor a
+_fm_pm_go:
     ld d  , 5(ix)
     ld e  , 2(ix)
-    call _is_mine_near_enemy_xy
+    call _fm_draw_one_mine
+_fm_pm_active_done:
+    ld hl , #_pm_rem
+    dec (hl)
+    jr z  , _fm_pm_done
+_next_fm_pm_inactive:
+    ld de , #MINE_STRIDE
+    add ix , de
+    sla c
+    djnz _loop_fm_pm
+_fm_pm_done:
+    xor a
+    ld (player_mine_dirty_mask) , a
+ret
+
+;; Shared single-mine post-enemy draw helper.
+;; Input: A = non-zero if dirty (0 if clean), D = mine_y, E = mine_x | Preserves: BC, IX
+_fm_draw_one_mine:
+    push bc
+    ld c  , a                       ;; C = dirty flag
+    ld a  , (_dae_draw_count)
     or a
-    jr z  , _skip_fm_pm
-    ld c  , 2(ix)
-    ld b  , 5(ix)
+    jr z  , _fmd_blit
+    ld b  , a
+    ld hl , #enemy_draw_xy_cache
+    ld a  , c
+    or a
+    jr z  , _fmd_clean
+    call _is_mine_occluded_by_enemy_xy
+    jr z  , _fmd_blit
+    pop bc
+    ret
+_fmd_clean:
+    call _is_mine_near_enemy_xy
+    jr nz , _fmd_blit
+    pop bc
+    ret
+_fmd_blit:
+    push ix
+    ld c  , e
+    ld b  , d
     ld e  , #2
     ld d  , #8
     ld hl , #TradamsMina_0
     call draw_sprite_masked_at_asm
-_skip_fm_pm:
     pop ix
     pop bc
-_next_fm_pm:
-    ld de , #MINE_STRIDE
-    add ix , de
-    djnz _loop_fm_pm
 ret
 
-;; Input: D = mine_y, E = mine_x | Output: A = 1 (NZ) if a drawn enemy overlaps near mine, 0 (Z)
+;; Input: B = _dae_draw_count (> 0), HL = enemy_draw_xy_cache, D = mine_y, E = mine_x
+;; Output: NZ if a drawn enemy is behind mine (|ex-mx|<12 & ey+8 < my <= ey+24), Z otherwise
+;; Preserves: DE, IX, IY (clobbers AF, B, HL)
 _is_mine_near_enemy_xy:
-    ld a  , (_dae_draw_count)
-    or a
-    ret z
-    ld b  , a
-    ld hl , #enemy_draw_order
 _imn_loop:
-    ld c  , (hl)
-    push bc
-    push de
-    push hl
-    call get_enemy_position         ;; HL = [0:x, 1:w, 2:lx, 3:y, 4:h, 5:ly]
-    ld a  , (hl)                    ;; enemy_x
-    sub e                           ;; enemy_x - mine_x
+    ld a  , (hl)                    ;; ex
+    inc hl                          ;; -> ey
+    sub e                           ;; ex - mx
     jr nc , _imn_dx_ok
     neg
 _imn_dx_ok:
     cp #12
     jr nc , _imn_next
-    inc hl
-    inc hl
-    inc hl
-    ld a  , (hl)                    ;; enemy_y
+    ld a  , (hl)                    ;; ey
     add #8
-    cp d                            ;; enemy_y + 8 < mine_y ?
+    cp d                            ;; ey + 8 < my ?
     jr nc , _imn_next
-    ld a  , (hl)
-    add #24
-    cp d                            ;; enemy_y + 24 > mine_y ?
+    add #16                         ;; ey + 24
+    cp d                            ;; ey + 24 >= my ? (carry iff ey + 24 < my)
     jr c  , _imn_next
-    pop hl
-    pop de
-    pop bc
-    ld a  , #1
-    or a
+    or #1
     ret
 _imn_next:
-    pop hl
     inc hl
-    pop de
-    pop bc
     djnz _imn_loop
+    xor a
+ret
+
+;; Input: B = _dae_draw_count (> 0), HL = enemy_draw_xy_cache, D = mine_y, E = mine_x
+;; Output: NZ if any drawn enemy occludes dirty mine (my <= ey+8 & AABB overlap), Z otherwise
+;; Preserves: DE, IX, IY (clobbers AF, BC, HL)
+_is_mine_occluded_by_enemy_xy:
+    ld a  , e
+    add #2
+    ld c  , a                       ;; C = mx + 2
+_imo_loop:
+    ;; X overlap: ex < mx + 2 && mx < ex + 4
+    ld a  , (hl)                    ;; ex
+    inc hl                          ;; -> ey
+    cp c                            ;; carry iff ex < mx + 2
+    jr nc , _imo_next
+    add #4                          ;; ex + 4
+    cp e                            ;; ex + 4 > mx ? (skip if carry or zero)
+    jr c  , _imo_next
+    jr z  , _imo_next
+    ;; Depth + Y overlap: my <= ey + 8 && my + 8 > ey
+    ld a  , (hl)                    ;; ey
+    add #8
+    cp d                            ;; carry iff ey + 8 < my (in front -> not occluded)
+    jr c  , _imo_next
+    ld a  , d
+    add #8                          ;; my + 8
+    cp (hl)                         ;; my + 8 > ey ? (skip if carry or zero)
+    jr c  , _imo_next
+    jr z  , _imo_next
+    or #1
+    ret
+_imo_next:
+    inc hl
+    djnz _imo_loop
     xor a
 ret
 
@@ -932,6 +949,8 @@ _mm_eh_loop:
     dec h
 _mm_eh_set_dirty:
     ld (hl) , #1
+    ld a  , #1
+    ld (enemy_mine_dirty) , a
 _mm_eh_skip1:
     ld a  , l
     add #9
@@ -1043,6 +1062,7 @@ mark_all_mines_dirty_asm::
     ld a  , (enemy_mines_active)
     or a
     jr z  , _mam_chk_pm
+    ld (enemy_mine_dirty) , a
     ld b  , #MAX_ENEMY_HAZARDS
     ld hl , #enemy_hazards
     ld de , #HAZARD_STRIDE

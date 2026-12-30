@@ -106,7 +106,6 @@ def run_full_game_frame(vm: TradAmsVM) -> dict[str, int]:
         "draw_special_room_asm",
         "draw_objects_asm",
         "draw_enemy_hazards_asm",
-        "draw_player_mines_asm",
         "clean_moved_enemies_asm",
         "redraw_room_floor_art_asm",
         "draw_objects_asm",

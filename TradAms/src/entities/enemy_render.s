@@ -30,7 +30,9 @@
 _ovl_ly:      .db #0
 _ovl_ly2:     .db #0
 _ovl_exclude: .db #0
-enemy_draw_y_cache: .ds 8
+;; 16-byte shared buffer: first 8 bytes hold Y-sort keys during _dae_collect/_dae_sort,
+;; then _draw_sorted_enemies writes 2-byte [ex, ey] pairs for up to 8 drawn enemies.
+enemy_draw_xy_cache:: .ds 16
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
 .globl enemy_hidden_mask
@@ -124,8 +126,6 @@ _rpo_do_draw:
 ;; Output: None
 ;;===============================================================================
 clean_moved_enemies_asm::
-	xor a
-	ld (enemy_masked_draw_mask) , a
 	call ensure_active_enemies_asm
 	ret z
 	ld  b , a
@@ -196,15 +196,7 @@ _cme_chk_flash:
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
-	jr z  , _cme_chk_snake
-	and #0xBF
-	jr nz , _cme_defer_masked
-	ld  a , 3(ix)
-	cp #ENEMY_OVERLORD
-	jr z  , _cme_chk_snake
-	cp #ENEMY_BURROWER
-	jr z  , _cme_chk_snake
-	cp #ENEMY_JUMPER
+	call nz , _check_floor_bit6_mask
 	jr nz , _cme_defer_masked
 _cme_chk_snake:
 	ld a  , 3(ix)
@@ -249,10 +241,7 @@ _cme_fast_draw:
 	call draw_sprite_at_asm
 	jr _next_clean_moved_e
 _cme_defer_masked:
-	ld b  , #0
-	ld hl , #ENEMY_BIT_MASKS
-	add hl , bc
-	ld a  , (hl)
+	call _get_enemy_bitmask_c
 	ld hl , #enemy_masked_draw_mask
 	or (hl)
 	ld (hl) , a
@@ -276,18 +265,17 @@ ret
 draw_all_enemies_asm::
 	ld hl , #dirty_groups
 	bit 2 , (hl)
-	jr nz , _dae_has_dirty
-	xor a
-	ld (_dae_draw_count) , a
-	ret
-_dae_has_dirty:
+	jr z  , _dae_early_clear
 	res 2 , (hl)
 	ld hl , #enemy_dirty_mask
 	ld a  , (hl)
 	ld (hl) , #0
 	or a
 	jr nz , _dae_has_mask
+_dae_early_clear:
+	xor a
 	ld (_dae_draw_count) , a
+	ld (enemy_masked_draw_mask) , a
 	ret
 _dae_has_mask:
 	ld (_dae_draw_mask) , a
@@ -295,18 +283,16 @@ _dae_do_draw:
 	xor a
 	ld (_dae_draw_count) , a
 	call ensure_active_enemies_asm
-	ret z
+	jp z  , _dae_done_clear
 	ld b  , a
 	ld hl , #active_enemy_list
 	ld de , #enemy_draw_order
-	ld iy , #enemy_draw_y_cache
+	ld iy , #enemy_draw_xy_cache
 _dae_collect:
 	ld c  , (hl)						;; C = active slot index (0..7)
 	push bc
 	push hl
-	ld b  , #0
-	ld hl , #ENEMY_BIT_MASKS
-	add hl , bc
+	call _get_enemy_bitmask_c
 	ld a  , (_dae_draw_mask)
 	and (hl)
 	jr z  , _dae_col_next
@@ -357,7 +343,7 @@ _dae_col_next:
 	ld b  , a
 _dae_sort_outer:
 	push bc
-	ld hl , #enemy_draw_y_cache
+	ld hl , #enemy_draw_xy_cache
 	ld de , #enemy_draw_order
 _dae_sort_inner:
 	ld a  , (hl)						;; A = y[i]
@@ -393,9 +379,11 @@ _dae_sort_done:
 	ld a  , (_dae_draw_count)
 	ld b  , a
 	ld hl , #enemy_draw_order
+	ld de , #enemy_draw_xy_cache
 _draw_sorted_enemies:
 	push bc
 	push hl
+	push de
 	ld c  , (hl)
 	call get_enemy_def_ptr_asm
 	push hl
@@ -408,6 +396,12 @@ _draw_sorted_enemies:
 	jr z , _draw_sorted_sprite_e
 	and #2
 	jr z , _draw_sorted_sprite_e
+	pop de
+	ld a  , #0xFF
+	ld (de) , a
+	inc de
+	inc de
+	push de
 	call get_enemy_position
 	call clean_last_position_entity
 	jr _next_sorted_draw_e
@@ -415,27 +409,26 @@ _draw_sorted_sprite_e:
 	call get_enemy_position
 	push hl
 	pop iy
+	pop de
+	ld a  , 0(iy)
+	ld (de) , a
+	inc de
+	ld a  , 3(iy)
+	ld (de) , a
+	inc de
+	push de
 	ld a  , (enemy_masked_draw_mask)
 	or a
 	jr z  , _dse_fallback_chk
-	ld b  , #0
-	ld de , #ENEMY_BIT_MASKS
-	ex de , hl
-	add hl , bc
-	and (hl)
+	ld e  , a
+	call _get_enemy_bitmask_c
+	and e
 	jr nz , _use_masked_e
-	ex de , hl
+	push iy
+	pop hl
 _dse_fallback_chk:
 	call check_floor_decor_overlap_asm
-	jr z  , _dse_chk_snake
-	and #0xBF
-	jr nz , _use_masked_e
-	ld a  , 3(ix)
-	cp #ENEMY_OVERLORD
-	jr z  , _dse_chk_snake
-	cp #ENEMY_BURROWER
-	jr z  , _dse_chk_snake
-	cp #ENEMY_JUMPER
+	call nz , _check_floor_bit6_mask
 	jr nz , _use_masked_e
 _dse_chk_snake:
 	ld a  , 3(ix)
@@ -447,23 +440,14 @@ _dse_chk_snake:
 	or a
 	jr nz , _use_masked_e
 _dse_fast_draw:
-	ld c  , 0(iy)
-	ld b  , 3(iy)
-	ld e  , 1(iy)
-	ld d  , 4(iy)
-	ld h  , 1(ix)
-	ld l  , 2(ix)
+	call _dse_load_regs
 	call draw_sprite_at_asm
 	jr _next_sorted_draw_e
 _use_masked_e:
-	ld c  , 0(iy)
-	ld b  , 3(iy)
-	ld e  , 1(iy)
-	ld d  , 4(iy)
-	ld h  , 1(ix)
-	ld l  , 2(ix)
+	call _dse_load_regs
 	call draw_sprite_masked_at_asm
 _next_sorted_draw_e:
+	pop de
 	pop hl
 	inc hl
 	pop bc
@@ -472,6 +456,33 @@ _next_sorted_draw_e:
 _dae_done_clear:
 	xor a
 	ld (enemy_masked_draw_mask) , a
+ret
+
+_dse_load_regs:
+	ld c  , 0(iy)
+	ld b  , 3(iy)
+	ld e  , 1(iy)
+	ld d  , 4(iy)
+	ld h  , 1(ix)
+	ld l  , 2(ix)
+ret
+
+_get_enemy_bitmask_c:
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld a  , (hl)
+ret
+
+_check_floor_bit6_mask:
+	and #0xBF
+	ret nz
+	ld a  , 3(ix)
+	cp #ENEMY_OVERLORD
+	ret z
+	cp #ENEMY_BURROWER
+	ret z
+	cp #ENEMY_JUMPER
 ret
 
 ;;===============================================================================
@@ -705,10 +716,7 @@ _mark_enemy_c_dirty:
 	push af
 	push bc
 	push hl
-	ld b  , #0
-	ld hl , #ENEMY_BIT_MASKS
-	add hl , bc
-	ld a  , (hl)
+	call _get_enemy_bitmask_c
 	ld hl , #enemy_dirty_mask
 	or (hl)
 	ld (hl) , a
@@ -765,10 +773,8 @@ _medf_loop:
 	ld c  , (hl)					;; C = active slot index (0..7)
 	push hl
 	push bc
-	ld b  , #0
-	ld hl , #ENEMY_BIT_MASKS
-	add hl , bc
-	ld e  , (hl)					;; E = slot bitmask
+	call _get_enemy_bitmask_c
+	ld e  , a					;; E = slot bitmask
 	ld a  , (enemy_dirty_mask)
 	and e
 	jr nz , _medf_next				;; already dirty (e.g. moving Snake segments)
@@ -779,6 +785,10 @@ _medf_loop:
 	call check_floor_decor_overlap_asm
 	and d
 	jr z  , _medf_next
+	ld hl , #enemy_masked_draw_mask
+	ld a  , (hl)
+	or e
+	ld (hl) , a
 	call _mark_enemy_c_dirty
 _medf_next:
 	pop bc

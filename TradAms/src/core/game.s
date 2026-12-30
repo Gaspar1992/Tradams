@@ -72,7 +72,6 @@
 .globl draw_enemy_hazards_asm
 .globl reset_enemy_hazards_asm
 .globl update_player_mines_asm
-.globl draw_player_mines_asm
 .globl draw_front_mines_asm
 .globl mark_all_mines_dirty_asm
 .globl reset_player_mines_asm
@@ -722,7 +721,6 @@ _cgb_no_pause:
     call draw_special_room_asm
     call draw_objects_asm
     call draw_enemy_hazards_asm
-    call draw_player_mines_asm
     ;; PASS 3: Clean & immediately redraw enemies (tight erase->draw gap)
     call clean_moved_enemies_asm
     call redraw_room_floor_art_asm
@@ -913,7 +911,6 @@ pause_restore_room_asm::
     call draw_objects_asm
     call mark_all_mines_dirty_asm
     call draw_enemy_hazards_asm
-    call draw_player_mines_asm
     call draw_all_enemies_asm
     call draw_front_mines_asm
     call draw_player_asm
