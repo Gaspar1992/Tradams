@@ -166,7 +166,7 @@ glitch_return_dir::   .db #0
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
 .globl cpct_drawSolidBox_asm
-.globl cpct_zx7b_decrunch_s_asm
+.globl zx7b_decrunch_preserve_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl collision_entities_asm
 
@@ -386,21 +386,13 @@ init_doors_sprites_asm::
 	ld a  , (doors_sprites_ready)
 	or a
 	jr nz , _ids_done
-	push bc
-	push de
-	push hl
-	push ix
-	push iy
-	ld a  , #1
+	inc a
 	ld (doors_sprites_ready) , a
+	push hl
+	push de
 	ld hl , #DOOR_PACK_ZX7B_END
 	ld de , #0xAD7F
-	call cpct_zx7b_decrunch_s_asm
-	pop iy
-	pop ix
-	pop hl
-	pop de
-	pop bc
+	jp zx7b_decrunch_preserve_asm
 _ids_done:
 	pop af
 ret

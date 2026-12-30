@@ -31,7 +31,7 @@ Tradams_Mole_2     == #0x9C80
 
 .area _DATA
 
-.globl cpct_zx7b_decrunch_s_asm
+.globl zx7b_decrunch_preserve_asm
 
 enemy_sprites_ready:: .db #0
 ENEMY_SPRITES_PACK_ZX7B::
@@ -101,21 +101,13 @@ init_enemy_sprites_asm::
 	ld a  , (enemy_sprites_ready)
 	or a
 	jr nz , _ies_done
-	push bc
-	push de
-	push hl
-	push ix
-	push iy
-	ld a  , #1
+	inc a
 	ld (enemy_sprites_ready) , a
+	push hl
+	push de
 	ld hl , #ENEMY_SPRITES_PACK_ZX7B_END
 	ld de , #0x9CA3
-	call cpct_zx7b_decrunch_s_asm
-	pop iy
-	pop ix
-	pop hl
-	pop de
-	pop bc
+	jp zx7b_decrunch_preserve_asm
 _ies_done:
 	pop af
 ret
