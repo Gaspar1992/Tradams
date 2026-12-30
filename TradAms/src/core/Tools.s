@@ -881,23 +881,33 @@ draw_solid_box_at_asm::
     jp z  , _dsb_w1
     cp #2
     jp z  , _dsb_w2
-    cp #65
-    jp nc , _dsb_wide
-    ld a  , #128
-    sub c
-    sub c                       ;; A = (64 - width) * 2 (0..126)
+    dec a                       ;; A = width - 1 (2..254)
+    ld d  , #0xFF
+_dsb_div40:
+    inc d
+    sub #40
+    jr nc , _dsb_div40
+    cpl                         ;; A = 39 - ((width - 1) % 40) in [0..39]
+    add a                       ;; A = (40 - first_chunk_len) * 2 in [0..78]
     ld (_dsb_jr_off) , a
+    ld a  , d
+    ld (_dsb_chunks + 1) , a    ;; chunks = (width - 1) / 40
     ld c  , e                   ;; C = color
     ld d  , h                   ;; DE = HL (row start)
     ld e  , l
 _dsb_row:
-    .db #0x18                   ;; jr +rel8 (skips 64 - width pairs)
+_dsb_chunks:
+    ld a  , #0                  ;; SMC: remaining full 40-byte chunks after first pass
+    .db #0x18                   ;; jr +rel8 (skips 40 - first_chunk_len pairs)
 _dsb_jr_off:
     .db #0x00
-    .rept 64
+_dsb_chunk40:
+    .rept 40
     ld (hl) , c
     inc hl
     .endm
+    dec a
+    jp p  , _dsb_chunk40
     dec b
     ret z
     ld a  , d
@@ -948,29 +958,6 @@ _dsb_w2:
     adc #0xC0
     ld h  , a
     jr _dsb_w2
-_dsb_wide:
-    push bc
-    ld b  , c
-    push hl
-_dsbw_col:
-    ld (hl) , e
-    inc hl
-    djnz _dsbw_col
-    pop hl
-    pop bc
-    dec b
-    ret z
-    ld a  , h
-    add #0x08
-    ld h  , a
-    jr nc , _dsb_wide
-    ld a  , l
-    add #0x50
-    ld l  , a
-    ld a  , h
-    adc #0xC0
-    ld h  , a
-    jr _dsb_wide
 
 ;; ============================================================================
 ;; draw_sprite_at_asm
