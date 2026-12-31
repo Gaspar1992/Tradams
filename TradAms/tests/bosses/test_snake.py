@@ -488,6 +488,54 @@ def test_snake_body_mine_hits_play_hit_and_kill_sfx(vm: TradAmsVM) -> None:
     assert vm.read_u8(base) == 0
 
 
+def test_mine_explode_skips_killed_snake_tail_and_compacts_active_list(vm: TradAmsVM) -> None:
+    """Verify mine_explode_damage_asm skips slots killed mid-blast and rebuilds active_enemy_list on exit."""
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("set_snake_boss_asm")
+
+    # Initial Lv 3 Snake: slots 1..5 at X=30, 24, 18, 12, 6 (Y=92), each with HP=12 (snake_total_hp=60).
+    # Mine at (12, 92) overlaps slots 3 (X=18), 4 (X=12), and 5 (X=6):
+    # - Slot 3 deals 8 dmg to tail slot 5 (12 -> 4 HP)
+    # - Slot 4 deals 8 dmg to tail slot 5 (4 -> 0 HP, kills slot 5, promotes slot 4 to tail, sets dirty)
+    # - Slot 5 is now inactive and must be skipped (0 phantom dmg to slot 4)
+    base = vm.addr("all_defined_enemies")
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 60
+    assert vm.read_u8(_enemy_skills_addr(vm, 4) + 2) == 12
+    assert vm.read_u8(_enemy_skills_addr(vm, 5) + 2) == 12
+
+    mine_ent = 0x9600
+    vm.write_entity(mine_ent, x=12, w=4, y=92, h=12)
+    vm.call("mine_explode_damage_asm", iy=mine_ent)
+
+    assert vm.read_u8(base + 5 * 5) == 0
+    assert vm.read_u8(_enemy_skills_addr(vm, 5) + 2) == 0
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 4
+    assert vm.read_u8(_enemy_skills_addr(vm, 4) + 2) == 12
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 48
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 5
+    assert list(vm.read_bytes(vm.addr("active_enemy_list"), 5)) == [0, 1, 2, 3, 4]
+
+    # Edge case: killing the final body segment (slot 1) also deactivates head (slot 0) and clears active_enemy_count.
+    for slot in range(2, 5):
+        vm.write_u8(base + slot * 5, 0)
+    vm.write_u8(vm.addr("snake_tail_slot"), 1)
+    vm.write_u8(_enemy_skills_addr(vm, 1) + 2, 4)
+    vm.write_u8(vm.addr("snake_total_hp"), 4)
+    vm.call("rebuild_active_enemies_asm")
+
+    vm.write_entity(mine_ent, x=30, w=4, y=92, h=12)
+    vm.call("mine_explode_damage_asm", iy=mine_ent)
+
+    assert vm.read_u8(vm.addr("snake_tail_slot")) == 0
+    assert vm.read_u8(base + 0 * 5) == 0
+    assert vm.read_u8(base + 1 * 5) == 0
+    assert vm.read_u8(vm.addr("snake_total_hp")) == 0
+    assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
+    assert vm.read_u8(vm.addr("active_enemy_count")) == 0
+
+
 def test_snake_interior_erasure_vram_integrity_over_400_frames(vm: TradAmsVM) -> None:
     """Verify interior Snake body VRAM-only erasure leaves zero ghost pixels and keeps player & mine sprites intact over 400 frames."""
     vm.call("init_mask_lut_asm")

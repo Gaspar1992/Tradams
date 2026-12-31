@@ -738,6 +738,9 @@ _mine_dmg_loop:
 	push bc
 	push hl
 	call get_enemy_def_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _mine_dmg_next
 	call _is_burrower_intangible
 	jr nz , _mine_dmg_next
 	call _is_boss_armored
@@ -796,7 +799,7 @@ _mine_dmg_next:
 	pop bc
 	inc hl
 	djnz _mine_dmg_loop
-	ret
+	jp ensure_active_enemies_asm
 
 ;; Applies A damage to enemy slot C (clamped to 0), sets 10-tick hit-flash, and marks timers.
 _apply_enemy_damage_a:
