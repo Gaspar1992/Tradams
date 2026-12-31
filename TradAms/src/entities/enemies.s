@@ -59,6 +59,7 @@ MOLE_HEIGHT = #12
 .globl mole_state_machine
 .globl check_obstacle_collision_asm
 .globl get_indexed_ptr_asm
+.globl get_level_tier_asm
 
 .globl cpct_getRandom_lcg_u8_asm
 .globl player_position
@@ -617,44 +618,13 @@ _geds_ext:
 	ld hl , #enemy_skills_ext
 	jp get_indexed_ptr_asm
 ;;===============================================================================
-;; _GET_ENEMY_TIER
-;; Maps actual_level to progression tier 0..4:
-;;   1-2 -> 0, 3-4 -> 1, 5-8 -> 2, 9-12 -> 3, 13+ -> 4
-;; Output: A = tier (0..4). Preserves: BC, DE, HL, IX, IY
-;;===============================================================================
-_get_enemy_tier:
-	ld a  , (actual_level)
-	cp #3
-	jr c  , _get_t0
-	cp #5
-	jr c  , _get_t1
-	cp #9
-	jr c  , _get_t2
-	cp #13
-	jr c  , _get_t3
-	ld a  , #4
-	ret
-_get_t0:
-	xor a
-	ret
-_get_t1:
-	ld a  , #1
-	ret
-_get_t2:
-	ld a  , #2
-	ret
-_get_t3:
-	ld a  , #3
-	ret
-
-;;===============================================================================
 ;; _PICK_TIER_COMMON_ENEMY
 ;; Selects a random common enemy archetype from the active tier's 8-byte pool.
 ;; Output: A = enemy type ID. Preserves: BC, DE, IX, IY
 ;;===============================================================================
 _pick_tier_common_enemy:
 	push bc
-	call _get_enemy_tier
+	call get_level_tier_asm
 	add a
 	add a
 	add a								;; A = tier * 8 (0..32)
@@ -711,7 +681,7 @@ _setting_enemy_skills:
 	cp #12
 	jr nc , _ses_done
 _ses_common:
-	call _get_enemy_tier				;; A = tier (0..4)
+	call get_level_tier_asm				;; A = tier (0..4)
 	or a
 	jr z  , _ses_done					;; Tier 0 keeps base stats
 	ld e  , a							;; E = tier (1..4)

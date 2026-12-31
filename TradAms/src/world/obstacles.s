@@ -26,6 +26,7 @@ MAX_ROOM_OBSTACLES = 8
 .globl actual_room
 .globl actual_level
 .globl simple_loop_inc_hl
+.globl get_level_tier_asm
 .globl clean_last_position_entity
 .globl draw_sprite_at_asm
 .globl clean_last_position_vram_only_asm
@@ -188,30 +189,7 @@ setup_room_obstacles::
 	cp #SURVIVE_ROOM
 	ret nz
 _obs_room_allowed:
-	ld a  , (actual_level)
-	cp #3
-	jr c  , _obs_t0
-	cp #5
-	jr c  , _obs_t1
-	cp #9
-	jr c  , _obs_t2
-	cp #13
-	jr c  , _obs_t3
-	ld b  , #4
-	jr _obs_tier_ok
-_obs_t0:
-	ld b  , #0
-	jr _obs_tier_ok
-_obs_t1:
-	ld b  , #1
-	jr _obs_tier_ok
-_obs_t2:
-	ld b  , #2
-	jr _obs_tier_ok
-_obs_t3:
-	ld b  , #3
-_obs_tier_ok:
-	ld a  , b
+	call get_level_tier_asm
 	ld (active_room_tier) , a
 	add a
 	add a
