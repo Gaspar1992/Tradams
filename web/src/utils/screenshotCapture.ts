@@ -1,3 +1,9 @@
+import {
+  patchControllerRender,
+  type ControllerRenderHook,
+  type RenderableController,
+} from './controllerRenderHook.ts';
+
 export interface ScreenshotCanvas2DContextLike {
   drawImage: (image: unknown, dx: number, dy: number) => void;
 }
@@ -10,9 +16,7 @@ export interface ScreenshotCanvasLike {
   toDataURL?: (type?: string, quality?: number) => string;
 }
 
-export interface ScreenshotControllerLike {
-  render?: (...args: unknown[]) => unknown;
-}
+export type ScreenshotControllerLike = RenderableController;
 
 export interface ScreenshotClipboardLike {
   write?: (items: unknown[]) => Promise<void>;
@@ -344,9 +348,7 @@ export async function captureWebGLScreenshot(
     let settled = false;
     let captureStarted = false;
     let fallbackTimerId: ReturnType<typeof setTimeout> | number | null = null;
-    let hadOwnRender = false;
-    let savedRender: ((...args: unknown[]) => unknown) | null = null;
-    let wrappedRender: ((...args: unknown[]) => unknown) | null = null;
+    let renderHook: ControllerRenderHook | null = null;
 
     const finish = (
       result: { blob: Blob | null; dataUrl: string | null; method: 'toBlob' | 'toDataURL' } | null,
@@ -363,20 +365,10 @@ export async function captureWebGLScreenshot(
       }
     };
 
-    const restoreRender = () => {
-      if (controller && wrappedRender && controller.render === wrappedRender) {
-        if (hadOwnRender && savedRender) {
-          controller.render = savedRender;
-        } else {
-          delete controller.render;
-        }
-      }
-      wrappedRender = null;
-    };
-
     const cleanupHooks = () => {
       clearFallbackTimer();
-      restoreRender();
+      renderHook?.restore();
+      renderHook = null;
       if (signal) {
         signal.removeEventListener('abort', onAbort);
       }
@@ -410,30 +402,22 @@ export async function captureWebGLScreenshot(
       });
     };
 
-    if (controller && typeof controller.render === 'function') {
-      hadOwnRender = Object.prototype.hasOwnProperty.call(controller, 'render');
-      const originalRender = controller.render;
-      savedRender = originalRender;
-      wrappedRender = function (this: unknown, ...args: unknown[]) {
-        let result: unknown;
-        try {
-          result = originalRender.apply(this, args);
-        } finally {
-          cleanupHooks();
-          if (!captureStarted) {
-            captureStarted = true;
-            if (signal?.aborted) {
-              finish(null);
-            } else {
-              // Synchronously initiate canvas export before returning to the browser compositor.
-              startExport();
-            }
+    renderHook = patchControllerRender(controller, {
+      onFinally: () => {
+        cleanupHooks();
+        if (!captureStarted) {
+          captureStarted = true;
+          if (signal?.aborted) {
+            finish(null);
+          } else {
+            // Synchronously initiate canvas export before returning to the browser compositor.
+            startExport();
           }
         }
-        return result;
-      };
-      controller.render = wrappedRender;
+      },
+    });
 
+    if (renderHook) {
       const timeoutMs = Math.max(0, renderFallbackTimeoutMs);
       fallbackTimerId = setTimeoutImpl(() => {
         fallbackTimerId = null;
