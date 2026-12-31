@@ -933,7 +933,7 @@ def _run_pause_script(vm: TradAmsVM, key_schedule: dict[int, list[int]]) -> tupl
     return vm.cpu.a, vsync_ticks
 
 
-def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> None:
+def test_pause_bucle_resume_cancel_confirm_and_mute_toggle() -> None:
     """Verify pause_bucle handles P/ESC resume, R/X confirmation, N/ESC cancel, and M mute toggle."""
     KEY_P = 0x0803
     KEY_ESC = 0x0408
@@ -1006,7 +1006,7 @@ def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> Non
     assert vm5.read_box_nonzero_count(30, 12, 20, 6) > 0
 
 
-def test_main_menu_ignores_key_m_until_another_key_or_joy0_fire_starts(vm: TradAmsVM) -> None:
+def test_main_menu_ignores_key_m_until_another_key_or_joy0_fire_starts() -> None:
     """Verify main_menu filters Key_M (0x4004) in menu_bucle until another key or Joy0 fire starts."""
     KEY_M = 0x4004
     KEY_SPACE = 0x8005
@@ -1506,7 +1506,7 @@ def test_pause_restart_prepare_updates_run_seed_and_reseeds_xsp40(vm: TradAmsVM)
     assert vm2.read_bytes(vm2.addr("run_boss_pool"), 12) == boss_pool_after_restart
 
 
-def test_main_menu_honors_seed_locked_clears_lock_and_seeds_xsp40(vm: TradAmsVM) -> None:
+def test_main_menu_honors_seed_locked_clears_lock_and_seeds_xsp40() -> None:
     """Verify main_menu skips SEED randomization when seed_locked=1, clears lock, and seeds xsp40."""
     def run_main_menu(wait_frames: int, locked_code: list[int] | None) -> tuple[int, int, int, bytes]:
         m = TradAmsVM()
