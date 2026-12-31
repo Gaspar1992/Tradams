@@ -162,31 +162,23 @@ redraw_room_floor_art_asm::
 	or a
 	ret z
 	ld (hl) , #0
-	;; Suppress center-emblem (bit 6) heals while a 12x48 boss is active and visible
-	bit 6 , a
-	jr z  , _rrfa_mask_ok
+	;; Suppress all floor-decor heals (bits 0..6) while a 12x48 boss is active and visible
 	ld c  , a
 	ld a  , (all_defined_enemies)
 	or a
 	jr z  , _rrfa_restore_c
 	ld a  , (all_defined_enemies + 3)
 	cp #ENEMY_OVERLORD
-	jr z  , _rrfa_suppress_emblem
+	ret z
 	cp #ENEMY_JUMPER
-	jr z  , _rrfa_suppress_emblem
+	ret z
 	cp #ENEMY_BURROWER
 	jr nz , _rrfa_restore_c
 	ld a  , (burrower_hidden)
 	or a
-	jr nz , _rrfa_restore_c
-_rrfa_suppress_emblem:
-	ld a  , c
-	and #0xBF
 	ret z
-	jr _rrfa_mask_ok
 _rrfa_restore_c:
 	ld a  , c
-_rrfa_mask_ok:
 	ld (floor_heal_cur) , a
 	ld hl , #dirty_groups
 	set 0 , (hl)

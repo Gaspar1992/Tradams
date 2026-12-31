@@ -614,6 +614,60 @@ def test_perf_overlord_patrol_suppresses_center_emblem_redraws(vm: TradAmsVM) ->
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
 
 
+def test_perf_overlord_bit4_trace_patrol_and_boss_floor_heal_suppression(vm: TradAmsVM) -> None:
+    """Verify Overlord at X=50, Y=76 (bit-4 trace) and Burrower/Jumper over corners/traces stay on fast draw with <150T heal exit."""
+    init_playfield(vm, level=16, room_type=9)
+    vm.clear_playfield_vram()
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
+
+    # Move Overlord 1 step onto bit-4 right horizontal trace (X=49 -> X=50, Y=76)
+    vm.call("get_enemy_position", bc=0)
+    pos_addr = vm.cpu.hl
+    vm.write_entity(pos_addr, x=50, w=12, y=76, h=48, lx=49, ly=76)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    t_move = vm.call("clean_moved_enemies_asm")
+    assert t_move < 28_000, f"Overlord clean_moved_enemies_asm at X=50, Y=76 took {t_move:,}T"
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    t_floor = vm.call("redraw_room_floor_art_asm")
+    assert t_floor < 150, f"Overlord bit-4 floor heal was not suppressed: {t_floor}T"
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+    assert vm.call("draw_all_enemies_asm") < 200
+
+    # Direct draw_all_enemies_asm over bit-4 trace stays unmasked (< 20,000T vs ~36,000T masked)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_draw = vm.call("draw_all_enemies_asm")
+    assert t_draw < 20_000, f"Overlord draw_all_enemies_asm at X=50, Y=76 took {t_draw:,}T"
+
+    # Burrower over top-left corner (bit 0) and Jumper over top vertical trace (bit 5)
+    for boss_setup, (x, y, lx) in (
+        ("set_burrower_boss_asm", (6, 44, 7)),
+        ("set_jumper_boss_asm", (34, 46, 35)),
+    ):
+        vm.call("reset_enemies_room_asm")
+        vm.call(boss_setup)
+        vm.call("get_enemy_position", bc=0)
+        vm.write_entity(vm.cpu.hl, x=x, w=12, y=y, h=48, lx=lx, ly=y)
+        vm.write_u8(vm.addr("floor_heal_needed"), 0)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        t_boss_move = vm.call("clean_moved_enemies_asm")
+        assert t_boss_move < 28_000, f"{boss_setup} clean_moved_enemies_asm took {t_boss_move:,}T"
+        assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+        vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+        t_boss_floor = vm.call("redraw_room_floor_art_asm")
+        assert t_boss_floor < 150, f"{boss_setup} redraw_room_floor_art_asm took {t_boss_floor}T"
+        assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+        assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+        assert vm.call("draw_all_enemies_asm") < 200
+
+
 def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None:
     """Verify draw_all_enemies_asm sorts by cached Y (Snake Head=255 last) and clears _dae_draw_count when clean."""
     init_playfield(vm, level=15, room_type=9)
