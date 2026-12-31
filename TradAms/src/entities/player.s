@@ -15,11 +15,6 @@
 
 .area _DATA
 
-player_dash_timer::  .db #0
-player_dash_cd::     .db #0
-player_dash_dir::    .db #0
-player_clean_dirty:: .db #0
-
 ;;===============================================================================
 ;; DEFINED CONSTANTS
 ;;===============================================================================
@@ -110,6 +105,10 @@ player_damage_cooldown:: .db #0
 player_shot_flags:: .db #0
 ;; Last fatal/non-fatal damage source ID (0=none, 1..12=enemy_type+1, 13=BULLET, 14=MINE, 15=SPIKES)
 last_damage_source:: .db #0
+player_dash_timer::  .db #0
+player_dash_cd::     .db #0
+player_dash_dir::    .db #0
+player_clean_dirty:: .db #0
 
 SHOT_PIERCE    = #0x01
 SHOT_PARABOLIC = #0x02
@@ -133,7 +132,13 @@ SHOT_BOUNCE    = #0x04
 .globl check_sprite_draw
 .globl simple_loop_inc_hl
 .globl clean_last_position_entity
+.globl draw_sprite_at_asm
 .globl draw_sprite_masked_at_asm
+.globl check_floor_decor_overlap_asm
+.globl check_player_enemy_overlap_asm
+.globl _test_entity_aabb_overlap
+.globl _ovl_ly
+.globl _ovl_ent_lx2
 .globl update_entity_position
 .globl frame_redraw_dirty
 .globl player_dirty_after
@@ -151,10 +156,21 @@ SHOT_BOUNCE    = #0x04
 .globl aim_action
 .globl shop_hover_slot
 .globl trigger_border_flash_asm
-
-.globl number_of_bag_parameters
-.globl number_of_position_parameters
-.globl number_of_skill_parameters
+.globl sr_mode
+.globl room_spikes_count
+.globl blast_fx_timer
+.globl set_stairs
+.globl exit_position
+.globl active_objects_count
+.globl all_objects
+.globl all_position_objects
+.globl enemy_hazards_active
+.globl enemy_hazards
+.globl player_mines_active
+.globl player_mines
+.globl active_attack_count
+.globl all_attacks
+.globl all_attack_position
 
 .area _CODE 
 
@@ -167,49 +183,24 @@ SHOT_BOUNCE    = #0x04
 ;;===============================================================================
 initialize_player_asm::
 	call init_mask_lut_asm
-	ld ix , #player_ini_skills
-	ld iy , #player_skills
-	ld hl , #number_of_skill_parameters
-	ld  b , (hl)
-_first_init_loop:
-	ld a , (ix)
-	ld (iy) , a 
-	inc ix 
-	inc iy
-	djnz _first_init_loop
+	ld hl , #player_ini_skills
+	ld de , #player_skills
+	ld bc , #8
+	ldir
 	call reset_player_position_asm
-	ld ix , #player_ini_bag
-	ld iy , #player_bag
-	ld hl , #number_of_bag_parameters
-	ld  b , (hl)
-_third_init_loop:
-	ld a , (ix)
-	ld (iy) , a 
-	inc ix 
-	inc iy
-	djnz _third_init_loop
+	ld hl , #player_ini_bag
+	ld de , #player_bag
+	ld c  , #3
+	ldir
 	xor a
 	ld hl , #player_cooldown
+	ld b  , #9
+_ip_zero_state:
 	ld (hl) , a
-	ld hl , #player_mine_cooldown
-	ld (hl) , a
-	ld hl , #player_damage_cooldown
-	ld (hl) , a
-	ld hl , #player_shot_flags
-	ld (hl) , a
-	ld hl , #last_damage_source
-	ld (hl) , a
-	ld hl , #player_dash_timer
-	ld (hl) , a
-	ld hl , #player_dash_cd
-	ld (hl) , a
-	ld hl , #player_dash_dir
-	ld (hl) , a
-	ld hl , #actual_action
-	ld (hl) , a
-	ld hl , #aim_action
-	ld (hl) , a
-	ld (player_clean_dirty) , a
+	inc hl
+	djnz _ip_zero_state
+	ld (actual_action) , a
+	ld (aim_action) , a
 	jp init_run_boss_pool_asm
 
 ;;===============================================================================
@@ -229,16 +220,10 @@ ret
 ;; Output: None
 ;;===============================================================================
 reset_player_position_asm::
-	ld ix , #player_ini_position
-	ld iy , #player_position
-	ld hl , #number_of_position_parameters
-	ld  b , (hl)
-_second_init_loop:
-	ld a , (ix)
-	ld (iy) , a 
-	inc ix 
-	inc iy
-	djnz _second_init_loop
+	ld hl , #player_ini_position
+	ld de , #player_position
+	ld bc , #6
+	ldir
 ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ADD_SKILLS_VALUES_ASM
@@ -249,77 +234,38 @@ ret
 ;; Output: None
 ;;===============================================================================
 player_add_skills_values_asm::
-	ld d  , a 							;; D = A 
-	ld hl , #player_skills				;; Pointer to Player Skills
-	call simple_loop_inc_hl				;; Loop HL
-	push hl 							;; Save HL
-	pop  ix 							;; Recover HL into IX
-	ld a  , d 							;; A = D
-	ld hl , #player_limit_skills		;; Pointer to Player Limit Skills
-	call simple_loop_inc_hl				;; Simple Loop
-	push hl 							;; Save HL
-	pop iy 								;; Recover HL into IY
-	ld a , d
+	ld d  , a 							;; D = skill index
+	ld hl , #player_limit_skills
+	call simple_loop_inc_hl
+	ld b  , (hl)						;; B = max skill limit
+	ld a  , d
+	ld hl , #player_skills
+	call simple_loop_inc_hl				;; HL = &player_skills[D]
+	ld a  , d
 	cp #2
 	jr nz , _non_life_skill
-	ld a , e
+	bit 7 , e
+	jr nz , _life_apply					;; Damage: clamp to [0, max_life]
+	ld a  , (hl)
 	or a
-	jp m , _life_damage
-_life_heal:
-	ld a , (ix)
-	or a
-	ret z
-	add e
-	jr c , _life_clamp_max
-	cp 1(ix)
-	jr c , _life_store
-_life_clamp_max:
-	ld a , 1(ix)
-_life_store:
-	ld (ix) , a
-	ld hl , #hud_changes
-	inc (hl)
-	ld a  , #1
-	ld (hud_dirty_mask) , a
-	ret
-_life_damage:
-	ld a , (ix)
-	add e
-	jr c , _life_store
-	xor a
-	jr _life_store
+	ret z								;; Dead player cannot be healed
+_life_apply:
+	inc hl
+	ld b  , (hl)						;; B = max_life (player_skills[3])
+	dec hl
+	call _clamp_add_hl_0
+	jr _mark_hud_life
 _non_life_skill:
-	bit 7 , e							;; Negative delta (e.g. fire_rate reduction)?
-	jr z  , _nls_pos
-	ld a  , (ix)
-	add e
-	jr nc , _nls_neg_floor				;; Carry=0 means unsigned borrow (underflow)
-	cp #2
-	jr nc , _nls_store
-_nls_neg_floor:
-	ld a  , #2
-	jr _nls_store
-_nls_pos:
-	ld a , (ix)							;; A = IX
-	add e 								;; A = A + E
-	jr c  , _limit_skill_exceeded
-	cp (iy)								;; Compare With Limit Skills
-	jr c  , _nls_store
-_limit_skill_exceeded:
-	ld a , (iy)							;; A = Limit Skill
-_nls_store:
-	ld (ix) , a 						;; IX = New Skill Value
+	ld c  , #2
+	call _clamp_add_hl
 	ld hl , #hud_changes + 4
-	inc (hl)
-	ld a  , #1
-	ld (hud_dirty_mask) , a
-	ld a , d 							;; A = Position
-_extend_life_skill:
+	ld a  , d
 	cp #3								;; Check Max Life
-	ret nz								;; Return if Not Change Mx Life
-	ld hl , #hud_changes				;; Hud Changes
-	inc (hl)							;; Increment HL
-ret
+	jr nz , _mark_hud_dirty_hl
+	inc (hl)
+_mark_hud_life:
+	ld hl , #hud_changes
+	jr _mark_hud_dirty_hl
 ;;===============================================================================
 ;; FUNCTION PLAYER_ADD_CONSUMABLES_VALUES_ASM
 ;; Adds signed delta E to player_bag[A], clamping to player_limit_bag[A], and
@@ -328,42 +274,47 @@ ret
 ;; Output: None
 ;;===============================================================================
 player_add_consumables_values_asm::
-	ld d  , a 							;; D = A 
-	ld hl , #player_bag					;; Pointer to Player Bag
-	call simple_loop_inc_hl				;; Loop HL
-	push hl 							;; Save HL
-	pop  ix 							;; Recover HL into IX
-	ld a  , d 							;; A = D
-	ld hl , #player_limit_bag			;; Pointer to Player Limit Bag
-	call simple_loop_inc_hl				;; Simple Loop
-	push hl 							;; Save HL
-	pop iy 								;; Recover HL into IY
-	ld hl , #hud_changes				;; HL = Hud Changes
-	ld a , d 							;; A = D
-	inc a 								;; Increment A
-	call simple_loop_inc_hl				;; Simple Loop
-	inc (hl)							;; Increment HL
+	ld d  , a 							;; D = bag index
+	ld hl , #player_limit_bag
+	call simple_loop_inc_hl
+	ld b  , (hl)						;; B = max bag limit
+	ld a  , d
+	ld hl , #player_bag
+	call simple_loop_inc_hl				;; HL = &player_bag[D]
+	call _clamp_add_hl_0
+	ld hl , #hud_changes + 1
+	ld a  , d
+	call simple_loop_inc_hl
+_mark_hud_dirty_hl:
+	inc (hl)
 	ld a  , #1
 	ld (hud_dirty_mask) , a
-	bit 7 , e							;; Negative delta?
-	jr z  , _consumable_pos
-	ld a  , (ix)						;; A = IX
-	add e								;; A = A + E
-	jr nc , _consumable_floor			;; Carry=0 means unsigned borrow (underflow)
-	jr _consumable_store
-_consumable_floor:
-	xor a								;; Clamp to 0
-	jr _consumable_store
-_consumable_pos:
-	ld a , (ix)							;; A = IX
-	add e 								;; A = A + E
-	jr c  , _consumable_clamp_max		;; Unsigned overflow (>255)
-	cp (iy)								;; Compare With Limit Bag
-	jr c  , _consumable_store
-_consumable_clamp_max:
-	ld a , (iy)							;; A = Limit Bag
-_consumable_store:
-	ld (ix) , a 						;; IX = New Consumable Value
+	ret
+
+;; Shared signed-delta clamp helper:
+;; Input:  HL = &value, E = signed delta, B = max_limit, C = min_floor
+;; Output: (HL) updated; preserves B, C, D, E, HL
+_clamp_add_hl_0:
+	ld c  , #0
+_clamp_add_hl:
+	ld a  , (hl)
+	add e
+	bit 7 , e
+	jr z  , _cah_pos
+	jr nc , _cah_floor
+	cp c
+	jr nc , _cah_store
+_cah_floor:
+	ld a  , c
+	jr _cah_store
+_cah_pos:
+	jr c  , _cah_max
+	cp b
+	jr c  , _cah_store
+_cah_max:
+	ld a  , b
+_cah_store:
+	ld (hl) , a
 	ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_UPDATE_ASM
@@ -376,18 +327,15 @@ player_update_asm::
 	call cooldown_control
 	call damage_cooldown_control
 	ld hl , #player_dash_cd
-	ld a  , (hl)
-	or a
-	jr z  , _pu_chk_dash_btn
-	dec (hl)
+	call _dec_if_nz
 _pu_chk_dash_btn:
 	ld a  , (actual_action)
 	or a
 	jr z  , _pu_dash_ctrl
 	call update_player_vision
 	ld a  , (actual_action)
-	bit 7 , a
-	call nz , player_try_dash_asm
+	add a
+	call c  , player_try_dash_asm
 _pu_dash_ctrl:
 	call dash_control_asm
 	ld a  , (actual_action)		;; Action Bitmask (preserves CF)
@@ -427,19 +375,15 @@ ret
 ;; Output: None
 ;;===============================================================================
 apply_aim_direction:
-	ld b  , #0					;; 0 = Down
-	bit 0 , a
-	jr nz , _aad_apply
-	inc b						;; 1 = Up
-	bit 1 , a
-	jr nz , _aad_apply
-	inc b						;; 2 = Right
-	bit 2 , a
-	jr nz , _aad_apply
-	inc b						;; 3 = Left
+	ld b  , #3					;; Loop up to 3 shifts (0=Down, 1=Up, 2=Right, fallback 3=Left)
+_aad_loop:
+	rra
+	jr c  , _aad_apply
+	djnz _aad_loop
 _aad_apply:
-	ld hl , #player_vision
-	ld (hl) , b
+	ld a  , #3
+	sub b
+	ld (player_vision) , a
 	jp select_player_sprite
 
 ;;===============================================================================
@@ -456,16 +400,17 @@ player_try_dash_asm::
 	ret nz
 	ld a  , (actual_action)
 	call resolve_move_direction
-	ld (player_dash_dir) , a
-	ld a  , #4
-	ld (player_dash_timer) , a
-	ld a  , #35
-	ld (player_dash_cd) , a
-	ld a  , (player_damage_cooldown)
+	ld hl , #player_dash_timer
+	ld (hl) , #4
+	inc hl
+	ld (hl) , #35
+	inc hl
+	ld (hl) , a
+	ld hl , #player_damage_cooldown
+	ld a  , (hl)
 	cp #8
 	jr nc , _ptd_ifr_ok
-	ld a  , #8
-	ld (player_damage_cooldown) , a
+	ld (hl) , #8
 _ptd_ifr_ok:
 	ld a  , #1
 	ld (frame_redraw_dirty) , a
@@ -487,55 +432,34 @@ dash_control_asm::
 	or a
 	ret z
 	dec (hl)
-	ld b  , #0
-	ld c  , #0
+	ld bc , #0
 	ld hl , #player_skills
 	ld a  , (player_dash_dir)
-	or a
-	jr z  , _dc_down
-	cp #1
-	jr z  , _dc_up
+	ld e  , a
 	cp #2
-	jr z  , _dc_right
-	;; 3 = LEFT
-	ld a  , (hl)
-	add a
-	cp #7
-	jr c  , _dc_left_ok
-	ld a  , #6
-_dc_left_ok:
-	neg
-	ld b  , a
-	jr _dc_move
-_dc_right:
-	ld a  , (hl)
-	add a
-	cp #7
-	jr c  , _dc_right_ok
-	ld a  , #6
-_dc_right_ok:
-	ld b  , a
-	jr _dc_move
-_dc_down:
+	jr nc , _dc_horiz
 	inc hl
+	ld d  , #12
+	jr _dc_calc
+_dc_horiz:
+	ld d  , #6
+_dc_calc:
 	ld a  , (hl)
 	add a
-	cp #13
-	jr c  , _dc_down_ok
-	ld a  , #12
-_dc_down_ok:
+	cp d
+	jr c  , _dc_ok
+	ld a  , d
+_dc_ok:
+	bit 0 , e
+	jr z  , _dc_sign_ok
+	neg
+_dc_sign_ok:
+	bit 1 , e
+	jr nz , _dc_set_x
 	ld c  , a
 	jr _dc_move
-_dc_up:
-	inc hl
-	ld a  , (hl)
-	add a
-	cp #13
-	jr c  , _dc_up_ok
-	ld a  , #12
-_dc_up_ok:
-	neg
-	ld c  , a
+_dc_set_x:
+	ld b  , a
 _dc_move:
 	call _do_move_axes
 	ld a  , #1
@@ -548,18 +472,10 @@ _dc_move:
 ;; Output: None
 ;;===============================================================================
 cooldown_control::
-	ld hl , #player_cooldown		;; HL = Pointer to CoolDown
-	ld a , (hl)						;; A = CoolDown Value
-	or a 							;; Active Flags
-	jr z , _cc_mine					;; Skip if shot cooldown == 0
-	dec (hl)						;; Decrement shot CoolDown Value
-_cc_mine:
-	ld hl , #player_mine_cooldown	;; HL = Pointer to Mine CoolDown
-	ld a , (hl)						;; A = Mine CoolDown Value
-	or a 							;; Active Flags
-	ret z 							;; Return if mine cooldown == 0
-	dec (hl)						;; Decrement mine CoolDown Value
-ret
+	ld hl , #player_cooldown
+	call _dec_if_nz
+	ld hl , #player_mine_cooldown
+	jr _dec_if_nz
 ;;===============================================================================
 ;; FUNCTION DAMAGE_COOLDOWN_CONTROL
 ;; Decrements player_damage_cooldown by 1 if non-zero.
@@ -567,12 +483,13 @@ ret
 ;; Output: None
 ;;===============================================================================
 damage_cooldown_control::
-	ld hl , #player_damage_cooldown	;; HL = Pointer to CoolDown
-	ld a , (hl)						;; A = CoolDown Value
-	or a 							;; Active Flags
-	ret z 							;; Return if cooldown == 0
-	dec (hl)						;; Decrement CoolDown Value
-ret
+	ld hl , #player_damage_cooldown
+_dec_if_nz:
+	ld a  , (hl)
+	or a
+	ret z
+	dec (hl)
+	ret
 ;;===============================================================================
 ;; FUNCTION SELECT_PLAYER_SPRITE
 ;;===============================================================================
@@ -588,13 +505,10 @@ select_player_sprite:
 	add   a 				;; A = A + A
 	ld  hl , #player_sprites;; Pointer to Player Sprites
 	call simple_loop_inc_hl ;; HL = Player Sprite Position
-	ld   c , (hl)			;; First Part of Sprite
+	ld   e , (hl)			;; First Part of Sprite
 	inc hl 					;; Next Position
-	ld   b , (hl)			;; Second Part of Pointer
-	ld  hl , #actual_sprite ;; Pointer to Actual Sprite
-	ld  (hl) , c 			;; First Part of Pointer
-	inc hl 					;; Next Position
-	ld  (hl) , b 			;; Second Part of Pointer 
+	ld   d , (hl)			;; Second Part of Pointer
+	ld  (actual_sprite) , de
 	ld   a , #1
 	ld  (player_clean_dirty) , a
 	ld  (frame_redraw_dirty) , a
@@ -616,13 +530,11 @@ clean_moved_player_asm::
 _cmp_do_clean:
 	xor a
 	ld (player_clean_dirty) , a
-	ld hl , #frame_redraw_dirty
-	ld (hl) , #1
+	inc a
+	ld (frame_redraw_dirty) , a
+	call clear_player_asm
 	ld hl , #player_position
-	call clean_last_position_entity
-	ld hl , #player_position
-	call update_entity_position
-ret
+	jp update_entity_position
 
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_EARLY_ASM
@@ -635,7 +547,8 @@ ret
 draw_player_early_asm::
 	ld  a , (frame_redraw_dirty)
 	push af
-	call draw_player_asm
+	ld  e , #0						;; E = 0: allow unmasked draw when open floor
+	call _draw_player_common
 	ld  hl , #frame_redraw_dirty
 	pop af
 	or  (hl)
@@ -647,45 +560,176 @@ ret
 ;;===============================================================================
 ;; FUNCTION DRAW_PLAYER_ASM
 ;; Renders the player sprite (with invulnerability blink when
-;; player_damage_cooldown != 0) when frame_redraw_dirty is set.
+;; player_damage_cooldown != 0) when frame_redraw_dirty is set. Always draws
+;; masked so room entry, pause resume, and PASS 3 overlap redraws preserve
+;; underlying pixels.
 ;; Input:  None
 ;; Output: None
 ;;===============================================================================
 draw_player_asm::
+	ld  e , #1						;; E = 1: always draw masked
+_draw_player_common:
 	ld a  , (player_dash_timer)
 	or a
 	jr nz , _draw_player_force
-	ld hl , #player_damage_cooldown
-	ld  a , (hl)
+	ld a  , (player_damage_cooldown)
 	or a
 	jr z , _draw_player_chk_dirty
 	and #2
 	jr z , _draw_player_force
-	ld hl , #player_position
-	call clean_last_position_entity
+	call clear_player_asm
 	ld hl , #frame_redraw_dirty
 	ld (hl) , #1
 	ret
 _draw_player_chk_dirty:
-	ld hl , #frame_redraw_dirty
-	ld  a , (hl)
+	ld a  , (frame_redraw_dirty)
 	or a
 	ret z
 _draw_player_force:
-	ld hl , #actual_sprite
-	ld  a , (hl)
+	xor a
+	ld (frame_redraw_dirty) , a
+	ld a  , e
+	rra								;; Carry = 1 (forced masked) or 0 (PASS 1 early)
+	call nc , _player_overlap_guard_asm
+	ld hl , #player_position
+	ld  c , (hl)
 	inc hl
-	ld  h , (hl)
-	ld  l , a
-	ld iy , #player_position
-	ld  c , 0(iy)
-	ld  b , 3(iy)
-	ld  e , 1(iy)
-	ld  d , 4(iy)
-	call draw_sprite_masked_at_asm
-	ld hl , #frame_redraw_dirty
-	ld (hl) , #0
+	ld  e , (hl)
+	inc hl
+	inc hl
+	ld  b , (hl)
+	inc hl
+	ld  d , (hl)
+	ld hl , (actual_sprite)
+	jp c  , draw_sprite_masked_at_asm
+	jp draw_sprite_at_asm
+
+;;===============================================================================
+;; _PLAYER_OVERLAP_GUARD_ASM (module-private helper)
+;; Checks whether the player's current 4x16 AABB overlaps any floor decor,
+;; special-room/spike/blast layer, active enemy, stairs, enemy hazard/mine,
+;; player mine, player bullet, or active object.
+;; Input:  None (reads player_position, room flags, entity pools)
+;; Output: Carry set (C) if overlap (must draw masked), Carry clear (NC) if clear
+;; Clobbers: AF, BC, DE, HL, IX (preserves IY)
+;;===============================================================================
+_player_overlap_guard_asm:
+	;; 1. Static / rare room layers (O(1) flag check)
+	ld a  , (sr_mode)
+	ld hl , #room_spikes_count
+	or (hl)
+	ld hl , #blast_fx_timer
+	or (hl)
+	jr nz , _pog_hit
+	;; 2. Floor decor overlap (last == current after clean_moved_player_asm)
+	ld hl , #player_position
+	call check_floor_decor_overlap_asm
+	jr nz , _pog_hit
+	;; 3. Active enemies (independent of player_damage_cooldown; leaves D=px, E=px+pw,
+	;;    (_ovl_ly)=py, (_ovl_ly2)=py+ph)
+	call check_player_enemy_overlap_asm
+	jr nz , _pog_hit
+	;; 4. O(1) combined zero-count early exit across stairs/objects/hazards/mines/bullets
+	ld a  , (set_stairs)
+	ld hl , #active_objects_count
+	or (hl)
+	ld hl , #enemy_hazards_active
+	or (hl)
+	ld hl , #player_mines_active
+	or (hl)
+	ld hl , #active_attack_count
+	or (hl)
+	ret z                           ;; All 5 pools empty -> Carry = 0
+	;; 5. Bounded per-entity AABB pool scans with O(1) per-pool zero-count early exits
+	ld (_ovl_ent_lx2) , de
+	ld hl , #_POG_POOLS
+_pog_pool_loop:
+	ld a  , (hl)                    ;; A = max_count (0 = end of table)
+	or a                            ;; Clears Carry
+	ret z                           ;; All pools disjoint -> Carry = 0
+	inc hl
+	ld b  , a                       ;; B = max_count
+	ld c  , (hl)                    ;; C = flag_stride
+	inc hl
+	ld e  , (hl)
+	inc hl
+	ld d  , (hl)                    ;; DE = counter_ptr
+	inc hl
+	ld a  , (de)                    ;; A = active count
+	or a
+	jr nz , _pog_scan_pool
+	inc hl                          ;; Skip flag_ptr (2B) + tentity_ptr (2B)
+	inc hl
+	inc hl
+	inc hl
+	jr _pog_pool_loop
+_pog_scan_pool:
+	ld e  , (hl)
+	inc hl
+	ld d  , (hl)                    ;; DE = flag_ptr
+	inc hl
+	push de
+	pop ix                          ;; IX = flag_ptr
+	ld e  , (hl)
+	inc hl
+	ld d  , (hl)                    ;; DE = tentity_ptr
+	inc hl
+	push hl                         ;; Save next table entry pointer
+	ex de , hl                      ;; HL = tentity_ptr
+_pog_slot_loop:
+	push af                         ;; Save remaining active count
+	ld a  , 0(ix)
+	or a
+	jr z  , _pog_slot_next
+	push bc
+	push hl
+	ld de , (_ovl_ent_lx2)          ;; D = px, E = px + pw
+	ld bc , (_ovl_ly)               ;; C = py, B = py + ph
+	call _test_entity_aabb_overlap
+	pop hl
+	pop bc
+	jr c  , _pog_pool_hit
+	pop af                          ;; A = remaining active count
+	dec a
+	jr z  , _pog_pool_done          ;; Early exit once all active slots visited
+	push af
+_pog_slot_next:
+	ld d  , #0
+	ld e  , c
+	add ix , de                     ;; IX += flag_stride
+	ld a  , c
+	cp #6
+	jr nc , _pog_adv_hl
+	ld a  , #6
+_pog_adv_hl:
+	call simple_loop_inc_hl         ;; HL += max(6, flag_stride)
+	pop af
+	djnz _pog_slot_loop
+_pog_pool_done:
+	pop hl                          ;; Restore next table entry pointer
+	jr _pog_pool_loop
+_pog_pool_hit:
+	pop af                          ;; Discard remaining active count
+	pop hl                          ;; Discard next table entry pointer
+_pog_hit:
+	scf                             ;; Carry = 1 (overlap -> masked draw)
 ret
+
+;; Pool descriptor table (8 bytes/entry + 0 sentinel):
+;;   .db max_count, flag_stride
+;;   .dw counter_ptr, flag_ptr, tentity_ptr
+_POG_POOLS:
+	.db #1  , #0
+	.dw set_stairs           , set_stairs    , exit_position
+	.db #6  , #10
+	.dw enemy_hazards_active , enemy_hazards , enemy_hazards + 4
+	.db #3  , #8
+	.dw player_mines_active  , player_mines  , player_mines + 2
+	.db #10 , #5
+	.dw active_attack_count  , all_attacks   , all_attack_position
+	.db #10 , #1
+	.dw active_objects_count , all_objects   , all_position_objects
+	.db #0
 
 ;;===============================================================================
 ;; FUNCTION RESOLVE_MOVE_DIRECTION
@@ -719,7 +763,7 @@ _rmd_chk_up:
 	ld d , #1					;; D = active vertical dir (1=Up)
 _rmd_apply_vert:
 	ld a , e
-	cp #0xFF
+	inc a
 	jr z , _rmd_ret_vert		;; Vertical only -> return D
 	ld a , (player_vision)		;; Both axes active: keep current vision if it matches either
 	cp e
@@ -760,32 +804,33 @@ update_player_vision:
 ;; FUNCTION MOVE_PLAYER_GENERAL
 ;;===============================================================================
 move_player_bitmask:
-	ld d , a					;; D = action bitmask
-	ld b , #0					;; B = dx
-	ld c , #0					;; C = dy
-	ld hl , #player_skills
-	bit 2 , d					;; D (Right)
-	jr z , _check_bit_left
-	ld b , (hl)
-	jr _check_bit_vert
-_check_bit_left:
-	bit 3 , d					;; A (Left)
-	jr z , _check_bit_vert
-	ld a , (hl)
-	neg
-	ld b , a
-_check_bit_vert:
-	inc hl						;; spY
-	bit 0 , d					;; S (Down)
-	jr z , _check_bit_up
-	ld c , (hl)
+	ld bc , #0					;; B = dx, C = dy
+	ld hl , #player_skills + 1	;; spY
+	rra							;; bit 0: S (Down)
+	jr nc , _mpb_chk_up
+	ld c  , (hl)
+	rra							;; skip bit 1
+	jr _mpb_horiz
+_mpb_chk_up:
+	rra							;; bit 1: W (Up)
+	jr nc , _mpb_horiz
+	ld e  , a
+	xor a
+	sub (hl)
+	ld c  , a
+	ld a  , e
+_mpb_horiz:
+	dec hl						;; spX
+	rra							;; bit 2: D (Right)
+	jr nc , _mpb_chk_left
+	ld b  , (hl)
 	jr _do_move_axes
-_check_bit_up:
-	bit 1 , d					;; W (Up)
-	jr z , _do_move_axes
-	ld a , (hl)
-	neg
-	ld c , a
+_mpb_chk_left:
+	rra							;; bit 3: A (Left)
+	jr nc , _do_move_axes
+	xor a
+	sub (hl)
+	ld b  , a
 _do_move_axes:
 	ld a , b
 	or c
@@ -795,16 +840,8 @@ _do_move_axes:
 	jr z , _move_y_axis
 	push bc
 	ld c , #0
-	ld hl , #player_position
-	call move_entity_asm
-	ld iy , #player_position
-	call check_obstacle_collision_asm
-	or a
-	jr nz , _x_obs_revert
-	call check_solid_enemy_collision_asm
-	or a
+	call _move_and_check_axis
 	jr z , _x_obs_ok
-_x_obs_revert:
 	ld a , 2(iy)
 	ld 0(iy) , a
 _x_obs_ok:
@@ -814,21 +851,23 @@ _move_y_axis:
 	or a
 	jr z , _after_move_axes
 	ld b , #0
+	call _move_and_check_axis
+	jr z , _after_move_axes
+	ld a , 5(iy)
+	ld 3(iy) , a
+_after_move_axes:
+	jp select_player_sprite
+
+_move_and_check_axis:
 	ld hl , #player_position
 	call move_entity_asm
 	ld iy , #player_position
 	call check_obstacle_collision_asm
 	or a
-	jr nz , _y_obs_revert
+	ret nz
 	call check_solid_enemy_collision_asm
 	or a
-	jr z , _after_move_axes
-_y_obs_revert:
-	ld a , 5(iy)
-	ld 3(iy) , a
-_after_move_axes:
-	call select_player_sprite
-ret
+	ret
 ;;===============================================================================
 ;; FUNCTION PLAYER_ATTACK
 ;; Fires a player projectile along player_vision if player_cooldown == 0 and
@@ -837,17 +876,14 @@ ret
 ;; Output: None
 ;;===============================================================================
 player_attack::
-	ld ix , #player_skills			;; Player skills
-	ld hl , #player_cooldown		;; HL = Player CoolDown
-	ld a , (hl)						;;  A = ColdDown Value
-	or a 							;; Active Flags
-	ret nz 							;; Return IF CoolDown
-	ld a , 5(ix)					;; A = Fire Rate
-	ld (hl) , a 					;; Cooldown Value = A
+	ld a  , (player_cooldown)
+	or a
+	ret nz
+	ld a  , (player_skills + 5)
+	ld (player_cooldown) , a
 	ld de , #player_position
 	ld hl , #player_vision
-	call set_attack_into_screen
-ret
+	jp set_attack_into_screen
 ;;===============================================================================
 ;; FUNCTION PLAYER_PLACE_MINE
 ;; Places a player mine if player_mine_cooldown == 0 and player_bag[2] > 0; sets
@@ -856,25 +892,20 @@ ret
 ;; Output: None
 ;;===============================================================================
 player_place_mine::
-	ld hl , #player_mine_cooldown
-	ld a  , (hl)
+	ld a  , (player_mine_cooldown)
 	or a
 	ret nz
-	ld hl , #player_bag
-	inc hl
-	inc hl
-	ld a  , (hl)
+	ld a  , (player_bag + 2)
 	or a
 	ret z
 	call spawn_player_mine_asm
 	or a
 	ret z
-	ld hl , #player_mine_cooldown
-	ld (hl) , #20
+	ld a  , #20
+	ld (player_mine_cooldown) , a
 	ld a  , #2
 	ld e  , #-1
-	call player_add_consumables_values_asm
-ret
+	jp player_add_consumables_values_asm
 ;;===============================================================================
 ;; FUNCTION SET_DAMAGE_COOLDOWN
 ;; Sets player_damage_cooldown to 150 ticks (3 seconds at 50Hz).
@@ -896,5 +927,4 @@ set_damage_cooldown::
 ;;===============================================================================
 clear_player_asm::
 	ld hl , #player_position
-	call clean_last_position_entity
-ret
+	jp clean_last_position_entity

@@ -47,7 +47,7 @@ enemy_mines_active::     .db #0
 player_mines_active::    .db #0
 player_mine_dirty_mask:: .db #0
 
-blast_fx_timer: .db #0
+blast_fx_timer:: .db #0
 blast_fx_x::    .db #0
 blast_fx_y::    .db #0
 oct_base_x:     .db #0

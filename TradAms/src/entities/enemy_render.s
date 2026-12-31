@@ -27,7 +27,7 @@
 
 ;; Scratch bytes for fast inline AABB overlap checks (non-reentrant, single-threaded)
 ;; _ovl_ly and _ovl_ly2 must stay adjacent for 16-bit ld (_ovl_ly), hl stores
-_ovl_ly:      .db #0
+_ovl_ly::     .db #0
 _ovl_ly2:     .db #0
 _ovl_exclude: .db #0
 enemy_drawn_mask:: .db #0
@@ -103,6 +103,31 @@ _rpo_blink_ok:
 	ld a  , c
 	cpl
 	ld (_ovl_exclude) , a
+	call _scan_player_aabb_with_exclude
+	jr nz , _rpo_do_draw
+_rpo_clear_dirty:
+	xor a
+_rpo_clear_dirty_0:
+	ld  (frame_redraw_dirty) , a
+ret
+_rpo_do_draw:
+	ld  a , #1
+	ld  (frame_redraw_dirty) , a
+	jp  draw_player_asm
+
+;;===============================================================================
+;; FUNCTION CHECK_PLAYER_ENEMY_OVERLAP_ASM
+;; Precomputes player AABB [D=px, E=px+pw, _ovl_ly=py, _ovl_ly2=py+ph], sets
+;; _ovl_exclude = enemy_hidden_mask, and scans active enemies via
+;; _scan_enemy_aabb_overlap_asm (independent of player_damage_cooldown).
+;; Output: A = hit bitmask (Z if 0, NZ if overlap), D=px, E=px+pw,
+;;         (_ovl_ly)=py, (_ovl_ly2)=py+ph.
+;; Clobbers: AF, BC, HL (preserves IX, IY).
+;;===============================================================================
+check_player_enemy_overlap_asm::
+	ld a  , (enemy_hidden_mask)
+	ld (_ovl_exclude) , a
+_scan_player_aabb_with_exclude:
 	;; Precompute player AABB: [D=px, E=px+pw, _ovl_ly=py, _ovl_ly2=py+ph]
 	ld hl , #player_position
 	ld d  , (hl)
@@ -117,17 +142,7 @@ _rpo_blink_ok:
 	inc hl
 	add (hl)
 	ld (_ovl_ly2) , a
-	call _scan_enemy_aabb_overlap_asm
-	jr nz , _rpo_do_draw
-_rpo_clear_dirty:
-	xor a
-_rpo_clear_dirty_0:
-	ld  (frame_redraw_dirty) , a
-ret
-_rpo_do_draw:
-	ld  a , #1
-	ld  (frame_redraw_dirty) , a
-	jp  draw_player_asm
+	jp _scan_enemy_aabb_overlap_asm
 
 ;;===============================================================================
 ;; FUNCTION CLEAN_MOVED_ENEMIES_ASM
