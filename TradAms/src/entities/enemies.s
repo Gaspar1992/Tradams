@@ -140,9 +140,11 @@ enemy_dirty_mask:: .db #0xFF
 enemy_clean_mask:: .db #0
 enemy_masked_draw_mask:: .db #0
 enemy_timers_mask::.db #0
+enemy_stun_mask::  .db #0
 ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask::    .db #0
 DIR_TO_ROBOT_STATE::.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
+ROBOT_STATE_TO_DIR::.db #0 , #3 , #1 , #2
 
 EFLAG_CONTACT_DMG   = #0x01
 EFLAG_SOLID         = #0x02
@@ -807,7 +809,7 @@ _next_reset_enemies_iteration:
 	ld hl , #room_combat_locked
 	ld (hl) , #0
 	ld hl , #enemy_hit_flash
-	ld b  , #44						;; Clear enemy_hit_flash..enemy_timers_mask (40 + 4 contiguous bytes)
+	ld b  , #45						;; Clear enemy_hit_flash..enemy_stun_mask (40 + 5 contiguous bytes)
 _loop_reset_flash:
 	ld (hl) , #0
 	inc hl
@@ -940,6 +942,17 @@ _loop_rae_timers:
 	djnz _loop_rae_timers
 	ld a  , c
 	ld (enemy_timers_mask) , a
+	ld hl , #enemy_stun_timer
+	ld b  , #max_enemies_by_room
+_loop_rae_stun:
+	ld a  , (hl)
+	cp #1								;; Carry = 1 iff stun timer == 0
+	ccf									;; Carry = 1 iff stun timer != 0
+	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
+	inc hl
+	djnz _loop_rae_stun
+	ld a  , c
+	ld (enemy_stun_mask) , a
 	ld a  , (active_enemy_count)
 	or a
 	pop hl

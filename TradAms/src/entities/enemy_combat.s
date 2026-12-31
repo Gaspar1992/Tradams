@@ -54,7 +54,7 @@ _aabb_y2: .db #0
 
 .globl enemy_hit_flash
 .globl mark_enemy_c_timers_asm
-.globl enemy_stun_timer
+.globl ai_set_stun_asm
 .globl enemy_ai_timer
 .globl enemy_spawn_grace
 .globl cpct_getRandom_lcg_u8_asm
@@ -541,10 +541,8 @@ _kb_y_ok:
 	call revert_entity_pos_asm
 _kb_other_done:
 	push hl
-	ld a  , c
-	ld hl , #enemy_stun_timer
-	call get_indexed_ptr_asm
-	ld (hl) , #25
+	ld a  , #25
+	call ai_set_stun_asm
 	ld a  , c
 	ld hl , #enemy_ai_timer
 	call get_indexed_ptr_asm
