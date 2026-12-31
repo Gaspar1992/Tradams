@@ -10,8 +10,88 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      run_z80: ${{ steps.filter.outputs.run_z80 }}
+
+    steps:
+      - name: Checkout repository
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check for TradAms or workflow changes
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "workflow_dispatch trigger: running Z80 build and tests"
+            echo "run_z80=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$PR_BASE_SHA" ] && [ -n "$PR_HEAD_SHA" ] \
+              && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null \
+              && git cat-file -e "${PR_HEAD_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git -c core.quotepath=false diff --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}")"
+            else
+              echo "Unable to resolve PR base/head commits; defaulting to run_z80=true"
+              echo "run_z80=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE_SHA" ] \
+              && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+              && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null \
+              && git cat-file -e "${PUSH_AFTER_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git -c core.quotepath=false diff --name-only "${PUSH_BEFORE_SHA}" "${PUSH_AFTER_SHA}")"
+            else
+              echo "Unable to resolve push before/after commits; defaulting to run_z80=true"
+              echo "run_z80=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "Unhandled event '${EVENT_NAME}'; defaulting to run_z80=true"
+            echo "run_z80=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Changed files:"
+          if [ -n "$CHANGED_FILES" ]; then
+            printf '%s\n' "$CHANGED_FILES"
+          else
+            echo "(none)"
+          fi
+
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(TradAms|\.github)/'; then
+            echo "TradAms/ or .github/ changed: run_z80=true"
+            echo "run_z80=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No TradAms/ or .github/ changes detected: run_z80=false"
+            echo "run_z80=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build-and-test:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.run_z80 == 'true'
     runs-on: ubuntu-22.04
 
     steps:
@@ -55,3 +135,30 @@ jobs:
           path: |
             TradAms/TradAms.dsk
             TradAms/TradAms.cdt
+
+  ci-gate:
+    name: CI Gate
+    needs: [changes, build-and-test]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify required CI results
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BUILD_RESULT: ${{ needs.build-and-test.result }}
+        run: |
+          set -euo pipefail
+          echo "changes: ${CHANGES_RESULT}"
+          echo "build-and-test: ${BUILD_RESULT}"
+
+          if [ "${CHANGES_RESULT}" != "success" ]; then
+            echo "ERROR: changes job did not succeed (${CHANGES_RESULT})" >&2
+            exit 1
+          fi
+
+          if [ "${BUILD_RESULT}" != "success" ] && [ "${BUILD_RESULT}" != "skipped" ]; then
+            echo "ERROR: build-and-test job did not succeed or skip (${BUILD_RESULT})" >&2
+            exit 1
+          fi

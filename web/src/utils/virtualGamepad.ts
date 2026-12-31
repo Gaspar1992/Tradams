@@ -308,7 +308,12 @@ export interface VirtualGamepadControllerOptions {
     shown: string;
     hidden: string;
   };
-  win?: TouchDetectionEnv & EventTargetLike;
+  win?: TouchDetectionEnv &
+    EventTargetLike & {
+      screen?: {
+        orientation?: Pick<EventTargetLike, 'addEventListener' | 'removeEventListener'> | null;
+      } | null;
+    };
   doc?: DocumentLike;
   storage?: StorageLike | null;
   EventCtor?: typeof KeyboardEvent;
@@ -1056,12 +1061,21 @@ export function createVirtualGamepadController(
     cachedAimRect = null;
   };
 
+  const screenOrientation = win.screen?.orientation;
+  const orientationTarget =
+    typeof screenOrientation?.addEventListener === 'function' &&
+    typeof screenOrientation?.removeEventListener === 'function'
+      ? screenOrientation
+      : null;
+
   win.addEventListener('pointerup', onWindowPointerEnd);
   win.addEventListener('pointercancel', onWindowPointerEnd);
   win.addEventListener('blur', onWindowBlur);
   win.addEventListener('pagehide', onPageHide);
   win.addEventListener('resize', onViewportGeometryChange);
-  win.addEventListener('orientationchange', onViewportGeometryChange);
+  if (orientationTarget) {
+    orientationTarget.addEventListener('change', onViewportGeometryChange);
+  }
   doc.addEventListener('visibilitychange', onVisibilityChange);
   doc.addEventListener('fullscreenchange', onFullscreenChange);
 
@@ -1071,7 +1085,9 @@ export function createVirtualGamepadController(
     win.removeEventListener('blur', onWindowBlur);
     win.removeEventListener('pagehide', onPageHide);
     win.removeEventListener('resize', onViewportGeometryChange);
-    win.removeEventListener('orientationchange', onViewportGeometryChange);
+    if (orientationTarget) {
+      orientationTarget.removeEventListener('change', onViewportGeometryChange);
+    }
     doc.removeEventListener('visibilitychange', onVisibilityChange);
     doc.removeEventListener('fullscreenchange', onFullscreenChange);
   });
