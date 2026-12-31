@@ -594,8 +594,8 @@ def test_draw_stairs_dirty_skip_and_overlap_repaint(vm: TradAmsVM) -> None:
 
 def test_dr_patch_doors_matches_initial_room_construction(vm: TradAmsVM) -> None:
     """Verify _dr_patch_doors writes the exact VRAM bytes produced by initial room construction."""
-    def read_tile(x: int, y: int) -> bytes:
-        return b"".join(vm.read_bytes(vm.cpc_vram_addr(x, y + dy), 4) for dy in range(16))
+    def read_tile(x: int, y: int) -> list[bytes]:
+        return vm.read_box_vram(x, y, 4, 16)
 
     # No connections so draw_connection_room does not overwrite the wall door slots
     vm.write_bytes(vm.addr("actual_room"), [0, 0, 1, 0])
