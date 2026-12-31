@@ -238,8 +238,7 @@ CharSet::
                         ;;   S    E   E   D   _   0    0    FN
     _SMS_SEED_BUF:      .db 19 , 5 , 5 , 4 , 0 , 27 , 27 , 99
 
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSprite_asm
+.globl draw_sprite_at_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
 .globl fast_get_screen_ptr_asm
@@ -407,13 +406,10 @@ clear_main_menu_sentences::
     ld (hl) , #0
     ld hl , #Press_any
     call clear_sentence
-    ld c  , #10
-    ld b  , #112
-    ld e  , #62
-    ld d  , #66
+    ld bc , #(112 << 8) | 10
+    ld de , #(66 << 8) | 62
     call clear_solid_box_at_asm
-    call reset_values
-ret
+    jp reset_values
 
 ;;======================================================
 ;;  DRAW_KEYCAP_ASM
@@ -537,15 +533,12 @@ draw_main_senteces_menu::
 ;;  Output: None
 ;;======================================================
 draw_codes_screen_asm::
-    ld c  , #35
-    ld b  , #76
+    ld bc , #(76 << 8) | 35
     ld hl , #Enter_Code
     call draw_text_at_asm
-    ld c  , #32
-    ld b  , #124
+    ld bc , #(124 << 8) | 32
     ld hl , #Code_Help
-    call draw_text_at_asm
-    jp reset_values
+    jp _pause_draw_line
 
 _codes_input_frame:
     ;; 2 box specs: X, Y, W, H, Color (outer frame + inner dark face)
@@ -601,15 +594,10 @@ _dci_draw_marker:
     ld b  , #0
     ld hl , #CharSet
     add hl , bc
-    push hl                         ;; Save glyph sprite ptr
     ld c  , e                       ;; C = slot X
     ld b  , #95                     ;; B = slot Y
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop hl
-    ld bc , #(Chars_Height << 8) | Chars_Width
-    call cpct_drawSprite_asm
+    ld de , #(Chars_Height << 8) | Chars_Width
+    call draw_sprite_at_asm
     pop bc
     pop hl
 _dci_next_slot:
@@ -621,8 +609,7 @@ _dci_next_slot:
     ld a  , b
     cp #4
     jr c  , _dci_slot_loop
-    call reset_values
-ret
+    jp reset_values
 
 ;;======================================================
 ;;  DRAW_CODES_STATUS_ASM
@@ -636,10 +623,8 @@ draw_codes_status_asm::
     jr z  , _dcs_draw
     ld hl , #Code_Valid
 _dcs_draw:
-    ld c  , #36
-    ld b  , #110
-    call draw_text_at_asm
-    jp reset_values
+    ld bc , #(110 << 8) | 36
+    jp _pause_draw_line
 
 ;;======================================================
 ;;  DRAW_TEXT_AT_ASM
@@ -708,19 +693,15 @@ _pause_minimap_frame:
 ;;  Output: None
 ;;======================================================
 draw_pause_screen::
-    ld c  , #pause_text_pos_x
-    ld b  , #pause_text_pos_y
+    ld bc , #(pause_text_pos_y << 8) | pause_text_pos_x
     ld hl , #Game_Paused
     call _pause_draw_line
     ;; Clear Legend Row 2 (Y=142..147) + Action Strip (Y=148..157) backdrop
-    ld c  , #24
-    ld b  , #142
-    ld e  , #32
-    ld d  , #16
+    ld bc , #(142 << 8) | 24
+    ld de , #(16 << 8) | 32
     call clear_solid_box_at_asm
     call draw_pause_minimap_asm
-    ld c  , #26
-    ld b  , #150
+    ld bc , #(150 << 8) | 26
     ld hl , #Pause_Actions
     jp _pause_draw_line
 
@@ -743,8 +724,7 @@ draw_pause_confirm_asm::
     jr nz , _dpc_draw
     ld hl , #Pause_Confirm_Title
 _dpc_draw:
-    ld c  , #32
-    ld b  , #163
+    ld bc , #(163 << 8) | 32
     jp _pause_draw_line
 
 ;;======================================================
@@ -754,10 +734,8 @@ _dpc_draw:
 ;;  Output: None
 ;;======================================================
 clear_pause_confirm_asm::
-    ld c  , #24
-    ld b  , #160
-    ld e  , #32
-    ld d  , #12
+    ld bc , #(160 << 8) | 24
+    ld de , #(12 << 8) | 32
     jp clear_solid_box_at_asm
 
 ;;======================================================
@@ -768,17 +746,17 @@ clear_pause_confirm_asm::
 ;;  Output: None
 ;;======================================================
 clear_pause_screen::
-    ld ix , #Sentences_values
-    ld 0(ix) , #pause_text_pos_x
-    ld 1(ix) , #pause_text_pos_y
-    ld 2(ix) , #0
+    ld hl , #Sentences_values
+    ld (hl) , #pause_text_pos_x
+    inc hl
+    ld (hl) , #pause_text_pos_y
+    inc hl
+    ld (hl) , #0
     ld hl , #Game_Paused
     call clear_sentence
     call _clear_pause_minimap_box
-    ld c  , #24
-    ld b  , #142
-    ld e  , #32
-    ld d  , #30
+    ld bc , #(142 << 8) | 24
+    ld de , #(30 << 8) | 32
     call clear_solid_box_at_asm
     jp reset_values
 
@@ -790,10 +768,8 @@ _dpm_orig_x:  .db #28
 _dpm_orig_y:  .db #74
 
 _clear_pause_minimap_box:
-    ld c  , #24
-    ld b  , #58
-    ld e  , #32
-    ld d  , #84
+    ld bc , #(58 << 8) | 24
+    ld de , #(84 << 8) | 32
     jp clear_solid_box_at_asm
 
 ;;======================================================
@@ -810,21 +786,16 @@ draw_pause_minimap_asm::
     ld b  , #4
     call _sms_draw_box_table
     ;; Header "MAP" + "SEED XX" + resume hint "P ESC" + divider
-    ld c  , #27
-    ld b  , #62
+    ld bc , #(62 << 8) | 27
     ld hl , #Pause_Map_Label
     call draw_text_at_asm
-    ld c  , #35
-    ld b  , #62
+    ld bc , #(62 << 8) | 35
     call _draw_seed_row
-    ld c  , #48
-    ld b  , #62
+    ld bc , #(62 << 8) | 48
     ld hl , #Pause_Resume_Hint
     call draw_text_at_asm
-    ld c  , #25
-    ld b  , #70
-    ld e  , #30
-    ld d  , #1
+    ld bc , #(70 << 8) | 25
+    ld de , #(1 << 8) | 30
     ld a  , #0x0F
     call draw_solid_box_at_asm      ;; Divider line
     call _dpm_draw_legend
@@ -1112,8 +1083,7 @@ _dpm_leg_loop:
     push de                         ;; save D = label Y, E = char_idx
     ld b  , d
     inc b                           ;; swatch Y = label Y + 1
-    ld e  , #1
-    ld d  , #4
+    ld de , #0x0401                 ;; D = H=4, E = W=1
     call draw_solid_box_at_asm
     pop de                          ;; restore D = label Y, E = char_idx
     pop bc                          ;; restore C = swatch X
@@ -1140,8 +1110,7 @@ ret
 ;;  Output: None
 ;;======================================================
 draw_game_over_screen::
-    ld c  , #gameover_text_pos_x
-    ld b  , #gameover_text_pos_y
+    ld bc , #(gameover_text_pos_y << 8) | gameover_text_pos_x
     ld hl , #Game_Over
     call draw_text_at_asm
     ld a  , (last_damage_source)
@@ -1180,15 +1149,7 @@ _dgo_len_done:
     call draw_sentence
 _dgo_stats:
     ld a  , #98
-    call _draw_run_stats_row
-    ld c  , #36
-    ld b  , #106
-    call _draw_seed_row
-    ld c  , #gameover_sub_pos_x
-    ld b  , #114
-    ld hl , #Game_Over_Prompt
-    call draw_text_at_asm
-    jp reset_values
+    jr _dvs_stats_y
 
 ;;======================================================
 ;;  DRAW_VICTORY_SCREEN
@@ -1205,14 +1166,12 @@ draw_victory_screen::
     jr c  , _dvs_title
     ld hl , #System_Free
 _dvs_title:
-    ld c  , #34
-    ld b  , #78
+    ld bc , #(78 << 8) | 34
     call draw_text_at_asm
     ld a  , (tier_just_unlocked)
     or a
     jr z  , _dvs_stats
-    ld c  , #gameover_sub_pos_x
-    ld b  , #92
+    ld bc , #(92 << 8) | gameover_sub_pos_x
     ld hl , #Tier_Unlocked
     call draw_text_at_asm
     ld a  , (max_unlocked_tier)
@@ -1230,21 +1189,26 @@ _dvs_title:
     ld de , #_dvs_code_buf + 5
     ld bc , #4
     ldir
-    ld c  , #35
-    ld b  , #100
+    ld bc , #(100 << 8) | 35
     ld hl , #_dvs_code_buf
     call draw_text_at_asm
 _dvs_stats:
     ld a  , #106
+_dvs_stats_y:
+    push af
     call _draw_run_stats_row
+    pop af
+    add #8
+    push af
+    ld b  , a
     ld c  , #36
-    ld b  , #114
     call _draw_seed_row
+    pop af
+    add #8
+    ld b  , a
     ld c  , #gameover_sub_pos_x
-    ld b  , #122
     ld hl , #Game_Over_Prompt
-    call draw_text_at_asm
-    jp reset_values
+    jp _pause_draw_line
 
 ;; Input: A = Y coordinate | Draws "LV xx RM xx IT xx" centered (X=22..56)
 _draw_run_stats_row:
@@ -1323,8 +1287,7 @@ _ntc_alpha:
 ;;  Output: None
 ;;======================================================
 draw_level_screen::
-    ld c  , #level_text_pos_x
-    ld b  , #level_text_pos_y
+    ld bc , #(level_text_pos_y << 8) | level_text_pos_x
     ld hl , #Level_Text
     call draw_text_at_asm
     ld hl , #actual_level
