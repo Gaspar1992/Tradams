@@ -397,3 +397,164 @@ def test_cli_check_manifest_and_json_markdown_outputs(tmp_path: Path) -> None:
     assert "# Wave Dispatch Grouping Summary" in md_res.stdout
     assert "REQUIRED (cross-loop)" in md_res.stdout
     assert "Post-Wave Queue" in md_res.stdout
+
+
+def test_manifest_covers_expanded_z80_and_ci_governance_surfaces() -> None:
+    manifest = wdp.load_manifest(MANIFEST_PATH)
+    assert "ci-governance" in manifest.subsystems
+    assert wdp.validate_manifest_paths(manifest, REPO_ROOT) == []
+
+    new_z80_files = [
+        "TradAms/src/entities/hazards.s",
+        "TradAms/src/world/room.s",
+        "TradAms/src/world/door.s",
+        "TradAms/src/core/Tools.s",
+    ]
+    for file_path in new_z80_files:
+        matched = wdp.match_file_to_surfaces(file_path, manifest)
+        assert matched, f"Expected {file_path} to map to a registered Z80 hotspot surface"
+        assert all(s.subsystem == "z80" and s.phase == "wave" and s.concurrency_cap == 1 for s in matched)
+
+    ci_gov_files = [
+        ".github/workflows/ci.yml",
+        ".github/workflows/pages.yml",
+        "AGENTS.md",
+        "docs/README.md",
+    ]
+    for file_path in ci_gov_files:
+        matched = wdp.match_file_to_surfaces(file_path, manifest)
+        assert matched, f"Expected {file_path} to map to a registered ci-governance hotspot surface"
+        assert all(
+            s.subsystem == "ci-governance" and s.phase == "wave" and s.concurrency_cap == 1
+            for s in matched
+        )
+
+
+def test_infer_subsystem_from_path_maps_ci_governance_and_preserves_existing() -> None:
+    assert wdp.infer_subsystem_from_path("web/src/pages/index.astro") == "web"
+    assert wdp.infer_subsystem_from_path("TradAms/src/entities/hazards.s") == "z80"
+    assert wdp.infer_subsystem_from_path(".github/workflows/ci.yml") == "ci-governance"
+    assert wdp.infer_subsystem_from_path(".github/workflows/pages.yml") == "ci-governance"
+    assert wdp.infer_subsystem_from_path("AGENTS.md") == "ci-governance"
+    assert wdp.infer_subsystem_from_path("docs/README.md") == "ci-governance"
+    assert wdp.infer_subsystem_from_path("scripts/wave_dispatch_planner.py") == "ci-governance"
+    assert wdp.infer_subsystem_from_path("README.md") is None
+
+
+def test_ci_governance_tasks_group_by_surface_and_enforce_concurrency_cap() -> None:
+    manifest = wdp.load_manifest(MANIFEST_PATH)
+    raw_tasks = [
+        {
+            "id": "ci-1",
+            "title": "Add headroom guardrail to ci.yml",
+            "loop": "stability",
+            "subsystem": "ci-governance",
+            "target_files": [".github/workflows/ci.yml"],
+        },
+        {
+            "id": "ci-2",
+            "title": "Pin action SHA in pages.yml",
+            "loop": "security",
+            "subsystem": "ci-governance",
+            "target_files": [".github/workflows/pages.yml"],
+        },
+        {
+            "id": "docs-1",
+            "title": "Update AGENTS.md hotspot list",
+            "loop": "code-health",
+            "subsystem": "ci-governance",
+            "target_files": ["AGENTS.md"],
+        },
+        {
+            "id": "docs-2",
+            "title": "Add governance link to docs/README.md",
+            "loop": "code-health",
+            "subsystem": "ci-governance",
+            "target_files": ["docs/README.md"],
+        },
+        {
+            "id": "z80-room-1",
+            "title": "Optimize draw_room_tile",
+            "loop": "performance",
+            "subsystem": "z80",
+            "target_files": ["TradAms/src/world/room.s"],
+        },
+        {
+            "id": "z80-door-1",
+            "title": "Deduplicate secret-wall crack helper",
+            "loop": "code-health",
+            "subsystem": "z80",
+            "target_files": ["TradAms/src/world/door.s"],
+        },
+    ]
+
+    tagged = wdp.validate_and_tag_tasks(raw_tasks, manifest)
+    plan = wdp.plan_wave(tagged, manifest)
+
+    assert len(plan.next_wave_queue) == 0
+    assert len(plan.active_wave_blocks) == 3
+
+    by_surface = {blk.hotspot_surfaces[0]: blk for blk in plan.active_wave_blocks}
+    assert set(by_surface) == {"ci-workflows", "ci-governance-docs", "z80-world-room-door"}
+    assert [t.id for t in by_surface["ci-workflows"].tasks] == ["ci-1", "ci-2"]
+    assert by_surface["ci-workflows"].requires_maintainer_approval is True
+    assert [t.id for t in by_surface["ci-governance-docs"].tasks] == ["docs-1", "docs-2"]
+    assert by_surface["ci-governance-docs"].requires_maintainer_approval is False
+    assert [t.id for t in by_surface["z80-world-room-door"].tasks] == ["z80-room-1", "z80-door-1"]
+    assert by_surface["z80-world-room-door"].requires_maintainer_approval is True
+
+
+def test_cross_subsystem_mixing_tradams_with_github_or_docs_is_rejected() -> None:
+    manifest = wdp.load_manifest(MANIFEST_PATH)
+
+    with pytest.raises(wdp.ValidationError, match="belongs to subsystem 'ci-governance'"):
+        wdp.validate_and_tag_tasks(
+            [
+                {
+                    "id": "mix-1",
+                    "title": "Mix Z80 and CI workflow",
+                    "loop": "stability",
+                    "subsystem": "z80",
+                    "target_files": [
+                        "TradAms/src/entities/hazards.s",
+                        ".github/workflows/ci.yml",
+                    ],
+                }
+            ],
+            manifest,
+        )
+
+    with pytest.raises(wdp.ValidationError, match="belongs to subsystem 'ci-governance'"):
+        wdp.validate_and_tag_tasks(
+            [
+                {
+                    "id": "mix-2",
+                    "title": "Mix Z80 and docs",
+                    "loop": "code-health",
+                    "subsystem": "z80",
+                    "target_files": [
+                        "TradAms/src/core/Tools.s",
+                        "docs/README.md",
+                    ],
+                }
+            ],
+            manifest,
+        )
+
+    with pytest.raises(wdp.ValidationError, match="belongs to subsystem 'z80'"):
+        wdp.validate_and_tag_tasks(
+            [
+                {
+                    "id": "mix-3",
+                    "title": "Mix ci-governance and TradAms",
+                    "loop": "code-health",
+                    "subsystem": "ci-governance",
+                    "target_files": [
+                        "AGENTS.md",
+                        "TradAms/src/world/room.s",
+                    ],
+                }
+            ],
+            manifest,
+        )
+

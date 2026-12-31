@@ -15,7 +15,7 @@ Decoupling headroom floor bumps from parallel Z80 PR waves prevents stale-base P
 ## Branch Freshness and Required Checks
 
 - Keep your PR branch up to date with `master` before merging.
-- Wait for the required `build-and-test` workflow (`.github/workflows/ci.yml`) to pass on the updated branch before merging.
+- Wait for the required `CI Gate` status check (`.github/workflows/ci.yml`, which aggregates `changes`, `web-test-and-build`, and conditional `build-and-test`) to pass on the updated branch before merging.
 
 ### Local Verification Commands
 
@@ -34,33 +34,25 @@ cd TradAms && pytest -v tests
 
 ## Maintainer Repository Settings
 
-To enforce up-to-date status checks and one-click branch updates on GitHub (without requiring Merge Queue or altering merge methods/review rules):
+To enforce up-to-date `CI Gate` status checks and one-click branch updates on GitHub (without requiring Merge Queue or altering merge methods/review rules):
 
-1. **Require branches to be up to date before merging** in ruleset `Protect master` (id `30408985`):
-   - Set `strict_required_status_checks_policy: true` on the `required_status_checks` rule (with `build-and-test` required), preserving existing merge methods (`merge`, `squash`, `rebase`) and review rules.
-   - Via GitHub CLI (fetches the current ruleset and updates only `strict_required_status_checks_policy`):
+1. **Require branches to be up to date and enforce `CI Gate` before merging** in ruleset `Protect master` (id `30408985`):
+   - Set `required_status_checks` to `[{"context": "CI Gate"}]` and `strict_required_status_checks_policy: true` on the `required_status_checks` rule, preserving `name`, `target`, `enforcement`, `bypass_actors`, `conditions`, existing merge methods (`merge`, `squash`, `rebase`), and all non-status-check rules (including review rules).
+   - Preview drift in read-only mode, then apply idempotently with the maintainer script:
      ```bash
-     gh api repos/Gaspar1992/Tradams/rulesets/30408985 \
-       | jq '{
-           name,
-           target,
-           enforcement,
-           bypass_actors,
-           conditions,
-           rules: (.rules | map(
-             if .type == "required_status_checks" then
-               .parameters.strict_required_status_checks_policy = true
-             else . end
-           ))
-         }' \
-       | gh api -X PUT repos/Gaspar1992/Tradams/rulesets/30408985 --input -
+     # Preview drift against live ruleset 30408985 (exits non-zero on drift)
+     ./scripts/sync-protect-master-ruleset.sh --check
+
+     # Apply CI Gate + strict_required_status_checks_policy: true
+     ./scripts/sync-protect-master-ruleset.sh --apply
      ```
 2. **Enable "Always suggest updating pull request branches"** in **Settings → General → Pull Requests** (`allow_update_branch: true`):
    ```bash
    gh api -X PATCH repos/Gaspar1992/Tradams -F allow_update_branch=true
    ```
-3. **Verify both settings**:
+3. **Verify both settings after applying changes**:
    ```bash
+   ./scripts/sync-protect-master-ruleset.sh --check
    gh api repos/Gaspar1992/Tradams/rulesets/30408985 \
      --jq '.rules[] | select(.type=="required_status_checks") | .parameters'
    gh api repos/Gaspar1992/Tradams --jq '{allow_update_branch}'
