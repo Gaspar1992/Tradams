@@ -3,25 +3,6 @@
 from z80_harness import CPCKeyboardMatrix, TradAmsVM
 
 
-def _attach_ay_capture(vm: TradAmsVM) -> list[tuple[int, int]]:
-    """Attach an AY-3-8912 PPI port 0xF4/0xF6 capture hook and return (reg, val) writes."""
-    writes: list[tuple[int, int]] = []
-    state = {"data": 0, "reg": 0}
-
-    def on_out(port: int, val: int) -> None:
-        hi = (port >> 8) & 0xFF
-        if hi == 0xF4:
-            state["data"] = val & 0xFF
-        elif hi == 0xF6:
-            if val == 0xC0:
-                state["reg"] = state["data"]
-            elif val == 0x80:
-                writes.append((state["reg"], state["data"]))
-
-    vm.cpu.set_output_callback(on_out)
-    return writes
-
-
 def test_music_set_theme_loads_track_once(vm: TradAmsVM) -> None:
     """Verify music_set_theme_asm initializes the track and ignores redundant reloads."""
     vm.call("music_set_theme_asm", a=2)
@@ -88,7 +69,7 @@ def test_music_update_loops_at_track_end(vm: TradAmsVM) -> None:
 
 def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
     """Verify SFX updates never mute AY-3-8912 tone channels B and C (bits 1-2 of reg 7)."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     vm.call("sfx_play_shot_asm")
     for _ in range(20):
@@ -105,7 +86,7 @@ def test_sfx_preserves_music_channels_in_ay_mixer(vm: TradAmsVM) -> None:
 
 def test_sfx_shot_triggers_and_decays_to_idle(vm: TradAmsVM) -> None:
     """Verify shot SFX writes channel A volume (reg 8) and decays back to 0."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
     vm.call("sfx_play_shot_asm")
     for _ in range(32):
         vm.call("sfx_update_asm")
@@ -169,7 +150,7 @@ def test_music_fade_noop_same_theme_and_stop_resets_fade(vm: TradAmsVM) -> None:
 
 def test_ay_write_reg_outputs_register_and_data(vm: TradAmsVM) -> None:
     """Verify ay_write_reg outputs register/data pairs and music fade completes attenuation."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
     vm.call("ay_write_reg", a=9, e=12)
     assert (9, 12) in writes
 
@@ -192,7 +173,7 @@ def test_boss_clear_triggers_music_fade_to_normal(vm: TradAmsVM) -> None:
 
 def test_interruption_function_advances_sfx_at_50hz(vm: TradAmsVM) -> None:
     """Verify interruption_function advances sfx_update_asm once every 6 300Hz calls (50Hz)."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
     vm.call("sfx_play_shot_asm")
     assert vm.read_u8(vm.addr("sfx_active")) == 1
 
@@ -223,7 +204,7 @@ def test_interruption_function_advances_sfx_at_50hz(vm: TradAmsVM) -> None:
 
 def test_music_update_skips_mixer_write_while_sfx_active(vm: TradAmsVM) -> None:
     """Verify music_update_asm skips writing 0x39 to AY reg 7 on start when sfx_active != 0."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     # Active SFX: starting music transitions music_on 3 -> 1 without overwriting reg 7
     vm.call("sfx_play_shot_asm")
@@ -318,7 +299,7 @@ def test_music_fade_track_swap_sets_on_1_without_double_tick(
 
 def test_sfx_table_all_8_ids_play_decay_and_preserve_music_mixer(vm: TradAmsVM) -> None:
     """Verify all 8 SFX IDs play, decay to volume 0, return to idle, and keep (reg7 & 0x06) == 0."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     for sfx_id in range(1, 9):
         writes.clear()
@@ -378,7 +359,7 @@ def test_sfx_priority_arbitration(vm: TradAmsVM) -> None:
 
 def test_audio_muted_forces_ay_volumes_to_zero(vm: TradAmsVM) -> None:
     """Verify audio_muted == 1 forces AY registers 8, 9, and 10 to 0."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     vm.call("music_set_theme_asm", a=0)
     vm.call("music_update_asm")
@@ -479,7 +460,7 @@ def test_keyboard_key_m_mute_suppressed_when_disabled_and_in_codes_menu(vm: Trad
 
 def test_music_pause_duck_attenuates_and_restores_volume(vm: TradAmsVM) -> None:
     """Verify music_pause_duck == 6 reduces Channel B/C AY volumes by 6 (clamped at 0) and restores when cleared."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     # Start boss theme (first step triggers both bass vol 13->12 and lead vol 11->10)
     vm.call("music_set_theme_asm", a=2)
@@ -568,7 +549,7 @@ def test_gameplay_sfx_call_sites_trigger_expected_ids(vm: TradAmsVM) -> None:
 
 def test_audio_muted_silences_psg_once_then_emits_zero_writes(vm: TradAmsVM) -> None:
     """Verify muted mode writes AY regs 8, 9, 10 to 0 once and emits zero PSG writes on later ticks."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     vm.call("music_set_theme_asm", a=0)
     vm.call("music_update_asm")
@@ -626,7 +607,7 @@ def test_sfx_play_id_ignored_while_muted_and_preserves_registers(vm: TradAmsVM) 
 
 def test_audio_unmute_and_theme_switch_while_muted_resumes_cleanly(vm: TradAmsVM) -> None:
     """Verify unmuting clears the latch, resumes music, and starts a theme switched while muted."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     # Start theme 0 and play one tick
     vm.call("music_set_theme_asm", a=0)
@@ -684,7 +665,7 @@ def test_keyboard_key_m_toggle_resets_audio_mute_silenced_latch(vm: TradAmsVM) -
 
 def test_sfx_clink_and_deny_ids_9_and_10_play_decay_and_respect_priority(vm: TradAmsVM) -> None:
     """Verify SFX IDs 9 (clink) and 10 (deny) play, decay to 0, preserve music mixer, and use prio 2."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     for sfx_id in (9, 10):
         writes.clear()
@@ -728,7 +709,7 @@ def test_sfx_stop_asm_silences_active_sfx_on_next_tick_and_is_safe_when_idle_or_
     vm: TradAmsVM,
 ) -> None:
     """Verify sfx_stop_asm schedules Channel A silence on the next sfx_update_asm tick and is safe when idle/muted."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     # 1. Active SFX: sfx_stop_asm preserves BC/DE/HL/IX/IY and next sfx_update_asm silences Channel A
     vm.call("sfx_play_id_asm", a=2)
@@ -804,7 +785,7 @@ def test_interruption_function_dispatches_music_at_50hz_and_raster_zone_at_300hz
 
 def test_sfx_skips_redundant_reg6_reg7_and_zero_delta_reg0_reg1(vm: TradAmsVM) -> None:
     """Verify active SFX writes Reg 6/7 only on init (and Reg 7 on stop) and skips Reg 0/1 when delta == 0."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     # Explosion (ID 2): delta == 0, noise == 0x1B, mixer == 0x30, duration == 16
     vm.call("sfx_play_id_asm", a=2)
@@ -834,7 +815,7 @@ def test_sfx_nonzero_delta_skips_reg1_when_period_hi_unchanged_and_preempt_reini
     vm: TradAmsVM,
 ) -> None:
     """Verify non-zero delta SFX skips Reg 1 unless period_hi changes, and preemption writes full init regs."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     # Door unlock (ID 7): period = 0x0120, delta = -20 (0xEC), noise = 0x0A, mixer = 0x30
     # Tick 1: 0x0120 - 20 = 0x010C (init writes 0, 1, 6, 7, 8)
@@ -865,7 +846,7 @@ def test_music_skips_redundant_vol_writes_after_settling_and_restores_on_unmute(
     vm: TradAmsVM,
 ) -> None:
     """Verify _mu_decay emits zero Reg 9/10 writes after settling at MUSIC_VOL_FLOOR, and unmute restores them."""
-    writes = _attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
 
     # Theme 1 (special): step_len = 14, first step plays bass=3 (vol 13) and lead=27 (vol 11)
     vm.call("music_set_theme_asm", a=1)

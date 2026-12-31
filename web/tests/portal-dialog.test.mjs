@@ -364,6 +364,73 @@ describe('bindPortalDialogController', () => {
 
     assert.deepEqual(resumeCalls, [{ focusCanvas: true }]);
   });
+
+  it('skips resumeFromAutoPause, focus restoration, and gamepad loop restart when onClose returns { skipRestore: true }', () => {
+    const focusLog = [];
+    const dialog = createFakeDialog({ supportsShowModal: true, supportsClose: true });
+    const triggerEl = createFakeFocusable('btn-restart', focusLog);
+    const cancelBtn = createFakeFocusable('btn-restart-cancel', focusLog);
+
+    let modalAutoPaused = false;
+    let resumeCalls = 0;
+    let ensureCalls = 0;
+    let stopCalls = 0;
+    let onCloseCalls = 0;
+
+    const controller = bindPortalDialogController({
+      dialog,
+      fallbackFocusEl: triggerEl,
+      initialFocusEl: cancelBtn,
+      getActiveElement: () => triggerEl,
+      stopGamepadLoop: () => {
+        stopCalls += 1;
+      },
+      requestAutoPause: () => {
+        modalAutoPaused = true;
+      },
+      onClose: () => {
+        onCloseCalls += 1;
+        return { skipRestore: true };
+      },
+      isModalAutoPaused: () => modalAutoPaused,
+      resumeFromAutoPause: () => {
+        resumeCalls += 1;
+        modalAutoPaused = false;
+      },
+      canPollGamepad: () => true,
+      ensureGamepadLoop: () => {
+        ensureCalls += 1;
+      },
+    });
+
+    // Case 1: modal auto-paused (running game -> confirmed restart)
+    controller.open();
+    assert.equal(controller.isOpen(), true);
+    assert.equal(stopCalls, 1);
+    assert.deepEqual(focusLog, ['btn-restart-cancel']);
+
+    controller.close();
+    assert.equal(controller.isOpen(), false);
+    assert.equal(onCloseCalls, 1);
+    assert.equal(resumeCalls, 0, 'Expected skipRestore to skip resumeFromAutoPause');
+    assert.equal(ensureCalls, 0, 'Expected skipRestore to skip ensureGamepadLoop');
+    assert.equal(stopCalls, 1, 'Expected skipRestore not to call stopGamepadLoop again on close');
+    assert.deepEqual(focusLog, ['btn-restart-cancel'], 'Expected skipRestore not to restore trigger focus');
+
+    // Case 2: not modal auto-paused (manually paused / focus-paused -> confirmed restart)
+    modalAutoPaused = false;
+    controller.open();
+    modalAutoPaused = false;
+    assert.equal(stopCalls, 2);
+
+    controller.close();
+    assert.equal(controller.isOpen(), false);
+    assert.equal(onCloseCalls, 2);
+    assert.equal(resumeCalls, 0);
+    assert.equal(ensureCalls, 0);
+    assert.equal(stopCalls, 2);
+    assert.deepEqual(focusLog, ['btn-restart-cancel', 'btn-restart-cancel']);
+  });
 });
 
 describe('bindRovingTablistController', () => {

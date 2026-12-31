@@ -43,6 +43,33 @@ def test_door_sprites_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
     assert any(vm.read_bytes(0xAB00, 128))
 
 
+def test_world_sprites_zx7b_decrunch_matches_original_bytes(vm: TradAmsVM) -> None:
+    """Verify init_world_sprites_asm decrunches all 1,180 B at 0xB3C0..0xB85B identically to originals."""
+    import hashlib
+
+    world_start = vm.addr("TRADAMS_TILE_1")
+    assert world_start == 0xB3C0
+    vm.write_u8(vm.addr("world_sprites_ready"), 0)
+    vm.write_bytes(world_start, b"\x00" * 1180)
+
+    vm.call("init_world_sprites_asm")
+    assert vm.read_u8(vm.addr("world_sprites_ready")) == 1
+
+    unpacked = vm.read_bytes(world_start, 1180)
+    assert (
+        hashlib.sha256(unpacked).hexdigest()
+        == "45fb295e4294a1b9bd143e6b27a7cc712f25adbd778a1111ba0582e00cd3cb02"
+    )
+
+    # Verify TRADAMS_TILE_SET pointers resolve to High-RAM TRADAMS_TILE_1..11
+    tile_set_addr = vm.addr("TRADAMS_TILE_SET")
+    for idx in range(11):
+        lo = vm.read_u8(tile_set_addr + idx * 2)
+        hi = vm.read_u8(tile_set_addr + idx * 2 + 1)
+        ptr = lo | (hi << 8)
+        assert ptr == vm.addr(f"TRADAMS_TILE_{idx + 1}") == 0xB3C0 + idx * 64
+
+
 def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:
     """Verify doors_collision_asm prevents room transitions while room_combat_locked is set."""
     vm.call("initialize_player_asm")
@@ -458,7 +485,7 @@ def test_initial_room_placement_varies_across_seeds(vm: TradAmsVM) -> None:
     assert any(idx != 0 for idx in placed_indices)
 
 
-def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
+def test_main_menu_wait_advances_entropy_into_seed() -> None:
     """Verify main_menu wait iterations advance entropy into SEED and differ across wait durations."""
     observed_seeds: list[int] = []
     for wait_frames in (1, 5, 17):
@@ -1276,7 +1303,7 @@ def test_blast_locked_door_range_boundaries(
     dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT (x=76, y=88)
     door_x = vm.read_u8(dp_addr)
     door_y = vm.read_u8(dp_addr + 1)
-    mine_ent = 0x9000
+    mine_ent = 0xB900
     vm.write_entity(mine_ent, x=door_x + dx, w=4, y=door_y + dy, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
 
@@ -1395,6 +1422,114 @@ def test_breach_combat_room_and_puzzle_room_no_leak(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("breached_room_hard")) == 0
     vm.call("count_active_enemies_asm")
     assert vm.cpu.a == 0
+
+
+@pytest.mark.parametrize(
+    ("room_type", "expected_sr_mode"),
+    [
+        (3, 2),  # TEMPLE_ROOM -> sr_mode 2
+        (7, 3),  # BET_ROOM    -> sr_mode 3
+    ],
+)
+def test_breach_clear_keeps_temple_and_bet_rooms_unfinished(
+    vm: TradAmsVM, room_type: int, expected_sr_mode: int
+) -> None:
+    """Verify clearing a breach wave in TEMPLE_ROOM or BET_ROOM unlocks doors without marking the room finished."""
+    _setup_two_room_floor(vm, room_type)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("generated_rooms") + 1, 0x20)  # Room 10 RIGHT locked
+    vm.write_u8(vm.addr("actual_room") + 1, 0x20)
+
+    _blast_locked_right_door(vm)
+    assert vm.read_u8(vm.addr("breached_room_id")) == 11
+
+    # Enter breached special room -> breach wave spawns while special room is active
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+    assert vm.read_u8(vm.addr("sr_mode")) == expected_sr_mode
+    assert vm.read_u8(vm.addr("room_combat_locked")) != 0
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a > 0
+
+    # Clear breach wave -> doors unlock, actual_room[3] stays 0
+    vm.call("reset_enemies_room_asm")
+    vm.call("check_room_clear_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+
+    # Exit back to room 10 -> generated_rooms still records finished == 0
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 10
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 0
+
+    # Re-enter room 11 -> sr_mode is restored and room remains unfinished
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room")) == 11
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 0
+    assert vm.read_u8(vm.addr("sr_mode")) == expected_sr_mode
+    vm.call("count_active_enemies_asm")
+    assert vm.cpu.a == 0
+
+
+@pytest.mark.parametrize(
+    ("room_type", "expected_sr_mode"),
+    [
+        (3, 2),  # TEMPLE_ROOM -> sr_mode 2
+        (7, 3),  # BET_ROOM    -> sr_mode 3
+    ],
+)
+def test_breach_clear_preserves_finished_temple_and_bet_rooms(
+    vm: TradAmsVM, room_type: int, expected_sr_mode: int
+) -> None:
+    """Verify TEMPLE_ROOM and BET_ROOM completed during or before combat keep actual_room[3] == 1 after check_room_clear_asm."""
+    _setup_two_room_floor(vm, room_type)
+    vm.write_u8(vm.addr("secret_wall_room"), 0xFF)
+    vm.write_u8(vm.addr("breached_room_id"), 0xFF)
+    vm.write_u8(vm.addr("generated_rooms") + 1, 0x20)  # Room 10 RIGHT locked
+    vm.write_u8(vm.addr("actual_room") + 1, 0x20)
+
+    _blast_locked_right_door(vm)
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("sr_mode")) == expected_sr_mode
+    assert vm.read_u8(vm.addr("room_combat_locked")) != 0
+
+    # Complete altar / exhaust all 3 wagers during breach combat
+    if room_type == 3:
+        vm.write_u8(vm.addr("player_life"), 4)
+        vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+        vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+        vm.call("update_special_room_asm", max_ticks=500_000)
+    else:
+        vm.write_u8(vm.addr("player_bag"), 10)
+        vm.write_entity(vm.addr("player_position"), x=38, w=4, y=92, h=16)
+        for _ in range(3):
+            vm.write_u8(vm.addr("sr_mode") + 3, 0)  # sr_cooldown = 0
+            vm.call("update_special_room_asm", max_ticks=500_000)
+
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+
+    # Clearing the breach wave must unlock doors while preserving actual_room[3] == 1
+    vm.call("reset_enemies_room_asm")
+    vm.call("check_room_clear_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("room_combat_locked")) == 0
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+
+    # Exit and re-enter -> stays finished & non-interactive
+    vm.write_u8(vm.addr("change_room"), 0xFF)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("generated_rooms") + 4 + 3) == 1
+
+    vm.write_u8(vm.addr("change_room"), 1)
+    vm.call("change_room_asm", max_ticks=500_000)
+    assert vm.read_u8(vm.addr("actual_room") + 3) == 1
+    assert vm.read_u8(vm.addr("sr_mode")) == 0
 
 
 def test_breached_room_id_cleared_on_floor_and_game_reset(vm: TradAmsVM) -> None:

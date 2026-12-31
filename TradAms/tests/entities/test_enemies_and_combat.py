@@ -929,11 +929,14 @@ def test_miner_stun_decrement_and_4way_movement_without_wall_steering(vm: TradAm
 
     # 1. Stun decrement: miner does not move while stunned
     vm.write_u8(vm.addr("enemy_stun_timer"), 2)
+    vm.write_u8(vm.addr("enemy_stun_mask"), 0x01)
     vm.call("miner_state_machine", ix=def0, bc=0x5A00)
     assert vm.read_u8(vm.addr("enemy_stun_timer")) == 1
+    assert vm.read_u8(vm.addr("enemy_stun_mask")) == 0x01
     assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (36, 96)
     vm.call("miner_state_machine", ix=def0, bc=0x5A00)
     assert vm.read_u8(vm.addr("enemy_stun_timer")) == 0
+    assert vm.read_u8(vm.addr("enemy_stun_mask")) == 0x00
     assert (vm.read_u8(pos0), vm.read_u8(pos0 + 3)) == (36, 96)
 
     # 2. Direct ai_move_4way_dir_asm covers all 4 directions and preserves BC, IX
@@ -1584,6 +1587,84 @@ def test_active_enemy_mask_sparse_slots_self_exclude_midframe_death_and_knockbac
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
     vm.call("player_enemies_collision_asm")
     assert (vm.read_u8(pos_base), vm.read_u8(pos_base + 3)) == (40, 106)
+
+
+def test_enemy_stun_mask_lifecycle_and_robot_state_to_dir_lut(vm: TradAmsVM) -> None:
+    """Verify enemy_stun_mask sync across unstuck/knockback/zero/disable and _robot_state_to_dir LUT mapping."""
+    # 1. _robot_state_to_dir maps states 0..3 -> 0, 3, 1, 2 while preserving BC and HL
+    expected = {0: 0, 1: 3, 2: 1, 3: 2}
+    for state, exp_dir in expected.items():
+        vm.call("_robot_state_to_dir", a=state, bc=0x1234, hl=0x5678)
+        assert vm.cpu.a == exp_dir, f"state {state} mapped to {vm.cpu.a}, expected {exp_dir}"
+        assert vm.cpu.bc == 0x1234
+        assert vm.cpu.hl == 0x5678
+
+    # 2. Robot unstuck sets enemy_stun_timer=6 and enemy_stun_mask bit, then clears on countdown to 0
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.write_u8(vm.addr("actual_level"), 1)
+    vm.call("setup_room_spikes_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
+
+    spr0 = vm.addr("Tradams_Robot_0")
+    def_base = vm.addr("all_defined_enemies")
+    pos_base = vm.addr("all_enemy_position")
+    stun_addr = vm.addr("enemy_stun_timer")
+    mask_addr = vm.addr("enemy_stun_mask")
+
+    # Box in slot 1 robot with an obstacle on all 4 sides so ai_step_snake_patrol_asm stays stuck -> _ai_unstuck_dir
+    slot = 1
+    def1 = def_base + slot * 5
+    pos1 = pos_base + slot * 6
+    vm.write_bytes(def1, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    vm.write_entity(pos1, x=36, w=4, y=92, h=16, lx=36, ly=92)
+    vm.call("get_enemy_skills", bc=slot)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    # Surrounding obstacle overlapping robot's own bounding box forces revert in every direction
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_entity(vm.addr("room_obstacles"), x=32, w=12, y=88, h=24)
+
+    assert vm.read_u8(mask_addr) == 0
+    vm.call("robot_state_machine", ix=def1, bc=slot)
+    assert vm.read_u8(stun_addr + slot) == 6
+    assert vm.read_u8(mask_addr) == (1 << slot)
+
+    # Countdown 6 ticks -> mask stays set for ticks 1..5, clears on tick 6 when timer reaches 0
+    for remaining in range(5, 0, -1):
+        vm.call("ai_check_stun_asm", bc=slot)
+        assert vm.read_u8(stun_addr + slot) == remaining
+        assert vm.read_u8(mask_addr) == (1 << slot)
+    vm.call("ai_check_stun_asm", bc=slot)
+    assert vm.read_u8(stun_addr + slot) == 0
+    assert vm.read_u8(mask_addr) == 0
+
+    # 3. Player-enemy knockback sets enemy_stun_timer=25 and enemy_stun_mask bit
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=32, w=4, y=90, h=16, lx=32, ly=90)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.write_u8(vm.addr("player_dash_timer"), 0)
+    vm.write_bytes(def_base + 2 * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
+    vm.write_entity(pos_base + 2 * 6, x=34, w=4, y=90, h=16, lx=34, ly=90)
+    vm.call("get_enemy_skills", bc=2)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(mask_addr) == 0
+
+    vm.call("player_enemies_collision_asm")
+    assert vm.read_u8(stun_addr + 2) == 25
+    assert vm.read_u8(mask_addr) == (1 << 2)
+
+    # 4. Deactivating a stunned enemy (HP=0 -> disable_enemy) clears its bit and timer cleanly
+    vm.call("get_enemy_skills", bc=2)
+    vm.write_u8(vm.cpu.hl + 2, 0)  # HP = 0
+    vm.call("enemies_update_asm")
+    assert vm.read_u8(def_base + 2 * 5) == 0
+    assert vm.read_u8(stun_addr + 2) == 0
+    assert vm.read_u8(mask_addr) == 0
+
 
 
 

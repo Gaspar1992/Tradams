@@ -88,7 +88,7 @@ def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) ->
 
 
 def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> None:
-    """Verify player movement across a stationary enemy marks the enemy dirty for redraw."""
+    """Verify PASS 1 clean_moved_player_asm dirties overlapped enemy while PASS 3 overlap repaint leaves dirty bits clear."""
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -97,14 +97,81 @@ def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> No
     vm.write_bytes(vm.addr("all_defined_enemies"), [1, (hspr >> 8) & 0xFF, hspr & 0xFF, 10, 0])
     vm.call("get_enemy_position", bc=0)
     vm.write_entity(vm.cpu.hl, x=40, w=3, y=100, h=12, lx=40, ly=100)
-    vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16, lx=38, ly=100)
+    # Player moves away from (38, 100) where it overlapped Hopper at (40, 100)
+    vm.write_entity(vm.addr("player_position"), x=42, w=4, y=100, h=16, lx=38, ly=100)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
     vm.write_u8(vm.addr("dirty_groups"), 0)
     vm.write_u8(vm.addr("player_dirty_after"), 0)
 
-    vm.call("redraw_player_if_enemy_overlap_asm")
+    # PASS 1 erase dirties the overlapping stationary enemy
+    vm.call("clean_moved_player_asm")
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
     assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+
+    # PASS 3 draws the dirtied enemy and repaints the overlapping player without re-dirtying the enemy
+    vm.call("draw_all_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_drawn_mask")) & 0x01) != 0
+    vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) == 0
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0
+
+
+def test_stationary_overlap_breaks_mutual_redraw_loop_and_fast_draw_repaints_player(vm: TradAmsVM) -> None:
+    """Verify stationary overlap stops redrawing on Frame N+1, idle scan is <100T, and _cme_fast_draw still repaints player."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+
+    hspr = vm.addr("Tradams_Hopper_0")
+    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (hspr >> 8) & 0xFF, hspr & 0xFF, 10, 0])
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=40, w=3, y=100, h=12, lx=40, ly=100)
+    vm.write_entity(vm.addr("player_position"), x=38, w=4, y=100, h=16, lx=38, ly=100)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+
+    # Frame N: enemy draws in PASS 3, player repaints on top, enemy_dirty_mask stays 0
+    t_dae_n = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+    t_rpo_n = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert t_dae_n > 1_000
+    assert t_rpo_n > 1_000
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) == 0
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0
+    vram_frame_n = [vm.read_bytes(vm.cpc_vram_addr(38, 100 + r), 5) for r in range(16)]
+
+    # Frame N+1 (stationary): both draw_all_enemies_asm and redraw_player_if_enemy_overlap_asm skip redraw
+    vm.call("clean_moved_enemies_asm")
+    t_dae_n1 = vm.call("draw_all_enemies_asm")
+    t_rpo_n1 = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert t_dae_n1 < 100, f"Frame N+1 draw_all_enemies_asm should skip redraw, took {t_dae_n1}T"
+    assert t_rpo_n1 < 100, f"Idle redraw_player_if_enemy_overlap_asm must finish <100T, took {t_rpo_n1}T"
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) == 0
+    assert [vm.read_bytes(vm.cpc_vram_addr(38, 100 + r), 5) for r in range(16)] == vram_frame_n
+
+    # Edge case: moved enemy taking _cme_fast_draw over stationary player sets enemy_drawn_mask and repaints player
+    vm.write_entity(vm.addr("player_position"), x=16, w=4, y=60, h=16, lx=16, ly=60)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    vm.call("draw_player_asm")
+    vm.write_entity(epos, x=17, w=3, y=60, h=12, lx=12, ly=60)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.write_u8(vm.addr("player_dirty_after"), 0)
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0, "Non-overlapping enemy move should use _cme_fast_draw"
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01, "_cme_fast_draw must record slot bit in enemy_drawn_mask"
+    t_rpo_fast = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert t_rpo_fast > 1_000, "Player must be repainted on top after _cme_fast_draw overlaps it"
+    assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0
 
 
 def test_mole_telegraph_is_visible_and_deals_zero_contact_damage(vm: TradAmsVM) -> None:
@@ -769,7 +836,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
     # 4. Mine compaction in destroy_obstacles_near_asm remaps bit 3 -> bit 0 and clears bit 3
     vm.write_u8(vm.addr("obstacle_dirty_mask"), (1 << 0) | (1 << 3))
-    mine_probe = 0xB400
+    mine_probe = 0xB900
     vm.write_entity(mine_probe, x=18, w=2, y=64, h=8, lx=18, ly=64)
     vm.call("destroy_obstacles_near_asm", iy=mine_probe)
     assert vm.cpu.a == 1

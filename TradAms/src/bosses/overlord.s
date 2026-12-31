@@ -29,7 +29,7 @@
 .globl active_enemies_dirty
 .globl enemy_hit_flash
 .globl enemy_ai_timer
-.globl enemy_stun_timer
+.globl ai_clear_stun_slot_asm
 .globl enemy_attack_timer
 .globl enemy_spawn_grace
 .globl spawn_enemy_bullet_asm
@@ -297,9 +297,7 @@ _otsm_pos_ok:
     ld hl , #enemy_ai_timer
     add hl , bc
     ld (hl) , b
-    ld hl , #enemy_stun_timer
-    add hl , bc
-    ld (hl) , b
+    call ai_clear_stun_slot_asm
     ld hl , #enemy_attack_timer
     add hl , bc
     ld (hl) , b

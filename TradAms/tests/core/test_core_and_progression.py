@@ -722,10 +722,10 @@ def test_mark_all_mines_dirty_early_exit_and_selective_marking(vm: TradAmsVM) ->
     assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
 
     # Mix of an enemy bullet (slot 0, type=1, vx=2) and an enemy mine (slot 1, type=2, dirty=0)
-    shooter = 0xB400
+    shooter = 0xB900
     vm.write_entity(shooter, x=30, w=4, y=80, h=16, lx=30, ly=80)
     vm.call("spawn_enemy_bullet_asm", iy=shooter, a=2)  # direction RIGHT -> 1(ix) = vx = 2
-    miner = 0xB410
+    miner = 0xB910
     vm.write_entity(miner, x=40, w=4, y=100, h=16, lx=40, ly=100)
     vm.call("spawn_enemy_mine_asm", iy=miner)
 
@@ -773,7 +773,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
     vm.write_entity(vm.addr("player_position"), x=12, w=4, y=140, h=16, lx=12, ly=140)
 
     # Spawn an enemy mine inside X=24..55, Y=58..171 (mine at X=44, Y=120)
-    miner = 0xB400
+    miner = 0xB900
     vm.write_entity(miner, x=44, w=4, y=120, h=16, lx=44, ly=120)
     vm.call("spawn_enemy_mine_asm", iy=miner)
     hz = vm.addr("enemy_hazards")
@@ -799,7 +799,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
     # Also verify an overlapping enemy does not obscure the mine (draw_front_mines_asm runs after draw_all_enemies_asm)
     vm.call("init_mask_lut_asm")
     mask_lut = vm.read_bytes(0x9700, 256)
-    solid_enemy_spr = 0xB420
+    solid_enemy_spr = 0xB920
     vm.write_bytes(solid_enemy_spr, b"\xFF" * (4 * 16))
     vm.call("set_enemy_skills", bc=0)
     vm.write_bytes(
@@ -933,7 +933,7 @@ def _run_pause_script(vm: TradAmsVM, key_schedule: dict[int, list[int]]) -> tupl
     return vm.cpu.a, vsync_ticks
 
 
-def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> None:
+def test_pause_bucle_resume_cancel_confirm_and_mute_toggle() -> None:
     """Verify pause_bucle handles P/ESC resume, R/X confirmation, N/ESC cancel, and M mute toggle."""
     KEY_P = 0x0803
     KEY_ESC = 0x0408
@@ -1006,7 +1006,7 @@ def test_pause_bucle_resume_cancel_confirm_and_mute_toggle(vm: TradAmsVM) -> Non
     assert vm5.read_box_nonzero_count(30, 12, 20, 6) > 0
 
 
-def test_main_menu_ignores_key_m_until_another_key_or_joy0_fire_starts(vm: TradAmsVM) -> None:
+def test_main_menu_ignores_key_m_until_another_key_or_joy0_fire_starts() -> None:
     """Verify main_menu filters Key_M (0x4004) in menu_bucle until another key or Joy0 fire starts."""
     KEY_M = 0x4004
     KEY_SPACE = 0x8005
@@ -1089,23 +1089,6 @@ def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm:
 
 def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> None:
     """Verify pause_restart_prepare_asm and pause_exit_to_title_asm stop music/stingers and active SFX."""
-    def attach_ay_capture(target_vm: TradAmsVM) -> list[tuple[int, int]]:
-        writes: list[tuple[int, int]] = []
-        state = {"data": 0, "reg": 0}
-
-        def on_out(port: int, val: int) -> None:
-            hi = (port >> 8) & 0xFF
-            if hi == 0xF4:
-                state["data"] = val & 0xFF
-            elif hi == 0xF6:
-                if val == 0xC0:
-                    state["reg"] = state["data"]
-                elif val == 0x80:
-                    writes.append((state["reg"], state["data"]))
-
-        target_vm.cpu.set_output_callback(on_out)
-        return writes
-
     # 1. Pause restart (pause_restart_prepare_asm): active room music + active SFX + ducked
     vm.call("initialize_player_asm")
     vm.call("music_set_theme_asm", a=2)
@@ -1120,7 +1103,7 @@ def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> No
     assert vm.read_u8(vm.addr("music_on")) == 2
     assert vm.read_u8(vm.addr("music_pause_duck")) == 0
 
-    writes = attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
     vm.call("music_update_asm")
     vm.call("sfx_update_asm")
     assert vm.read_u8(vm.addr("music_on")) == 0
@@ -1143,7 +1126,7 @@ def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> No
         assert vm_st.read_u8(vm_st.addr("music_on")) == 2
         assert vm_st.read_u8(vm_st.addr("music_pause_duck")) == 0
 
-        st_writes = attach_ay_capture(vm_st)
+        st_writes = vm_st.attach_ay_capture()
         vm_st.call("music_update_asm")
         assert vm_st.read_u8(vm_st.addr("music_on")) == 0
         assert (9, 0) in st_writes
@@ -1161,7 +1144,7 @@ def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> No
     assert vm_title.read_u8(vm_title.addr("music_on")) == 2
     assert vm_title.read_u8(vm_title.addr("music_pause_duck")) == 0
 
-    title_writes = attach_ay_capture(vm_title)
+    title_writes = vm_title.attach_ay_capture()
     vm_title.call("music_update_asm")
     vm_title.call("sfx_update_asm")
     assert vm_title.read_u8(vm_title.addr("music_on")) == 0
@@ -1506,7 +1489,7 @@ def test_pause_restart_prepare_updates_run_seed_and_reseeds_xsp40(vm: TradAmsVM)
     assert vm2.read_bytes(vm2.addr("run_boss_pool"), 12) == boss_pool_after_restart
 
 
-def test_main_menu_honors_seed_locked_clears_lock_and_seeds_xsp40(vm: TradAmsVM) -> None:
+def test_main_menu_honors_seed_locked_clears_lock_and_seeds_xsp40() -> None:
     """Verify main_menu skips SEED randomization when seed_locked=1, clears lock, and seeds xsp40."""
     def run_main_menu(wait_frames: int, locked_code: list[int] | None) -> tuple[int, int, int, bytes]:
         m = TradAmsVM()

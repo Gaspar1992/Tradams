@@ -32,12 +32,12 @@
 .globl enemy_timers_mask
 .globl ENEMY_BIT_MASKS
 .globl enemy_ai_timer
-.globl enemy_stun_timer
 .globl enemy_attack_timer
 .globl enemy_spawn_grace
 .globl enemy_phase
 .globl enemy_subcount
 .globl DIR_TO_ROBOT_STATE
+.globl ROBOT_STATE_TO_DIR
 .globl _ENEMY_NUDGE_OFFSETS
 .globl frame_redraw_dirty
 .globl actual_room
@@ -63,7 +63,6 @@
 .globl clean_last_position_entity
 .globl revert_entity_pos_asm
 .globl move_entity_safe_asm
-.globl collision_entities_asm
 .globl check_obstacle_collision_asm
 .globl check_mine_collision_asm
 .globl check_spike_collision_asm
@@ -73,6 +72,8 @@
 .globl set_object_screen_asm
 .globl overlord_on_death_asm
 .globl ai_check_stun_asm
+.globl ai_set_stun_asm
+.globl ai_clear_stun_slot_asm
 .globl ai_axis_step_asm
 .globl ai_clamp_target_to_room_asm
 .globl ai_burst_exhaust_advance_asm
@@ -208,6 +209,7 @@ _check_next_enemy:
 ;;===============================================================================
 disable_enemy:
 	call ai_clear_hidden_slot_asm		;; Preserves C, DE
+	call ai_clear_stun_slot_asm			;; Preserves BC, DE
 	ex de , hl							;; HL = &all_defined_enemies[c]
 	ld (hl) , #0						;; active = 0
 	ld a  , #1
@@ -323,10 +325,8 @@ _ai_check_timer:
 	dec (hl)
 	jp update_sprite_value
 _ai_unstuck_dir:
-	ld a , c
-	ld hl , #enemy_stun_timer
-	call get_indexed_ptr_asm
-	ld (hl) , #6				;; brief pause so colliding robots separate cleanly
+	ld a , #6
+	call ai_set_stun_asm		;; brief pause so colliding robots separate cleanly
 	ld a , c
 	ld hl , #enemy_ai_timer
 	call get_indexed_ptr_asm
@@ -383,20 +383,14 @@ _ai_flank_random:
 ;;===============================================================================
 _robot_state_to_dir::
 	push hl
-	push bc
-	ld hl , #DIR_TO_ROBOT_STATE
-	ld b  , #4
-	ld c  , #0
-_rstd_loop:
-	cp (hl)
-	jr z  , _rstd_found
-	inc hl
-	inc c
-	djnz _rstd_loop
-	ld c  , #0
-_rstd_found:
-	ld a  , c
-	pop bc
+	and #states_filter
+	ld hl , #ROBOT_STATE_TO_DIR
+	add l
+	ld l  , a
+	jr nc , _rstd_ok
+	inc h
+_rstd_ok:
+	ld a  , (hl)
 	pop hl
 ret
 
@@ -464,6 +458,9 @@ update_sprite_value:
 	jr z  , _assign_new_sprite
 	ld hl , #Tradams_Robot_1
 _assign_new_sprite:
+	ld a  , 2(ix)
+	cp l
+	ret z
 	jp set_enemy_sprite_cleanly_asm
 
 
@@ -477,101 +474,119 @@ miner_state_machine::
 	call ai_check_stun_asm
 	ret nz
 	call ai_move_4way_dir_asm
+	ld d  , a						;; D = move status (0 = clear, NZ = blocked)
+	ld a  , c
+	ld hl , #enemy_attack_timer
+	call get_indexed_ptr_asm		;; HL = &enemy_attack_timer[c] (preserves BC, DE, IX, IY)
+	push hl							;; Save &enemy_attack_timer[c] across tick ----(S1)
+	ld a  , d
 	or a
 	jr nz , _m_check_stuck
-	push bc
-	push ix
-	push iy
-	ld ix , #player_position
-	call collision_entities_asm
-	pop iy
-	pop ix
-	pop bc
-	or a
+	;; Inline player AABB overlap test (strict unsigned bounds matching collision_entities_asm)
+	ld hl , #player_position
+	ld d  , (hl)					;; D = px
+	inc hl
+	ld a  , d
+	add (hl)						;; A = px + pw
+	cp 0(iy)
+	jr c  , _m_no_player_hit
+	jr z  , _m_no_player_hit
+	ld a  , 0(iy)
+	add 1(iy)						;; A = ex + ew
+	cp d
+	jr c  , _m_no_player_hit
+	jr z  , _m_no_player_hit
+	inc hl
+	inc hl
+	ld d  , (hl)					;; D = py
+	inc hl
+	ld a  , d
+	add (hl)						;; A = py + ph
+	cp 3(iy)
+	jr c  , _m_no_player_hit
+	jr z  , _m_no_player_hit
+	ld a  , 3(iy)
+	add 4(iy)						;; A = ey + eh
+	cp d
+	jr c  , _m_no_player_hit
 	jr nz , _m_revert_pos
+_m_no_player_hit:
 	call check_spike_collision_asm
 	or a
 	jr nz , _m_revert_pos
-	ld a  , c
-	ld hl , #enemy_attack_timer
-	call get_indexed_ptr_asm
+	pop hl
+	push hl							;; Peek &enemy_attack_timer[c]
 	ld a  , (hl)
 	cp #65
-	jr nc , _m_check_stuck		;; Grace period right after dropping own mine
+	jr nc , _m_check_stuck			;; Grace period right after dropping own mine
 	call check_mine_collision_asm
 	or a
 	jr z , _m_check_stuck
 _m_revert_pos:
 	call revert_entity_pos_asm
 _m_check_stuck:
-	ld a , 0(iy)
+	ld a  , c
+	ld hl , #enemy_ai_timer
+	call get_indexed_ptr_asm		;; HL = &enemy_ai_timer[c] (single lookup per tick)
+	ld a  , 0(iy)
 	cp 2(iy)
 	jr nz , _m_check_timer
-	ld a , 3(iy)
+	ld a  , 3(iy)
 	cp 5(iy)
-	jr z , _m_unstuck_dir
+	jr z  , _m_unstuck_dir
 _m_check_timer:
-	push bc
-	ld a , c
-	ld hl , #enemy_ai_timer
-	call simple_loop_inc_hl
-	ld a , (hl)
+	ld a  , (hl)
 	or a
-	jr z , _m_new_dir_hl
-	dec (hl)
-	pop bc
+	jr z  , _m_new_dir_hl
+	dec a
+	ld (hl) , a
 	jr _m_sprite_anim
 _m_unstuck_dir:
 	push bc
-	ld a , c
-	ld hl , #enemy_ai_timer
-	call simple_loop_inc_hl
 	push hl
 	call cpct_getRandom_lcg_u8_asm
 	and #15
 	add #20
 	pop hl
 	ld (hl) , a
+	push hl
 	call cpct_getRandom_lcg_u8_asm
+	pop hl
 	and #1
 	inc a						;; +1 or +2 (guaranteed different dir)
 	add 4(ix)
-	and #states_filter
-	ld 4(ix) , a
-	pop bc
-	jr _m_sprite_anim
+	jr _m_store_dir
 _m_new_dir_hl:
+	push bc
 	push hl
 	call cpct_getRandom_lcg_u8_asm
 	and #31
 	add #20
 	pop hl
 	ld (hl) , a
+	push hl
 	call cpct_getRandom_lcg_u8_asm
+	pop hl
+_m_store_dir:
 	and #states_filter
 	ld 4(ix) , a
 	pop bc
+	ld a  , (hl)
 _m_sprite_anim:
-	push bc
-	ld a , c
-	ld hl , #enemy_ai_timer
-	call simple_loop_inc_hl
-	ld a , (hl)
 	and #4
-	jr nz , _m_spr1
 	ld hl , #Tradams_miner_0
-	jr _m_spr_set
-_m_spr1:
+	jr z  , _m_spr_chk
 	ld hl , #Tradams_miner_1
-_m_spr_set:
+_m_spr_chk:
+	ld a  , 2(ix)
+	cp l
+	jr z  , _m_spr_done
 	call set_enemy_sprite_cleanly_asm
-	pop bc
-	ld a , c
-	ld hl , #enemy_attack_timer
-	call simple_loop_inc_hl
-	ld a , (hl)
+_m_spr_done:
+	pop hl							;; Recover &enemy_attack_timer[c] -------------(S1)
+	ld a  , (hl)
 	or a
-	jr z , _m_drop_mine
+	jr z  , _m_drop_mine
 	dec (hl)
 	ret
 _m_drop_mine:
@@ -666,12 +681,14 @@ charger_state_machine::
 	ld hl , #Tradams_Charger_1
 _csm_set_idle_spr:
 	pop bc
+	ld a  , 2(ix)
+	cp l
+	ret z
 	jp set_enemy_sprite_cleanly_asm
 _csm_reset_timer:
 	ld (hl) , #65
 	ld hl , #Tradams_Charger_0
-	pop bc
-	jp set_enemy_sprite_cleanly_asm
+	jr _csm_set_idle_spr
 _csm_lock_aim:
 	pop bc
 	push bc
@@ -681,8 +698,7 @@ _csm_lock_aim:
 	call aim_at_player_asm
 	ld 4(ix) , a
 	ld hl , #Tradams_Charger_1
-	pop bc
-	jp set_enemy_sprite_cleanly_asm
+	jr _csm_set_idle_spr
 _csm_do_dash:
 	pop bc
 	push bc
@@ -715,8 +731,7 @@ _csm_move:
 	or a
 	jr nz , _csm_hit_wall
 	ld hl , #Tradams_Charger_1
-	pop bc
-	jp set_enemy_sprite_cleanly_asm
+	jr _csm_set_idle_spr
 _csm_hit_wall:
 	pop bc
 	push bc
@@ -725,8 +740,7 @@ _csm_hit_wall:
 	call get_indexed_ptr_asm
 	ld (hl) , #65
 	ld hl , #Tradams_Charger_0
-	pop bc
-	jp set_enemy_sprite_cleanly_asm
+	jr _csm_set_idle_spr
 
 ;;===============================================================================
 ;; FUNCTION SENTINEL_STATE_MACHINE (Bloque C - ENEMY_SENTINEL = 9)
@@ -781,6 +795,9 @@ _ssm_anim:
 	jr z  , _ssm_spr
 	ld hl , #Tradams_Sentinel_1
 _ssm_spr:
+	ld a  , 2(ix)
+	cp l
+	ret z
 	jp set_enemy_sprite_cleanly_asm
 
 ;;===============================================================================
@@ -927,10 +944,13 @@ _msm_emerged:
 	jr z  , _msm_emerged_spr
 	ld hl , #Tradams_Mole_2
 _msm_emerged_spr:
+	ld a  , 2(ix)
+	cp l
+	ret z
 	jp set_enemy_sprite_cleanly_asm
 _msm_dive_windup:
 	ld hl , #Tradams_Mole_1
-	jp set_enemy_sprite_cleanly_asm
+	jr _msm_emerged_spr
 _msm_dive:
 	ld (hl) , #20					;; underground ticks
 	push bc

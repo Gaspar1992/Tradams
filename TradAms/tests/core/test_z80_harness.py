@@ -101,3 +101,90 @@ def test_attach_gate_array_preserves_input_callback(tmp_path: Path) -> None:
     vm.attach_gate_array()
     vm.call("do_in", bc=0xF400)
     assert vm.cpu.a == 0xA5
+
+
+def test_ay_capture_records_register_writes_and_ignores_other_ports(tmp_path: Path) -> None:
+    """Verify attach_ay_capture decodes 0xF4/0xF6 AY latch and write sequences and ignores other I/O."""
+    vm = _make_stub_vm(tmp_path)
+    writes = vm.attach_ay_capture()
+
+    # Latch register 8 and write volume 13
+    vm.call("do_out", bc=0xF400, a=8)
+    vm.call("do_out", bc=0xF600, a=0xC0)
+    vm.call("do_out", bc=0xF600, a=0x00)  # inactive control byte ignored
+    vm.call("do_out", bc=0xF400, a=13)
+    vm.call("do_out", bc=0xF600, a=0x80)
+    vm.call("do_out", bc=0xF600, a=0x00)
+
+    # Non-AY control values (e.g. keyboard row select 0x45) and unrelated ports (0x7F) are ignored
+    vm.call("do_out", bc=0xF600, a=0x45)
+    vm.call("do_out", bc=0x7F00, a=0x80)
+
+    # Latch register 7 and write mixer 0x39
+    vm.call("do_out", bc=0xF400, a=7)
+    vm.call("do_out", bc=0xF600, a=0xC0)
+    vm.call("do_out", bc=0xF400, a=0x39)
+    vm.call("do_out", bc=0xF600, a=0x80)
+
+    assert writes == [(8, 13), (7, 0x39)]
+
+
+def test_ay_capture_composes_with_keyboard_and_gate_array_in_both_orders(tmp_path: Path) -> None:
+    """Verify attach_ay_capture composes cleanly with attach_keyboard and attach_gate_array in both orders."""
+    for ay_first in (True, False):
+        vm = _make_stub_vm(tmp_path)
+        selected_rows: list[int] = []
+        if ay_first:
+            writes = vm.attach_ay_capture()
+            kbd = vm.attach_keyboard(on_row_select=selected_rows.append)
+            ga = vm.attach_gate_array()
+        else:
+            ga = vm.attach_gate_array()
+            kbd = vm.attach_keyboard(on_row_select=selected_rows.append)
+            writes = vm.attach_ay_capture()
+
+        # PPI port 0xF6 row select reaches keyboard hook only
+        vm.call("do_out", bc=0xF600, a=0x46)
+        assert kbd.selected_row == 6
+        assert selected_rows == [6]
+        assert writes == []
+
+        # Gate Array port 0x7F pen + color reaches Gate Array hook only
+        vm.call("do_out", bc=0x7F00, a=0x03)
+        vm.call("do_out", bc=0x7F00, a=0x40)
+        assert ga.pens == {3: 0x40}
+        assert ga.writes == [(3, 0x40)]
+
+        # AY-3-8912 latch + write via ports 0xF4/0xF6 reaches AY capture hook without changing keyboard row
+        vm.call("do_out", bc=0xF400, a=9)
+        vm.call("do_out", bc=0xF600, a=0xC0)
+        vm.call("do_out", bc=0xF400, a=11)
+        vm.call("do_out", bc=0xF600, a=0x80)
+        assert writes == [(9, 11)]
+        assert kbd.selected_row == 6
+        assert selected_rows == [6]
+
+
+def test_reattaching_ay_capture_replaces_slot_without_duplicating_events(tmp_path: Path) -> None:
+    """Verify calling attach_ay_capture twice replaces the ay_capture slot cleanly."""
+    vm = _make_stub_vm(tmp_path)
+    writes1 = vm.attach_ay_capture()
+    writes2 = vm.attach_ay_capture()
+
+    vm.call("do_out", bc=0xF400, a=10)
+    vm.call("do_out", bc=0xF600, a=0xC0)
+    vm.call("do_out", bc=0xF400, a=5)
+    vm.call("do_out", bc=0xF600, a=0x80)
+
+    assert writes1 == []
+    assert writes2 == [(10, 5)]
+
+
+def test_attach_ay_capture_preserves_input_callback(tmp_path: Path) -> None:
+    """Verify attach_ay_capture does not overwrite an existing CPU input callback."""
+    vm = _make_stub_vm(tmp_path)
+    vm.cpu.set_input_callback(lambda port: 0x5A if (port >> 8) == 0xF4 else 0xFF)
+
+    vm.attach_ay_capture()
+    vm.call("do_in", bc=0xF400)
+    assert vm.cpu.a == 0x5A

@@ -125,7 +125,7 @@ def _make_12x48_masked_pattern() -> bytes:
 def test_draw_sprite_masked_at_asm_width12_matches_reference_and_preserves_ix_iy(x: int, y: int) -> None:
     """Verify _dsm_row_exact12 matches Mode 1 masked composition byte-for-byte across scanline wraps and preserves IX/IY."""
     pattern = _make_12x48_masked_pattern()
-    spr_addr = 0xB400
+    spr_addr = 0xB900
 
     vm = TradAmsVM()
     vm.call("init_mask_lut_asm")
@@ -176,7 +176,7 @@ def test_draw_sprite_masked_at_asm_width12_beats_baseline_on_jumper(vm: TradAmsV
 
 
 def test_overlord_fast_unmasked_draw_on_center_and_player_overlap_masked_on_minion(vm: TradAmsVM) -> None:
-    """Verify Overlord uses unmasked draw over center emblem & player overlap, and masked draw on minion or non-emblem floor overlap."""
+    """Verify Overlord uses unmasked draw over center emblem & player overlap, and masked draw on minion overlap."""
     vm.call("init_mask_lut_asm")
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
@@ -332,4 +332,144 @@ def test_burrower_hidden_underground_restores_center_emblem_healing(vm: TradAmsV
     vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
     vm.call("redraw_room_floor_art_asm")
     assert vm.read_box_nonzero_count(38, 100, 4, 12) > 0
+
+
+def test_overlord_fast_unmasked_draw_over_bit4_trace_and_suppresses_floor_heal(vm: TradAmsVM) -> None:
+    """Verify Overlord at X=50, Y=76 (bit-4 trace) uses fast unmasked draw and suppresses floor-decor heals."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
+
+    vm.call("get_enemy_position", bc=0)
+    pos_addr = vm.cpu.hl
+    # X=50, Y=76 spans X=[50,62), Y=[76,124) -> overlaps right horizontal PCB trace (bit 4: X=[60,70), Y=[108,109))
+    vm.write_entity(pos_addr, x=50, w=12, y=76, h=48, lx=50, ly=76)
+    vm.call("check_floor_decor_overlap_asm", hl=pos_addr)
+    assert (vm.cpu.a & 0x10) != 0
+
+    def_addr = vm.addr("all_defined_enemies")
+    spr_ptr = (vm.read_u8(def_addr + 1) << 8) | vm.read_u8(def_addr + 2)
+    spr_bytes = vm.read_bytes(spr_ptr, 12 * 48)
+    zero_idx = spr_bytes.index(0x00)
+    zero_vram = TradAmsVM.cpc_vram_addr(50 + (zero_idx % 12), 76 + (zero_idx // 12))
+
+    # 1. draw_all_enemies_asm takes fast unmasked draw over bit-4 trace
+    vm.write_u8(zero_vram, 0xFF)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_draw = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(zero_vram) == 0x00
+    assert t_draw < 20_000, f"Overlord draw_all_enemies_asm over bit-4 trace took {t_draw:,}T"
+
+    # 2. clean_moved_enemies_asm (X=49 -> X=50) takes _cme_fast_draw (erase + unmasked blit)
+    vm.write_entity(pos_addr, x=50, w=12, y=76, h=48, lx=49, ly=76)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x00)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+    vm.write_u8(vm.addr("dirty_groups"), 0x00)
+    t_move = vm.call("clean_moved_enemies_asm")
+    assert t_move < 28_000, f"Overlord clean_moved_enemies_asm over bit-4 trace took {t_move:,}T"
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+    assert (vm.read_u8(vm.addr("floor_heal_needed")) & 0x10) != 0
+
+    # 3. redraw_room_floor_art_asm suppresses bit-4 trace heal under 150T without re-dirtying slot 0
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x10)
+    t_floor = vm.call("redraw_room_floor_art_asm")
+    assert t_floor < 150, f"Overlord bit-4 floor heal suppression took {t_floor}T"
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+    assert vm.read_box_nonzero_count(60, 108, 10, 1) == 0
+    t_post_draw = vm.call("draw_all_enemies_asm")
+    assert t_post_draw < 200, f"Overlord triggered redundant draw_all_enemies_asm ({t_post_draw}T)"
+
+
+@pytest.mark.parametrize("boss_setup", ["set_burrower_boss_asm", "set_jumper_boss_asm"])
+def test_burrower_and_jumper_unmasked_over_corners_and_traces(
+    vm: TradAmsVM, boss_setup: str
+) -> None:
+    """Verify Burrower and Jumper take fast unmasked draws and suppress heals over corners and PCB traces."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call(boss_setup)
+    vm.write_entity(vm.addr("player_position"), x=64, w=4, y=156, h=16, lx=64, ly=156)
+
+    vm.call("get_enemy_position", bc=0)
+    pos_addr = vm.cpu.hl
+    def_addr = vm.addr("all_defined_enemies")
+    spr_ptr = (vm.read_u8(def_addr + 1) << 8) | vm.read_u8(def_addr + 2)
+    spr_bytes = vm.read_bytes(spr_ptr, 12 * 48)
+    zero_idx = spr_bytes.index(0x00)
+
+    # (x, y, lx, expected_bit): top-left corner (bit 0), left H-trace (bit 4), top V-trace (bit 5)
+    positions = (
+        (6, 44, 7, 0x01),
+        (10, 76, 11, 0x10),
+        (34, 46, 35, 0x20),
+    )
+    for x, y, lx, expected_bit in positions:
+        vm.write_entity(pos_addr, x=x, w=12, y=y, h=48, lx=x, ly=y)
+        vm.call("check_floor_decor_overlap_asm", hl=pos_addr)
+        assert (vm.cpu.a & expected_bit) != 0
+
+        # Fast unmasked draw in draw_all_enemies_asm
+        zero_vram = TradAmsVM.cpc_vram_addr(x + (zero_idx % 12), y + (zero_idx // 12))
+        vm.write_u8(zero_vram, 0xFF)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+        vm.write_u8(vm.addr("dirty_groups"), 0x04)
+        t_draw = vm.call("draw_all_enemies_asm")
+        assert vm.read_u8(zero_vram) == 0x00
+        assert t_draw < 20_000
+
+        # Fast path _cme_fast_draw (erase + unmasked blit) in clean_moved_enemies_asm
+        vm.write_entity(pos_addr, x=x, w=12, y=y, h=48, lx=lx, ly=y)
+        vm.write_u8(vm.addr("floor_heal_needed"), 0x00)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0x00)
+        vm.write_u8(vm.addr("dirty_groups"), 0x00)
+        t_move = vm.call("clean_moved_enemies_asm")
+        assert t_move < 28_000
+        assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+        # Suppresses floor heal without re-dirtying slot 0
+        vm.clear_playfield_vram()
+        vm.write_u8(vm.addr("floor_heal_needed"), expected_bit)
+        t_floor = vm.call("redraw_room_floor_art_asm")
+        assert t_floor < 150
+        assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+        assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    # All bits 0..6 suppressed while visible
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    t_all = vm.call("redraw_room_floor_art_asm")
+    assert t_all < 150
+    assert vm.read_box_nonzero_count(6, 44, 4, 8) == 0
+    assert vm.read_box_nonzero_count(10, 108, 10, 1) == 0
+
+    # Burrower hidden underground restores corner & trace healing
+    if boss_setup == "set_burrower_boss_asm":
+        vm.write_u8(vm.addr("burrower_hidden"), 1)
+        vm.write_u8(vm.addr("floor_heal_needed"), 0x11)  # bit 0 corner + bit 4 H-trace
+        vm.call("redraw_room_floor_art_asm")
+        assert vm.read_box_nonzero_count(6, 44, 4, 8) > 0
+        assert vm.read_box_nonzero_count(10, 108, 10, 1) > 0
+        vm.write_u8(vm.addr("burrower_hidden"), 0)
+
+    # After boss defeat (slot 0 inactive), corner & trace healing is restored
+    vm.clear_playfield_vram()
+    vm.write_u8(def_addr, 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x11)
+    vm.call("redraw_room_floor_art_asm")
+    assert vm.read_box_nonzero_count(6, 44, 4, 8) > 0
+    assert vm.read_box_nonzero_count(10, 108, 10, 1) > 0
+
 
