@@ -458,7 +458,7 @@ def test_initial_room_placement_varies_across_seeds(vm: TradAmsVM) -> None:
     assert any(idx != 0 for idx in placed_indices)
 
 
-def test_main_menu_wait_advances_entropy_into_seed(vm: TradAmsVM) -> None:
+def test_main_menu_wait_advances_entropy_into_seed() -> None:
     """Verify main_menu wait iterations advance entropy into SEED and differ across wait durations."""
     observed_seeds: list[int] = []
     for wait_frames in (1, 5, 17):

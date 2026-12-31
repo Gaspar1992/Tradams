@@ -198,7 +198,6 @@ def test_snake_self_eat_easter_egg_instakills(vm: TradAmsVM) -> None:
 
     # Arrange trail so slot 3 sits at (38, 92) and head steps right from (36, 92) into (38, 92)
     trail_head = vm.read_u8(vm.addr("snake_trail_head"))
-    slot3_idx = (trail_head - 1 - 9) & 0x1F  # slot 3 uses trail_head - 1 - 3*3
     # In snake_head_state_machine, trail_head increments by 1 before reading slot 3,
     # so write (38, 92) at (trail_head - 9) & 0x1F.
     target_idx = (trail_head - 9) & 0x1F
