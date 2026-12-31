@@ -48,6 +48,7 @@ MOLE_HEIGHT = #12
 .globl ENEMY_HOPPER_SPRITE
 .globl ENEMY_MOLE_SPRITE
 .globl enemy_hidden_mask
+.globl enemy_drawn_mask
 .globl enemy_phase
 .globl init_enemy_sprites_asm
 .globl miner_state_machine
@@ -825,6 +826,7 @@ _loop_reset_ai_mod:
 	djnz _loop_reset_ai_mod
 	xor a
 	ld (enemy_hidden_mask) , a
+	ld (enemy_drawn_mask) , a
 	ld (active_enemy_count) , a
 	ld hl , #active_enemy_mask
 	ld (hl) , a

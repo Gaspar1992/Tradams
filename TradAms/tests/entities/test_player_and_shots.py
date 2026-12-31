@@ -41,7 +41,7 @@ def test_player_walking_top_row_does_not_trigger_heal(vm):
 
 
 def test_redraw_player_only_when_enemy_overlaps(vm):
-    """Verify redraw_player_if_enemy_overlap_asm skips redraw when no enemy overlaps the player."""
+    """Verify redraw_player_if_enemy_overlap_asm skips redraw when no drawn enemy overlaps the player."""
     vm.call("initialize_player_asm")
     flag = vm.addr("frame_redraw_dirty")
     vm.write_u8(vm.addr("player_dirty_after"), 0)
@@ -49,14 +49,28 @@ def test_redraw_player_only_when_enemy_overlaps(vm):
     vm.call("spawn_puzzle_wave_asm", bc=0x6426)
     ppos = vm.addr("player_position")
     vm.write_entity(ppos, x=12, w=4, y=50, h=16)
+    # Idle call with no PASS 3 enemy draw exits fast (<100T)
+    vm.write_u8(vm.addr("enemy_drawn_mask"), 0)
+    vm.write_u8(flag, 1)
+    idle = vm.call("redraw_player_if_enemy_overlap_asm")
+    assert vm.read_u8(flag) == 0
+    assert idle < 100
+    # PASS 3 draw of non-overlapping enemy skips player repaint
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
     vm.write_u8(flag, 1)
     far = vm.call("redraw_player_if_enemy_overlap_asm")
     assert vm.read_u8(flag) == 0
+    # PASS 3 draw of overlapping enemy repaints player on top
     epos = vm.addr("all_enemy_position")
     vm.write_bytes(epos, vm.read_bytes(ppos, 6))
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
     vm.write_u8(flag, 1)
     near = vm.call("redraw_player_if_enemy_overlap_asm")
-    assert near > far + 1000, "player must be repainted when an enemy overlaps it"
+    assert near > far + 1000, "player must be repainted when a PASS 3 drawn enemy overlaps it"
 
 
 def test_reset_attacks_stack_and_bounds(vm: TradAmsVM) -> None:
