@@ -878,6 +878,7 @@ def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
     stun_addr = vm.addr("enemy_stun_timer")
     for slot in range(3):
         vm.write_u8(stun_addr + slot, 3)
+    vm.call("rebuild_active_enemies_asm")
     # Set miner_ai_tick=2 so next 3 updates advance it through 0, 1, 2 (matching slots 0, 1, 2)
     vm.write_u8(vm.addr("miner_ai_tick"), 2)
 
@@ -944,6 +945,40 @@ def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
     for slot in (1, 2):
         assert vm.read_u8(flash_addr + slot) == 5, f"Deactivated slot {slot} flash timer must not tick"
         assert vm.read_u8(grace_addr + slot) == 4, f"Deactivated slot {slot} grace timer must not tick"
+
+
+def test_perf_stun_mask_dir_lut_and_miner_checks(vm: TradAmsVM) -> None:
+    """Guard T-state budgets for enemy_stun_mask fast path, _robot_state_to_dir LUT, and inline miner checks."""
+    init_playfield(vm, level=1, room_type=1)
+    vm.call("setup_room_spikes_asm")
+
+    # 1. ai_check_stun_asm un-stunned fast path (mask == 0; unguarded baseline ~108T inside)
+    vm.write_u8(vm.addr("enemy_stun_mask"), 0)
+    t_stun_fast = vm.call("ai_check_stun_asm", bc=0)
+    assert t_stun_fast < 50, f"ai_check_stun_asm fast path took {t_stun_fast}T (expected <50T)"
+
+    # 2. _robot_state_to_dir constant-time 4-byte LUT (linear scan baseline 116..227T)
+    expected_dirs = (0, 3, 1, 2)
+    for state, exp_dir in enumerate(expected_dirs):
+        t_dir = vm.call("_robot_state_to_dir", a=state)
+        assert vm.cpu.a == exp_dir
+        assert t_dir < 90, f"_robot_state_to_dir(state={state}) took {t_dir}T (expected <90T)"
+
+    # 3. miner_state_machine active non-blocked tick with inline player AABB, single timer lookups, and sprite short-circuit
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
+    spr0 = vm.addr("Tradams_miner_0")
+    def0 = vm.addr("all_defined_enemies")
+    vm.write_bytes(def0, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 0, 3])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=36, w=2, y=96, h=8, lx=36, ly=96)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_ai_timer"), 20)
+    vm.write_u8(vm.addr("enemy_attack_timer"), 50)
+    t_miner = vm.call("miner_state_machine", ix=def0, bc=0)
+    print(f"\n[PERF] stun_fast={t_stun_fast}T | dir_lut={t_dir}T | miner_tick={t_miner}T")
+    assert t_miner < 1_500, f"miner_state_machine active tick took {t_miner}T (expected <1,500T)"
+
 
 
 
