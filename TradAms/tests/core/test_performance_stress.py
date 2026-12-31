@@ -395,6 +395,98 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("active_attack_count")) == 0
 
 
+def test_perf_update_attacks_early_exit_and_fast_paths(vm: TradAmsVM) -> None:
+    """Verify update_attacks_asm early-exit, non-pierce gate, parabolic threshold, and 10-slot safety bound."""
+    base_atk = vm.addr("all_attacks")
+    base_pos = vm.addr("all_attack_position")
+
+    def setup_bullets(slots: list[int], flags: int, x: int = 20, y: int = 100) -> None:
+        init_playfield(vm, level=8, room_type=1)
+        vm.write_u8(vm.addr("player_shot_flags"), flags)
+        for s in slots:
+            vm.write_bytes(base_atk + s * 5, [1, 2, 20, 2, 1])  # active, speed=2, life=20, RIGHT, dmg=1
+            vm.write_bytes(base_pos + s * 6, [x, 2, x, y, 6, y])
+        vm.write_u8(vm.addr("active_attack_count"), len(slots))
+
+    # 1. Early exit: 1 active bullet in slot 0 vs slot 9 vs full 10-slot pool
+    setup_bullets([0], flags=0)
+    t_one_slot0 = vm.call("update_attacks_asm")
+    assert vm.read_u8(base_pos + 0) == 22
+
+    setup_bullets([9], flags=0)
+    t_one_slot9 = vm.call("update_attacks_asm")
+    assert vm.read_u8(base_pos + 9 * 6) == 22
+
+    setup_bullets(list(range(10)), flags=0)
+    t_full_normal = vm.call("update_attacks_asm")
+    for s in range(10):
+        assert vm.read_u8(base_pos + s * 6) == 22
+
+    assert t_one_slot0 < t_one_slot9 - 400, (
+        f"Expected early exit at slot 0 ({t_one_slot0}T) << slot 9 ({t_one_slot9}T)"
+    )
+    assert t_one_slot0 * 6 < t_full_normal, (
+        f"Expected 1-bullet slot 0 ({t_one_slot0}T) << 10-bullet pool ({t_full_normal}T)"
+    )
+    assert t_one_slot0 < 950, f"1-bullet slot 0 normal update too slow: {t_one_slot0}T"
+    assert t_full_normal < 8500, f"10-bullet normal update too slow: {t_full_normal}T"
+
+    # 2. Non-pierce fast path gates attack_pierce_cd lookup and decrement
+    setup_bullets([0], flags=0)
+    vm.write_u8(vm.addr("attack_pierce_cd"), 3)
+    t_no_pierce = vm.call("update_attacks_asm")
+    assert vm.read_u8(vm.addr("attack_pierce_cd")) == 3
+
+    setup_bullets([0], flags=1)  # SHOT_PIERCE
+    vm.write_u8(vm.addr("attack_pierce_cd"), 3)
+    t_pierce = vm.call("update_attacks_asm")
+    assert vm.read_u8(vm.addr("attack_pierce_cd")) == 2
+    assert t_no_pierce < t_pierce, (
+        f"Expected non-pierce ({t_no_pierce}T) < pierce ({t_pierce}T)"
+    )
+
+    # 3. Parabolic fast path: pre-increment PARABOLIC_ARC_DY and post-increment < 14 airborne check
+    # Step 12 -> pre=12 (dy=+2), post=13 (<14, airborne: flies over obstacle at x=24, y=96..112)
+    setup_bullets([0], flags=2, x=22, y=100)  # SHOT_PARABOLIC
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_bytes(vm.addr("room_obstacles"), [24, 4, 24, 96, 16, 96])
+    vm.write_u8(vm.addr("attack_arc_step"), 12)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(base_atk) == 1, "Parabolic bullet at post-step 13 should stay airborne over obstacle"
+    assert vm.read_u8(vm.addr("attack_arc_step")) == 13
+    assert vm.read_u8(base_pos + 0) == 24
+    assert vm.read_u8(base_pos + 3) == 102  # 100 + PARABOLIC_ARC_DY[12] (+2)
+
+    # Step 13 -> pre=13 (dy=+2), post=14 (NOT <14, grounded: hits obstacle and deactivates)
+    setup_bullets([0], flags=2, x=22, y=100)  # SHOT_PARABOLIC
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_bytes(vm.addr("room_obstacles"), [24, 4, 24, 96, 16, 96])
+    vm.write_u8(vm.addr("attack_arc_step"), 13)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(base_atk) == 0, "Parabolic bullet at post-step 14 should collide with obstacle"
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+    assert vm.read_u8(vm.addr("attack_arc_step")) == 14
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 1
+
+    # Full-pool parabolic + pierce + bounce (0x07) regression budget
+    setup_bullets(list(range(10)), flags=0x07)
+    t_full_all = vm.call("update_attacks_asm")
+    assert t_full_all < 11800, f"10-bullet 0x07 update too slow: {t_full_all}T"
+
+    # 4. Mismatched active_attack_count > actual active slots exits cleanly at 10-slot bound with balanced stack
+    setup_bullets([0], flags=0)
+    vm.write_u8(vm.addr("active_attack_count"), 5)
+    sp_before = vm.cpu.sp
+    vm.call("update_attacks_asm")
+    assert vm.cpu.sp == sp_before, f"Stack imbalance on 10-slot bound exit: {vm.cpu.sp:#x} != {sp_before:#x}"
+    assert vm.read_u8(base_pos + 0) == 22
+
+    print(
+        f"\n[PERF] update_attacks_asm: 1@slot0={t_one_slot0}T | 1@slot9={t_one_slot9}T | "
+        f"10@normal={t_full_normal}T | 10@0x07={t_full_all}T | no_pierce={t_no_pierce}T vs pierce={t_pierce}T"
+    )
+
+
 def test_perf_active_enemy_dirty_gate_and_death_rebuild(vm: TradAmsVM) -> None:
     """Verify steady-state ensure_active_enemies_asm skips 8-slot scans and rebuilds on death."""
     init_playfield(vm, level=8, room_type=1)
