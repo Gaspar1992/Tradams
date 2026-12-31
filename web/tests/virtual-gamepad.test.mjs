@@ -1792,9 +1792,9 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
     );
   });
 
-  it('removes backdrop-filter from fullscreen and mobile landscape .dpad and .utility-row in index.astro', () => {
-    const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
-    const source = readFileSync(indexAstroPath, 'utf8');
+  it('removes backdrop-filter from fullscreen and mobile landscape .dpad and .utility-row in virtualGamepad.css', () => {
+    const virtualGamepadCssPath = new URL('../src/styles/virtualGamepad.css', import.meta.url).pathname;
+    const source = readFileSync(virtualGamepadCssPath, 'utf8');
 
     const fullscreenDpad = source.match(/#emulator-stage:fullscreen\s+\.dpad\s*\{[^}]*\}/);
     const fullscreenUtility = source.match(/#emulator-stage:fullscreen\s+\.utility-row\s*\{[^}]*\}/);
