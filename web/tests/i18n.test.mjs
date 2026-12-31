@@ -481,7 +481,7 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.equal(statusEl.textContent, 'Showing 1 of 2 items');
   });
 
-  it('splits 12 layout chrome keys into i18nCore and 271 play-page keys into i18nPlay with zero overlap', () => {
+  it('splits 12 layout chrome keys into i18nCore and 273 play-page keys into i18nPlay with zero overlap', () => {
     const coreEsKeys = Object.keys(CORE_ES_TRANSLATIONS).sort();
     const coreEnKeys = Object.keys(CORE_EN_TRANSLATIONS).sort();
     const playEsKeys = Object.keys(PLAY_ES_TRANSLATIONS).sort();
@@ -490,15 +490,15 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.deepEqual(coreEnKeys, coreEsKeys);
     assert.deepEqual(playEnKeys, playEsKeys);
     assert.equal(coreEsKeys.length, 12);
-    assert.equal(playEsKeys.length, 271);
+    assert.equal(playEsKeys.length, 273);
 
     const coreSet = new Set(coreEsKeys);
     for (const key of playEsKeys) {
       assert.ok(!coreSet.has(key), `Unexpected overlapping key "${key}" between i18nCore and i18nPlay`);
     }
 
-    assert.equal(Object.keys(TRANSLATIONS.es).length, 283);
-    assert.equal(Object.keys(TRANSLATIONS.en).length, 283);
+    assert.equal(Object.keys(TRANSLATIONS.es).length, 285);
+    assert.equal(Object.keys(TRANSLATIONS.en).length, 285);
     assert.equal(tCore('nav.play', 'es'), 'Jugar CPC 6128');
     assert.equal(tCore('nav.play', 'en'), 'Play CPC 6128');
     assert.deepEqual(Object.keys(CORE_TRANSLATIONS.es).sort(), coreEsKeys);
