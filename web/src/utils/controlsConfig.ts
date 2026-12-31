@@ -66,6 +66,7 @@ export interface GamepadPollingState {
   readonly hasConnectedGamepad: boolean;
   readonly emulatorState: EmulatorLifecycleState;
   readonly isModalOpen: boolean;
+  readonly isAutoPaused?: boolean;
   readonly capturingGpAction: ActionId | null;
 }
 
@@ -405,7 +406,7 @@ export function shouldPollGamepad(state: GamepadPollingState): boolean {
   }
   return (
     state.capturingGpAction !== null ||
-    (state.emulatorState === 'running' && !state.isModalOpen)
+    (state.emulatorState === 'running' && !state.isModalOpen && !state.isAutoPaused)
   );
 }
 

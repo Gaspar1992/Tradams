@@ -5337,12 +5337,12 @@ const latest = allReleases[0];
     );
 
     function canPollGamepad(pad: Gamepad | null = getConnectedGamepad()): boolean {
-      if (autoPausedByPortal !== 'none') return false;
       return shouldPollGamepad({
         isDocumentVisible: !document.hidden,
         hasConnectedGamepad: pad !== null,
         emulatorState,
         isModalOpen: controlsDialog.isOpen() || guideDialog.isOpen(),
+        isAutoPaused: autoPausedByPortal !== 'none',
         capturingGpAction,
       });
     }
@@ -5396,7 +5396,7 @@ const latest = allReleases[0];
           }
           gpCapturePrevButtons = pressedNow;
         }
-      } else {
+      } else if (autoPausedByPortal === 'none') {
         const nextPressed = evaluateGamepadActions(pad, config.gamepad, config.deadzone, nextGamepadActions);
         for (const actionId of nextPressed) {
           if (!heldGamepadActions.has(actionId)) {

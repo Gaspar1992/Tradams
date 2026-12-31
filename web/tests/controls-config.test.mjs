@@ -164,19 +164,20 @@ describe('gamepad evaluation and localStorage persistence', () => {
     assert.equal(reused.size, 0);
   });
 
-  it('gates gamepad polling via shouldPollGamepad across lifecycle, visibility, and modal states', () => {
+  it('gates gamepad polling via shouldPollGamepad across lifecycle, visibility, auto-pause, and modal states', () => {
     const base = {
       isDocumentVisible: true,
       hasConnectedGamepad: true,
       emulatorState: 'running',
       isModalOpen: false,
+      isAutoPaused: false,
       capturingGpAction: null,
     };
 
     // Active gameplay on visible tab with connected gamepad
     assert.equal(shouldPollGamepad(base), true);
 
-    // Capturing a gamepad button inside modal on visible tab
+    // Capturing a gamepad button inside modal on visible tab (with or without portal auto-pause)
     assert.equal(
       shouldPollGamepad({ ...base, emulatorState: 'idle', isModalOpen: true, capturingGpAction: 'shoot' }),
       true,
@@ -185,24 +186,71 @@ describe('gamepad evaluation and localStorage persistence', () => {
       shouldPollGamepad({ ...base, emulatorState: 'running', isModalOpen: true, capturingGpAction: 'dash' }),
       true,
     );
+    assert.equal(
+      shouldPollGamepad({
+        ...base,
+        emulatorState: 'running',
+        isModalOpen: true,
+        isAutoPaused: true,
+        capturingGpAction: 'dash',
+      }),
+      true,
+    );
+    assert.equal(
+      shouldPollGamepad({
+        ...base,
+        emulatorState: 'running',
+        isModalOpen: false,
+        isAutoPaused: true,
+        capturingGpAction: 'shoot',
+      }),
+      true,
+    );
 
     // Non-running emulator states without button capture must not poll
     assert.equal(shouldPollGamepad({ ...base, emulatorState: 'idle' }), false);
     assert.equal(shouldPollGamepad({ ...base, emulatorState: 'booting' }), false);
     assert.equal(shouldPollGamepad({ ...base, emulatorState: 'error' }), false);
 
+    // Auto-paused gameplay without button capture must not poll
+    assert.equal(shouldPollGamepad({ ...base, isAutoPaused: true, capturingGpAction: null }), false);
+
     // Modal open without capturing must not poll even while emulator is running
     assert.equal(shouldPollGamepad({ ...base, isModalOpen: true, capturingGpAction: null }), false);
+    assert.equal(
+      shouldPollGamepad({ ...base, isModalOpen: true, isAutoPaused: true, capturingGpAction: null }),
+      false,
+    );
 
-    // Hidden tab or disconnected gamepad must never poll, even while running or capturing
+    // Hidden tab or disconnected gamepad must never poll, even while running, auto-paused, or capturing
     assert.equal(shouldPollGamepad({ ...base, isDocumentVisible: false }), false);
     assert.equal(
       shouldPollGamepad({ ...base, isDocumentVisible: false, isModalOpen: true, capturingGpAction: 'shoot' }),
       false,
     );
+    assert.equal(
+      shouldPollGamepad({
+        ...base,
+        isDocumentVisible: false,
+        isModalOpen: true,
+        isAutoPaused: true,
+        capturingGpAction: 'shoot',
+      }),
+      false,
+    );
     assert.equal(shouldPollGamepad({ ...base, hasConnectedGamepad: false }), false);
     assert.equal(
       shouldPollGamepad({ ...base, hasConnectedGamepad: false, isModalOpen: true, capturingGpAction: 'shoot' }),
+      false,
+    );
+    assert.equal(
+      shouldPollGamepad({
+        ...base,
+        hasConnectedGamepad: false,
+        isModalOpen: true,
+        isAutoPaused: true,
+        capturingGpAction: 'shoot',
+      }),
       false,
     );
   });
