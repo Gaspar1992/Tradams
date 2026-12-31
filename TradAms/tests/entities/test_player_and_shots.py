@@ -1204,11 +1204,6 @@ def test_shot_bounce_parabolic_resets_arc_and_recovers_over_multiple_ticks(vm: T
     assert vm.read_u8(vm.addr("attack_arc_step")) == 2
 
 
-def _read_box_vram(vm: TradAmsVM, x: int, y: int, w: int, h: int) -> bytes:
-    """Read all bytes in the VRAM rectangle [x..x+w, y..y+h) row by row."""
-    return b"".join(vm.read_bytes(vm.cpc_vram_addr(x, yy), w) for yy in range(y, y + h))
-
-
 def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art(vm: TradAmsVM) -> None:
     """Verify blink-off frames preserve frame_redraw_dirty for PASS 2 and never punch a PASS 3 cutout."""
     vm.call("initialize_player_asm")
@@ -1269,28 +1264,32 @@ def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art
     vm.call("draw_front_mines_asm")
     vm.call("draw_attack_asm")
 
-    before_rpo = _read_box_vram(vm, 38, 92, 4, 16)
-    assert any(before_rpo), "Overlapping enemy and healed floor art must be visible before PASS 3 overlap check"
+    before_rpo = vm.read_box_vram(38, 92, 4, 16)
+    assert any(any(row) for row in before_rpo), (
+        "Overlapping enemy and healed floor art must be visible before PASS 3 overlap check"
+    )
 
     # End of PASS 3: redraw_player_if_enemy_overlap_asm must NOT punch a 4x16 black cutout
     vm.call("redraw_player_if_enemy_overlap_asm")
     assert vm.read_u8(vm.addr("player_dirty_after")) == 0
     assert vm.read_u8(vm.addr("frame_redraw_dirty")) == 0
-    assert _read_box_vram(vm, 38, 92, 4, 16) == before_rpo, (
+    assert vm.read_box_vram(38, 92, 4, 16) == before_rpo, (
         "PASS 3 blink-off guard must preserve overlapping enemy and floor art without erasing"
     )
 
     # Edge case: player_dirty_after=1 from floor heal/bullet clean with no enemy overlap on blink-off still skips erase
     vm.call("reset_enemies_room_asm")
     vm.call("draw_room_floor_art")
-    floor_only = _read_box_vram(vm, 38, 92, 4, 16)
-    assert any(floor_only), "Floor art must be visible under player before blink-off overlap check"
+    floor_only = vm.read_box_vram(38, 92, 4, 16)
+    assert any(any(row) for row in floor_only), (
+        "Floor art must be visible under player before blink-off overlap check"
+    )
     vm.write_u8(vm.addr("player_dirty_after"), 1)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("redraw_player_if_enemy_overlap_asm")
     assert vm.read_u8(vm.addr("player_dirty_after")) == 0
     assert vm.read_u8(vm.addr("frame_redraw_dirty")) == 0
-    assert _read_box_vram(vm, 38, 92, 4, 16) == floor_only
+    assert vm.read_box_vram(38, 92, 4, 16) == floor_only
 
     # Solid dash rendering (player_dash_timer > 0) and blink-on overlap redraws still repaint the player
     vm.erase_box_vram(38, 92, 4, 16)
@@ -1328,7 +1327,7 @@ def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixel
     vm.call("initialize_player_asm")
     assert vm.read_u8(clean_dirty) == 0
 
-    def render_reference(facing: int) -> bytes:
+    def render_reference(facing: int) -> list[bytes]:
         vm.erase_box_vram(36, 92, 4, 16)
         vm.write_entity(ppos, x=36, w=4, y=92, h=16, lx=36, ly=92)
         vm.write_u8(vision, facing)
@@ -1341,7 +1340,7 @@ def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixel
         vm.erase_box_vram(36, 92, 4, 16)
         vm.write_u8(redraw_dirty, 1)
         vm.call("draw_player_asm")
-        return _read_box_vram(vm, 36, 92, 4, 16)
+        return vm.read_box_vram(36, 92, 4, 16)
 
     expected_down = render_reference(0)
     expected_right = render_reference(2)
@@ -1358,7 +1357,7 @@ def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixel
     vm.call("player_update_asm")
     vm.call("clean_moved_player_asm")
     vm.call("draw_player_early_asm")
-    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_right
+    assert vm.read_box_vram(36, 92, 4, 16) == expected_right
 
     vm.call("reset_attacks_asm")
     vm.write_u8(vm.addr("player_cooldown"), 0)
@@ -1375,7 +1374,7 @@ def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixel
     vm.call("clean_moved_player_asm")
     assert vm.read_u8(clean_dirty) == 0
     vm.call("draw_player_early_asm")
-    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_left, (
+    assert vm.read_box_vram(36, 92, 4, 16) == expected_left, (
         "Stationary cursor-aim turn must erase old RIGHT pixels before drawing LEFT sprite"
     )
 
@@ -1395,7 +1394,7 @@ def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixel
     vm.call("clean_moved_player_asm")
     assert vm.read_u8(clean_dirty) == 0
     vm.call("draw_player_early_asm")
-    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_right, (
+    assert vm.read_box_vram(36, 92, 4, 16) == expected_right, (
         "Stationary wall-blocked turn must erase old LEFT pixels before drawing RIGHT sprite"
     )
 
@@ -1418,7 +1417,7 @@ def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixel
     vm.write_u8(vm.addr("player_damage_cooldown"), 4)  # blink-on
     vm.call("clean_moved_player_asm")
     vm.call("draw_player_early_asm")
-    assert _read_box_vram(vm, 36, 92, 4, 16) == expected_down
+    assert vm.read_box_vram(36, 92, 4, 16) == expected_down
 
 
 def test_player_life_damage_clamps_underflow_to_zero(vm: TradAmsVM) -> None:
@@ -1499,37 +1498,22 @@ def test_death_frame_hud_draws_empty_hearts_after_overkill(vm: TradAmsVM) -> Non
     skills_addr = vm.addr("player_skills")
     changes_addr = vm.addr("hud_changes")
 
-    def read_heart_bar(num_hearts: int) -> bytes:
-        return b"".join(vm.read_bytes(vm.cpc_vram_addr(0, y), num_hearts * 2) for y in range(8))
-
-    def reference_heart_bar(life: int, max_life: int) -> bytes:
-        ref = TradAmsVM()
-        ref.call("init_mask_lut_asm")
-        ref.call("initialize_player_asm")
-        ref.call("initialize_player_hud_asm")
-        ref.erase_box_vram(0, 0, 20, 8)
-        ref.write_u8(ref.addr("player_skills") + 2, life)
-        ref.write_u8(ref.addr("player_skills") + 3, max_life)
-        ref.write_u8(ref.addr("hud_changes"), 1)
-        ref.call("draw_player_life_hud", hl=ref.addr("hud_changes"))
-        return b"".join(ref.read_bytes(ref.cpc_vram_addr(0, y), max_life) for y in range(8))
-
     # Start with 3 heart containers (max_life=6) and 1 HP (half heart)
     vm.write_u8(skills_addr + 2, 1)
     vm.write_u8(skills_addr + 3, 6)
     vm.write_u8(changes_addr, 1)
     vm.call("draw_player_life_hud", hl=changes_addr)
-    assert read_heart_bar(3) == reference_heart_bar(1, 6)
+    assert vm.read_heart_bar(3) == TradAmsVM.render_heart_bar(1, 6)
 
     # Take overkill damage (-2) -> player_life clamps to 0 and HUD draws all empty hearts
     vm.call("player_add_skills_values_asm", a=2, e=0xFE)
     assert vm.read_u8(vm.addr("player_life")) == 0
     vm.call("draw_player_life_hud", hl=changes_addr)
     assert vm.read_u8(vm.addr("hud_last_life")) == 0
-    empty_hearts = reference_heart_bar(0, 6)
-    full_hearts = reference_heart_bar(6, 6)
+    empty_hearts = TradAmsVM.render_heart_bar(0, 6)
+    full_hearts = TradAmsVM.render_heart_bar(6, 6)
     assert empty_hearts != full_hearts
-    assert read_heart_bar(3) == empty_hearts
+    assert vm.read_heart_bar(3) == empty_hearts
 
 
 

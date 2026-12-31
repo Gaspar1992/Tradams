@@ -249,9 +249,13 @@ class TradAmsVM:
                         return leftovers
         return leftovers
 
+    def read_box_vram(self, x: int, y: int, w: int, h: int) -> list[bytes]:
+        """Snapshot VRAM bytes inside the rectangle [x..x+w, y..y+h) as h scanline byte rows."""
+        return [self.read_bytes(self.cpc_vram_addr(x, yy), w) for yy in range(y, y + h)]
+
     def read_hud_row2(self) -> list[bytes]:
         """Snapshot HUD row-2 VRAM (x=2..77, y=12..17) as 6 scanline byte rows."""
-        return [self.read_bytes(self.cpc_vram_addr(2, y), 76) for y in range(12, 18)]
+        return self.read_box_vram(2, 12, 76, 6)
 
     @classmethod
     def render_hud_row2(cls, msg: str | bytes | list[int], *, sticky: bool = False) -> list[bytes]:
@@ -265,4 +269,22 @@ class TradAmsVM:
         routine = "hud_show_sticky_msg_asm" if sticky else "hud_show_msg_asm"
         vm.call(routine, hl=msg_addr)
         return vm.read_hud_row2()
+
+    def read_heart_bar(self, num_hearts: int) -> list[bytes]:
+        """Snapshot the HUD heart bar VRAM (x=0..num_hearts*2, y=0..7) as 8 scanline byte rows."""
+        return self.read_box_vram(0, 0, num_hearts * 2, 8)
+
+    @classmethod
+    def render_heart_bar(cls, life: int, max_life: int) -> list[bytes]:
+        """Render the HUD heart bar on a fresh VM for (life, max_life) and return its 8-row VRAM snapshot."""
+        ref = cls()
+        ref.call("init_mask_lut_asm")
+        ref.call("initialize_player_asm")
+        ref.call("initialize_player_hud_asm")
+        ref.erase_box_vram(0, 0, 20, 8)
+        ref.write_u8(ref.addr("player_skills") + 2, life)
+        ref.write_u8(ref.addr("player_skills") + 3, max_life)
+        ref.write_u8(ref.addr("hud_changes"), 1)
+        ref.call("draw_player_life_hud", hl=ref.addr("hud_changes"))
+        return ref.read_box_vram(0, 0, max_life, 8)
 

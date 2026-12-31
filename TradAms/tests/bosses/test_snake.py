@@ -518,7 +518,7 @@ def test_snake_interior_erasure_vram_integrity_over_400_frames(vm: TradAmsVM) ->
     vm.erase_box_vram(4, 36, 72, 148)
     vm.call("draw_player_asm")
     # Capture expected player sprite bytes at (px, py) from a clean render
-    player_ref_vram = [vm.read_bytes(vm.cpc_vram_addr(px, py + yy), 4) for yy in range(16)]
+    player_ref_vram = vm.read_box_vram(px, py, 4, 16)
     assert any(any(row) for row in player_ref_vram)
     vm.call("draw_player_mines_asm")
     vm.call("draw_all_enemies_asm")

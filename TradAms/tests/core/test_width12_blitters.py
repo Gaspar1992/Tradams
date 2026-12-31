@@ -283,26 +283,26 @@ def test_burrower_and_jumper_unmasked_over_center_emblem_and_player_intact(
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
-    boss_only_snap = [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
+    boss_only_snap = vm.read_box_vram(38, 96, 4, 16)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    expected_overlap = [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
+    expected_overlap = vm.read_box_vram(38, 96, 4, 16)
     assert expected_overlap != boss_only_snap
 
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
     vm.call("redraw_player_if_enemy_overlap_asm")
-    assert [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)] == expected_overlap
+    assert vm.read_box_vram(38, 96, 4, 16) == expected_overlap
 
     # 5. Player invulnerability blink-off frame (cooldown & 2 != 0) leaves boss intact with zero player ghost
     vm.write_u8(vm.addr("player_damage_cooldown"), 2)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
-    boss_snap = [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)]
+    boss_snap = vm.read_box_vram(38, 96, 4, 16)
     vm.call("redraw_player_if_enemy_overlap_asm")
-    assert [vm.read_bytes(TradAmsVM.cpc_vram_addr(38, 96 + r), 4) for r in range(16)] == boss_snap
+    assert vm.read_box_vram(38, 96, 4, 16) == boss_snap
 
     # 6. After boss defeat (slot 0 inactive), bit-6 center-emblem healing is restored
     vm.clear_playfield_vram()

@@ -374,7 +374,7 @@ def test_burrower_surfacing_does_not_erase_player_before_vsync(vm: TradAmsVM) ->
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=100, h=16, lx=36, ly=100)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
-    p_before = [vm.read_bytes(vm.cpc_vram_addr(36, y), 4) for y in range(100, 116)]
+    p_before = vm.read_box_vram(36, 100, 4, 16)
 
     vm.write_u8(vm.addr("burrower_phase"), 2)  # UNDER
     vm.write_u8(vm.addr("burrower_hidden"), 1)
@@ -383,7 +383,7 @@ def test_burrower_surfacing_does_not_erase_player_before_vsync(vm: TradAmsVM) ->
 
     assert vm.read_u8(vm.addr("burrower_phase")) == 3  # TELEGRAPH
     assert vm.read_u8(vm.addr("burrower_hidden")) == 0
-    p_after = [vm.read_bytes(vm.cpc_vram_addr(36, y), 4) for y in range(100, 116)]
+    p_after = vm.read_box_vram(36, 100, 4, 16)
     assert p_after == p_before
 
 

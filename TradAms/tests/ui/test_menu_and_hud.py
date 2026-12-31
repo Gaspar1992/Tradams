@@ -254,15 +254,15 @@ def test_hud_dash_readiness_and_shot_flags_update_vram(vm: TradAmsVM) -> None:
     vm.call("initialize_player_hud_asm")
     vm.erase_box_vram(40, 0, 8, 8)
 
-    def read_dash_slot() -> bytes:
-        return b"".join(vm.read_bytes(vm.cpc_vram_addr(40, y), 2) for y in range(8))
+    def read_dash_slot() -> list[bytes]:
+        return vm.read_box_vram(40, 0, 2, 8)
 
     # Ready state (player_dash_cd == 0) renders dash cue at X=40..41
     vm.write_u8(vm.addr("player_dash_cd"), 0)
     t_draw = vm.call("draw_player_hud_asm")
     assert vm.read_u8(vm.addr("hud_last_dash_ready")) == 1
     ready_vram = read_dash_slot()
-    assert any(ready_vram), "Expected non-zero dash-ready VRAM indicator"
+    assert any(any(row) for row in ready_vram), "Expected non-zero dash-ready VRAM indicator"
 
     # Unchanged frame skips redraw cheaply
     t_idle = vm.call("draw_player_hud_asm")
@@ -273,7 +273,7 @@ def test_hud_dash_readiness_and_shot_flags_update_vram(vm: TradAmsVM) -> None:
     vm.call("draw_player_hud_asm")
     assert vm.read_u8(vm.addr("hud_last_dash_ready")) == 0
     cooling_vram = read_dash_slot()
-    assert any(cooling_vram) and cooling_vram != ready_vram
+    assert any(any(row) for row in cooling_vram) and cooling_vram != ready_vram
 
     # Transition back to ready restores ready VRAM indicator
     vm.write_u8(vm.addr("player_dash_cd"), 0)
@@ -836,8 +836,8 @@ def test_pause_action_strip_and_confirm_prompts_draw_and_clear_cleanly(vm: TradA
     assert vm.read_u8(vm.cpc_vram_addr(30, 171)) == 0x0F
     assert vm.read_u8(vm.cpc_vram_addr(30, 165)) == 0x08
     assert vm.read_u8(vm.cpc_vram_addr(49, 165)) == 0x01
-    restart_vram = b"".join(vm.read_bytes(vm.cpc_vram_addr(32, y), 16) for y in range(163, 169))
-    assert any(restart_vram)
+    restart_vram = vm.read_box_vram(32, 163, 16, 6)
+    assert any(any(row) for row in restart_vram)
 
     # clear_pause_confirm_asm erases only the confirmation row, keeping the action strip intact
     assert vm.call("clear_pause_confirm_asm") < 50_000
@@ -846,8 +846,8 @@ def test_pause_action_strip_and_confirm_prompts_draw_and_clear_cleanly(vm: TradA
 
     # Confirmation for title exit (A=2 -> "EXIT RUN? Y OR N") renders distinct text
     assert vm.call("draw_pause_confirm_asm", a=2) < 100_000
-    title_vram = b"".join(vm.read_bytes(vm.cpc_vram_addr(32, y), 16) for y in range(163, 169))
-    assert any(title_vram)
+    title_vram = vm.read_box_vram(32, 163, 16, 6)
+    assert any(any(row) for row in title_vram)
     assert title_vram != restart_vram
 
     # clear_pause_screen erases both action strip and confirmation row cleanly
@@ -988,10 +988,10 @@ def test_pause_minimap_distinct_room_glyphs_and_two_row_legend(vm: TradAmsVM) ->
 
     assert vm.call("draw_pause_screen") < 350_000
 
-    def read_cell(col: int, row: int) -> bytes:
+    def read_cell(col: int, row: int) -> tuple[bytes, ...]:
         cx = 34 + col * 3
         cy = 94 + row * 8
-        return b"".join(vm.read_bytes(vm.cpc_vram_addr(cx, cy + dy), 2) for dy in range(5))
+        return tuple(vm.read_box_vram(cx, cy, 2, 5))
 
     g_initial = read_cell(0, 0)
     g_visited = read_cell(1, 0)
@@ -1296,21 +1296,6 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     skills_addr = vm.addr("player_skills")
     changes_addr = vm.addr("hud_changes")
 
-    def read_heart_bar(num_hearts: int) -> bytes:
-        return b"".join(vm.read_bytes(vm.cpc_vram_addr(0, y), num_hearts * 2) for y in range(8))
-
-    def reference_heart_bar(life: int, max_life: int) -> bytes:
-        ref = TradAmsVM()
-        ref.call("init_mask_lut_asm")
-        ref.call("initialize_player_asm")
-        ref.call("initialize_player_hud_asm")
-        ref.erase_box_vram(0, 0, 20, 8)
-        ref.write_u8(ref.addr("player_skills") + 2, life)
-        ref.write_u8(ref.addr("player_skills") + 3, max_life)
-        ref.write_u8(ref.addr("hud_changes"), 1)
-        ref.call("draw_player_life_hud", hl=ref.addr("hud_changes"))
-        return b"".join(ref.read_bytes(ref.cpc_vram_addr(0, y), max_life) for y in range(8))
-
     # Full initial draw with 5 hearts (max_life=10, life=10)
     vm.write_u8(skills_addr + 2, 10)
     vm.write_u8(skills_addr + 3, 10)
@@ -1318,14 +1303,14 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     t_full = vm.call("draw_player_life_hud", hl=changes_addr)
     assert vm.read_u8(vm.addr("hud_last_life")) == 10
     assert vm.read_u8(vm.addr("hud_last_max_life")) == 10
-    assert read_heart_bar(5) == reference_heart_bar(10, 10)
+    assert vm.read_heart_bar(5) == TradAmsVM.render_heart_bar(10, 10)
 
     # Single-HP damage (10 -> 9): updates only slot 4, matches full redraw VRAM, strictly fewer T-states
     vm.write_u8(skills_addr + 2, 9)
     vm.write_u8(changes_addr, 1)
     t_dmg1 = vm.call("draw_player_life_hud", hl=changes_addr)
     assert vm.read_u8(vm.addr("hud_last_life")) == 9
-    assert read_heart_bar(5) == reference_heart_bar(9, 10)
+    assert vm.read_heart_bar(5) == TradAmsVM.render_heart_bar(9, 10)
     assert t_dmg1 < t_full, f"Expected differential 1-HP damage ({t_dmg1}T) < full draw ({t_full}T)"
 
     # Single-HP damage (9 -> 8): full -> half -> empty on slot 4
@@ -1333,7 +1318,7 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     vm.write_u8(changes_addr, 1)
     t_dmg2 = vm.call("draw_player_life_hud", hl=changes_addr)
     assert vm.read_u8(vm.addr("hud_last_life")) == 8
-    assert read_heart_bar(5) == reference_heart_bar(8, 10)
+    assert vm.read_heart_bar(5) == TradAmsVM.render_heart_bar(8, 10)
     assert t_dmg2 < t_full
 
     # Single-HP heal (8 -> 9): restores half heart on slot 4
@@ -1341,7 +1326,7 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     vm.write_u8(changes_addr, 1)
     t_heal1 = vm.call("draw_player_life_hud", hl=changes_addr)
     assert vm.read_u8(vm.addr("hud_last_life")) == 9
-    assert read_heart_bar(5) == reference_heart_bar(9, 10)
+    assert vm.read_heart_bar(5) == TradAmsVM.render_heart_bar(9, 10)
     assert t_heal1 < t_full
 
     # Unchanged HP skips drawing completely
@@ -1356,7 +1341,7 @@ def test_draw_player_life_hud_differential_single_hp_update_matches_vram_and_sav
     vm.call("draw_player_life_hud", hl=changes_addr)
     assert vm.read_u8(vm.addr("hud_last_life")) == 11
     assert vm.read_u8(vm.addr("hud_last_max_life")) == 12
-    assert read_heart_bar(6) == reference_heart_bar(11, 12)
+    assert vm.read_heart_bar(6) == TradAmsVM.render_heart_bar(11, 12)
 
 
 def test_boss_hp_bar_snake_cached_total_hp_events_and_budget(vm: TradAmsVM) -> None:
@@ -1513,33 +1498,33 @@ def test_hud_static_chrome_split_and_incremental_update_tstates(vm: TradAmsVM) -
     initial_chrome = {}
     for label, x, y, w, h in static_boxes:
         assert vm.read_box_nonzero_count(x, y, w, h) > 0, f"Static chrome {label} missing from VRAM"
-        initial_chrome[label] = b"".join(vm.read_bytes(vm.cpc_vram_addr(x, yy), w) for yy in range(y, y + h))
+        initial_chrome[label] = vm.read_box_vram(x, y, w, h)
 
     # Subsequent stat & consumable updates must NOT invoke draw_sprite_at_asm for static icons
     spr_bp = vm.addr("draw_sprite_at_asm")
     vm.cpu.set_breakpoint(spr_bp)
     try:
         # Stat update (DMG +1 -> hud_changes + 4 dirty, hud_changes + 5 clean)
-        dmg_before = b"".join(vm.read_bytes(vm.cpc_vram_addr(53, yy), 2) for yy in range(6))
+        dmg_before = vm.read_box_vram(53, 0, 2, 6)
         vm.call("player_add_skills_values_asm", a=4, e=1)
         assert vm.read_u8(changes_addr + 5) == 0
         t_stat = vm.call("draw_player_hud_asm")
-        dmg_after = b"".join(vm.read_bytes(vm.cpc_vram_addr(53, yy), 2) for yy in range(6))
+        dmg_after = vm.read_box_vram(53, 0, 2, 6)
         assert dmg_after != dmg_before, "DMG numeric value did not update in VRAM"
 
         # Consumable update (Coins +1 -> hud_changes + 1 dirty, hud_changes + 5 clean)
-        coins_before = b"".join(vm.read_bytes(vm.cpc_vram_addr(23, yy), 2) for yy in range(6))
+        coins_before = vm.read_box_vram(23, 0, 2, 6)
         vm.call("player_add_consumables_values_asm", a=0, e=1)
         assert vm.read_u8(changes_addr + 5) == 0
         t_cons = vm.call("draw_player_hud_asm")
-        coins_after = b"".join(vm.read_bytes(vm.cpc_vram_addr(23, yy), 2) for yy in range(6))
+        coins_after = vm.read_box_vram(23, 0, 2, 6)
         assert coins_after != coins_before, "Coins numeric value did not update in VRAM"
     finally:
         vm.cpu.clear_breakpoint(spr_bp)
 
     # All static icons and LV label remain untouched in VRAM
     for label, x, y, w, h in static_boxes:
-        current = b"".join(vm.read_bytes(vm.cpc_vram_addr(x, yy), w) for yy in range(y, y + h))
+        current = vm.read_box_vram(x, y, w, h)
         assert current == initial_chrome[label], f"Static chrome {label} was modified during incremental update"
 
     # T-state regression guards (baseline was ~13,150T stat / ~4,383T consumable / ~31,857T init)
