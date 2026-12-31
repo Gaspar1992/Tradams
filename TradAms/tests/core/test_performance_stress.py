@@ -946,4 +946,75 @@ def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
         assert vm.read_u8(grace_addr + slot) == 4, f"Deactivated slot {slot} grace timer must not tick"
 
 
+def test_rebuild_and_update_mask_enemy_timers_by_active_mask(vm: TradAmsVM) -> None:
+    """Verify rebuild_active_enemies_asm and enemies_update_asm mask enemy_timers_mask by active_enemy_mask."""
+    init_playfield(vm, level=16, room_type=1)
+    base = vm.addr("all_defined_enemies")
+    flash_addr = vm.addr("enemy_hit_flash")
+    grace_addr = vm.addr("enemy_spawn_grace")
+    active_mask_addr = vm.addr("active_enemy_mask")
+    timers_mask_addr = vm.addr("enemy_timers_mask")
+
+    # 1. rebuild_active_enemies_asm clears dead-slot bits while preserving active-slot bits and dead-slot arrays
+    vm.call("reset_enemies_room_asm")
+    for slot in (0, 2):
+        vm.write_bytes(base + slot * 5, [1, 0, 0, 6, 0])  # ENEMY_SNAKE_BODY (ai = ret)
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    # Inactive slots 1 and 3 carry stale non-zero timers; active slot 2 has an active flash timer
+    vm.write_u8(flash_addr + 1, 10)
+    vm.write_u8(grace_addr + 3, 5)
+    vm.write_u8(flash_addr + 2, 4)
+
+    vm.call("rebuild_active_enemies_asm")
+
+    assert vm.read_u8(active_mask_addr) == ((1 << 0) | (1 << 2))
+    assert vm.read_u8(timers_mask_addr) == (1 << 2), (
+        "rebuild_active_enemies_asm must exclude inactive slots from enemy_timers_mask"
+    )
+    assert vm.read_u8(flash_addr + 1) == 10, "Inactive slot flash timer must remain untouched"
+    assert vm.read_u8(grace_addr + 3) == 5, "Inactive slot grace timer must remain untouched"
+
+    # 2. enemies_update_asm kill clears dead slot's bit in enemy_timers_mask to 0 when no active timers remain
+    vm.call("reset_enemies_room_asm")
+    for slot, hp in ((0, 0), (1, 10)):
+        vm.write_bytes(base + slot * 5, [1, 0, 0, 6, 0])
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, hp, 10, 1, 0, 0, 0])
+    vm.write_u8(flash_addr + 0, 10)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(timers_mask_addr) == (1 << 0)
+
+    vm.call("enemies_update_asm")
+
+    assert vm.read_u8(base + 0 * 5) == 0, "Killed slot 0 must be deactivated"
+    assert vm.read_u8(base + 1 * 5) == 1, "Living slot 1 must remain active"
+    assert vm.read_u8(flash_addr + 0) == 9, "Killed slot 0 retains non-zero flash timer after deactivation"
+    assert vm.read_u8(timers_mask_addr) == 0, (
+        "enemies_update_asm must rebuild enemy_timers_mask without dead slot bits"
+    )
+
+    # 3. enemies_update_asm kill keeps active slot timer bits set while clearing the killed slot's bit
+    vm.call("reset_enemies_room_asm")
+    for slot, hp in ((0, 0), (1, 10)):
+        vm.write_bytes(base + slot * 5, [1, 0, 0, 6, 0])
+        vm.call("get_enemy_skills", bc=slot)
+        vm.write_bytes(vm.cpu.hl, [1, 2, hp, 10, 1, 0, 0, 0])
+    vm.write_u8(flash_addr + 0, 8)
+    vm.write_u8(grace_addr + 1, 3)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(timers_mask_addr) == ((1 << 0) | (1 << 1))
+
+    vm.call("enemies_update_asm")
+
+    assert vm.read_u8(base + 0 * 5) == 0
+    assert vm.read_u8(base + 1 * 5) == 1
+    assert vm.read_u8(flash_addr + 0) == 7
+    assert vm.read_u8(grace_addr + 1) == 2
+    assert vm.read_u8(timers_mask_addr) == (1 << 1), (
+        "enemy_timers_mask must retain active slot 1 bit while clearing killed slot 0 bit"
+    )
+
+
+
 

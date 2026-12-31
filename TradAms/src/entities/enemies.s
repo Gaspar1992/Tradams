@@ -852,8 +852,8 @@ ret
 ;;===============================================================================
 ;; FUNCTION REBUILD_ACTIVE_ENEMIES_ASM
 ;; Scans all_defined_enemies once and populates active_enemy_list,
-;; active_enemy_count, active_enemy_mask, solid_enemy_mask, and
-;; burrower_or_mole_mask.
+;; active_enemy_count, active_enemy_mask, solid_enemy_mask,
+;; burrower_or_mole_mask, and enemy_timers_mask (active slots only).
 ;; Output: A = active_enemy_count (Z flag set if 0). Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 rebuild_active_enemies_asm::
@@ -936,7 +936,8 @@ _loop_rae_timers:
 	inc hl
 	inc de
 	djnz _loop_rae_timers
-	ld a  , c
+	ld a  , (active_enemy_mask)
+	and c
 	ld (enemy_timers_mask) , a
 	ld a  , (active_enemy_count)
 	or a
