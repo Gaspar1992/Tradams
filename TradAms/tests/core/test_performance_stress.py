@@ -936,7 +936,7 @@ def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> Non
 
     t_8e4b = vm.call("enemies_bullet_collision_asm")
     print(f"\n[PERF] enemies_bullet_collision_asm (8 enemies x 4 bullets miss): {t_8e4b:,}T")
-    assert t_8e4b < 11_000, f"enemies_bullet_collision_asm 8e x 4b too slow: {t_8e4b:,}T (baseline ~20,155T)"
+    assert t_8e4b < 5_600, f"enemies_bullet_collision_asm 8e x 4b too slow: {t_8e4b:,}T (baseline ~7,167T)"
     assert vm.read_u8(vm.addr("active_attack_count")) == 4
 
     # 2. Strict touching-edge inequality: bullets touching all 4 sides of enemy 0 (12..16, 54..70) must NOT hit
