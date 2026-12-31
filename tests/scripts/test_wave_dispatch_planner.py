@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "wave_dispatch_planner.py"
 MANIFEST_PATH = REPO_ROOT / "docs" / "workflow" / "hotspot-surfaces.json"
 PROTOCOL_PATH = REPO_ROOT / "docs" / "workflow" / "wave-dispatch-protocol.md"

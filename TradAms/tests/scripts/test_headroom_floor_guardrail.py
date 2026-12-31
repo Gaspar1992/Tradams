@@ -174,7 +174,7 @@ def test_ci_workflow_wires_guardrail_into_ci_gate_and_preserves_ceiling_checks()
     assert "headroom-floor-guardrail:" in content
     assert "if: github.event_name == 'pull_request'" in content
     assert "scripts/check_headroom_floor_guardrail.py" in content
-    assert "needs: [changes, headroom-floor-guardrail, build-and-test, web-test-and-build]" in content
+    assert "needs: [changes, headroom-floor-guardrail, build-and-test, web-test-and-build, workflow-guardrails]" in content
     assert "GUARDRAIL_RESULT: ${{ needs.headroom-floor-guardrail.result }}" in content
     assert "make -C TradAms DEBUG=1 STRICT_HEADROOM_FLOOR=1 check-ceiling" in content
     assert "make -C TradAms DEBUG=0 STRICT_HEADROOM_FLOOR=1 check-ceiling" in content
