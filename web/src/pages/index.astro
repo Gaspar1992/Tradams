@@ -2669,9 +2669,13 @@ const latest = allReleases[0];
 
     function syncScreenInertState() {
       if (!screenEl) return;
+      const isRestartOpen =
+        (typeof restartDialogController !== 'undefined' && restartDialogController.isOpen()) ||
+        (typeof restartDialog !== 'undefined' && Boolean(restartDialog?.open));
       const obscured =
         Boolean(launchOverlayEl && !launchOverlayEl.hidden) ||
-        Boolean(autoPauseOverlayEl && !autoPauseOverlayEl.hidden);
+        Boolean(autoPauseOverlayEl && !autoPauseOverlayEl.hidden) ||
+        isRestartOpen;
       screenEl.inert = obscured;
       setAttrIfChanged(screenEl, 'aria-hidden', obscured ? 'true' : null);
     }
@@ -4252,7 +4256,7 @@ const latest = allReleases[0];
     });
 
     document.addEventListener('keydown', (event) => {
-      if (guideDialog.isOpen() || controlsDialog.isOpen()) return;
+      if (guideDialog.isOpen() || controlsDialog.isOpen() || restartDialogController.isOpen()) return;
       if (emulatorState !== 'idle' || launchOverlayEl?.hidden) return;
       if (event.key !== 'Enter') return;
       const target = event.target as HTMLElement | null;
@@ -4278,39 +4282,79 @@ const latest = allReleases[0];
       }
     });
 
+    let pendingRestartAction: 'confirm' | 'cancel' | null = null;
+
+    const restartDialogController = bindPortalDialogController({
+      dialog: restartDialog,
+      fallbackFocusEl: restartBtn,
+      initialFocusEl: restartCancelBtn,
+      getActiveElement: () => (document.activeElement instanceof HTMLElement ? document.activeElement : null),
+      isBlocked: () => controlsDialog.isOpen() || guideDialog.isOpen(),
+      onBeforeOpen: () => {
+        pendingRestartAction = null;
+        if (restartDialog) {
+          restartDialog.returnValue = '';
+        }
+      },
+      releaseSyntheticKeys: releaseAllSyntheticKeys,
+      releaseVirtualGamepadKeys: () => virtualGamepadController?.releaseAllKeys(),
+      stopGamepadLoop,
+      requestAutoPause: () => requestAutoPause('modal'),
+      onBeforeShow: () => {
+        syncScreenInertState();
+      },
+      onClose: () => {
+        syncScreenInertState();
+        const action = pendingRestartAction;
+        pendingRestartAction = null;
+        if (action === 'confirm') {
+          executeRestart();
+          return { skipRestore: true };
+        }
+        cancelRestart();
+        return { announceResume: false };
+      },
+      isModalAutoPaused: () => autoPausedByPortal === 'modal',
+      resumeFromAutoPause,
+      canPollGamepad,
+      ensureGamepadLoop,
+    });
+
     restartBtn?.addEventListener('click', () => {
       if (!sessionActive) {
         executeRestart();
         return;
       }
-      if (restartDialog && typeof restartDialog.showModal === 'function') {
-        restartDialog.returnValue = '';
-        restartDialog.showModal();
-        restartCancelBtn?.focus();
+      if (restartDialog) {
+        restartDialogController.open();
       } else {
+        if (controlsDialog.isOpen() || guideDialog.isOpen()) return;
+        releaseAllSyntheticKeys();
+        virtualGamepadController?.releaseAllKeys();
+        stopGamepadLoop();
+        requestAutoPause('modal');
         const confirmed = window.confirm(`${tr('restart.title')}\n\n${tr('restart.body')}`);
         if (confirmed) {
           executeRestart();
         } else {
           cancelRestart();
+          if (autoPausedByPortal === 'modal') {
+            resumeFromAutoPause({ focusCanvas: true, announceResume: false });
+          } else if (canPollGamepad()) {
+            ensureGamepadLoop();
+          }
         }
       }
     });
 
     restartCancelBtn?.addEventListener('click', () => {
-      restartDialog?.close('cancel');
+      pendingRestartAction = 'cancel';
+      restartDialogController.close();
     });
 
     restartConfirmBtn?.addEventListener('click', () => {
-      restartDialog?.close('confirm');
-    });
-
-    restartDialog?.addEventListener('close', () => {
-      if (restartDialog.returnValue === 'confirm') {
-        executeRestart();
-      } else {
-        cancelRestart();
-      }
+      pendingRestartAction = 'confirm';
+      restartDialogController.close();
     });
 
     const syntheticEvents = new WeakSet<Event>();
@@ -4777,7 +4821,7 @@ const latest = allReleases[0];
       fallbackFocusEl: controlsBtn,
       initialFocusEl: closeModalBtn,
       getActiveElement: () => (document.activeElement instanceof HTMLElement ? document.activeElement : null),
-      isBlocked: () => guideDialog.isOpen(),
+      isBlocked: () => guideDialog.isOpen() || restartDialogController.isOpen(),
       onBeforeOpen: () => {
         pendingAnnounceClose = false;
         suppressNextDialogCancel = false;
@@ -4922,7 +4966,7 @@ const latest = allReleases[0];
     };
 
     async function openGuideDrawer(triggerEl: HTMLElement | null = null) {
-      if (!guideDrawer || isGuideDrawerOpen || controlsDialog.isOpen()) return;
+      if (!guideDrawer || isGuideDrawerOpen || controlsDialog.isOpen() || restartDialogController.isOpen()) return;
       lastFocusedBeforeGuide =
         triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
       isGuideDrawerOpen = true;
@@ -5210,6 +5254,11 @@ const latest = allReleases[0];
           return;
         }
 
+        if (restartDialogController.isOpen()) {
+          restartDialogController.handleEscapeFallback(e);
+          return;
+        }
+
         if (
           !controlsDialog.isOpen() &&
           !restartDialog?.open &&
@@ -5283,7 +5332,11 @@ const latest = allReleases[0];
       if (syntheticEvents.has(e)) return;
       const isAboutDialogOpen = Boolean(screenEl?.querySelector('.rvmAboutBackground.rvmShow'));
       const isDialogOpen =
-        controlsDialog.isOpen() || guideDialog.isOpen() || Boolean(restartDialog?.open) || isAboutDialogOpen;
+        controlsDialog.isOpen() ||
+        guideDialog.isOpen() ||
+        restartDialogController.isOpen() ||
+        Boolean(restartDialog?.open) ||
+        isAboutDialogOpen;
       if (
         shouldBlockEmulatorKeydown({
           key: e.key,
@@ -5324,7 +5377,7 @@ const latest = allReleases[0];
           }
           return;
         }
-        if (guideDialog.isOpen()) return;
+        if (guideDialog.isOpen() || restartDialogController.isOpen()) return;
         if (!isEmulatorStageFocused(e.target)) return;
 
         const resolution = resolveKeyboardTranslation(config.keyboard, normalized);
@@ -5342,7 +5395,7 @@ const latest = allReleases[0];
         isDocumentVisible: !document.hidden,
         hasConnectedGamepad: pad !== null,
         emulatorState,
-        isModalOpen: controlsDialog.isOpen() || guideDialog.isOpen(),
+        isModalOpen: controlsDialog.isOpen() || guideDialog.isOpen() || restartDialogController.isOpen(),
         capturingGpAction,
       });
     }
@@ -5694,6 +5747,7 @@ const latest = allReleases[0];
         !autoPauseOverlayEl.hidden &&
         !controlsDialog.isOpen() &&
         !guideDialog.isOpen() &&
+        !restartDialogController.isOpen() &&
         !restartDialog?.open
       ) {
         btnResumeAutoPause?.focus({ preventScroll: true });
