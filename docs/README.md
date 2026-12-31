@@ -13,3 +13,9 @@ Este directorio reúne la documentación histórica y actual del proyecto **Trad
 
 - [Matriz de propiedad de dominios entre loops (`loop-ownership-matrix.md`)](loop-ownership-matrix.md) — Límites exclusivos de dominio, propiedad de métricas y protocolo de comprobación previa entre loops (`znVfSpVHVMQ`, `HdIOsViJOig`, `4n1EOkKEnrY`, `E3nZ7sv0y8Y`), referenciado también desde [`AGENTS.md`](../AGENTS.md).
 
+## Flujo de trabajo y despacho por oleadas
+
+| Documento | Formato | Descripción |
+| :--- | :--- | :--- |
+| [wave-dispatch-protocol.md](workflow/wave-dispatch-protocol.md) | Markdown | Protocolo de agrupación previa al despacho por superficies *hotspot*, límites de concurrencia y compuerta *post-wave* para `LOW_RAM_HEADROOM_MIN` |
+| [hotspot-surfaces.json](workflow/hotspot-surfaces.json) | JSON | Registro versionado de superficies de alta contención (`web` y `z80`) utilizado por `scripts/wave_dispatch_planner.py` |

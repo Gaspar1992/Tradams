@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "updated_at": "2026-12-31",
+  "repository": "Gaspar1992/Tradams",
+  "subsystems": [
+    "z80",
+    "web"
+  ],
+  "defaults": {
+    "concurrency_cap": 1,
+    "max_tasks_per_block": 5,
+    "require_surface_declaration": true,
+    "require_maintainer_approval_for_cross_loop_blocks": true
+  },
+  "post_wave_rules": {
+    "z80_headroom_floor": {
+      "surface_id": "z80-build-headroom-config",
+      "file": "TradAms/cfg/build_config.mk",
+      "guarded_symbols": [
+        "LOW_RAM_HEADROOM_MIN",
+        "LOW_RAM_CEILING"
+      ],
+      "blocked_by_subsystem": "z80",
+      "required_ci_workflow": ".github/workflows/ci.yml",
+      "required_ci_checks": [
+        "make -C TradAms DEBUG=1 STRICT_HEADROOM_FLOOR=1 check-ceiling",
+        "make -C TradAms DEBUG=0 STRICT_HEADROOM_FLOOR=1 check-ceiling"
+      ],
+      "rationale": "Hold Low-RAM headroom floor updates until all active Z80 wave PRs merge and pass strict ceiling checks against the final wave state, preventing mid-wave threshold reversals like PR #293, PR #294, and PR #280."
+    }
+  },
+  "surfaces": [
+    {
+      "id": "web-play-index",
+      "subsystem": "web",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "web/src/pages/index.astro"
+      ],
+      "rationale": "Primary playable portal page (6 colliding PRs during the 2026-12-31 wave)."
+    },
+    {
+      "id": "web-virtual-gamepad",
+      "subsystem": "web",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "web/src/utils/virtualGamepad.ts",
+        "web/src/utils/virtualGamepadConfig.ts",
+        "web/src/utils/virtualGamepadLazy.ts",
+        "web/tests/virtual-gamepad.test.mjs"
+      ],
+      "rationale": "Virtual gamepad touch controller and tests (3 colliding PRs during the 2026-12-31 wave)."
+    },
+    {
+      "id": "z80-enemies-core",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/src/entities/enemies.s",
+        "TradAms/src/entities/enemy_constants.inc",
+        "TradAms/src/entities/enemy_ai.s",
+        "TradAms/src/entities/enemy_combat.s"
+      ],
+      "rationale": "Core Z80 enemy state machine, constants, AI, and combat loops (4 colliding PRs on enemies.s during the 2026-12-31 wave)."
+    },
+    {
+      "id": "z80-enemy-render",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/src/entities/enemy_render.s",
+        "TradAms/src/entities/enemies_sprites.s"
+      ],
+      "rationale": "Z80 enemy sprite rendering and draw paths (3 colliding PRs on enemy_render.s during the 2026-12-31 wave)."
+    },
+    {
+      "id": "z80-perf-stress-tests",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/tests/core/test_performance_stress.py",
+        "TradAms/tests/benchmark_scenarios.py"
+      ],
+      "rationale": "Z80 performance and stress test harness (6 colliding PRs on test_performance_stress.py during the 2026-12-31 wave)."
+    },
+    {
+      "id": "z80-test-harness",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/tests/z80_harness.py"
+      ],
+      "rationale": "Shared headless Z80 VM test harness used across Z80 test modules."
+    },
+    {
+      "id": "z80-build-headroom-config",
+      "subsystem": "z80",
+      "phase": "post_wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/cfg/build_config.mk"
+      ],
+      "guarded_symbols": [
+        "LOW_RAM_HEADROOM_MIN",
+        "LOW_RAM_CEILING"
+      ],
+      "rationale": "Z80 build configuration and Low-RAM headroom floor thresholds; must run post-wave after active Z80 PRs merge and pass CI."
+    }
+  ]
+}
