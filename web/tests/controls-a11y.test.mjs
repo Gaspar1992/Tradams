@@ -95,6 +95,8 @@ describe('controlsA11y shared accessible-name helpers', () => {
 describe('ControlsModal and index.astro accessibility contracts', () => {
   it('keeps #controls-feedback permanently mounted with status semantics and CSS empty state', () => {
     const modalSource = readFileSync(controlsModalPath, 'utf8');
+    const modalCssPath = new URL('../src/styles/controlsModal.css', import.meta.url).pathname;
+    const modalCssSource = readFileSync(modalCssPath, 'utf8');
 
     assert.match(
       modalSource,
@@ -107,12 +109,12 @@ describe('ControlsModal and index.astro accessibility contracts', () => {
       'Expected #controls-feedback not to use the hidden attribute',
     );
     assert.match(
-      modalSource,
+      modalCssSource,
       /\.controls-feedback:empty\s*\{/,
-      'Expected .controls-feedback:empty visual collapse style',
+      'Expected .controls-feedback:empty visual collapse style in controlsModal.css',
     );
     assert.doesNotMatch(
-      modalSource,
+      modalCssSource,
       /\.controls-feedback\[hidden\]/,
       'Expected .controls-feedback[hidden] rule to be removed',
     );

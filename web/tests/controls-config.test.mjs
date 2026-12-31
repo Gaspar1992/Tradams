@@ -238,6 +238,86 @@ describe('gamepad evaluation and localStorage persistence', () => {
     }
   });
 
+  it('falls back on duplicate, non-string, or ignored modifier keys for directional shoot bindings and mute', () => {
+    const defaults = createDefaultControlsConfig();
+
+    // Duplicate keys on directional shoot bindings (colliding with legacy or sibling shoot keys)
+    for (const overrides of [
+      { shootUp: 'W' },
+      { shootDown: 'ArrowUp' },
+      { shootLeft: 'Space' },
+      { shootRight: 'ArrowLeft' },
+    ]) {
+      const parsed = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, ...overrides },
+        }),
+      );
+      assert.deepEqual(parsed, defaults);
+    }
+
+    // Duplicate keys on mute (colliding with legacy or directional shoot keys)
+    for (const duplicateMute of ['W', 'ArrowUp', 'Space']) {
+      const parsed = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, mute: duplicateMute },
+        }),
+      );
+      assert.deepEqual(parsed, defaults);
+    }
+
+    // Non-string values on directional shoot bindings and mute
+    for (const nonString of [null, 42, true, {}, []]) {
+      const badShoot = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, shootUp: nonString },
+        }),
+      );
+      assert.deepEqual(badShoot, defaults);
+
+      const badMute = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, mute: nonString },
+        }),
+      );
+      assert.deepEqual(badMute, defaults);
+    }
+
+    // Ignored modifier/lock keys on directional shoot bindings and mute
+    for (const ignored of ['Tab', 'Shift', 'Control', 'Alt', 'CapsLock']) {
+      const badShoot = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, shootRight: ignored },
+        }),
+      );
+      assert.deepEqual(badShoot, defaults);
+
+      const badMute = parseControlsConfig(
+        JSON.stringify({
+          preset: 'personalizado',
+          keyboard: { ...KEYBOARD_PRESETS.qwerty, mute: ignored },
+        }),
+      );
+      assert.deepEqual(badMute, defaults);
+    }
+
+    // Valid lowercase directional shoot and mute keys normalize cleanly without falling back
+    const validCustom = parseControlsConfig(
+      JSON.stringify({
+        preset: 'personalizado',
+        keyboard: { ...KEYBOARD_PRESETS.qwerty, shootUp: 'i', mute: 'n' },
+      }),
+    );
+    assert.equal(validCustom.preset, 'personalizado');
+    assert.equal(validCustom.keyboard.shootUp, 'I');
+    assert.equal(validCustom.keyboard.mute, 'N');
+  });
+
   it('exposes 4-way directional shoot actions and maps arrows in qwerty/azerty and I/K/J/L in flechas', () => {
     assert.equal(ACTIONS.length, 13);
     assert.equal(KEYBOARD_PRESETS.qwerty.shootUp, 'ArrowUp');

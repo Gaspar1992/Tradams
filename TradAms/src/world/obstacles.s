@@ -26,6 +26,7 @@ MAX_ROOM_OBSTACLES = 8
 .globl actual_room
 .globl actual_level
 .globl simple_loop_inc_hl
+.globl get_level_tier_asm
 .globl clean_last_position_entity
 .globl draw_sprite_at_asm
 .globl clean_last_position_vram_only_asm
@@ -34,6 +35,9 @@ MAX_ROOM_OBSTACLES = 8
 .globl blast_fx_x
 .globl blast_fx_y
 .globl extract_entity_last_aabb_asm
+.globl init_world_sprites_asm
+.globl Tradams_Obstacle_Tile
+.globl Tradams_Obstacle_Chip
 
 room_obstacles_count:: .db #0
 room_obstacles:: .ds 48
@@ -102,43 +106,8 @@ TACTICAL_ROOM_TEMPLATES::
 	.db 8 , 20 , 4 , 22 , 9 , 13 , 15 , 11 , 6 , 4
 	.db 8 , 18 , 7 , 19 , 8 , 12 , 14 , 10 , 1 , 4
 
-Tradams_Obstacle_Tile:
-	.db #0xFF, #0xFF, #0xFF, #0xFF
-	.db #0xFF, #0xFF, #0xFF, #0xFF
-	.db #0xFF, #0x00, #0x00, #0xFC
-	.db #0xF0, #0x0F, #0x0F, #0xF0
-	.db #0xF0, #0xF6, #0x6F, #0xF0
-	.db #0xF0, #0xFF, #0xFF, #0xF0
-	.db #0xF0, #0xF9, #0x9F, #0xF0
-	.db #0xF0, #0x0F, #0x0F, #0xF0
-	.db #0xF0, #0x0F, #0x0F, #0xF0
-	.db #0xF0, #0xF9, #0x9F, #0xF0
-	.db #0xF0, #0xFF, #0xFF, #0xF0
-	.db #0xF0, #0xF6, #0x6F, #0xF0
-	.db #0xF0, #0x0F, #0x0F, #0xF0
-	.db #0xF0, #0x00, #0x00, #0xF0
-	.db #0xF0, #0xF0, #0xF0, #0xF0
-	.db #0xF0, #0xF0, #0xF0, #0xF0
-
-;; 16x16 RAM/IC Microchip obstacle (metallic pins, dark-blue silicon, accent LED)
-Tradams_Obstacle_Chip:
-	.db #0x00, #0xF6, #0x9F, #0x00
-	.db #0x88, #0xFF, #0xFF, #0x11
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x88, #0xF0, #0xF0, #0x11
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x88, #0xF3, #0xCF, #0x11
-	.db #0x00, #0xF3, #0xCF, #0x00
-	.db #0x88, #0xF0, #0xF0, #0x11
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x88, #0xF0, #0xF0, #0x11
-	.db #0x00, #0xF8, #0x1F, #0x00
-	.db #0x88, #0xF0, #0xF0, #0x11
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x88, #0xFF, #0xFF, #0x11
-	.db #0x00, #0xF0, #0xF0, #0x00
-	.db #0x00, #0xF0, #0xF0, #0x00
-
+;; Obstacle sprites (Tradams_Obstacle_Tile/Chip) are ZX7B-packed in
+;; world_sprites.s and decompressed into High RAM (0xB7DC..0xB85B).
 
 .area _CODE
 
@@ -188,30 +157,7 @@ setup_room_obstacles::
 	cp #SURVIVE_ROOM
 	ret nz
 _obs_room_allowed:
-	ld a  , (actual_level)
-	cp #3
-	jr c  , _obs_t0
-	cp #5
-	jr c  , _obs_t1
-	cp #9
-	jr c  , _obs_t2
-	cp #13
-	jr c  , _obs_t3
-	ld b  , #4
-	jr _obs_tier_ok
-_obs_t0:
-	ld b  , #0
-	jr _obs_tier_ok
-_obs_t1:
-	ld b  , #1
-	jr _obs_tier_ok
-_obs_t2:
-	ld b  , #2
-	jr _obs_tier_ok
-_obs_t3:
-	ld b  , #3
-_obs_tier_ok:
-	ld a  , b
+	call get_level_tier_asm
 	ld (active_room_tier) , a
 	add a
 	add a
@@ -317,6 +263,7 @@ _doix_spr:
 ;; obstacle_dirty_mask. Preserves BC, DE, HL, IX, IY.
 ;;===============================================================================
 draw_room_obstacles_asm::
+	call init_world_sprites_asm
 	push bc
 	push de
 	push hl

@@ -648,10 +648,12 @@ ROOM_CLEAR_DROP_TABLE:
 ;;===============================================================================
 ;; FUNCTION CHECK_ROOM_CLEAR_ASM
 ;; Polls combat completion when room_combat_locked != 0 (excluding PUZZLE_ROOM).
-;; When active enemies == 0: unlocks doors, marks room finished, increments
-;; run_rooms_cleared (cap 99), redraws doors on VSYNC, spawns a boss item or
-;; random drop from ROOM_CLEAR_DROP_TABLE, and for BOSSES_ROOM resets the
-;; boss bar, spawns stairs, and fades music to the normal theme.
+;; When active enemies == 0: unlocks doors, marks room finished (except
+;; TEMPLE_ROOM and BET_ROOM, which stay unfinished until their altar/wagers
+;; complete), increments run_rooms_cleared (cap 99), redraws doors on VSYNC,
+;; spawns a boss item or random drop from ROOM_CLEAR_DROP_TABLE, and for
+;; BOSSES_ROOM resets the boss bar, spawns stairs, and fades music to the
+;; normal theme.
 ;;===============================================================================
 check_room_clear_asm::
 	ld hl , #actual_room
@@ -672,7 +674,9 @@ check_room_clear_asm::
 	inc hl
 	inc hl
 	ld a  , (hl)
-	cp #PUZZLE_ROOM
+	cp #TEMPLE_ROOM
+	jr z  , _crc_skip_fin
+	cp #BET_ROOM
 	jr z  , _crc_skip_fin
 	inc hl
 	ld (hl) , #1
