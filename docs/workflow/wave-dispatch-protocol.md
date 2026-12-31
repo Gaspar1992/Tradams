@@ -24,6 +24,11 @@ Registered surfaces:
 | `z80-enemy-render` | `z80` | `wave` | 1 | `TradAms/src/entities/enemy_render.s`, `TradAms/src/entities/enemies_sprites.s` |
 | `z80-perf-stress-tests` | `z80` | `wave` | 1 | `TradAms/tests/core/test_performance_stress.py`, `TradAms/tests/benchmark_scenarios.py` |
 | `z80-test-harness` | `z80` | `wave` | 1 | `TradAms/tests/z80_harness.py` |
+| `z80-hazards` | `z80` | `wave` | 1 | `TradAms/src/entities/hazards.s` |
+| `z80-world-room-door` | `z80` | `wave` | 1 | `TradAms/src/world/room.s`, `TradAms/src/world/door.s` |
+| `z80-core-tools` | `z80` | `wave` | 1 | `TradAms/src/core/Tools.s` |
+| `ci-workflows` | `ci-governance` | `wave` | 1 | `.github/workflows/ci.yml`, `.github/workflows/pages.yml` |
+| `ci-governance-docs` | `ci-governance` | `wave` | 1 | `AGENTS.md`, `docs/README.md` |
 | `z80-build-headroom-config` | `z80` | `post_wave` | 1 | `TradAms/cfg/build_config.mk` (`LOW_RAM_HEADROOM_MIN`, `LOW_RAM_CEILING`) |
 
 Files not listed in a shared hotspot surface (for example, `web/src/utils/controlsConfig.ts` or `TradAms/src/bosses/snake.s`) remain isolated and eligible for parallel dispatch across waves.
@@ -57,7 +62,7 @@ Required fields per candidate task:
 - `id`: Unique task identifier.
 - `title`: Concise human-readable description of the approved task.
 - `loop`: Originating loop name (e.g., `performance`, `accessibility`, `code-health`, `security`, `competitor-parity`).
-- `subsystem`: Must be `z80` or `web`.
+- `subsystem`: Must be `z80`, `web`, or `ci-governance`.
 - `target_files`: Non-empty list of repository-relative file paths the task expects to modify (or explicit `surfaces` if file list is resolved from the manifest).
 
 Optional fields:
@@ -69,7 +74,7 @@ Optional fields:
 
 ## 4. Grouping, Concurrency, and Post-Wave Rules
 
-1. **Same-Subsystem Grouping**: Candidate tasks that share a hotspot surface (or exact target file) are grouped into a single scoped work block when they belong to the same subsystem (`z80` or `web`), do not conflict in behavior (`conflicts_with`), and keep the block within `max_tasks_per_block` (default `5`).
+1. **Same-Subsystem Grouping**: Candidate tasks that share a hotspot surface (or exact target file) are grouped into a single scoped work block when they belong to the same subsystem (`z80`, `web`, or `ci-governance`), do not conflict in behavior (`conflicts_with`), and keep the block within `max_tasks_per_block` (default `5`).
 2. **Per-Surface Concurrency Cap (`1` per wave)**: At most **one** active coding task (work block) may target any registered hotspot surface per wave. Extra tasks on that surface (due to behavioral conflict, block size cap, subsystem mismatch, or an already open in-flight PR on that surface) are placed in `next_wave_queue` rather than launched in parallel.
 3. **Parallelism for Disjoint Surfaces**: Tasks touching disjoint surfaces (for example, `web/src/utils/controlsConfig.ts` and `TradAms/src/bosses/snake.s`) form separate active work blocks and dispatch in parallel.
 4. **Post-Wave Headroom Floor Gating**: Any task touching `TradAms/cfg/build_config.mk` or setting `modifies_headroom_floor: true` (`LOW_RAM_HEADROOM_MIN` or `LOW_RAM_CEILING`) is classified as a **post-wave** task:

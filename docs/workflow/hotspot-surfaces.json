@@ -1,11 +1,12 @@
 {
   "schema_version": "1.0",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "updated_at": "2026-12-31",
   "repository": "Gaspar1992/Tradams",
   "subsystems": [
     "z80",
-    "web"
+    "web",
+    "ci-governance"
   ],
   "defaults": {
     "concurrency_cap": 1,
@@ -98,6 +99,59 @@
         "TradAms/tests/z80_harness.py"
       ],
       "rationale": "Shared headless Z80 VM test harness used across Z80 test modules."
+    },
+    {
+      "id": "z80-hazards",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/src/entities/hazards.s"
+      ],
+      "rationale": "Shared Z80 hazard collision and update module (PR #251 vs PR #260 sibling-loop collision)."
+    },
+    {
+      "id": "z80-world-room-door",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/src/world/room.s",
+        "TradAms/src/world/door.s"
+      ],
+      "rationale": "Shared Z80 room tile and secret-wall door drawing modules (PR #285 vs PR #287 sibling-loop collision)."
+    },
+    {
+      "id": "z80-core-tools",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/src/core/Tools.s"
+      ],
+      "rationale": "High-churn shared Z80 core collision, blitting, and utility routines."
+    },
+    {
+      "id": "ci-workflows",
+      "subsystem": "ci-governance",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/pages.yml"
+      ],
+      "rationale": "GitHub Actions CI and Pages deployment workflows (PR #299 and PR #302 collided on ci.yml and pages.yml)."
+    },
+    {
+      "id": "ci-governance-docs",
+      "subsystem": "ci-governance",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "AGENTS.md",
+        "docs/README.md"
+      ],
+      "rationale": "Repository agent coordination instructions and documentation index (PR #300 and PR #303 collided on AGENTS.md and docs/README.md)."
     },
     {
       "id": "z80-build-headroom-config",
