@@ -163,6 +163,8 @@ const ES_TRANSLATIONS = {
   'guide.pauseIdle': 'Guía rápida · Amstrad CPC 6128',
   'guide.resumeBtn': 'Volver al juego',
   'guide.openedAnnounce': 'Guía de objetos y jefes abierta.',
+  'guide.loadErrorAnnounce': 'No se pudo cargar la guía de objetos y jefes. Inténtalo de nuevo.',
+  'guide.loadCancelledAnnounce': 'Carga de la guía cancelada.',
 
   // Restart dialog
   'restart.title': '¿Reiniciar el Amstrad CPC?',
@@ -493,6 +495,8 @@ const EN_TRANSLATIONS: Record<TranslationKey, string> = {
   'guide.pauseIdle': 'Quick guide · Amstrad CPC 6128',
   'guide.resumeBtn': 'Back to game',
   'guide.openedAnnounce': 'Items and bosses guide opened.',
+  'guide.loadErrorAnnounce': 'Could not load the items and bosses guide. Please try again.',
+  'guide.loadCancelledAnnounce': 'Guide loading cancelled.',
 
   // Restart dialog
   'restart.title': 'Restart the Amstrad CPC?',
