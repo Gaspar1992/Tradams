@@ -9,6 +9,7 @@
 - **Jugar en el navegador (Astro + RVMPlayer CPC 6128) y Devlog:** https://gaspar1992.github.io/Tradams/
 - **Releases históricas y binarios (`.bin`, `.cdt`, `.dsk`):** https://github.com/Gaspar1992/Tradams/releases
 - **Documentación académica y técnica (`v1-original` y `v2-ampliacion`):** [docs/README.md](docs/README.md)
+- **Guía de contribución y guardrails de Low-RAM:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Vídeos originales del proyecto:**
   - Demo inicial: https://www.youtube.com/watch?v=Xv-AejgvziU
   - Demo con enemigos: https://www.youtube.com/watch?v=a5fIzhD71VM

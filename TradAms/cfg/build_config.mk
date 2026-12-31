@@ -54,6 +54,7 @@ LOW_RAM_CEILING       ?= 0x9700
 DEBUG                 ?= 0
 LOW_RAM_HEADROOM_MIN  ?= $(if $(filter 0,$(DEBUG)),800,550)
 STRICT_HEADROOM_FLOOR ?= 0
+# Guardrail: raise LOW_RAM_HEADROOM_MIN only in a dedicated post-wave PR (see CONTRIBUTING.md).
 $(shell want="DEBUG_BUILD = $(DEBUG)"; [ -f src/build_mode.inc ] && [ "$$(cat src/build_mode.inc)" = "$$want" ] || printf '%s\n' "$$want" > src/build_mode.inc)
 
 ##
