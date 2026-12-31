@@ -50,7 +50,6 @@ bullet_height = #6
 attack_pierce_cd:: .ds 10
 attack_arc_step::  .ds 10
 attack_bounced::   .ds 10
-_ua_slot:            .db #0
 active_attack_count:: .db #0
 PARABOLIC_ARC_DY:  .db #-3, #-3, #-2, #-2, #-1, #-1, #0, #0, #0, #0, #1, #1, #2, #2, #3, #3
 
@@ -325,35 +324,25 @@ update_attacks_asm::
     ld a , (active_attack_count)
     or a
     ret z
-    ld b , #max_attack_into_screen          ;; B = Max Number of Iterations
-    ld c , #0                               ;; C = Array Pos
-    ld hl , #all_attacks                    ;; HL = Pointer to All Attacks
+    ld e , a                                ;; E = Remaining Active Bullets
+    ld a , (player_shot_flags)
+    ld d , a                                ;; D = Cached player_shot_flags
+    push de                                 ;; Save (D=flags, E=remaining)
+    ld b , #max_attack_into_screen          ;; B = 10-slot safety bound
+    ld c , #0                               ;; C = Array Pos (0..9)
+    ld ix , #all_attacks                    ;; IX = &all_attacks[0]
+    ld iy , #all_attack_position            ;; IY = &all_attack_position[0]
     ld de , #entity_attack_parameters       ;; DE = Stride (5)
 _loop_update_attacks:
-    ld a , (hl)                             ;; A = Active Value (0 = Disabled)
+    ld a , 0(ix)                            ;; A = Active Value (0 = Disabled)
     or a                                    ;; Active Flags
-    jr z , _next_update_attack
-    push bc                                 ;; Save BC Values
-    push de                                 ;; Save DE Stride
-    push hl                                 ;; Save HL Value
-    call update_attack                      ;; Attack Enabled -> Update
-    pop hl                                  ;; Recover HL
-    pop de                                  ;; Recover DE Stride
-    pop bc                                  ;; Recover BC Values
-_next_update_attack:
-    add hl , de                             ;; HL += entity_attack_parameters
-    inc c                                   ;; increment C
-    djnz _loop_update_attacks
-ret
-;;===============================================================================
-;; FUNCTION UPDATE_ATTACK
-;; Input Parameters: C = Attack Array Pos
-;;                  HL = Attack Atributes
-;;===============================================================================
-update_attack:
+    jp z , _next_update_attack
+    pop de                                  ;; D = Cached flags, E = Remaining
+    dec e                                   ;; Decrement local remaining count
+    push de                                 ;; Save updated (D=flags, E=remaining-1)
+    bit 0 , d                               ;; SHOT_PIERCE?
+    jr z , _ua_no_pcd
     ld a , c
-    ld (_ua_slot) , a
-    push hl                                 ;; Save HL Values -----------(2)
     ld hl , #attack_pierce_cd
     call get_indexed_ptr_asm
     ld a , (hl)
@@ -361,20 +350,16 @@ update_attack:
     jr z , _ua_no_pcd
     dec (hl)
 _ua_no_pcd:
-    call get_attack_position                ;; HL = Attack Pos Pointer
-    pop  ix                                 ;; Recover HL into IX -------(2)
-    push hl                                 ;; Save HL Values -----------(4)
-    pop iy                                  ;; Recover HL Values into IY (4)
     ld a , 2(ix)                            ;; A = Attack Life
-    or a                                    ;;
-    jp z , disabled_actual_attack
+    or a
+    jp z , _ua_die
     dec 2(ix)                               ;; Decrement Attack Life
+    push bc                                 ;; Save (B=loop, C=slot) across move
+    ld e , c                                ;; E = slot index for parabolic lookup
     ld a , 3(ix)                            ;; A = Attack Direction
     ld bc , #0                              ;; Reset BC Values
-    cp #3                                   ;; Left
-    jr z , _x_attack_movement
-    cp #2                                   ;; Right
-    jr z , _x_attack_movement
+    cp #2                                   ;; 0=DOWN, 1=UP -> carry; 2=RIGHT, 3=LEFT -> nc
+    jr nc , _x_attack_movement
     ld a , 1(ix)
     add a
     ld c , a
@@ -382,40 +367,44 @@ _ua_no_pcd:
 _x_attack_movement:
     ld b , 1(ix)
 _attack_movement:
-    ld a , (player_shot_flags)
-    bit 1 , a                               ;; SHOT_PARABOLIC
-    jr z , _ua_do_move
-    push bc
-    ld a , (_ua_slot)
+    bit 1 , d                               ;; SHOT_PARABOLIC?
+    jr nz , _ua_parabolic
+    push iy
+    pop hl
+    call move_entity_asm
+    pop bc                                  ;; Restore (B=loop, C=slot)
+    jr _ua_chk_obs
+_ua_parabolic:
+    push bc                                 ;; Save (dx, dy)
+    ld a , e                                ;; A = slot index
     ld hl , #attack_arc_step
     call get_indexed_ptr_asm
-    ld a , (hl)
+    ld a , (hl)                             ;; A = pre-increment arc step
+    ld e , a                                ;; E = pre-increment arc step
     cp #15
     jr nc , _ua_arc_max
     inc (hl)
+    inc e                                   ;; E = post-increment arc step
 _ua_arc_max:
     ld hl , #PARABOLIC_ARC_DY
     call get_indexed_ptr_asm
     ld d , (hl)                             ;; D = arc dy
-    pop bc
+    pop bc                                  ;; Restore (dx, dy)
     ld a , 3(ix)
     cp #2
-    jr c , _ua_do_move                      ;; vertical shot keeps X=0, Y=speed
+    jr c , _ua_para_move                    ;; vertical shot keeps X=0, Y=speed
     ld a , c
     add d
     ld c , a
-_ua_do_move:
+_ua_para_move:
+    push de                                 ;; Save E = post-increment step across move
     push iy
     pop hl
     call move_entity_asm
-    ld a , (player_shot_flags)
-    bit 1 , a                               ;; SHOT_PARABOLIC flies over obstacles
-    jr z , _ua_chk_obs
-    ld a , (_ua_slot)
-    ld hl , #attack_arc_step
-    call get_indexed_ptr_asm
-    ld a , (hl)
-    cp #14
+    pop de                                  ;; E = post-increment step
+    pop bc                                  ;; Restore (B=loop, C=slot)
+    ld a , e
+    cp #14                                  ;; Airborne if post-increment step < 14
     jr c , _attack_no_obs
 _ua_chk_obs:
     call check_obstacle_collision_asm
@@ -424,38 +413,60 @@ _ua_chk_obs:
     push af
     call _try_bounce_attack
     jr nz , _ua_bounced_obs
+    push bc
     call disabled_actual_attack
+    pop bc
 _ua_bounced_obs:
     pop af
     call mark_obstacle_dirty_asm
-    ret
+    jr _ua_slot_done
 _attack_no_obs:
     ld a , 3(ix)                            ;; A = Attack Direction
-    cp #3                                   ;; Left
-    jr z , _check_x_movement
-    cp #2                                   ;; Right
-    jr z , _check_x_movement
+    cp #2                                   ;; 0=DOWN, 1=UP -> carry; 2=RIGHT, 3=LEFT -> nc
+    jr nc , _check_x_movement
     ld a , 3(iy)                            ;; A = Attack Y Pos
     cp 5(iy)                                ;; COMPARE WITH LAST Y Pos
-    ret nz
+    jr nz , _ua_slot_done
 _ua_wall_hit:
     call _try_bounce_attack
-    ret nz
-    jp disabled_actual_attack
+    jr nz , _ua_slot_done
+_ua_die:
+    push bc
+    call disabled_actual_attack
+    pop bc
+    jr _ua_slot_done
 _check_x_movement:
     ld a , 0(iy)                            ;; A = Attack X Pos
     cp 2(iy)                                ;; COMPARE WITH LAST X Pos
     jr z , _ua_wall_hit
     cp #Max_screen_W
     jp p , _ua_wall_hit
+_ua_slot_done:
+    pop de                                  ;; D = Cached flags, E = Remaining
+    ld a , e
+    or a
+    ret z                                   ;; All active bullets updated -> early exit
+    push de                                 ;; Save (D=flags, E=remaining)
+    ld de , #entity_attack_parameters       ;; DE = Stride (5)
+_next_update_attack:
+    add ix , de                             ;; IX += entity_attack_parameters (5)
+    inc e                                   ;; DE = 6
+    add iy , de                             ;; IY += 6
+    dec e                                   ;; DE = 5
+    inc c                                   ;; increment C
+    dec b
+    jp nz , _loop_update_attacks
+    pop de                                  ;; Balance stack if 10-slot bound reached
 ret
 
+;; Input: C = attack slot index (0..9), IX = attack attr ptr, IY = attack pos ptr
 ;; Returns NZ if bounced (reversed speed & direction), Z if should die
+;; Preserves: BC, DE, IX, IY
 _try_bounce_attack:
     ld a , (player_shot_flags)
     bit 2 , a                               ;; SHOT_BOUNCE
     ret z
-    ld a , (_ua_slot)
+    ld a , c
     ld hl , #attack_bounced
     call get_indexed_ptr_asm
     ld a , (hl)
@@ -466,7 +477,7 @@ _try_bounce_attack:
     ld 0(iy) , a
     ld a , 5(iy)                            ;; Restore Y to last_y
     ld 3(iy) , a
-    ld a , (_ua_slot)
+    ld a , c
     ld hl , #attack_arc_step
     call get_indexed_ptr_asm
     ld (hl) , #0
