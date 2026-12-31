@@ -162,9 +162,31 @@ jobs:
       - name: Build Astro site and verify security
         run: npm run build
 
+  workflow-guardrails:
+    name: Workflow Guardrails
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: python3 -m pip install pytest
+
+      - name: Run wave dispatch planner unit tests
+        run: pytest -v tests/scripts/
+
+      - name: Validate hotspot surfaces manifest
+        run: python3 scripts/wave_dispatch_planner.py --check-manifest
+
   ci-gate:
     name: CI Gate
-    needs: [changes, build-and-test, web-test-and-build]
+    needs: [changes, build-and-test, web-test-and-build, workflow-guardrails]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
 
@@ -175,11 +197,13 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           BUILD_RESULT: ${{ needs.build-and-test.result }}
           WEB_RESULT: ${{ needs.web-test-and-build.result }}
+          WORKFLOW_GUARDRAILS_RESULT: ${{ needs.workflow-guardrails.result }}
         run: |
           set -euo pipefail
           echo "changes: ${CHANGES_RESULT}"
           echo "build-and-test: ${BUILD_RESULT}"
           echo "web-test-and-build: ${WEB_RESULT}"
+          echo "workflow-guardrails: ${WORKFLOW_GUARDRAILS_RESULT}"
 
           if [ "${CHANGES_RESULT}" != "success" ]; then
             echo "ERROR: changes job did not succeed (${CHANGES_RESULT})" >&2
@@ -193,5 +217,10 @@ jobs:
 
           if [ "${WEB_RESULT}" != "success" ]; then
             echo "ERROR: web-test-and-build job did not succeed (${WEB_RESULT})" >&2
+            exit 1
+          fi
+
+          if [ "${WORKFLOW_GUARDRAILS_RESULT}" != "success" ]; then
+            echo "ERROR: workflow-guardrails job did not succeed (${WORKFLOW_GUARDRAILS_RESULT})" >&2
             exit 1
           fi
