@@ -4604,6 +4604,36 @@ const latest = allReleases[0];
       feedbackEl.textContent = message ?? '';
     }
 
+    function renderKeycapButtons(
+      buttons: HTMLButtonElement[],
+      datasetKey: 'kbAction' | 'gpAction',
+      capturingAction: ActionId | null,
+      capturePrompt: string,
+      getLabel: (actionId: ActionId) => string,
+      inputType: 'keyboard' | 'gamepad',
+    ) {
+      buttons.forEach((btn) => {
+        const actionId = btn.dataset[datasetKey] as ActionId | undefined;
+        if (!actionId) return;
+        const isCapturing = capturingAction === actionId;
+        const visibleText = isCapturing ? capturePrompt : getLabel(actionId);
+        btn.classList.toggle('is-capturing', isCapturing);
+        btn.textContent = visibleText;
+        btn.setAttribute('aria-pressed', isCapturing ? 'true' : 'false');
+        btn.setAttribute(
+          'aria-label',
+          buildKeycapAccessibleName({
+            visibleText,
+            actionLabel: getActionLabel(actionId, currentLocale),
+            inputType,
+            isCapturing,
+          }),
+        );
+        const row = btn.closest('tr');
+        row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
+      });
+    }
+
     function renderModalState() {
       presetButtons.forEach((btn) => {
         const isActive = btn.dataset.preset === config.preset;
@@ -4620,47 +4650,23 @@ const latest = allReleases[0];
         }
       }
 
-      kbButtons.forEach((btn) => {
-        const actionId = btn.dataset.kbAction as ActionId | undefined;
-        if (!actionId) return;
-        const isCapturing = capturingKbAction === actionId;
-        const visibleText = isCapturing ? 'Pulsa tecla...' : formatKeyLabel(config.keyboard[actionId]);
-        btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = visibleText;
-        btn.setAttribute('aria-pressed', isCapturing ? 'true' : 'false');
-        btn.setAttribute(
-          'aria-label',
-          buildKeycapAccessibleName({
-            visibleText,
-            actionLabel: getActionLabel(actionId, currentLocale),
-            inputType: 'keyboard',
-            isCapturing,
-          }),
-        );
-        const row = btn.closest('tr');
-        row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
-      });
+      renderKeycapButtons(
+        kbButtons,
+        'kbAction',
+        capturingKbAction,
+        'Pulsa tecla...',
+        (actionId) => formatKeyLabel(config.keyboard[actionId]),
+        'keyboard',
+      );
 
-      gpButtons.forEach((btn) => {
-        const actionId = btn.dataset.gpAction as ActionId | undefined;
-        if (!actionId) return;
-        const isCapturing = capturingGpAction === actionId;
-        const visibleText = isCapturing ? 'Pulsa botón...' : formatGamepadButton(config.gamepad[actionId]);
-        btn.classList.toggle('is-capturing', isCapturing);
-        btn.textContent = visibleText;
-        btn.setAttribute('aria-pressed', isCapturing ? 'true' : 'false');
-        btn.setAttribute(
-          'aria-label',
-          buildKeycapAccessibleName({
-            visibleText,
-            actionLabel: getActionLabel(actionId, currentLocale),
-            inputType: 'gamepad',
-            isCapturing,
-          }),
-        );
-        const row = btn.closest('tr');
-        row?.classList.toggle('is-highlighted', isCapturing || highlightedAction === actionId);
-      });
+      renderKeycapButtons(
+        gpButtons,
+        'gpAction',
+        capturingGpAction,
+        'Pulsa botón...',
+        (actionId) => formatGamepadButton(config.gamepad[actionId]),
+        'gamepad',
+      );
 
       if (deadzoneInput) {
         deadzoneInput.value = String(config.deadzone);
