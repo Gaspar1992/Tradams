@@ -96,12 +96,12 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 .globl cpct_setSeed_lcg_u8_asm
 ;; TOOLS
 .globl simple_loop_inc_hl
+.globl get_level_tier_asm
 ;; ROOMS
 .globl reset_generated_rooms_asm
 .globl generate_new_room
 .globl generate_new_connector_room
 .globl set_initial_room
-.globl actual_level
 .globl init_secret_wall_asm
 .globl secret_wall_room
 
@@ -159,6 +159,7 @@ _gnl_retry:
     call finalize_matrix_construct
     call init_secret_wall_asm
 ret
+TIER_ROOM_COUNTS: .db 4 , 6 , 7 , 8
 TIER_ROOMS_L1_2:  .db 1 , 0 , 0 , 0 , 1 , 0 , 1 , 1
 TIER_ROOMS_L3_4:  .db 1 , 1 , 0 , 1 , 1 , 0 , 1 , 1
 TIER_ROOMS_L5_8:  .db 1 , 1 , 1 , 1 , 1 , 0 , 1 , 1
@@ -166,32 +167,25 @@ TIER_ROOMS_L9_16: .db 1 , 1 , 1 , 1 , 1 , 1 , 1 , 1
 
 ;;===============================================================================
 ;; FUNCTION INIT_NUMBER_OF_ROOMS
-;; Scales room count and special room availability by actual_level.
+;; Scales room count and special room availability by actual_level tier.
 ;;===============================================================================
 init_number_of_rooms:
-    ld a  , (actual_level)
-    cp #3
-    jr c  , _inr_l1_2
-    cp #5
-    jr c  , _inr_l3_4
-    cp #9
-    jr c  , _inr_l5_8
-    ld hl , #TIER_ROOMS_L9_16
-    ld a  , #8
-    jr _inr_copy
-_inr_l1_2:
-    ld hl , #TIER_ROOMS_L1_2
-    ld a  , #4
-    jr _inr_copy
-_inr_l3_4:
-    ld hl , #TIER_ROOMS_L3_4
-    ld a  , #6
-    jr _inr_copy
-_inr_l5_8:
-    ld hl , #TIER_ROOMS_L5_8
-    ld a  , #7
-_inr_copy:
+    call get_level_tier_asm
+    cp #4
+    jr c  , _inr_idx_ok
+    ld a  , #3
+_inr_idx_ok:
+    ld b  , a                       ;; B = clamped tier index (0..3)
+    ld hl , #TIER_ROOM_COUNTS
+    call simple_loop_inc_hl
+    ld a  , (hl)
     ld (NUMBER_OF_ROOMS) , a
+    ld a  , b
+    add a
+    add a
+    add a                           ;; A = idx * 8 (0, 8, 16, 24)
+    ld hl , #TIER_ROOMS_L1_2
+    call simple_loop_inc_hl
     ld de , #LEVEL_ROOMS
     ld bc , #NUMBER_OF_TYPE_ROOMS
     ldir

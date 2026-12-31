@@ -1,6 +1,6 @@
 ---
 import { serializeJsonLd } from '../utils/jsonLd';
-import type { Locale } from '../utils/i18n';
+import type { Locale } from '../utils/i18nCore';
 
 interface Props {
   title: string;
@@ -445,7 +445,7 @@ const jsonLd = {
       import { registerTradamsServiceWorker } from '../utils/serviceWorker';
       import {
         LOCALE_CHANGE_EVENT,
-        applyDocumentTranslations,
+        applyChromeTranslations,
         parseSupportedLocales,
         resolveInitialLocale,
         resolvePageLang,
@@ -453,7 +453,7 @@ const jsonLd = {
         syncLangPartAttributes,
         writeStoredLocale,
         type Locale,
-      } from '../utils/i18n';
+      } from '../utils/i18nCore';
 
       const scheduleServiceWorkerRegistration = () => {
         const register = () => {
@@ -475,7 +475,12 @@ const jsonLd = {
       const langButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-locale-btn]'));
       const supportedLocales = parseSupportedLocales(document.documentElement.dataset.i18nSupported);
 
-      function applyLocale(locale: Locale, persist = false) {
+      function applyLocale(
+        locale: Locale,
+        persist = false,
+        translateDom = true,
+        dispatchEvent = true,
+      ) {
         if (persist) {
           writeStoredLocale(locale);
         }
@@ -487,8 +492,12 @@ const jsonLd = {
           const isSelected = btn.dataset.localeBtn === locale;
           btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
         });
-        applyDocumentTranslations(document, locale, pageLang);
-        window.dispatchEvent(new CustomEvent<{ locale: Locale }>(LOCALE_CHANGE_EVENT, { detail: { locale } }));
+        if (translateDom) {
+          applyChromeTranslations(document, locale, pageLang);
+        }
+        if (dispatchEvent) {
+          window.dispatchEvent(new CustomEvent<{ locale: Locale }>(LOCALE_CHANGE_EVENT, { detail: { locale } }));
+        }
       }
 
       langButtons.forEach((btn) => {
@@ -501,7 +510,11 @@ const jsonLd = {
       });
 
       const initialLocale = resolveInitialLocale();
-      applyLocale(initialLocale, false);
+      if (initialLocale === 'es') {
+        applyLocale(initialLocale, false, false, false);
+      } else {
+        applyLocale(initialLocale, false, true, false);
+      }
     </script>
   </body>
 </html>

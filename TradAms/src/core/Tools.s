@@ -63,6 +63,7 @@ _ovl_ent_ly2::   .db #0
 .globl player_position
 .globl set_stairs
 .globl exit_position
+.globl actual_level
 
 .area _CODE 
 
@@ -858,6 +859,39 @@ get_indexed_ptr_asm::
     ret nc
     inc h
 ret
+
+;; ============================================================================
+;; get_level_tier_asm
+;;   Maps actual_level to progression tier 0..4:
+;;     0-2 -> 0, 3-4 -> 1, 5-8 -> 2, 9-12 -> 3, 13-255 -> 4
+;; Inputs: None (reads actual_level).
+;; Outputs: A = tier (0..4).
+;; Preserves: BC, DE, HL, IX, IY.
+;; ============================================================================
+get_level_tier_asm::
+    ld a  , (actual_level)
+    cp #3
+    jr c  , _glt_t0
+    cp #5
+    jr c  , _glt_t1
+    cp #9
+    jr c  , _glt_t2
+    cp #13
+    jr c  , _glt_t3
+    ld a  , #4
+    ret
+_glt_t0:
+    xor a
+    ret
+_glt_t1:
+    ld a  , #1
+    ret
+_glt_t2:
+    ld a  , #2
+    ret
+_glt_t3:
+    ld a  , #3
+    ret
 
 ;; ============================================================================
 ;; clear_solid_box_at_asm / draw_solid_box_at_asm

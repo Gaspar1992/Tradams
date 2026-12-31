@@ -30,6 +30,7 @@
 _ovl_ly::     .db #0
 _ovl_ly2:     .db #0
 _ovl_exclude: .db #0
+enemy_drawn_mask:: .db #0
 enemy_draw_y_cache: .ds 8
 .globl ENEMY_BIT_MASKS
 .globl _dae_draw_mask
@@ -70,28 +71,45 @@ enemy_draw_y_cache: .ds 8
 ;; drawn afterwards, so repaint the player on top only if one of them overlaps it.
 ;;===============================================================================
 redraw_player_if_enemy_overlap_asm::
-	call check_player_enemy_overlap_asm
-	jr z  , _rpo_chk_player
-	call _commit_enemy_dirty_mask_asm
-	ld a  , #1
-	ld (player_dirty_after) , a
-_rpo_chk_player:
-	ld  a , (player_dirty_after)
-	or  a
-	jr  nz , _rpo_force_draw
+	;; Consume PASS 3 drawn-enemy mask up front (prevents stale bits across frames)
+	ld hl , #enemy_drawn_mask
+	ld c  , (hl)
+	xor a
+	ld (hl) , a
+	;; If player is already marked dirty (e.g. floor heal / erase overlap), skip AABB scan
+	ld hl , #player_dirty_after
+	or (hl)
+	ld b  , a
+	jr nz , _rpo_clear_pda
+	;; If no enemy drew in PASS 3, player cannot have been overwritten
+	or c
+	jr z  , _rpo_clear_dirty_0
+	jr _rpo_chk_blink
+_rpo_clear_pda:
+	ld (hl) , #0
+_rpo_chk_blink:
+	;; Skip AABB scan and draw on invulnerability blink-off frames (unless dashing)
+	ld a  , (player_dash_timer)
+	or a
+	jr nz , _rpo_blink_ok
+	ld a  , (player_damage_cooldown)
+	and #2
+	jr nz , _rpo_clear_dirty
+_rpo_blink_ok:
+	ld a  , b
+	or a
+	jr nz , _rpo_do_draw
+	;; Exclude all slots that did NOT draw in PASS 3 (~enemy_drawn_mask)
+	ld a  , c
+	cpl
+	ld (_ovl_exclude) , a
+	call _scan_player_aabb_with_exclude
+	jr nz , _rpo_do_draw
 _rpo_clear_dirty:
 	xor a
+_rpo_clear_dirty_0:
 	ld  (frame_redraw_dirty) , a
 ret
-_rpo_force_draw:
-	xor a
-	ld  (player_dirty_after) , a
-	ld  a , (player_dash_timer)
-	or  a
-	jr  nz , _rpo_do_draw
-	ld  a , (player_damage_cooldown)
-	and #2
-	jr  nz , _rpo_clear_dirty
 _rpo_do_draw:
 	ld  a , #1
 	ld  (frame_redraw_dirty) , a
@@ -107,6 +125,9 @@ _rpo_do_draw:
 ;; Clobbers: AF, BC, HL (preserves IX, IY).
 ;;===============================================================================
 check_player_enemy_overlap_asm::
+	ld a  , (enemy_hidden_mask)
+	ld (_ovl_exclude) , a
+_scan_player_aabb_with_exclude:
 	;; Precompute player AABB: [D=px, E=px+pw, _ovl_ly=py, _ovl_ly2=py+ph]
 	ld hl , #player_position
 	ld d  , (hl)
@@ -121,8 +142,6 @@ check_player_enemy_overlap_asm::
 	inc hl
 	add (hl)
 	ld (_ovl_ly2) , a
-	ld a  , (enemy_hidden_mask)
-	ld (_ovl_exclude) , a
 	jp _scan_enemy_aabb_overlap_asm
 
 ;;===============================================================================
@@ -136,6 +155,7 @@ check_player_enemy_overlap_asm::
 clean_moved_enemies_asm::
 	xor a
 	ld (enemy_masked_draw_mask) , a
+	ld (enemy_drawn_mask) , a
 	call ensure_active_enemies_asm
 	ret z
 	ld  b , a
@@ -236,6 +256,11 @@ _cme_fast_draw:
 	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
 	ld a  , (hl)
+	ld hl , #enemy_drawn_mask
+	ld b  , a
+	or (hl)
+	ld (hl) , a
+	ld a  , b
 	cpl
 	ld hl , #enemy_dirty_mask
 	and (hl)
@@ -409,19 +434,20 @@ _draw_sorted_enemies:
 	call clean_last_position_entity
 	jr _next_sorted_draw_e
 _draw_sorted_sprite_e:
+	ld b  , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld d  , (hl)
+	ld hl , #enemy_drawn_mask
+	ld a  , (hl)
+	or d
+	ld (hl) , a
 	call get_enemy_position
 	push hl
 	pop iy
 	ld a  , (enemy_masked_draw_mask)
-	or a
-	jr z  , _dse_fallback_chk
-	ld b  , #0
-	ld de , #ENEMY_BIT_MASKS
-	ex de , hl
-	add hl , bc
-	and (hl)
+	and d
 	jr nz , _use_masked_e
-	ex de , hl
 _dse_fallback_chk:
 	call check_floor_decor_overlap_asm
 	call nz , _cme_chk_decor_boss
@@ -721,12 +747,11 @@ _med_no_excl:
 
 ;;===============================================================================
 ;; _CME_CHK_DECOR_BOSS (module-private helper)
-;; Input:  A = non-zero floor decor bitmask, IX = enemy def ptr.
-;; Output: Z=1 if boss suppresses center-emblem-only masking, NZ if masked needed.
+;; Input:  A = non-zero floor decor bitmask (bits 0..6), IX = enemy def ptr.
+;; Output: Z=1 if 12x48 boss suppresses floor-decor masking (bits 0..6) in
+;;         clean_moved_enemies_asm and draw_all_enemies_asm, NZ if masked needed.
 ;;===============================================================================
 _cme_chk_decor_boss:
-	and #0xBF
-	ret nz
 	ld a  , 3(ix)
 	cp #ENEMY_OVERLORD
 	ret z

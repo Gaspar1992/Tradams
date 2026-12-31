@@ -48,6 +48,7 @@ MOLE_HEIGHT = #12
 .globl ENEMY_HOPPER_SPRITE
 .globl ENEMY_MOLE_SPRITE
 .globl enemy_hidden_mask
+.globl enemy_drawn_mask
 .globl enemy_phase
 .globl init_enemy_sprites_asm
 .globl miner_state_machine
@@ -59,6 +60,7 @@ MOLE_HEIGHT = #12
 .globl mole_state_machine
 .globl check_obstacle_collision_asm
 .globl get_indexed_ptr_asm
+.globl get_level_tier_asm
 
 .globl cpct_getRandom_lcg_u8_asm
 .globl player_position
@@ -139,9 +141,11 @@ enemy_dirty_mask:: .db #0xFF
 enemy_clean_mask:: .db #0
 enemy_masked_draw_mask:: .db #0
 enemy_timers_mask::.db #0
+enemy_stun_mask::  .db #0
 ENEMY_BIT_MASKS::  .db #0x01 , #0x02 , #0x04 , #0x08 , #0x10 , #0x20 , #0x40 , #0x80
 _dae_draw_mask::    .db #0
 DIR_TO_ROBOT_STATE::.db #ROBOT_DOWN_STATE , #ROBOT_UP_STATE , #ROBOT_RIGHT_STATE , #ROBOT_LEFT_STATE
+ROBOT_STATE_TO_DIR::.db #0 , #3 , #1 , #2
 
 EFLAG_CONTACT_DMG   = #0x01
 EFLAG_SOLID         = #0x02
@@ -617,44 +621,13 @@ _geds_ext:
 	ld hl , #enemy_skills_ext
 	jp get_indexed_ptr_asm
 ;;===============================================================================
-;; _GET_ENEMY_TIER
-;; Maps actual_level to progression tier 0..4:
-;;   1-2 -> 0, 3-4 -> 1, 5-8 -> 2, 9-12 -> 3, 13+ -> 4
-;; Output: A = tier (0..4). Preserves: BC, DE, HL, IX, IY
-;;===============================================================================
-_get_enemy_tier:
-	ld a  , (actual_level)
-	cp #3
-	jr c  , _get_t0
-	cp #5
-	jr c  , _get_t1
-	cp #9
-	jr c  , _get_t2
-	cp #13
-	jr c  , _get_t3
-	ld a  , #4
-	ret
-_get_t0:
-	xor a
-	ret
-_get_t1:
-	ld a  , #1
-	ret
-_get_t2:
-	ld a  , #2
-	ret
-_get_t3:
-	ld a  , #3
-	ret
-
-;;===============================================================================
 ;; _PICK_TIER_COMMON_ENEMY
 ;; Selects a random common enemy archetype from the active tier's 8-byte pool.
 ;; Output: A = enemy type ID. Preserves: BC, DE, IX, IY
 ;;===============================================================================
 _pick_tier_common_enemy:
 	push bc
-	call _get_enemy_tier
+	call get_level_tier_asm
 	add a
 	add a
 	add a								;; A = tier * 8 (0..32)
@@ -711,7 +684,7 @@ _setting_enemy_skills:
 	cp #12
 	jr nc , _ses_done
 _ses_common:
-	call _get_enemy_tier				;; A = tier (0..4)
+	call get_level_tier_asm				;; A = tier (0..4)
 	or a
 	jr z  , _ses_done					;; Tier 0 keeps base stats
 	ld e  , a							;; E = tier (1..4)
@@ -806,7 +779,7 @@ _next_reset_enemies_iteration:
 	ld hl , #room_combat_locked
 	ld (hl) , #0
 	ld hl , #enemy_hit_flash
-	ld b  , #44						;; Clear enemy_hit_flash..enemy_timers_mask (40 + 4 contiguous bytes)
+	ld b  , #45						;; Clear enemy_hit_flash..enemy_stun_mask (40 + 5 contiguous bytes)
 _loop_reset_flash:
 	ld (hl) , #0
 	inc hl
@@ -825,6 +798,7 @@ _loop_reset_ai_mod:
 	djnz _loop_reset_ai_mod
 	xor a
 	ld (enemy_hidden_mask) , a
+	ld (enemy_drawn_mask) , a
 	ld (active_enemy_count) , a
 	ld hl , #active_enemy_mask
 	ld (hl) , a
@@ -938,6 +912,17 @@ _loop_rae_timers:
 	djnz _loop_rae_timers
 	ld a  , c
 	ld (enemy_timers_mask) , a
+	ld hl , #enemy_stun_timer
+	ld b  , #max_enemies_by_room
+_loop_rae_stun:
+	ld a  , (hl)
+	cp #1								;; Carry = 1 iff stun timer == 0
+	ccf									;; Carry = 1 iff stun timer != 0
+	rr c								;; shift Carry into bit 7 -> slot i ends at bit i
+	inc hl
+	djnz _loop_rae_stun
+	ld a  , c
+	ld (enemy_stun_mask) , a
 	ld a  , (active_enemy_count)
 	or a
 	pop hl
