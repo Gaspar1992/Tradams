@@ -319,58 +319,55 @@ _spd_vert_first:
 	ld (hl) , c
 
 _spd_search_safe:
+	push ix
 	;; Pass 1: valid (non-opposite, non-wall) AND body-free
-	ld a  , (snake_cand_p1)
-	call _is_dir_safe_and_free
+	ld ix , #_is_dir_safe_and_free
+	call _spd_try_pass
 	jr nz , _spd_commit
-	ld a  , (snake_cand_p2)
-	call _is_dir_safe_and_free
-	jr nz , _spd_commit
-	ld b  , #4
-	ld c  , #0
-_spd_safe_loop:
-	ld hl , #snake_cand_p1
-	ld a  , c
-	cp (hl)
-	jr z  , _spd_safe_next
-	inc hl
-	cp (hl)
-	jr z  , _spd_safe_next
-	call _is_dir_safe_and_free
-	jr nz , _spd_commit
-_spd_safe_next:
-	inc c
-	djnz _spd_safe_loop
 
 	;; Pass 2: valid (non-opposite, non-wall) even if body is ahead
-	ld a  , (snake_cand_p1)
-	call _is_dir_valid
+	ld ix , #_is_dir_valid
+	call _spd_try_pass
 	jr nz , _spd_commit
-	ld a  , (snake_cand_p2)
-	call _is_dir_valid
-	jr nz , _spd_commit
-	ld b  , #4
-	ld c  , #0
-_spd_valid_loop:
-	ld hl , #snake_cand_p1
-	ld a  , c
-	cp (hl)
-	jr z  , _spd_valid_next
-	inc hl
-	cp (hl)
-	jr z  , _spd_valid_next
-	call _is_dir_valid
-	jr nz , _spd_commit
-_spd_valid_next:
-	inc c
-	djnz _spd_valid_loop
 
 	ld a  , (snake_dir)
 	xor #2
 	and #3
 _spd_commit:
+	pop ix
 	ld (snake_dir) , a
 ret
+
+;; Input: IX = candidate predicate (_is_dir_safe_and_free or _is_dir_valid), IY = head pos
+;; Output: NZ if a candidate direction matched (A = direction), Z if none matched
+;; Preserves: IX, IY (clobbers A, BC, DE, HL)
+_spd_try_pass:
+	ld a  , (snake_cand_p1)
+	call _spd_call_ix
+	ret nz
+	ld a  , (snake_cand_p2)
+	call _spd_call_ix
+	ret nz
+	ld b  , #4
+	ld c  , #0
+_spd_pass_loop:
+	ld hl , #snake_cand_p1
+	ld a  , c
+	cp (hl)
+	jr z  , _spd_pass_next
+	inc hl
+	cp (hl)
+	jr z  , _spd_pass_next
+	call _spd_call_ix
+	ret nz
+_spd_pass_next:
+	inc c
+	djnz _spd_pass_loop
+	xor a
+ret
+
+_spd_call_ix:
+	jp (ix)
 
 ;; ============================================================================
 ;; is_dir_wall_blocked_asm
@@ -463,22 +460,24 @@ _is_next_step_body_free:
 	ld a  , e
 	add #4
 	ld e  , a
-	jr _ins_chk
+	jr _is_pos_body_free
 _ins_up:
 	ld a  , e
 	sub #4
 	ld e  , a
-	jr _ins_chk
+	jr _is_pos_body_free
 _ins_right:
 	ld a  , d
 	add #2
 	ld d  , a
-	jr _ins_chk
+	jr _is_pos_body_free
 _ins_left:
 	ld a  , d
 	sub #2
 	ld d  , a
-_ins_chk:
+;; Input: D = X, E = Y | Output: Z if (D, E) hits body (2..tail), NZ if free
+;; Preserves: C, DE, IX, IY (clobbers A, B, HL)
+_is_pos_body_free:
 	ld a  , (snake_tail_slot)
 	cp #2
 	jr c  , _ins_free
@@ -532,43 +531,10 @@ ret
 ;; (slots 2..snake_tail_slot), trigger instant kill.
 ;;===============================================================================
 _snake_check_self_eat:
-	ld a  , (snake_tail_slot)
-	cp #2
-	ret c
-	dec a                           ;; count = tail - 1 (slots 2..tail)
-	ld b  , a
 	ld d  , 0(iy)                   ;; D = head X
 	ld e  , 3(iy)                   ;; E = head Y
-	ld hl , #all_enemy_position + 12 ;; HL = &all_enemy_position[2] (slot 2)
-_scse_loop:
-	ld a  , (hl)
-	sub d
-	jr nc , _scse_dx_ok
-	neg
-_scse_dx_ok:
-	cp #4
-	jr nc , _scse_next_x
-	inc hl
-	inc hl
-	inc hl
-	ld a  , (hl)
-	sub e
-	jr nc , _scse_dy_ok
-	neg
-_scse_dy_ok:
-	cp #12
-	jr nc , _scse_next_y
-	jr _snake_self_eat_instakill
-_scse_next_x:
-	inc hl
-	inc hl
-	inc hl
-_scse_next_y:
-	inc hl
-	inc hl
-	inc hl
-	djnz _scse_loop
-ret
+	call _is_pos_body_free
+	ret nz
 
 _snake_self_eat_instakill:
 	ld a  , #1
