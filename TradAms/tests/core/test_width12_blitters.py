@@ -125,7 +125,7 @@ def _make_12x48_masked_pattern() -> bytes:
 def test_draw_sprite_masked_at_asm_width12_matches_reference_and_preserves_ix_iy(x: int, y: int) -> None:
     """Verify _dsm_row_exact12 matches Mode 1 masked composition byte-for-byte across scanline wraps and preserves IX/IY."""
     pattern = _make_12x48_masked_pattern()
-    spr_addr = 0xB400
+    spr_addr = 0xB900
 
     vm = TradAmsVM()
     vm.call("init_mask_lut_asm")

@@ -38,7 +38,7 @@ def _enter_and_exit_glitch_room(vm: TradAmsVM, origin_room: int) -> None:
     dp_addr = vm.addr("DOORS_POSITIONS") + sw_dir * 2
     wall_x = vm.read_u8(dp_addr)
     wall_y = vm.read_u8(dp_addr + 1)
-    mine_ent = 0xB400
+    mine_ent = 0xB900
     vm.write_entity(mine_ent, x=wall_x, w=4, y=wall_y, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
     assert vm.read_u8(vm.addr("secret_wall_opened")) == 1
@@ -182,6 +182,7 @@ def test_two_consecutive_full_runs_end_to_end(vm: TradAmsVM) -> None:
     vm.call("init_mask_lut_asm")
     vm.call("init_doors_sprites_asm")
     vm.call("init_extra_objects_sprites_asm")
+    vm.call("init_world_sprites_asm")
     mask_snapshot = vm.read_bytes(0x9700, 256)
 
     # Run 1 (Tier 0 -> cap = 2): complete Lv 1 & Lv 2 -> unlocks Tier 1
@@ -215,6 +216,7 @@ def test_milestone_overlord_floors_lv8_and_lv16_e2e(vm: TradAmsVM) -> None:
     vm.call("init_mask_lut_asm")
     vm.call("init_doors_sprites_asm")
     vm.call("init_extra_objects_sprites_asm")
+    vm.call("init_world_sprites_asm")
     mask_snapshot = vm.read_bytes(0x9700, 256)
 
     vm.write_u8(vm.addr("max_unlocked_tier"), 2)  # cap = 8

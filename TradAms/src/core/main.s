@@ -52,6 +52,7 @@ border_colour  	= #0x1410  	  ;; 0x10 (Border ID), 0x14 (Colour to set: Black).
 .globl init_doors_sprites_asm
 .globl init_extra_objects_sprites_asm
 .globl init_enemy_sprites_asm
+.globl init_world_sprites_asm
 
 .globl palette_GREEN
 
@@ -67,6 +68,7 @@ initialize:
 	call init_doors_sprites_asm
 	call init_extra_objects_sprites_asm
 	call init_enemy_sprites_asm
+	call init_world_sprites_asm
 ret
 
 ;; ============================================================================
