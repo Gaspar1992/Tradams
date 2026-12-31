@@ -346,7 +346,6 @@ def test_exit_glitch_room_erases_all_four_glitch_bars_in_vram(vm: TradAmsVM) -> 
     vm.call("generate_new_level_asm")
 
     sw_room = vm.read_u8(vm.addr("secret_wall_room"))
-    sw_dir = vm.read_u8(vm.addr("secret_wall_dir"))
     assert sw_room != 0xFF
 
     # Enter glitch room from secret_wall_room

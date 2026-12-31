@@ -286,8 +286,8 @@ def test_mine_blast_render_matches_when_lut_uninitialized_or_ready(vm: TradAmsVM
             pattern = bytes([0x00, 0x80, 0x00, 0x08] * 14)
             vm.write_bytes(TradAmsVM.cpc_vram_addr(12, y), pattern)
 
-    def snapshot_playfield() -> bytes:
-        return b"".join(vm.read_bytes(TradAmsVM.cpc_vram_addr(12, y), 56) for y in range(60, 140))
+    def snapshot_playfield() -> list[bytes]:
+        return vm.read_box_vram(12, 60, 56, 80)
 
     pm = vm.addr("player_mines")
 
@@ -315,7 +315,7 @@ def test_mine_blast_render_matches_when_lut_uninitialized_or_ready(vm: TradAmsVM
 
     assert snap_uninit == snap_ready
     # Blast actually drew non-zero pixels over black cells while preserving foreground pixels
-    assert snap_ready != b"".join(bytes([0x00, 0x80, 0x00, 0x08] * 14) for _ in range(80))
+    assert snap_ready != [bytes([0x00, 0x80, 0x00, 0x08] * 14)] * 80
 
 
 def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: TradAmsVM) -> None:

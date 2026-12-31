@@ -230,7 +230,7 @@ def test_draw_solid_box_boss_bar_widths_and_wide_72_parity(use_lut: bool) -> Non
 def test_draw_sprite_4w_vram_asm_matches_cpct_and_preserves_ix_iy(x: int, y: int, h: int) -> None:
     """Verify exported draw_sprite_4w_vram_asm matches cpct_drawSprite_asm byte-for-byte."""
     sprite_bytes = bytes(((i * 37 + 13) & 0xFF) for i in range(4 * h))
-    sprite_addr = 0xB400  # High-RAM scratch above EXT_OBJ_END (0xB380), below stack reserve (0xBF00)
+    sprite_addr = 0xB900  # High-RAM scratch above WORLD_SPRITES_END (0xB85C), below stack reserve (0xBE00)
 
     vm_fast = TradAmsVM()
     vm_ref = TradAmsVM()
@@ -286,7 +286,7 @@ def test_draw_stairs_asm_matches_cpct_and_avoids_cpct_draw_sprite(
 ) -> None:
     """Verify draw_stairs_asm matches cpct_drawSprite_asm byte-for-byte, skips cpct_drawSprite_asm, and saves T-states."""
     stairs_bytes = _parse_stairs_sprite_bytes()
-    sprite_scratch = 0xB400
+    sprite_scratch = 0xB900
 
     vm = TradAmsVM()
     vm_ref = TradAmsVM()

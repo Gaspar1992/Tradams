@@ -18,7 +18,6 @@
 
 .globl all_enemy_position
 .globl ensure_active_enemies_asm
-.globl active_enemy_count
 .globl active_enemy_list
 .globl active_enemy_mask
 .globl solid_enemy_mask
@@ -38,6 +37,7 @@ _aabb_y2: .db #0
 .globl move_entity_safe_asm
 .globl check_other_enemy_collision_asm
 .globl all_attacks
+.globl all_attack_position
 .globl active_attack_count
 .globl disabled_actual_attack
 .globl get_attack_position
@@ -54,7 +54,7 @@ _aabb_y2: .db #0
 
 .globl enemy_hit_flash
 .globl mark_enemy_c_timers_asm
-.globl enemy_stun_timer
+.globl ai_set_stun_asm
 .globl enemy_ai_timer
 .globl enemy_spawn_grace
 .globl cpct_getRandom_lcg_u8_asm
@@ -67,13 +67,15 @@ _aabb_y2: .db #0
 .globl sfx_play_id_asm
 .globl trigger_border_flash_asm
 
-;; Packed active bullet AABB cache in High-RAM scratch (0xB380..0xB3B1, 10 x 5 B)
+;; Packed active bullet AABB cache + ephemeral scratch in High-RAM (0xB380..0xB3B5)
 ;; Above EXT_OBJ_END (0xB380) and well below stack reserve (0xBF00); ephemeral to
 ;; enemies_bullet_collision_asm.
-;; Layout per entry: +0=bx1 (0xFF when deactivated mid-frame), +1=bx2, +2=by1, +3=by2, +4=slot
+;; Layout per entry (10 x 5 B, 0xB380..0xB3B1): +0=bx1 (0xFF when deactivated mid-frame), +1=bx2, +2=by1, +3=by2, +4=slot
 _bec_bullet_table = #0xB380
-_bec_list_len:       .db #0
-_bec_ey1:            .db #0
+_bec_list_len     = #0xB3B2
+_bec_ey1          = #0xB3B3
+_bec_end_e        = #0xB3B4
+_bec_intang_mask  = #0xB3B5
 
 .area _CODE
 
@@ -91,195 +93,217 @@ enemies_bullet_collision_asm::
 	ret z
 	call ensure_active_enemies_asm
 	ret z
-	;; Build packed bullet AABB table [bx1, bx2, by1, by2, slot]; stop once active_attack_count packed
+	;; Build packed bullet AABB table [bx1, bx2, by1, by2, slot] in page 0xB3 (0xB380..0xB3B1).
+	;; Precompute _bec_end_e = 0x80 + active_attack_count * 5 to stop immediately once all active bullets are packed.
 	ld a  , (active_attack_count)
-	push af								;; Stack: remaining active bullets to pack
+	ld (_bec_list_len) , a
+	ld b  , a
+	add a
+	add a
+	add b								;; A = active_attack_count * 5
+	add #0x80							;; A = low byte of _bec_bullet_table end
+	ld (_bec_end_e) , a
 	ld a  , (max_attack_into_screen_asm)
 	ld b  , a
 	ld c  , #0
-	ld hl , #all_attacks
-	ld de , #_bec_bullet_table
-	xor a
-	ld (_bec_list_len) , a
+	ld ix , #all_attacks				;; IX = all_attacks[C] (+5/slot)
+	ld hl , #all_attack_position		;; HL = all_attack_position[C] (+6/slot)
+	ld de , #_bec_bullet_table			;; DE = packed table ptr (always page 0xB3)
 _bec_scan_atk:
-	ld a  , (hl)
+	ld a  , 0(ix)
 	or a
-	jr z  , _bec_scan_next
-	push hl								;; Save all_attacks ptr
-	call get_attack_position			;; HL = &all_attack_position[C * 6] (preserves BC, DE)
+	jr z  , _bec_scan_skip
 	ld a  , (hl)						;; A = bx1
 	ld (de) , a							;; entry[+0] = bx1
-	inc de
-	inc hl								;; HL -> bw
+	inc e
+	inc hl								;; HL -> bw (+1)
 	add (hl)							;; A = bx1 + bw
 	ld (de) , a							;; entry[+1] = bx2
-	inc de
-	inc hl								;; HL -> blx
-	inc hl								;; HL -> by1
+	inc e
+	inc hl								;; HL -> blx (+2)
+	inc hl								;; HL -> by1 (+3)
 	ld a  , (hl)						;; A = by1
 	ld (de) , a							;; entry[+2] = by1
-	inc de
-	inc hl								;; HL -> bh
+	inc e
+	inc hl								;; HL -> bh (+4)
 	add (hl)							;; A = by1 + bh
 	ld (de) , a							;; entry[+3] = by2
-	inc de
+	inc e
 	ld a  , c							;; A = slot (0..9)
 	ld (de) , a							;; entry[+4] = slot
-	inc de
-	ld hl , #_bec_list_len
-	inc (hl)
-	pop hl								;; Restore all_attacks ptr
-	pop af								;; A = remaining active bullets to pack
-	dec a
-	jr z  , _bec_scan_done				;; All active bullets packed -> early exit
-	push af
-_bec_scan_next:
-	inc hl
-	inc hl
-	inc hl
-	inc hl
-	inc hl
+	inc e
+	ld a  , (_bec_end_e)
+	cp e
+	jr z  , _bec_scan_ok				;; All active bullets packed -> early exit
+	inc hl								;; HL -> bly (+5)
+	inc hl								;; HL -> next slot (+6)
+	ld a  , e
+	ld de , #5
+	add ix , de							;; IX += 5
+	ld d  , #0xB3						;; Restore high byte of _bec_bullet_table
+	ld e  , a
 	inc c
 	djnz _bec_scan_atk
-	pop af								;; Balance stack if loop bound reached
-_bec_scan_done:
-	ld a  , (_bec_list_len)
+	jr _bec_scan_fallback
+_bec_scan_skip:
+	ld a  , e
+	ld de , #5
+	add ix , de							;; IX += 5
+	inc e								;; DE = 6
+	add hl , de							;; HL += 6
+	ld d  , #0xB3						;; Restore high byte of _bec_bullet_table
+	ld e  , a
+	inc c
+	djnz _bec_scan_atk
+_bec_scan_fallback:
+	;; Defensive fallback if active_attack_count exceeded actual active slots: count = (E - 0x80) / 5
+	ld a  , e
+	sub #0x80
+	ld b  , #0xFF
+_bec_div5:
+	inc b
+	sub #5
+	jr nc , _bec_div5
+	ld a  , b
+	ld (_bec_list_len) , a
 	ld (active_attack_count) , a
 	or a
 	ret z
-
+_bec_scan_ok:
 	ld a  , (enemy_hidden_mask)
 	ld hl , #burrower_or_mole_mask
 	or (hl)
-	ld d  , a							;; D = combined intangibility mask (0 in standard rooms)
-	ld hl , #active_enemy_list
-	ld  a , (active_enemy_count)
-	ld  b , a
-_loop_enemies_bullet_collision:
-	ld  c , (hl)						;; C = active enemy slot index
-	push bc 							;; Save BC (B=rem, C=slot) ----------(0)
-	push hl 							;; Save active_enemy_list ptr --------(1)
-	push de								;; Save D = combined intangibility mask (2)
-	ld  a , (active_enemies_dirty)
-	or  d
-	jr  z , _bec_check_hit				;; Fast path: no Burrower/Mole/hidden & no mid-pass kill
-	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC, DE)
-	ld  a , (hl)						;; A = active flag
-	or  a
-	jr  z , _next_enemy_to_evaluate		;; Skip slot deactivated earlier this pass
-	push hl
-	ld  a , c
-	ld hl , #ENEMY_BIT_MASKS
-	call get_indexed_ptr_asm			;; HL = &ENEMY_BIT_MASKS[C] (preserves BC, DE)
-	ld  a , (hl)
-	pop hl
-	and d
-	jr  z , _bec_check_hit				;; Slot not in hidden or burrower/mole mask
-	call _is_burrower_intangible
-	jr nz , _next_enemy_to_evaluate
-_bec_check_hit:
-	call bullet_enemy_check_collision   ;; A = Collision && IY = Bullet Pointer
-	jr z  , _next_enemy_to_evaluate
-	pop de 								;; Recover D (intangibility mask) -----(2A)
-	pop hl 								;; Recover list ptr -------------------(1A)
-	pop bc 								;; Recover BC (B=rem, C=slot) ---------(0A)
-	push bc 							;; Save BC ---------------------------(0)
-	push hl 							;; Save list ptr ---------------------(1)
-	push de 							;; Save D ----------------------------(2)
-	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC, DE, IY)
-	call _is_boss_armored
-	jr z  , _bec_not_armored
-	ld a  , #9							;; SFX_CLINK
-	call sfx_play_id_asm
-	ld a  , #0x0B						;; Bright white border flash
-	call trigger_border_flash_asm
-	jr _next_enemy_to_evaluate			;; Armored boss absorbs bullet
-_bec_not_armored:
-	call _get_enemy_type_from_def
-	cp #ENEMY_SNAKE_BODY
-	jr nz , _bec_damage
-	ld a  , 4(iy)
-	call snake_damage_tail_asm
-	jr _next_enemy_to_evaluate
-_bec_damage:
-	ld a  , 4(iy)
-	call _apply_enemy_damage_a
-	ld a  , #5
-	call sfx_play_id_asm
-_next_enemy_to_evaluate:
-	pop de 								;; Recover D (intangibility mask) ----(2B)
-	pop hl 								;; Recover active_enemy_list ptr ----(1B)
-	inc hl								;; Next active slot in list
-	pop bc 								;; Recover BC -----------------------(0B)
-	djnz _loop_enemies_bullet_collision
-	jp ensure_active_enemies_asm
-;;===============================================================================
-;; FUNCTION BULLET_ENEMY_CHECK_COLLISION
-;; Input Parameters:	HL = Define Enemy Pointer
-;; 						 C = Array Position
-;; OutPut Parameters: A = (0 No Collision || != 0 Collision)
-;; 					 IY = Bullet 
-;;===============================================================================
-bullet_enemy_check_collision:
-	ld a  , (active_attack_count)
-	or a
-	ret z
+	ld (_bec_intang_mask) , a			;; Combined intangibility mask (0 in standard rooms)
+	ld a  , (active_enemy_mask)
+	ld b  , a							;; B = active_enemy_mask (non-zero)
+	ld c  , #0							;; C = enemy slot index (0..7)
+	ld hl , #all_enemy_position			;; HL = &all_enemy_position[0] (+6/slot)
+	srl b								;; Carry = slot 0 active, B = higher slots
+	jr nc , _bec_enemy_skip
+_bec_enemy_active:
+	push bc								;; Save B=remaining mask, C=enemy slot --------(0)
 	;; Hoist enemy AABB once: D = ex1, E = ex2, C = ey2, (_bec_ey1) = ey1
-	call get_enemy_position				;; HL = Enemy Position (C = enemy slot)
 	ld d  , (hl)						;; D = ex1
-	inc hl								;; HL -> ew
+	inc hl								;; HL -> ew (+1)
 	ld a  , d
 	add (hl)							;; A = ex1 + ew
 	ld e  , a							;; E = ex2
-	inc hl								;; HL -> elx
-	inc hl								;; HL -> ey1
+	inc hl								;; HL -> elx (+2)
+	inc hl								;; HL -> ey1 (+3)
 	ld a  , (hl)						;; A = ey1
 	ld (_bec_ey1) , a					;; (_bec_ey1) = ey1
-	inc hl								;; HL -> eh
+	inc hl								;; HL -> eh (+4)
 	add (hl)							;; A = ey1 + eh
 	ld c  , a							;; C = ey2
+	inc hl								;; HL -> ely (+5)
+	inc hl								;; HL -> next enemy (+6)
+	push hl								;; Save next enemy_pos_ptr --------------------(1)
 	ld a  , (_bec_list_len)
 	ld b  , a							;; B = Scanned bullet table length
 	ld hl , #_bec_bullet_table
 _loop_bullet_enemy_collision:
 	;; Strict unsigned 4-edge AABB overlap (0xFF sentinel in bx1 always rejects)
+	;; _bec_bullet_table lies within page 0xB3 (0xB380..0xB3B1), so low-byte strides suffice.
 	ld a  , (hl)						;; A = bx1 (0xFF if deactivated mid-frame)
 	cp e								;; bx1 < ex2 ? (C set iff ex2 > bx1)
 	jr nc , _bec_skip_0
-	inc hl								;; HL -> bx2 (+1)
+	inc l								;; HL -> bx2 (+1)
 	ld a  , d							;; A = ex1
 	cp (hl)								;; ex1 < bx2 ? (C set iff bx2 > ex1)
 	jr nc , _bec_skip_1
-	inc hl								;; HL -> by1 (+2)
+	inc l								;; HL -> by1 (+2)
 	ld a  , (hl)						;; A = by1
 	cp c								;; by1 < ey2 ? (C set iff ey2 > by1)
 	jr nc , _bec_skip_2
-	inc hl								;; HL -> by2 (+3)
+	inc l								;; HL -> by2 (+3)
 	ld a  , (_bec_ey1)					;; A = ey1
 	cp (hl)								;; ey1 < by2 ? (C set iff by2 > ey1)
 	jr nc , _bec_skip_3
-	inc hl								;; HL -> slot (+4)
-	jr _bec_on_hit
+	inc l								;; HL -> slot (+4)
+	jr _bec_hit_candidate
 _bec_skip_0:
-	inc hl
-_bec_skip_1:
-	inc hl
-_bec_skip_2:
-	inc hl
-_bec_skip_3:
-	inc hl
-_bec_skip_4:
-	inc hl
+	ld a  , l
+	add #5
+	ld l  , a
 	djnz _loop_bullet_enemy_collision
-	xor a								;; A = 0
-ret
+	jr _bec_enemy_next
+_bec_skip_1:
+	ld a  , l
+	add #4
+	ld l  , a
+	djnz _loop_bullet_enemy_collision
+	jr _bec_enemy_next
+_bec_skip_2:
+	ld a  , l
+	add #3
+	ld l  , a
+	djnz _loop_bullet_enemy_collision
+	jr _bec_enemy_next
+_bec_skip_3:
+	inc l
+_bec_skip_4:
+	inc l
+	djnz _loop_bullet_enemy_collision
+_bec_enemy_next:
+	pop hl								;; Restore next enemy_pos_ptr -----------------(1)
+	pop bc								;; Restore B=remaining mask, C=enemy slot -----(0)
+_bec_enemy_adv:
+	inc c								;; Next enemy slot index
+	srl b								;; Carry = next slot active, Z = (remaining B == 0)
+	jr c  , _bec_enemy_active
+	jr nz , _bec_enemy_skip
+	jp ensure_active_enemies_asm
+_bec_enemy_skip:
+	ld de , #6
+	add hl , de							;; HL += 6 (skip inactive enemy position)
+	jr _bec_enemy_adv
+_bec_hit_candidate:
+	;; Check mid-pass deactivation / intangibility before consuming bullet
+	ld a  , (active_enemies_dirty)
+	push hl								;; Save ptr to entry +4 (slot)
+	ld hl , #_bec_intang_mask
+	or (hl)
+	pop hl								;; Restore ptr to entry +4
+	jr z  , _bec_on_hit					;; Fast path: no hidden/burrower/mole & no mid-pass kill
+	push bc								;; Save inner BC (B=rem_bullets, C=ey2) -------(2)
+	push de								;; Save inner DE (D=ex1, E=ex2) ---------------(3)
+	push hl								;; Save inner HL (entry +4 ptr) ---------------(4)
+	ld ix , #0
+	add ix , sp
+	ld c  , 8(ix)						;; C = outer enemy slot (SP+6=next_pos, SP+8=outer C)
+	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC, DE)
+	ld a  , (hl)						;; A = active flag
+	or a
+	jr z  , _bec_intang_skip			;; Skip slot deactivated earlier this pass
+	push hl
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm			;; HL = &ENEMY_BIT_MASKS[C] (preserves BC, DE)
+	ld a  , (hl)
+	pop hl
+	ld b  , a
+	ld a  , (_bec_intang_mask)
+	and b
+	jr z  , _bec_intang_ok				;; Slot not in hidden or burrower/mole mask
+	call _is_burrower_intangible
+	jr nz , _bec_intang_skip
+_bec_intang_ok:
+	pop hl								;; Restore inner HL (entry +4 ptr) ------------(4)
+	pop de								;; Restore inner DE ---------------------------(3)
+	pop bc								;; Restore inner BC ---------------------------(2)
+	jr _bec_on_hit
+_bec_intang_skip:
+	pop hl								;; Discard inner HL ---------------------------(4)
+	pop de								;; Discard inner DE ---------------------------(3)
+	pop bc								;; Discard inner BC ---------------------------(2)
+	jr _bec_enemy_next
 _bec_on_hit:
 	ld a  , (player_shot_flags)
 	bit 0 , a							;; SHOT_PIERCE
 	jr z  , _bec_kill_entry
-	push bc								;; Save B=rem, C=ey2 -----------------(1)
-	push de								;; Save D=ex1, E=ex2 -----------------(2)
-	push hl								;; Save ptr to entry +4 (slot) -------(3)
+	push bc								;; Save inner B=rem, C=ey2 --------------------(2)
+	push de								;; Save inner D=ex1, E=ex2 --------------------(3)
+	push hl								;; Save ptr to entry +4 (slot) ----------------(4)
 	ld a  , (hl)						;; A = active attack slot index (0..9)
 	ld c  , a
 	ld hl , #attack_pierce_cd
@@ -287,28 +311,24 @@ _bec_on_hit:
 	ld a  , (hl)
 	or a
 	jr z  , _bec_pierce_hit
-	pop hl								;; Restore ptr to entry +4 -----------(3B)
-	pop de								;; Restore D=ex1, E=ex2 --------------(2B)
-	pop bc								;; Restore B=rem, C=ey2 --------------(1B)
+	pop hl								;; Restore ptr to entry +4 --------------------(4)
+	pop de								;; Restore D=ex1, E=ex2 -----------------------(3)
+	pop bc								;; Restore B=rem, C=ey2 -----------------------(2)
 	jr _bec_skip_4
 _bec_pierce_hit:
 	ld (hl) , #4
-	pop hl								;; Discard ptr to entry +4 -----------(3A)
-	pop de								;; Discard D, E ----------------------(2A)
-	pop de								;; Discard B, C (preserve C=slot) ----(1A)
+	pop hl								;; Discard ptr to entry +4 --------------------(4)
+	pop de								;; Discard D, E -------------------------------(3)
+	pop de								;; Discard inner B, C (preserve C=slot) -------(2)
 	call _bec_calc_attack_hl			;; HL = &all_attacks[C * 5]
 	push hl
 	pop iy								;; IY = attack struct ptr
-_bec_ret_hit:
-	ld a  , #1
-	or a
-ret
+	jr _bec_apply_hit
 _bec_kill_entry:
 	ld c  , (hl)						;; C = active attack slot index (0..9)
-	dec hl
-	dec hl
-	dec hl
-	dec hl								;; HL = ptr to entry +0 (bx1)
+	ld a  , l
+	sub #4
+	ld l  , a							;; HL = ptr to entry +0 (bx1) in page 0xB3
 	ld (hl) , #0xFF						;; Mark packed entry inactive in place
 	call _bec_calc_attack_hl			;; HL = &all_attacks[C * 5]
 _bec_kill_bullet:
@@ -321,7 +341,38 @@ _bec_kill_bullet:
 	pop iy								;; IY = attack pos ptr
 	call disabled_actual_attack			;; Clears active, decrements count, erases sprite
 	pop iy								;; Restore IY = attack struct ptr for damage read
-	jr _bec_ret_hit
+_bec_apply_hit:
+	pop hl								;; Recover next enemy_pos_ptr -----------------(1)
+	pop bc								;; Recover B=remaining mask, C=enemy slot -----(0)
+	push bc								;; Save outer BC ------------------------------(0)
+	push hl								;; Save next enemy_pos_ptr --------------------(1)
+	call get_enemy_def_ptr_asm			;; HL = &all_defined_enemies[C] (preserves BC, DE, IY)
+	call _is_boss_armored
+	jr z  , _bec_not_armored
+	ld a  , #9							;; SFX_CLINK
+	call sfx_play_id_asm
+	ld a  , #0x0B						;; Bright white border flash
+	call trigger_border_flash_asm
+	jr _bec_after_hit					;; Armored boss absorbs bullet
+_bec_not_armored:
+	call _get_enemy_type_from_def
+	cp #ENEMY_SNAKE_BODY
+	jr nz , _bec_damage
+	ld a  , 4(iy)
+	call snake_damage_tail_asm
+	jr _bec_after_hit
+_bec_damage:
+	ld a  , 4(iy)
+	call _apply_enemy_damage_a
+	ld a  , #5
+	call sfx_play_id_asm
+_bec_after_hit:
+	ld a  , (active_attack_count)
+	or a
+	jp nz , _bec_enemy_next
+	pop hl								;; Discard next enemy_pos_ptr -----------------(1)
+	pop bc								;; Discard outer BC ---------------------------(0)
+	jp ensure_active_enemies_asm
 ;; Computes HL = &all_attacks[C * 5] (preserves C)
 _bec_calc_attack_hl:
 	ld a  , c
@@ -490,10 +541,8 @@ _kb_y_ok:
 	call revert_entity_pos_asm
 _kb_other_done:
 	push hl
-	ld a  , c
-	ld hl , #enemy_stun_timer
-	call get_indexed_ptr_asm
-	ld (hl) , #25
+	ld a  , #25
+	call ai_set_stun_asm
 	ld a  , c
 	ld hl , #enemy_ai_timer
 	call get_indexed_ptr_asm
@@ -689,6 +738,9 @@ _mine_dmg_loop:
 	push bc
 	push hl
 	call get_enemy_def_ptr_asm
+	ld a  , (hl)
+	or a
+	jr z  , _mine_dmg_next
 	call _is_burrower_intangible
 	jr nz , _mine_dmg_next
 	call _is_boss_armored
@@ -747,7 +799,7 @@ _mine_dmg_next:
 	pop bc
 	inc hl
 	djnz _mine_dmg_loop
-	ret
+	jp ensure_active_enemies_asm
 
 ;; Applies A damage to enemy slot C (clamped to 0), sets 10-tick hit-flash, and marks timers.
 _apply_enemy_damage_a:

@@ -60,6 +60,7 @@ def spawn_n_active_enemies(vm: TradAmsVM, count: int) -> None:
 def init_playfield(vm: TradAmsVM, level: int, room_type: int) -> None:
     """Reset player, room, objects, hazards, and LUT state for a clean benchmark frame."""
     vm.call("init_mask_lut_asm")
+    vm.call("init_world_sprites_asm")
     vm.call("initialize_player_asm")
     vm.call("initialize_player_hud_asm")
     vm.call("reset_objects_asm")

@@ -395,6 +395,98 @@ def test_perf_attack_indexing_and_idle_early_out(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("active_attack_count")) == 0
 
 
+def test_perf_update_attacks_early_exit_and_fast_paths(vm: TradAmsVM) -> None:
+    """Verify update_attacks_asm early-exit, non-pierce gate, parabolic threshold, and 10-slot safety bound."""
+    base_atk = vm.addr("all_attacks")
+    base_pos = vm.addr("all_attack_position")
+
+    def setup_bullets(slots: list[int], flags: int, x: int = 20, y: int = 100) -> None:
+        init_playfield(vm, level=8, room_type=1)
+        vm.write_u8(vm.addr("player_shot_flags"), flags)
+        for s in slots:
+            vm.write_bytes(base_atk + s * 5, [1, 2, 20, 2, 1])  # active, speed=2, life=20, RIGHT, dmg=1
+            vm.write_bytes(base_pos + s * 6, [x, 2, x, y, 6, y])
+        vm.write_u8(vm.addr("active_attack_count"), len(slots))
+
+    # 1. Early exit: 1 active bullet in slot 0 vs slot 9 vs full 10-slot pool
+    setup_bullets([0], flags=0)
+    t_one_slot0 = vm.call("update_attacks_asm")
+    assert vm.read_u8(base_pos + 0) == 22
+
+    setup_bullets([9], flags=0)
+    t_one_slot9 = vm.call("update_attacks_asm")
+    assert vm.read_u8(base_pos + 9 * 6) == 22
+
+    setup_bullets(list(range(10)), flags=0)
+    t_full_normal = vm.call("update_attacks_asm")
+    for s in range(10):
+        assert vm.read_u8(base_pos + s * 6) == 22
+
+    assert t_one_slot0 < t_one_slot9 - 400, (
+        f"Expected early exit at slot 0 ({t_one_slot0}T) << slot 9 ({t_one_slot9}T)"
+    )
+    assert t_one_slot0 * 6 < t_full_normal, (
+        f"Expected 1-bullet slot 0 ({t_one_slot0}T) << 10-bullet pool ({t_full_normal}T)"
+    )
+    assert t_one_slot0 < 950, f"1-bullet slot 0 normal update too slow: {t_one_slot0}T"
+    assert t_full_normal < 8500, f"10-bullet normal update too slow: {t_full_normal}T"
+
+    # 2. Non-pierce fast path gates attack_pierce_cd lookup and decrement
+    setup_bullets([0], flags=0)
+    vm.write_u8(vm.addr("attack_pierce_cd"), 3)
+    t_no_pierce = vm.call("update_attacks_asm")
+    assert vm.read_u8(vm.addr("attack_pierce_cd")) == 3
+
+    setup_bullets([0], flags=1)  # SHOT_PIERCE
+    vm.write_u8(vm.addr("attack_pierce_cd"), 3)
+    t_pierce = vm.call("update_attacks_asm")
+    assert vm.read_u8(vm.addr("attack_pierce_cd")) == 2
+    assert t_no_pierce < t_pierce, (
+        f"Expected non-pierce ({t_no_pierce}T) < pierce ({t_pierce}T)"
+    )
+
+    # 3. Parabolic fast path: pre-increment PARABOLIC_ARC_DY and post-increment < 14 airborne check
+    # Step 12 -> pre=12 (dy=+2), post=13 (<14, airborne: flies over obstacle at x=24, y=96..112)
+    setup_bullets([0], flags=2, x=22, y=100)  # SHOT_PARABOLIC
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_bytes(vm.addr("room_obstacles"), [24, 4, 24, 96, 16, 96])
+    vm.write_u8(vm.addr("attack_arc_step"), 12)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(base_atk) == 1, "Parabolic bullet at post-step 13 should stay airborne over obstacle"
+    assert vm.read_u8(vm.addr("attack_arc_step")) == 13
+    assert vm.read_u8(base_pos + 0) == 24
+    assert vm.read_u8(base_pos + 3) == 102  # 100 + PARABOLIC_ARC_DY[12] (+2)
+
+    # Step 13 -> pre=13 (dy=+2), post=14 (NOT <14, grounded: hits obstacle and deactivates)
+    setup_bullets([0], flags=2, x=22, y=100)  # SHOT_PARABOLIC
+    vm.write_u8(vm.addr("room_obstacles_count"), 1)
+    vm.write_bytes(vm.addr("room_obstacles"), [24, 4, 24, 96, 16, 96])
+    vm.write_u8(vm.addr("attack_arc_step"), 13)
+    vm.call("update_attacks_asm")
+    assert vm.read_u8(base_atk) == 0, "Parabolic bullet at post-step 14 should collide with obstacle"
+    assert vm.read_u8(vm.addr("active_attack_count")) == 0
+    assert vm.read_u8(vm.addr("attack_arc_step")) == 14
+    assert vm.read_u8(vm.addr("obstacle_dirty_mask")) == 1
+
+    # Full-pool parabolic + pierce + bounce (0x07) regression budget
+    setup_bullets(list(range(10)), flags=0x07)
+    t_full_all = vm.call("update_attacks_asm")
+    assert t_full_all < 11800, f"10-bullet 0x07 update too slow: {t_full_all}T"
+
+    # 4. Mismatched active_attack_count > actual active slots exits cleanly at 10-slot bound with balanced stack
+    setup_bullets([0], flags=0)
+    vm.write_u8(vm.addr("active_attack_count"), 5)
+    sp_before = vm.cpu.sp
+    vm.call("update_attacks_asm")
+    assert vm.cpu.sp == sp_before, f"Stack imbalance on 10-slot bound exit: {vm.cpu.sp:#x} != {sp_before:#x}"
+    assert vm.read_u8(base_pos + 0) == 22
+
+    print(
+        f"\n[PERF] update_attacks_asm: 1@slot0={t_one_slot0}T | 1@slot9={t_one_slot9}T | "
+        f"10@normal={t_full_normal}T | 10@0x07={t_full_all}T | no_pierce={t_no_pierce}T vs pierce={t_pierce}T"
+    )
+
+
 def test_perf_active_enemy_dirty_gate_and_death_rebuild(vm: TradAmsVM) -> None:
     """Verify steady-state ensure_active_enemies_asm skips 8-slot scans and rebuilds on death."""
     init_playfield(vm, level=8, room_type=1)
@@ -522,6 +614,60 @@ def test_perf_overlord_patrol_suppresses_center_emblem_redraws(vm: TradAmsVM) ->
     assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
 
 
+def test_perf_overlord_bit4_trace_patrol_and_boss_floor_heal_suppression(vm: TradAmsVM) -> None:
+    """Verify Overlord at X=50, Y=76 (bit-4 trace) and Burrower/Jumper over corners/traces stay on fast draw with <150T heal exit."""
+    init_playfield(vm, level=16, room_type=9)
+    vm.clear_playfield_vram()
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=12, w=4, y=156, h=16, lx=12, ly=156)
+
+    # Move Overlord 1 step onto bit-4 right horizontal trace (X=49 -> X=50, Y=76)
+    vm.call("get_enemy_position", bc=0)
+    pos_addr = vm.cpu.hl
+    vm.write_entity(pos_addr, x=50, w=12, y=76, h=48, lx=49, ly=76)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    t_move = vm.call("clean_moved_enemies_asm")
+    assert t_move < 28_000, f"Overlord clean_moved_enemies_asm at X=50, Y=76 took {t_move:,}T"
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    t_floor = vm.call("redraw_room_floor_art_asm")
+    assert t_floor < 150, f"Overlord bit-4 floor heal was not suppressed: {t_floor}T"
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+    assert vm.call("draw_all_enemies_asm") < 200
+
+    # Direct draw_all_enemies_asm over bit-4 trace stays unmasked (< 20,000T vs ~36,000T masked)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_draw = vm.call("draw_all_enemies_asm")
+    assert t_draw < 20_000, f"Overlord draw_all_enemies_asm at X=50, Y=76 took {t_draw:,}T"
+
+    # Burrower over top-left corner (bit 0) and Jumper over top vertical trace (bit 5)
+    for boss_setup, (x, y, lx) in (
+        ("set_burrower_boss_asm", (6, 44, 7)),
+        ("set_jumper_boss_asm", (34, 46, 35)),
+    ):
+        vm.call("reset_enemies_room_asm")
+        vm.call(boss_setup)
+        vm.call("get_enemy_position", bc=0)
+        vm.write_entity(vm.cpu.hl, x=x, w=12, y=y, h=48, lx=lx, ly=y)
+        vm.write_u8(vm.addr("floor_heal_needed"), 0)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+        vm.write_u8(vm.addr("dirty_groups"), 0)
+        t_boss_move = vm.call("clean_moved_enemies_asm")
+        assert t_boss_move < 28_000, f"{boss_setup} clean_moved_enemies_asm took {t_boss_move:,}T"
+        assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+        vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+        t_boss_floor = vm.call("redraw_room_floor_art_asm")
+        assert t_boss_floor < 150, f"{boss_setup} redraw_room_floor_art_asm took {t_boss_floor}T"
+        assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+        assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+        assert vm.call("draw_all_enemies_asm") < 200
+
+
 def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None:
     """Verify draw_all_enemies_asm sorts by cached Y (Snake Head=255 last) and clears _dae_draw_count when clean."""
     init_playfield(vm, level=15, room_type=9)
@@ -586,7 +732,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.write_entity(vm.addr("exit_position"), x=38, w=4, y=150, h=16)
     vm.write_u8(vm.addr("sr_mode"), 1)
 
-    probe = 0xB400
+    probe = 0xB900
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Full register preservation on mark_overlap_dirty_entity_asm
@@ -629,7 +775,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.call("check_floor_decor_overlap_asm", hl=probe)
     assert (vm.cpu.af >> 8) == 0x40
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x7F
-    miss_ent = 0xB410
+    miss_ent = 0xB910
     vm.write_entity(miss_ent, x=20, w=4, y=60, h=8, lx=20, ly=60)
     vm.call("check_floor_decor_overlap_asm", hl=miss_ent)
     assert (vm.cpu.af >> 8) == 0
@@ -681,7 +827,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
 def test_perf_mark_overlap_dirty_entity_tstate_ceilings(vm: TradAmsVM) -> None:
     """Enforce T-state ceilings for mark_overlap_dirty_entity_asm across cold and already-dirty scenarios."""
     init_playfield(vm, level=8, room_type=1)
-    probe = 0xB400
+    probe = 0xB900
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Empty room: cold vs already-dirty
@@ -790,7 +936,7 @@ def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> Non
 
     t_8e4b = vm.call("enemies_bullet_collision_asm")
     print(f"\n[PERF] enemies_bullet_collision_asm (8 enemies x 4 bullets miss): {t_8e4b:,}T")
-    assert t_8e4b < 11_000, f"enemies_bullet_collision_asm 8e x 4b too slow: {t_8e4b:,}T (baseline ~20,155T)"
+    assert t_8e4b < 5_600, f"enemies_bullet_collision_asm 8e x 4b too slow: {t_8e4b:,}T (baseline ~7,167T)"
     assert vm.read_u8(vm.addr("active_attack_count")) == 4
 
     # 2. Strict touching-edge inequality: bullets touching all 4 sides of enemy 0 (12..16, 54..70) must NOT hit
@@ -878,6 +1024,7 @@ def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
     stun_addr = vm.addr("enemy_stun_timer")
     for slot in range(3):
         vm.write_u8(stun_addr + slot, 3)
+    vm.call("rebuild_active_enemies_asm")
     # Set miner_ai_tick=2 so next 3 updates advance it through 0, 1, 2 (matching slots 0, 1, 2)
     vm.write_u8(vm.addr("miner_ai_tick"), 2)
 
@@ -944,6 +1091,40 @@ def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
     for slot in (1, 2):
         assert vm.read_u8(flash_addr + slot) == 5, f"Deactivated slot {slot} flash timer must not tick"
         assert vm.read_u8(grace_addr + slot) == 4, f"Deactivated slot {slot} grace timer must not tick"
+
+
+def test_perf_stun_mask_dir_lut_and_miner_checks(vm: TradAmsVM) -> None:
+    """Guard T-state budgets for enemy_stun_mask fast path, _robot_state_to_dir LUT, and inline miner checks."""
+    init_playfield(vm, level=1, room_type=1)
+    vm.call("setup_room_spikes_asm")
+
+    # 1. ai_check_stun_asm un-stunned fast path (mask == 0; unguarded baseline ~108T inside)
+    vm.write_u8(vm.addr("enemy_stun_mask"), 0)
+    t_stun_fast = vm.call("ai_check_stun_asm", bc=0)
+    assert t_stun_fast < 50, f"ai_check_stun_asm fast path took {t_stun_fast}T (expected <50T)"
+
+    # 2. _robot_state_to_dir constant-time 4-byte LUT (linear scan baseline 116..227T)
+    expected_dirs = (0, 3, 1, 2)
+    for state, exp_dir in enumerate(expected_dirs):
+        t_dir = vm.call("_robot_state_to_dir", a=state)
+        assert vm.cpu.a == exp_dir
+        assert t_dir < 90, f"_robot_state_to_dir(state={state}) took {t_dir}T (expected <90T)"
+
+    # 3. miner_state_machine active non-blocked tick with inline player AABB, single timer lookups, and sprite short-circuit
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
+    spr0 = vm.addr("Tradams_miner_0")
+    def0 = vm.addr("all_defined_enemies")
+    vm.write_bytes(def0, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 0, 3])
+    vm.call("get_enemy_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=36, w=2, y=96, h=8, lx=36, ly=96)
+    vm.call("get_enemy_skills", bc=0)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.write_u8(vm.addr("enemy_ai_timer"), 20)
+    vm.write_u8(vm.addr("enemy_attack_timer"), 50)
+    t_miner = vm.call("miner_state_machine", ix=def0, bc=0)
+    print(f"\n[PERF] stun_fast={t_stun_fast}T | dir_lut={t_dir}T | miner_tick={t_miner}T")
+    assert t_miner < 1_500, f"miner_state_machine active tick took {t_miner}T (expected <1,500T)"
+
 
 
 

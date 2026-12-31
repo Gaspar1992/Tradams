@@ -520,6 +520,21 @@ function detectBackfillPreset(
   return 'qwerty';
 }
 
+function tryAssignKeyboardBinding(
+  actionId: ActionId,
+  rawValue: unknown,
+  keyboard: KeyboardBindings,
+  usedKeys: Set<string>,
+): boolean {
+  const candidate = normalizeKeyboardKey(typeof rawValue === 'string' ? rawValue : '');
+  if (!candidate || usedKeys.has(candidate)) {
+    return false;
+  }
+  keyboard[actionId] = candidate;
+  usedKeys.add(candidate);
+  return true;
+}
+
 export function parseControlsConfig(raw: string | null | undefined): ControlsConfig {
   const fallback = createDefaultControlsConfig();
   if (!raw || typeof raw !== 'string') return fallback;
@@ -540,13 +555,7 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
     const keyboard: KeyboardBindings = { ...fallback.keyboard };
     const usedKeys = new Set<string>();
     for (const actionId of LEGACY_ACTION_IDS) {
-      const candidate = normalizeKeyboardKey(
-        typeof keyboardObj[actionId] === 'string' ? (keyboardObj[actionId] as string) : '',
-      );
-      if (candidate && !usedKeys.has(candidate)) {
-        keyboard[actionId] = candidate;
-        usedKeys.add(candidate);
-      } else {
+      if (!tryAssignKeyboardBinding(actionId, keyboardObj[actionId], keyboard, usedKeys)) {
         return fallback;
       }
     }
@@ -562,13 +571,7 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
         missingDirectional.push(actionId);
         continue;
       }
-      const candidate = normalizeKeyboardKey(
-        typeof keyboardObj[actionId] === 'string' ? (keyboardObj[actionId] as string) : '',
-      );
-      if (candidate && !usedKeys.has(candidate)) {
-        keyboard[actionId] = candidate;
-        usedKeys.add(candidate);
-      } else {
+      if (!tryAssignKeyboardBinding(actionId, keyboardObj[actionId], keyboard, usedKeys)) {
         return fallback;
       }
     }
@@ -594,16 +597,8 @@ export function parseControlsConfig(raw: string | null | undefined): ControlsCon
       if (!chosen) return fallback;
       keyboard.mute = chosen;
       usedKeys.add(chosen);
-    } else {
-      const candidate = normalizeKeyboardKey(
-        typeof keyboardObj.mute === 'string' ? keyboardObj.mute : '',
-      );
-      if (candidate && !usedKeys.has(candidate)) {
-        keyboard.mute = candidate;
-        usedKeys.add(candidate);
-      } else {
-        return fallback;
-      }
+    } else if (!tryAssignKeyboardBinding('mute', keyboardObj.mute, keyboard, usedKeys)) {
+      return fallback;
     }
 
     const gamepad: GamepadBindings = { ...fallback.gamepad };
