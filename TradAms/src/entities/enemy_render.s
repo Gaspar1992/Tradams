@@ -709,12 +709,11 @@ _med_no_excl:
 
 ;;===============================================================================
 ;; _CME_CHK_DECOR_BOSS (module-private helper)
-;; Input:  A = non-zero floor decor bitmask, IX = enemy def ptr.
-;; Output: Z=1 if boss suppresses center-emblem-only masking, NZ if masked needed.
+;; Input:  A = non-zero floor decor bitmask (bits 0..6), IX = enemy def ptr.
+;; Output: Z=1 if 12x48 boss suppresses floor-decor masking (bits 0..6) in
+;;         clean_moved_enemies_asm and draw_all_enemies_asm, NZ if masked needed.
 ;;===============================================================================
 _cme_chk_decor_boss:
-	and #0xBF
-	ret nz
 	ld a  , 3(ix)
 	cp #ENEMY_OVERLORD
 	ret z
