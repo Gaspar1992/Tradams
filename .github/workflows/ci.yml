@@ -136,9 +136,35 @@ jobs:
             TradAms/TradAms.dsk
             TradAms/TradAms.cdt
 
+  web-test-and-build:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Run web unit tests
+        run: npm test
+
+      - name: Build Astro site and verify security
+        run: npm run build
+
   ci-gate:
     name: CI Gate
-    needs: [changes, build-and-test]
+    needs: [changes, build-and-test, web-test-and-build]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
 
@@ -148,10 +174,12 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           BUILD_RESULT: ${{ needs.build-and-test.result }}
+          WEB_RESULT: ${{ needs.web-test-and-build.result }}
         run: |
           set -euo pipefail
           echo "changes: ${CHANGES_RESULT}"
           echo "build-and-test: ${BUILD_RESULT}"
+          echo "web-test-and-build: ${WEB_RESULT}"
 
           if [ "${CHANGES_RESULT}" != "success" ]; then
             echo "ERROR: changes job did not succeed (${CHANGES_RESULT})" >&2
@@ -160,5 +188,10 @@ jobs:
 
           if [ "${BUILD_RESULT}" != "success" ] && [ "${BUILD_RESULT}" != "skipped" ]; then
             echo "ERROR: build-and-test job did not succeed or skip (${BUILD_RESULT})" >&2
+            exit 1
+          fi
+
+          if [ "${WEB_RESULT}" != "success" ]; then
+            echo "ERROR: web-test-and-build job did not succeed (${WEB_RESULT})" >&2
             exit 1
           fi
