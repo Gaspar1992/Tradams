@@ -286,4 +286,125 @@ describe('emulator toolbar and fullscreen controls', () => {
       'Expected window capture-phase keydown handler to return early on Tab without calling preventDefault()',
     );
   });
+
+  it('binds #restart-confirm-dialog through bindPortalDialogController with modal auto-pause, inert sync, and input/cross-dialog guards', () => {
+    const source = readFileSync(indexAstroPath, 'utf8');
+
+    const restartControllerMatch = source.match(
+      /const restartDialogController = bindPortalDialogController\(\{[\s\S]*?\n    \}\);/,
+    );
+    assert.ok(restartControllerMatch, 'Expected restartDialogController bound via bindPortalDialogController');
+    const block = restartControllerMatch[0];
+
+    assert.match(block, /dialog:\s*restartDialog,/);
+    assert.match(block, /fallbackFocusEl:\s*restartBtn,/);
+    assert.match(block, /initialFocusEl:\s*restartCancelBtn,/);
+    assert.match(block, /isBlocked:\s*\(\)\s*=>\s*controlsDialog\.isOpen\(\)\s*\|\|\s*guideDialog\.isOpen\(\),/);
+    assert.match(block, /releaseSyntheticKeys:\s*releaseAllSyntheticKeys,/);
+    assert.match(block, /releaseVirtualGamepadKeys:\s*\(\)\s*=>\s*virtualGamepadController\?\.releaseAllKeys\(\),/);
+    assert.match(block, /stopGamepadLoop,/);
+    assert.match(block, /requestAutoPause:\s*\(\)\s*=>\s*requestAutoPause\('modal'\),/);
+    assert.match(block, /onBeforeShow:\s*\(\)\s*=>\s*\{\s*syncScreenInertState\(\);\s*\}/);
+    assert.match(
+      block,
+      /onClose:\s*\(\)\s*=>\s*\{\s*syncScreenInertState\(\);[\s\S]*?executeRestart\(\);\s*return\s*\{\s*skipRestore:\s*true\s*\};[\s\S]*?cancelRestart\(\);\s*return\s*\{\s*announceResume:\s*false\s*\};/,
+    );
+    assert.match(block, /isModalAutoPaused:\s*\(\)\s*=>\s*autoPausedByPortal === 'modal',/);
+    assert.match(block, /resumeFromAutoPause,/);
+    assert.match(block, /canPollGamepad,/);
+    assert.match(block, /ensureGamepadLoop,/);
+
+    // Confirm window.confirm fallback still guards keys, gamepad, and modal auto-pause
+    assert.match(
+      source,
+      /releaseAllSyntheticKeys\(\);\s*virtualGamepadController\?\.releaseAllKeys\(\);\s*stopGamepadLoop\(\);\s*requestAutoPause\('modal'\);\s*const confirmed = window\.confirm\(/,
+      'Expected window.confirm fallback to release keys, stop gamepad polling, and request modal auto-pause',
+    );
+
+    // Confirm cross-dialog, gamepad, and keyboard guards include restartDialogController.isOpen()
+    assert.match(
+      source,
+      /isModalOpen:\s*controlsDialog\.isOpen\(\)\s*\|\|\s*guideDialog\.isOpen\(\)\s*\|\|\s*restartDialogController\.isOpen\(\),/,
+      'Expected canPollGamepad to include restartDialogController.isOpen() in isModalOpen',
+    );
+    assert.match(
+      source,
+      /isBlocked:\s*\(\)\s*=>\s*guideDialog\.isOpen\(\)\s*\|\|\s*restartDialogController\.isOpen\(\),/,
+      'Expected controlsDialog.isBlocked to include restartDialogController.isOpen()',
+    );
+    assert.match(
+      source,
+      /if\s*\(!guideDrawer\s*\|\|\s*isGuideDrawerOpen\s*\|\|\s*controlsDialog\.isOpen\(\)\s*\|\|\s*restartDialogController\.isOpen\(\)\)\s*return;/,
+      'Expected openGuideDrawer to block when restartDialogController is open',
+    );
+    assert.match(
+      source,
+      /if\s*\(guideDialog\.isOpen\(\)\s*\|\|\s*controlsDialog\.isOpen\(\)\s*\|\|\s*restartDialogController\.isOpen\(\)\)\s*return;/,
+      'Expected idle Enter keydown handler to guard on restartDialogController.isOpen()',
+    );
+    assert.match(
+      source,
+      /if\s*\(restartDialogController\.isOpen\(\)\)\s*\{\s*restartDialogController\.handleEscapeFallback\(e\);\s*return;\s*\}/,
+      'Expected capture-phase keydown handler to guard on restartDialogController.isOpen() and delegate Escape fallback',
+    );
+    assert.match(
+      source,
+      /if\s*\(guideDialog\.isOpen\(\)\s*\|\|\s*restartDialogController\.isOpen\(\)\)\s*return;/,
+      'Expected capture-phase keyup handler to guard on restartDialogController.isOpen()',
+    );
+
+    // Behavioral check: syncScreenInertState marks #cpc-screen inert while restart dialog is open and restores on close
+    const syncInertMatch = source.match(/function syncScreenInertState\([\s\S]*?\n    \}/);
+    assert.ok(syncInertMatch, 'Expected syncScreenInertState() in index.astro');
+    const factory = new Function(`
+      const attrs = new Map();
+      const screenEl = {
+        inert: false,
+        getAttribute: (name) => attrs.get(name) ?? null,
+        hasAttribute: (name) => attrs.has(name),
+        setAttribute: (name, value) => attrs.set(name, String(value)),
+        removeAttribute: (name) => attrs.delete(name),
+      };
+      const launchOverlayEl = { hidden: true };
+      const autoPauseOverlayEl = { hidden: true };
+      let restartOpen = false;
+      const restartDialogController = { isOpen: () => restartOpen };
+      const restartDialog = { open: false };
+      function setAttrIfChanged(el, name, value) {
+        if (value === null || value === undefined) {
+          if (el.hasAttribute(name)) el.removeAttribute(name);
+          return;
+        }
+        const next = String(value);
+        if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+      }
+      ${syncInertMatch[0]}
+      return {
+        syncScreenInertState,
+        screenEl,
+        setRestartControllerOpen: (v) => { restartOpen = v; },
+        setRestartNativeOpen: (v) => { restartDialog.open = v; },
+      };
+    `);
+
+    const h = factory();
+    h.syncScreenInertState();
+    assert.equal(h.screenEl.inert, false);
+    assert.equal(h.screenEl.getAttribute('aria-hidden'), null);
+
+    h.setRestartControllerOpen(true);
+    h.syncScreenInertState();
+    assert.equal(h.screenEl.inert, true);
+    assert.equal(h.screenEl.getAttribute('aria-hidden'), 'true');
+
+    h.setRestartControllerOpen(false);
+    h.syncScreenInertState();
+    assert.equal(h.screenEl.inert, false);
+    assert.equal(h.screenEl.getAttribute('aria-hidden'), null);
+
+    h.setRestartNativeOpen(true);
+    h.syncScreenInertState();
+    assert.equal(h.screenEl.inert, true);
+    assert.equal(h.screenEl.getAttribute('aria-hidden'), 'true');
+  });
 });

@@ -33,6 +33,7 @@ export interface PortalDialogResumeOptions {
 
 export interface PortalDialogCloseResult {
   announceResume?: boolean;
+  skipRestore?: boolean;
 }
 
 export interface PortalDialogControllerOptions {
@@ -139,6 +140,7 @@ export function bindPortalDialogController(
     openState = false;
 
     const closeResult = onClose?.();
+    if (closeResult?.skipRestore) return;
 
     if (isModalAutoPaused?.()) {
       if (closeResult && closeResult.announceResume !== undefined) {
