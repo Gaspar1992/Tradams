@@ -11,6 +11,41 @@ def test_get_indexed_ptr_handles_carry_and_preserves_bc(vm: TradAmsVM) -> None:
     assert vm.cpu.de == 0x5678
 
 
+def test_get_level_tier_asm_boundaries_and_register_preservation(vm: TradAmsVM) -> None:
+    """Verify get_level_tier_asm maps boundary actual_level values to tiers 0..4 and preserves registers."""
+    expected_tiers = [
+        (0, 0),
+        (1, 0),
+        (2, 0),
+        (3, 1),
+        (4, 1),
+        (5, 2),
+        (8, 2),
+        (9, 3),
+        (12, 3),
+        (13, 4),
+        (16, 4),
+        (255, 4),
+    ]
+    level_addr = vm.addr("actual_level")
+    for level, expected_tier in expected_tiers:
+        vm.write_u8(level_addr, level)
+        vm.call(
+            "get_level_tier_asm",
+            bc=0x1234,
+            de=0x5678,
+            hl=0x9ABC,
+            ix=0x4321,
+            iy=0x8765,
+        )
+        assert vm.cpu.a == expected_tier, f"level={level}: expected tier {expected_tier}, got {vm.cpu.a}"
+        assert vm.cpu.bc == 0x1234
+        assert vm.cpu.de == 0x5678
+        assert vm.cpu.hl == 0x9ABC
+        assert vm.cpu.ix == 0x4321
+        assert vm.cpu.iy == 0x8765
+
+
 def test_draw_sprite_masked_transparent_black(vm: TradAmsVM) -> None:
     """Verify draw_sprite_masked_at_asm treats pen 0 (black) as transparent in Mode 1 VRAM."""
     # Pre-fill screen at (X=10, Y=40) with 0xFF; draw a 1x1 sprite of [0x00] -> must stay 0xFF
