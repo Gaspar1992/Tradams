@@ -19,7 +19,6 @@
 
 .area _DATA
 
-.include "src/constants.inc"
 .include "src/world/room_constants.inc"
 .include "src/entities/enemy_constants.inc"
 
