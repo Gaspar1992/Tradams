@@ -73,7 +73,6 @@ TradamsKeys::
 	.db #0x32, #0xc4
 	.db #0x11, #0x88
 
-keys_size = #0x0802
 keys_position = bit_coin_pos + string_separator*2
 
 TradamsMina_0::
@@ -86,7 +85,6 @@ TradamsMina_0::
 	.db #0x11, #0x88
 	.db #0x00, #0x00
 
-mina_size = keys_size
 mina_position = keys_position + string_separator*2
 
 TradamsDMG::
@@ -145,7 +143,6 @@ hud_tmp_val:   .db #0
 string_separator = #3
 player_bag_it:: .db #0
 player_bag_value:: .db #0
-X_hud_position: .db 0
 
 hud_dirty_mask:: .db #1
 hud_changes::.db #1	;; Life Change
@@ -243,7 +240,6 @@ draw_player_hud_asm::
 	call draw_player_combat_cues_hud
 	call draw_player_stats_hud
 	xor a
-	ld (X_hud_position) , a
 	ld (hud_dirty_mask) , a
 ret
 
@@ -835,7 +831,6 @@ _coh_loop:
 	push de
 	ld a  , (de)						;; A = Object X Position
 	add #string_separator
-	ld (X_hud_position) , a
 	ld (Sentences_values) , a
 	ld hl , #player_bag_value
 	call int_to_string_asm				;; Clobbers IX, preserves IY

@@ -1,3 +1,11 @@
+import {
+  patchControllerRender,
+  type ControllerRenderHook,
+  type RenderableController,
+} from './controllerRenderHook.ts';
+
+export type { RenderableController } from './controllerRenderHook.ts';
+
 export type DiskFetchResult =
   | {
       ok: true;
@@ -144,10 +152,6 @@ export interface BootReadinessResult {
   reason: BootReadinessReason;
 }
 
-export interface RenderableController {
-  render?: (...args: unknown[]) => unknown;
-}
-
 export interface ScreenContainerLike {
   querySelector: (selector: string) => Element | null;
 }
@@ -217,12 +221,10 @@ export function waitForEmulatorReady(
   let rafId: number | null = null;
   let fallbackTimerId: number | null = null;
   let observer: MutationObserverLike | null = null;
-  let savedRender: ((...args: unknown[]) => unknown) | null = null;
-  let hadOwnRender = false;
-  let wrappedRender: ((...args: unknown[]) => unknown) | null = null;
+  let renderHook: ControllerRenderHook | null = null;
   let resolvePromise!: (result: BootReadinessResult) => void;
 
-  const hasControllerRender = Boolean(controller && typeof controller.render === 'function');
+  let hasControllerRender = false;
 
   function cleanup() {
     if (fallbackTimerId !== null) {
@@ -237,14 +239,8 @@ export function waitForEmulatorReady(
       observer.disconnect();
       observer = null;
     }
-    if (controller && wrappedRender && controller.render === wrappedRender) {
-      if (hadOwnRender && savedRender) {
-        controller.render = savedRender;
-      } else {
-        delete controller.render;
-      }
-    }
-    wrappedRender = null;
+    renderHook?.restore();
+    renderHook = null;
   }
 
   function settle(result: BootReadinessResult) {
@@ -318,21 +314,16 @@ export function waitForEmulatorReady(
     resolvePromise = resolve;
   });
 
-  if (hasControllerRender && controller && typeof controller.render === 'function') {
-    hadOwnRender = Object.prototype.hasOwnProperty.call(controller, 'render');
-    const originalRender = controller.render;
-    savedRender = originalRender;
-    wrappedRender = function (this: unknown, ...args: unknown[]) {
-      const result = originalRender.apply(this, args);
+  renderHook = patchControllerRender(controller, {
+    onAfterRender: () => {
       if (!settled) {
         renderFramesSeen += 1;
         emitRenderMilestone();
         maybeComplete();
       }
-      return result;
-    };
-    controller.render = wrappedRender;
-  }
+    },
+  });
+  hasControllerRender = renderHook !== null;
 
   fallbackTimerId = setTimeoutImpl(() => {
     fallbackTimerId = null;
