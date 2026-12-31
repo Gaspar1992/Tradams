@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
@@ -528,5 +529,150 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
     const swSource = readFileSync(swPath, 'utf8');
     assert.ok(swSource.includes(`/Tradams/_astro/${lazyCssFile}`), 'Expected sw.js to precache lazy guideDrawer CSS');
     assert.ok(swSource.includes(`/Tradams/_astro/${lazyJsFile}`), 'Expected sw.js to precache lazy guideDrawerLazy JS');
+  });
+
+  it('provides localized ES and EN status messages for GuideDrawer load error and cancellation', () => {
+    assert.equal(
+      t('guide.loadErrorAnnounce', 'es'),
+      'No se pudo cargar la guía de objetos y jefes. Inténtalo de nuevo.',
+    );
+    assert.equal(
+      t('guide.loadErrorAnnounce', 'en'),
+      'Could not load the items and bosses guide. Please try again.',
+    );
+    assert.equal(t('guide.loadCancelledAnnounce', 'es'), 'Carga de la guía cancelada.');
+    assert.equal(t('guide.loadCancelledAnnounce', 'en'), 'Guide loading cancelled.');
+  });
+
+  it('tracks loading state, cancellation, focus preservation, and error announcements in index.astro', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(indexSource, /let isGuideDrawerLoading = false;/, 'Expected isGuideDrawerLoading state');
+    assert.match(indexSource, /let guideDrawerOpenRequestId = 0;/, 'Expected monotonic guideDrawerOpenRequestId counter');
+    assert.match(
+      indexSource,
+      /guideBtn\?\.setAttribute\('aria-busy',\s*'true'\)/,
+      'Expected aria-busy="true" while GuideDrawer is loading',
+    );
+    assert.match(
+      indexSource,
+      /guideBtn\?\.removeAttribute\('aria-busy'\)/,
+      'Expected aria-busy removal when GuideDrawer load finishes, cancels, or fails',
+    );
+    assert.match(
+      indexSource,
+      /function cancelPendingGuideDrawerOpen\(/,
+      'Expected cancelPendingGuideDrawerOpen helper',
+    );
+    assert.match(
+      indexSource,
+      /if \(isGuideDrawerLoading && e\.key === 'Escape'\)/,
+      'Expected capture-phase Escape handling while GuideDrawer is loading',
+    );
+    assert.match(
+      indexSource,
+      /announce\(tr\('guide\.loadErrorAnnounce'\)\)/,
+      'Expected localized error announcement on GuideDrawer load failure',
+    );
+    assert.match(
+      indexSource,
+      /announce\(tr\('guide\.loadCancelledAnnounce'\)\)/,
+      'Expected localized cancellation announcement on GuideDrawer load cancel',
+    );
+  });
+});
+
+describe('ensureGuideDrawerStylesheet lazy CSS loader', () => {
+  it('rejects on <link> error, removes failed link, and retries cleanly on a subsequent call', async () => {
+    const cssUrlLoaderSource = `
+      export async function resolve(specifier, context, nextResolve) {
+        if (specifier.endsWith('/styles/guideDrawer.css?url')) {
+          return { url: 'guide-drawer-css-url:mock', shortCircuit: true };
+        }
+        if (specifier === './guideDrawerClient') {
+          return nextResolve('./guideDrawerClient.ts', context);
+        }
+        return nextResolve(specifier, context);
+      }
+      export async function load(url, context, nextLoad) {
+        if (url === 'guide-drawer-css-url:mock') {
+          return {
+            format: 'module',
+            source: "export default '/Tradams/_astro/guideDrawer.test.css';",
+            shortCircuit: true,
+          };
+        }
+        return nextLoad(url, context);
+      }
+    `;
+    register(`data:text/javascript,${encodeURIComponent(cssUrlLoaderSource)}`);
+
+    const { ensureGuideDrawerStylesheet } = await import(
+      `../src/utils/guideDrawerLazy.ts?test=${Date.now()}`
+    );
+
+    const appendedLinks = [];
+    const fakeDoc = {
+      querySelector(selector) {
+        if (selector === 'link[data-guide-drawer-styles]') {
+          return appendedLinks.find((link) => link.dataset.guideDrawerStyles === 'true') ?? null;
+        }
+        return null;
+      },
+      createElement(tag) {
+        assert.equal(tag, 'link');
+        const listeners = new Map();
+        const link = {
+          rel: '',
+          href: '',
+          dataset: {},
+          removed: false,
+          addEventListener(type, fn) {
+            listeners.set(type, fn);
+          },
+          dispatch(type) {
+            listeners.get(type)?.();
+          },
+          remove() {
+            this.removed = true;
+            const idx = appendedLinks.indexOf(this);
+            if (idx >= 0) appendedLinks.splice(idx, 1);
+          },
+        };
+        return link;
+      },
+      head: {
+        appendChild(link) {
+          appendedLinks.push(link);
+          return link;
+        },
+      },
+    };
+
+    // First attempt fails with <link> error
+    const firstAttempt = ensureGuideDrawerStylesheet(fakeDoc);
+    assert.equal(appendedLinks.length, 1);
+    const failedLink = appendedLinks[0];
+    assert.equal(failedLink.rel, 'stylesheet');
+    assert.equal(failedLink.href, '/Tradams/_astro/guideDrawer.test.css');
+    assert.equal(failedLink.dataset.guideDrawerStyles, 'true');
+
+    failedLink.dispatch('error');
+    await assert.rejects(firstAttempt, /Failed to load GuideDrawer stylesheet/);
+    assert.equal(failedLink.removed, true);
+    assert.equal(appendedLinks.length, 0);
+
+    // Second attempt retries cleanly and resolves on <link> load
+    const secondAttempt = ensureGuideDrawerStylesheet(fakeDoc);
+    assert.equal(appendedLinks.length, 1);
+    const retryLink = appendedLinks[0];
+    retryLink.dispatch('load');
+    await secondAttempt;
+    assert.equal(retryLink.removed, false);
+    assert.equal(appendedLinks.length, 1);
+
+    // Third attempt reuses the resolved cached promise without appending another link
+    await ensureGuideDrawerStylesheet(fakeDoc);
+    assert.equal(appendedLinks.length, 1);
   });
 });

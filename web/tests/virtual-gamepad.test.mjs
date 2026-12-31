@@ -45,6 +45,10 @@ class MockEventTarget {
     this.#listeners.get(type)?.delete(listener);
   }
 
+  listenerCount(type) {
+    return this.#listeners.get(type)?.size ?? 0;
+  }
+
   dispatchEvent(event) {
     const set = this.#listeners.get(event.type);
     if (set) {
@@ -234,6 +238,7 @@ function createGamepadHarness({
   savedPref = null,
   clickReleaseDelayMs = 20,
   withToggleButton = false,
+  withScreenOrientation = true,
   buttonKeys = Object.keys(VIRTUAL_KEYS),
   dpad: dpadOptions = null,
   aimPad: aimPadOptions = null,
@@ -345,12 +350,25 @@ function createGamepadHarness({
     },
   };
 
+  const orientationTarget = withScreenOrientation ? new MockEventTarget() : null;
   const winTarget = new MockEventTarget();
   const win = {
     matchMedia(query) {
       return { matches: query === '(pointer: coarse)' ? coarse : false };
     },
     navigator: { maxTouchPoints },
+    ...(orientationTarget
+      ? {
+          screen: {
+            orientation: {
+              addEventListener: orientationTarget.addEventListener.bind(orientationTarget),
+              removeEventListener: orientationTarget.removeEventListener.bind(orientationTarget),
+              dispatchEvent: orientationTarget.dispatchEvent.bind(orientationTarget),
+              listenerCount: orientationTarget.listenerCount.bind(orientationTarget),
+            },
+          },
+        }
+      : {}),
     addEventListener: winTarget.addEventListener.bind(winTarget),
     removeEventListener: winTarget.removeEventListener.bind(winTarget),
     dispatchEvent: winTarget.dispatchEvent.bind(winTarget),
@@ -1698,7 +1716,7 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
     );
   });
 
-  it('clears cached pad rects on pointerup, pointercancel, lostpointercapture, releaseAllKeys, resize, and orientationchange', () => {
+  it('clears cached pad rects on pointerup, pointercancel, lostpointercapture, releaseAllKeys, resize, and screen.orientation change', () => {
     const harness = createGamepadHarness({
       dpad: { rect: { left: 0, top: 0, width: 120, height: 120 } },
       aimPad: { rect: { left: 260, top: 100, width: 120, height: 120 } },
@@ -1756,12 +1774,44 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
     assert.equal(dpadReads, 6, 'Expected single re-measure after resize');
     assert.equal(aimReads, 2, 'Expected single re-measure after resize');
 
-    // 6. orientationchange invalidates cached rect mid-gesture
-    win.dispatchEvent({ type: 'orientationchange' });
+    // 6. screen.orientation change invalidates cached rect mid-gesture so next pointermove re-measures once
+    assert.equal(win.screen.orientation.listenerCount('change'), 1);
+    win.screen.orientation.dispatchEvent({ type: 'change' });
     dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 5, 260, 220));
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 5, 260, 218));
     aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 6, 500, 260));
-    assert.equal(dpadReads, 7, 'Expected single re-measure after orientationchange');
-    assert.equal(aimReads, 3, 'Expected single re-measure after orientationchange');
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointermove', 6, 502, 260));
+    assert.equal(dpadReads, 7, 'Expected single re-measure after screen.orientation change');
+    assert.equal(aimReads, 3, 'Expected single re-measure after screen.orientation change');
+
+    controller.destroy();
+    assert.equal(
+      win.screen.orientation.listenerCount('change'),
+      0,
+      'Expected destroy() to remove screen.orientation change listener',
+    );
+  });
+
+  it('works when win.screen is omitted and still invalidates cached pad rects on resize', () => {
+    const harness = createGamepadHarness({
+      withScreenOrientation: false,
+      dpad: { rect: { left: 40, top: 100, width: 120, height: 120 } },
+    });
+    const { dpad, win, controller } = harness;
+    assert.equal(win.screen, undefined);
+
+    let dpadReads = 0;
+    dpad.getBoundingClientRect = () => {
+      dpadReads += 1;
+      return { left: 40, top: 100, width: 120, height: 120 };
+    };
+
+    dpad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 100, 120));
+    assert.equal(dpadReads, 1);
+
+    win.dispatchEvent({ type: 'resize' });
+    dpad.dispatchEvent(createPositionedPointerEvent('pointermove', 1, 100, 118));
+    assert.equal(dpadReads, 2, 'Expected resize to still invalidate cached rect without win.screen');
 
     controller.destroy();
   });

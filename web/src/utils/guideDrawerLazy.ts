@@ -19,7 +19,7 @@ export function ensureGuideDrawerStylesheet(doc: Document = document): Promise<v
     stylesheetPromise = Promise.resolve();
     return stylesheetPromise;
   }
-  stylesheetPromise = new Promise<void>((resolve) => {
+  stylesheetPromise = new Promise<void>((resolve, reject) => {
     const link = doc.createElement('link');
     link.rel = 'stylesheet';
     link.href = guideDrawerCssUrl;
@@ -30,7 +30,7 @@ export function ensureGuideDrawerStylesheet(doc: Document = document): Promise<v
       () => {
         link.remove();
         stylesheetPromise = null;
-        resolve();
+        reject(new Error('Failed to load GuideDrawer stylesheet'));
       },
       { once: true },
     );

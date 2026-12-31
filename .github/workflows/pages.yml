@@ -1,33 +1,148 @@
 name: Deploy Astro Playable Site & Devlog to GitHub Pages
 
 on:
-  push:
+  workflow_run:
+    workflows: ["Build & Z80 Tests"]
+    types:
+      - completed
     branches: [master, main]
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  actions: read
 
 jobs:
-  build-and-test:
+  build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event != 'pull_request'
+      )
+    concurrency:
+      group: pages-build
+      cancel-in-progress: true
     runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
 
-      - name: Setup CPCtelera, build TradAms, and run Z80 tests
+      - name: Download tradams-cpc-release artifact
+        id: download-rom
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          TARGET_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          ARTIFACT_NAME="tradams-cpc-release"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STAGE_DIR"' EXIT
+
+          try_download_and_stage() {
+            local artifact_id="$1"
+            local zip_path="${STAGE_DIR}/artifact-${artifact_id}.zip"
+            local extract_dir="${STAGE_DIR}/extract-${artifact_id}"
+            mkdir -p "$extract_dir"
+
+            if ! gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$zip_path"; then
+              echo "Failed to download artifact ${artifact_id}"
+              return 1
+            fi
+
+            if ! unzip -qo "$zip_path" -d "$extract_dir"; then
+              echo "Failed to unzip artifact ${artifact_id}"
+              return 1
+            fi
+
+            local dsk_file cdt_file
+            dsk_file="$(find "$extract_dir" -type f -name 'TradAms.dsk' -print -quit)"
+            cdt_file="$(find "$extract_dir" -type f -name 'TradAms.cdt' -print -quit)"
+
+            if [ -n "$dsk_file" ] && [ -s "$dsk_file" ] && [ -n "$cdt_file" ] && [ -s "$cdt_file" ]; then
+              mkdir -p web/public
+              cp "$dsk_file" web/public/TradAms.dsk
+              cp "$cdt_file" web/public/TradAms.cdt
+              echo "Staged TradAms.dsk and TradAms.cdt from artifact ${artifact_id}"
+              return 0
+            fi
+
+            echo "Artifact ${artifact_id} is missing non-empty TradAms.dsk or TradAms.cdt"
+            return 1
+          }
+
+          if [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$WORKFLOW_RUN_ID" ]; then
+            TRIGGER_ARTIFACT_ID="$(
+              gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/artifacts?name=${ARTIFACT_NAME}" 2>/dev/null \
+                | jq -r '.artifacts[] | select(.expired == false) | .id' | head -n 1 || true
+            )"
+            if [ -n "$TRIGGER_ARTIFACT_ID" ]; then
+              echo "Found ${ARTIFACT_NAME} artifact (${TRIGGER_ARTIFACT_ID}) on triggering CI run ${WORKFLOW_RUN_ID}"
+              if try_download_and_stage "$TRIGGER_ARTIFACT_ID"; then
+                echo "artifact_ready=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            else
+              echo "Triggering CI run ${WORKFLOW_RUN_ID} has no ${ARTIFACT_NAME} artifact (likely skipped Z80 build)"
+            fi
+          fi
+
+          echo "Searching for latest successful ${TARGET_BRANCH} ${ARTIFACT_NAME} artifact..."
+          CANDIDATES="$(
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${ARTIFACT_NAME}&per_page=30" 2>/dev/null \
+              | jq -r --arg branch "$TARGET_BRANCH" '
+                .artifacts[]
+                | select(.expired == false)
+                | select(.workflow_run.head_branch == $branch)
+                | select(.workflow_run.repository_id == .workflow_run.head_repository_id)
+                | "\(.id) \(.workflow_run.id)"
+              ' || true
+          )"
+
+          while read -r artifact_id run_id; do
+            [ -n "${artifact_id:-}" ] || continue
+            RUN_OK="$(
+              gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" 2>/dev/null \
+                | jq -r '(.conclusion == "success") and (.path == ".github/workflows/ci.yml") and (.event != "pull_request")' \
+                || echo "false"
+            )"
+            if [ "$RUN_OK" = "true" ]; then
+              echo "Found verified ${ARTIFACT_NAME} artifact (${artifact_id}) from successful CI run ${run_id} on ${TARGET_BRANCH}"
+              if try_download_and_stage "$artifact_id"; then
+                echo "artifact_ready=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          done <<< "$CANDIDATES"
+
+          echo "No valid ${ARTIFACT_NAME} artifact available; falling back to setup-and-build-tradams"
+          echo "artifact_ready=false" >> "$GITHUB_OUTPUT"
+
+      - name: Setup CPCtelera, build TradAms, and run Z80 tests (fallback)
+        if: steps.download-rom.outputs.artifact_ready != 'true'
         uses: ./.github/actions/setup-and-build-tradams
 
-      - name: Stage DSK & CDT into web/public/
+      - name: Stage fallback DSK & CDT into web/public/
+        if: steps.download-rom.outputs.artifact_ready != 'true'
+        shell: bash
         run: |
           mkdir -p web/public
           cp TradAms/TradAms.dsk web/public/TradAms.dsk
           cp TradAms/TradAms.cdt web/public/TradAms.cdt
+
+      - name: Verify staged DSK & CDT assets
+        shell: bash
+        run: |
+          test -s web/public/TradAms.dsk
+          test -s web/public/TradAms.cdt
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -49,6 +164,9 @@ jobs:
           path: web/dist
 
   deploy:
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
@@ -56,7 +174,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build-and-test
+    needs: build
 
     steps:
       - name: Deploy to GitHub Pages

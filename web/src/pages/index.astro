@@ -4519,6 +4519,8 @@ const latest = allReleases[0];
     const navGuideLink = document.querySelector<HTMLAnchorElement>('a[data-nav-guide]');
 
     let isGuideDrawerOpen = false;
+    let isGuideDrawerLoading = false;
+    let guideDrawerOpenRequestId = 0;
     let lastFocusedBeforeGuide: HTMLElement | null = null;
     let mountedGuideDrawer: GuideDrawerController | null = null;
     let guideDrawerMountPromise: Promise<GuideDrawerController> | null = null;
@@ -4573,6 +4575,25 @@ const latest = allReleases[0];
       }
     }
 
+    function cancelPendingGuideDrawerOpen(options: { announceCancel?: boolean } = {}) {
+      if (!isGuideDrawerLoading) return;
+      guideDrawerOpenRequestId += 1;
+      isGuideDrawerLoading = false;
+      guideBtn?.removeAttribute('aria-busy');
+      guideBtn?.setAttribute('aria-expanded', 'false');
+      guideBtn?.classList.remove('active');
+      if (!controlsDialog.isOpen() && !restartDialogController.isOpen()) {
+        if (autoPausedByPortal === 'modal') {
+          resumeFromAutoPause({ focusCanvas: false, announceResume: false });
+        } else if (canPollGamepad()) {
+          ensureGamepadLoop();
+        }
+      }
+      if (options.announceCancel) {
+        announce(tr('guide.loadCancelledAnnounce'));
+      }
+    }
+
     const guideDialog = {
       isOpen: () => isGuideDrawerOpen,
       open: (triggerEl: HTMLElement | null = null) => {
@@ -4580,10 +4601,16 @@ const latest = allReleases[0];
       },
       close: () => closeGuideDrawer(),
       handleEscapeFallback: (e: KeyboardEvent) => {
+        if (e.key !== 'Escape') return;
+        if (isGuideDrawerLoading) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          cancelPendingGuideDrawerOpen({ announceCancel: true });
+          return;
+        }
         if (
           isGuideDrawerOpen &&
-          e.key === 'Escape' &&
-          (!guideDrawer || typeof guideDrawer.showModal !== 'function')
+          (!guideDrawer || !guideDrawer.open || typeof guideDrawer.showModal !== 'function')
         ) {
           e.preventDefault();
           closeGuideDrawer();
@@ -4593,25 +4620,69 @@ const latest = allReleases[0];
 
     async function openGuideDrawer(triggerEl: HTMLElement | null = null) {
       if (!guideDrawer || isGuideDrawerOpen || controlsDialog.isOpen() || restartDialogController.isOpen()) return;
-      lastFocusedBeforeGuide =
+      if (isGuideDrawerLoading) {
+        cancelPendingGuideDrawerOpen({ announceCancel: true });
+        return;
+      }
+
+      const resolvedTrigger =
         triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
-      isGuideDrawerOpen = true;
+      lastFocusedBeforeGuide = resolvedTrigger;
+
       releaseAllSyntheticKeys();
       virtualGamepadController?.releaseAllKeys();
       stopGamepadLoop();
       requestAutoPause('modal');
-      guideBtn?.setAttribute('aria-expanded', 'true');
-      guideBtn?.classList.add('active');
 
+      const requestId = ++guideDrawerOpenRequestId;
       let controller = mountedGuideDrawer;
       if (!controller) {
+        isGuideDrawerLoading = true;
+        guideBtn?.setAttribute('aria-busy', 'true');
         try {
           controller = await ensureGuideDrawerMounted();
         } catch {
-          handleGuideDrawerClosed();
+          if (requestId === guideDrawerOpenRequestId) {
+            isGuideDrawerLoading = false;
+            guideBtn?.removeAttribute('aria-busy');
+            guideBtn?.setAttribute('aria-expanded', 'false');
+            guideBtn?.classList.remove('active');
+            if (!controlsDialog.isOpen() && !restartDialogController.isOpen()) {
+              if (autoPausedByPortal === 'modal') {
+                resumeFromAutoPause({ focusCanvas: false, announceResume: false });
+              } else if (canPollGamepad()) {
+                ensureGamepadLoop();
+              }
+            }
+            announce(tr('guide.loadErrorAnnounce'));
+          }
           return;
         }
-        if (!isGuideDrawerOpen) {
+
+        if (requestId !== guideDrawerOpenRequestId) {
+          return;
+        }
+
+        isGuideDrawerLoading = false;
+        guideBtn?.removeAttribute('aria-busy');
+
+        if (controlsDialog.isOpen() || restartDialogController.isOpen()) {
+          return;
+        }
+
+        const activeEl = document.activeElement;
+        const focusMovedElsewhere =
+          activeEl instanceof HTMLElement &&
+          activeEl !== document.body &&
+          activeEl !== document.documentElement &&
+          activeEl !== resolvedTrigger &&
+          !(resolvedTrigger && resolvedTrigger.contains(activeEl));
+        if (focusMovedElsewhere) {
+          if (autoPausedByPortal === 'modal') {
+            resumeFromAutoPause({ focusCanvas: false, announceResume: false });
+          } else if (canPollGamepad()) {
+            ensureGamepadLoop();
+          }
           return;
         }
       }
@@ -4624,11 +4695,18 @@ const latest = allReleases[0];
       } else {
         guideDrawer.setAttribute('open', '');
       }
+      isGuideDrawerOpen = true;
+      guideBtn?.setAttribute('aria-expanded', 'true');
+      guideBtn?.classList.add('active');
       controller.focusInitial();
       announce(tr('guide.openedAnnounce'));
     }
 
     function closeGuideDrawer() {
+      if (isGuideDrawerLoading) {
+        cancelPendingGuideDrawerOpen();
+        return;
+      }
       if (!guideDrawer || !isGuideDrawerOpen) return;
       if (typeof guideDrawer.close === 'function' && guideDrawer.open) {
         guideDrawer.close();
@@ -4875,6 +4953,11 @@ const latest = allReleases[0];
           return;
         }
 
+        if (isGuideDrawerLoading && e.key === 'Escape') {
+          guideDialog.handleEscapeFallback(e);
+          return;
+        }
+
         if (guideDialog.isOpen()) {
           guideDialog.handleEscapeFallback(e);
           return;
@@ -5016,12 +5099,12 @@ const latest = allReleases[0];
     );
 
     function canPollGamepad(pad: Gamepad | null = getConnectedGamepad()): boolean {
-      if (autoPausedByPortal !== 'none') return false;
       return shouldPollGamepad({
         isDocumentVisible: !document.hidden,
         hasConnectedGamepad: pad !== null,
         emulatorState,
         isModalOpen: controlsDialog.isOpen() || guideDialog.isOpen() || restartDialogController.isOpen(),
+        isAutoPaused: autoPausedByPortal !== 'none',
         capturingGpAction,
       });
     }
@@ -5075,7 +5158,7 @@ const latest = allReleases[0];
           }
           gpCapturePrevButtons = pressedNow;
         }
-      } else {
+      } else if (autoPausedByPortal === 'none') {
         const nextPressed = evaluateGamepadActions(pad, config.gamepad, config.deadzone, nextGamepadActions);
         for (const actionId of nextPressed) {
           if (!heldGamepadActions.has(actionId)) {
