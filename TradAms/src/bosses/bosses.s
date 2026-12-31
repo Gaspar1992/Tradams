@@ -47,6 +47,7 @@
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
 .globl get_enemy_skills
+.globl clean_last_position_entity
 .globl get_indexed_ptr_asm
 .globl rebuild_active_enemies_asm
 .globl actual_level
@@ -534,5 +535,29 @@ _bdu_loop:
 _bdu_done:
 	ld a  , c
 ret
-;;(ret via rebuild_active_enemies_asm)
+
+;; ============================================================================
+;; boss_deactivate_enemy_slot_asm
+;;   Deactivates enemy slot C if active: clears all_defined_enemies[C], zeroes
+;;   HP at all_enemy_skills[C] + 2, and erases its VRAM sprite via
+;;   clean_last_position_entity. Returns early if the slot is already inactive.
+;; Inputs: C = enemy slot index (0..7).
+;; Outputs: None.
+;; Preserves: BC, IX, IY (clobbers A, DE, HL).
+;; ============================================================================
+boss_deactivate_enemy_slot_asm::
+	call get_enemy_def_ptr_asm
+	ld a  , (hl)
+	or a
+	ret z
+	ld (hl) , #0
+	call get_enemy_skills
+	inc hl
+	inc hl
+	ld (hl) , #0
+	call get_enemy_position
+	push bc
+	call clean_last_position_entity
+	pop bc
+ret
 

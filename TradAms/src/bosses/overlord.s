@@ -22,10 +22,9 @@
 .globl get_enemy_skills
 .globl move_entity_safe_asm
 .globl all_defined_enemies
-.globl clean_last_position_entity
 .globl frame_redraw_dirty
 .globl mark_enemy_c_dirty_asm
-.globl get_enemy_def_ptr_asm
+.globl boss_deactivate_enemy_slot_asm
 .globl active_enemies_dirty
 .globl enemy_hit_flash
 .globl enemy_ai_timer
@@ -351,20 +350,7 @@ overlord_on_death_asm::
     ld b  , #2
     ld c  , #1
 _ood_loop:
-    push bc
-    call get_enemy_def_ptr_asm
-    ld a  , (hl)
-    or a
-    jr z  , _ood_next
-    ld (hl) , #0
-    call get_enemy_skills
-    inc hl
-    inc hl
-    ld (hl) , #0
-    call get_enemy_position
-    call clean_last_position_entity
-_ood_next:
-    pop bc
+    call boss_deactivate_enemy_slot_asm
     inc c
     djnz _ood_loop
     ld a  , #1

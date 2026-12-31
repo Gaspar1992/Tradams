@@ -18,7 +18,6 @@
 ;; ============================================================================
 .area _DATA
 
-.globl all_defined_enemies
 .globl all_enemy_position
 .globl get_enemy_position
 .globl get_enemy_def_ptr_asm
@@ -26,6 +25,7 @@
 .globl get_indexed_ptr_asm
 .globl mark_enemy_c_dirty_asm
 .globl clean_last_position_entity
+.globl boss_deactivate_enemy_slot_asm
 .globl player_position
 .globl enemy_hit_flash
 .globl mark_enemy_c_timers_asm
@@ -579,16 +579,7 @@ _snake_self_eat_instakill:
 	ld b  , a
 	ld c  , #1
 _sse_seg_loop:
-	push bc
-	call get_enemy_def_ptr_asm
-	ld (hl) , #0
-	call get_enemy_skills
-	inc hl
-	inc hl
-	ld (hl) , #0
-	call get_enemy_position
-	call clean_last_position_entity
-	pop bc
+	call boss_deactivate_enemy_slot_asm
 	inc c
 	djnz _sse_seg_loop
 	xor a
@@ -690,15 +681,8 @@ _sdt_kill_hp_ok:
 _sdt_kill_head:
 	xor a
 	ld (snake_total_hp) , a
-	ld hl , #all_defined_enemies
-	ld (hl) , #0
 	ld c  , #0
-	call get_enemy_skills
-	inc hl
-	inc hl
-	ld (hl) , #0
-	call get_enemy_position
-	call clean_last_position_entity
+	call boss_deactivate_enemy_slot_asm
 _sdt_dirty_kill_sfx:
 	ld a  , #1
 	ld (frame_redraw_dirty) , a
