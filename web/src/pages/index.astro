@@ -2363,6 +2363,7 @@ const latest = allReleases[0];
     } from '../utils/screenshotCapture';
     import {
       LOCALE_CHANGE_EVENT,
+      applyDocumentTranslations,
       resolveInitialLocale,
       t,
       type Locale,
@@ -5650,6 +5651,7 @@ const latest = allReleases[0];
       const nextLocale = (event as CustomEvent<{ locale?: Locale }>).detail?.locale;
       if (nextLocale !== 'es' && nextLocale !== 'en') return;
       currentLocale = nextLocale;
+      applyDocumentTranslations(document, currentLocale, currentLocale);
       syncFullscreenState();
       syncCrtUi(displayConfig.crtEnabled);
       syncOfflineIndicator();
@@ -5712,6 +5714,9 @@ const latest = allReleases[0];
       }
     });
 
+    if (currentLocale === 'en') {
+      applyDocumentTranslations(document, currentLocale, currentLocale);
+    }
     updateControlsCard();
     updateGamepadStatusUI();
     renderModalState();
