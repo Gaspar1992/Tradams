@@ -149,6 +149,25 @@ class TradAmsVM:
         self._register_output_hook("gate_array", on_out)
         return ga
 
+    def attach_ay_capture(self) -> list[tuple[int, int]]:
+        """Capture AY-3-8912 register writes via PPI ports 0xF4 (data) and 0xF6 (control)."""
+        writes: list[tuple[int, int]] = []
+        state = {"data": 0, "reg": 0}
+
+        def on_out(port: int, val: int) -> None:
+            hi = (port >> 8) & 0xFF
+            if hi == 0xF4:
+                state["data"] = val & 0xFF
+            elif hi == 0xF6:
+                b = val & 0xFF
+                if b == 0xC0:
+                    state["reg"] = state["data"]
+                elif b == 0x80:
+                    writes.append((state["reg"], state["data"]))
+
+        self._register_output_hook("ay_capture", on_out)
+        return writes
+
     def addr(self, symbol: str) -> int:
         """Return the 16-bit memory address for an exported Z80 symbol."""
         return self.symbols[symbol]

@@ -1089,23 +1089,6 @@ def test_pause_restart_and_title_exit_transitions_preserve_max_unlocked_tier(vm:
 
 def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> None:
     """Verify pause_restart_prepare_asm and pause_exit_to_title_asm stop music/stingers and active SFX."""
-    def attach_ay_capture(target_vm: TradAmsVM) -> list[tuple[int, int]]:
-        writes: list[tuple[int, int]] = []
-        state = {"data": 0, "reg": 0}
-
-        def on_out(port: int, val: int) -> None:
-            hi = (port >> 8) & 0xFF
-            if hi == 0xF4:
-                state["data"] = val & 0xFF
-            elif hi == 0xF6:
-                if val == 0xC0:
-                    state["reg"] = state["data"]
-                elif val == 0x80:
-                    writes.append((state["reg"], state["data"]))
-
-        target_vm.cpu.set_output_callback(on_out)
-        return writes
-
     # 1. Pause restart (pause_restart_prepare_asm): active room music + active SFX + ducked
     vm.call("initialize_player_asm")
     vm.call("music_set_theme_asm", a=2)
@@ -1120,7 +1103,7 @@ def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> No
     assert vm.read_u8(vm.addr("music_on")) == 2
     assert vm.read_u8(vm.addr("music_pause_duck")) == 0
 
-    writes = attach_ay_capture(vm)
+    writes = vm.attach_ay_capture()
     vm.call("music_update_asm")
     vm.call("sfx_update_asm")
     assert vm.read_u8(vm.addr("music_on")) == 0
@@ -1143,7 +1126,7 @@ def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> No
         assert vm_st.read_u8(vm_st.addr("music_on")) == 2
         assert vm_st.read_u8(vm_st.addr("music_pause_duck")) == 0
 
-        st_writes = attach_ay_capture(vm_st)
+        st_writes = vm_st.attach_ay_capture()
         vm_st.call("music_update_asm")
         assert vm_st.read_u8(vm_st.addr("music_on")) == 0
         assert (9, 0) in st_writes
@@ -1161,7 +1144,7 @@ def test_pause_teardown_stops_music_stingers_and_active_sfx(vm: TradAmsVM) -> No
     assert vm_title.read_u8(vm_title.addr("music_on")) == 2
     assert vm_title.read_u8(vm_title.addr("music_pause_duck")) == 0
 
-    title_writes = attach_ay_capture(vm_title)
+    title_writes = vm_title.attach_ay_capture()
     vm_title.call("music_update_asm")
     vm_title.call("sfx_update_asm")
     assert vm_title.read_u8(vm_title.addr("music_on")) == 0
