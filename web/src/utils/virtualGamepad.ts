@@ -465,6 +465,7 @@ export function createVirtualGamepadController(
   >();
   const suppressNextClick = new Map<VirtualButtonElement, number>();
   const dpadButtons: VirtualButtonElement[] = [];
+  const aimButtons: VirtualButtonElement[] = [];
   const keyPressCounts = new Map<string, number>();
   const buttonPressCounts = new Map<VirtualButtonElement, number>();
   const cleanupFns: Array<() => void> = [];
@@ -1018,6 +1019,17 @@ export function createVirtualGamepadController(
         onPointerDown: () => {
           cachedAimRect = aimPadEl.getBoundingClientRect();
         },
+        onPointerEnd: (eventType) => {
+          if (eventType === 'pointerup') {
+            for (const button of aimButtons) {
+              armClickSuppression(button);
+            }
+          } else if (eventType === 'pointercancel') {
+            for (const button of aimButtons) {
+              suppressNextClick.delete(button);
+            }
+          }
+        },
         onUpdate: (e) => applyAimResolution(resolveAimFromEvent(e), true),
         onRelease: releaseAimPointer,
       }),
@@ -1032,6 +1044,9 @@ export function createVirtualGamepadController(
     const isPadButton = Boolean(button.dataset.dpadKey || button.dataset.aimKey);
     if (button.dataset.dpadKey) {
       dpadButtons.push(button);
+    }
+    if (button.dataset.aimKey) {
+      aimButtons.push(button);
     }
 
     const onPointerDown = (e: PointerLikeEvent) => {

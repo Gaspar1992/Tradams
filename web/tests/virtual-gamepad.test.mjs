@@ -1641,6 +1641,63 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
     assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowright']);
   });
 
+  it('suppresses trailing click on aim pad button after pointerup', () => {
+    const harness = createGamepadHarness({
+      clickReleaseDelayMs: 15,
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      aimPad: { accessible: true, rect: { left: 260, top: 100, width: 120, height: 120 } },
+    });
+    const { aimPad, aimButtons } = harness;
+
+    // Aim pad rect is { left: 260, top: 100, width: 120, height: 120 } -> center (320, 160)
+    // Pointer tap in North sector (ArrowUp) followed by trailing browser click on aimButtons.arrowup
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 320, 120));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 320, 120));
+    aimButtons.arrowup.dispatchEvent({ type: 'click' });
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      ['keydown:ArrowUp', 'keyup:ArrowUp'],
+      'Expected exactly 1 ArrowUp press-release cycle without duplicate click pulse',
+    );
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+  });
+
+  it('clears aim pad click suppression on pointercancel so a later programmatic click still fires', async () => {
+    const harness = createGamepadHarness({
+      clickReleaseDelayMs: 15,
+      buttonKeys: ['space', 'e', 'q', 'escape', 'c', 'm'],
+      aimPad: { accessible: true, rect: { left: 260, top: 100, width: 120, height: 120 } },
+    });
+    const { aimPad, aimButtons } = harness;
+
+    // First tap arms click suppression on pointerup (without a trailing click consuming it)
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerdown', 1, 320, 120));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerup', 1, 320, 120));
+
+    // Subsequent gesture ends with pointercancel, which must clear suppression
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointerdown', 2, 320, 120));
+    aimPad.dispatchEvent(createPositionedPointerEvent('pointercancel', 2, 320, 120));
+
+    // Programmatic click on the aim button must still fire
+    aimButtons.arrowup.dispatchEvent({ type: 'click' });
+    assert.deepEqual(harness.controller.getActiveKeyIds(), ['arrowup']);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual(harness.controller.getActiveKeyIds(), []);
+
+    assert.deepEqual(
+      harness.dispatchedEvents.map((e) => `${e.type}:${e.code}`),
+      [
+        'keydown:ArrowUp',
+        'keyup:ArrowUp',
+        'keydown:ArrowUp',
+        'keyup:ArrowUp',
+        'keydown:ArrowUp',
+        'keyup:ArrowUp',
+      ],
+    );
+  });
+
   it('clears cached pad rects on pointerup, pointercancel, lostpointercapture, releaseAllKeys, resize, and orientationchange', () => {
     const harness = createGamepadHarness({
       dpad: { rect: { left: 0, top: 0, width: 120, height: 120 } },
