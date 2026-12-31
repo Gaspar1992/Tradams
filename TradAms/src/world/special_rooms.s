@@ -75,7 +75,7 @@ Tradams_Spikes::
     .db #0x0F, #0x0F, #0x0F, #0x0F
 
 MAX_ROOM_SPIKES   = #2
-room_spikes_count: .db #0
+room_spikes_count:: .db #0
 room_spikes:       .ds MAX_ROOM_SPIKES * 6
 
 SAFE_SPIKE_SLOTS:

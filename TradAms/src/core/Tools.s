@@ -465,7 +465,7 @@ ret
 ;; Outputs: Carry set (C) on overlap, Carry clear (NC) when disjoint.
 ;; Preserves: BC, DE, IX, IY (clobbers AF, HL).
 ;; ============================================================================
-_test_entity_aabb_overlap:
+_test_entity_aabb_overlap::
     ld a  , (hl)                    ;; tx
     cp e
     ret nc                          ;; tx >= lx + w => disjoint (C=0)

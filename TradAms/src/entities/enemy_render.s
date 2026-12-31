@@ -27,7 +27,7 @@
 
 ;; Scratch bytes for fast inline AABB overlap checks (non-reentrant, single-threaded)
 ;; _ovl_ly and _ovl_ly2 must stay adjacent for 16-bit ld (_ovl_ly), hl stores
-_ovl_ly:      .db #0
+_ovl_ly::     .db #0
 _ovl_ly2:     .db #0
 _ovl_exclude: .db #0
 enemy_draw_y_cache: .ds 8
@@ -70,23 +70,7 @@ enemy_draw_y_cache: .ds 8
 ;; drawn afterwards, so repaint the player on top only if one of them overlaps it.
 ;;===============================================================================
 redraw_player_if_enemy_overlap_asm::
-	;; Precompute player AABB: [D=px, E=px+pw, _ovl_ly=py, _ovl_ly2=py+ph]
-	ld hl , #player_position
-	ld d  , (hl)
-	inc hl
-	ld a  , d
-	add (hl)
-	ld e  , a
-	inc hl
-	inc hl
-	ld a  , (hl)
-	ld (_ovl_ly) , a
-	inc hl
-	add (hl)
-	ld (_ovl_ly2) , a
-	ld a  , (enemy_hidden_mask)
-	ld (_ovl_exclude) , a
-	call _scan_enemy_aabb_overlap_asm
+	call check_player_enemy_overlap_asm
 	jr z  , _rpo_chk_player
 	call _commit_enemy_dirty_mask_asm
 	ld a  , #1
@@ -112,6 +96,34 @@ _rpo_do_draw:
 	ld  a , #1
 	ld  (frame_redraw_dirty) , a
 	jp  draw_player_asm
+
+;;===============================================================================
+;; FUNCTION CHECK_PLAYER_ENEMY_OVERLAP_ASM
+;; Precomputes player AABB [D=px, E=px+pw, _ovl_ly=py, _ovl_ly2=py+ph], sets
+;; _ovl_exclude = enemy_hidden_mask, and scans active enemies via
+;; _scan_enemy_aabb_overlap_asm (independent of player_damage_cooldown).
+;; Output: A = hit bitmask (Z if 0, NZ if overlap), D=px, E=px+pw,
+;;         (_ovl_ly)=py, (_ovl_ly2)=py+ph.
+;; Clobbers: AF, BC, HL (preserves IX, IY).
+;;===============================================================================
+check_player_enemy_overlap_asm::
+	;; Precompute player AABB: [D=px, E=px+pw, _ovl_ly=py, _ovl_ly2=py+ph]
+	ld hl , #player_position
+	ld d  , (hl)
+	inc hl
+	ld a  , d
+	add (hl)
+	ld e  , a
+	inc hl
+	inc hl
+	ld a  , (hl)
+	ld (_ovl_ly) , a
+	inc hl
+	add (hl)
+	ld (_ovl_ly2) , a
+	ld a  , (enemy_hidden_mask)
+	ld (_ovl_exclude) , a
+	jp _scan_enemy_aabb_overlap_asm
 
 ;;===============================================================================
 ;; FUNCTION CLEAN_MOVED_ENEMIES_ASM
