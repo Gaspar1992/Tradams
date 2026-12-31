@@ -198,11 +198,13 @@ def normalize_repo_path(path_str: str) -> str:
 
 
 def infer_subsystem_from_path(file_path: str) -> str | None:
-    """Infer subsystem ('web' or 'z80') from a normalized repo-relative path."""
+    """Infer subsystem ('web', 'z80', or 'ci-governance') from a normalized repo-relative path."""
     if file_path.startswith("web/"):
         return "web"
     if file_path.startswith("TradAms/"):
         return "z80"
+    if file_path.startswith((".github/", "docs/", "scripts/")) or file_path == "AGENTS.md":
+        return "ci-governance"
     return None
 
 
@@ -904,7 +906,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--in-flight-subsystem",
         action="append",
         default=[],
-        help="Subsystem ('z80' or 'web') with an open in-flight PR (repeatable).",
+        help="Subsystem ('z80', 'web', or 'ci-governance') with an open in-flight PR (repeatable).",
     )
     parser.add_argument(
         "--max-tasks-per-block",

@@ -89,6 +89,28 @@ jobs:
             echo "run_z80=false" >> "$GITHUB_OUTPUT"
           fi
 
+  headroom-floor-guardrail:
+    name: Headroom Floor Guardrail
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Enforce post-wave LOW_RAM_HEADROOM_MIN guardrail
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/check_headroom_floor_guardrail.py \
+            --base "${PR_BASE_SHA}" \
+            --head "${PR_HEAD_SHA}"
+
   build-and-test:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.run_z80 == 'true'
@@ -164,7 +186,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [changes, build-and-test, web-test-and-build]
+    needs: [changes, headroom-floor-guardrail, build-and-test, web-test-and-build]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
 
@@ -172,17 +194,30 @@ jobs:
       - name: Verify required CI results
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CHANGES_RESULT: ${{ needs.changes.result }}
+          GUARDRAIL_RESULT: ${{ needs.headroom-floor-guardrail.result }}
           BUILD_RESULT: ${{ needs.build-and-test.result }}
           WEB_RESULT: ${{ needs.web-test-and-build.result }}
         run: |
           set -euo pipefail
           echo "changes: ${CHANGES_RESULT}"
+          echo "headroom-floor-guardrail: ${GUARDRAIL_RESULT}"
           echo "build-and-test: ${BUILD_RESULT}"
           echo "web-test-and-build: ${WEB_RESULT}"
 
           if [ "${CHANGES_RESULT}" != "success" ]; then
             echo "ERROR: changes job did not succeed (${CHANGES_RESULT})" >&2
+            exit 1
+          fi
+
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            if [ "${GUARDRAIL_RESULT}" != "success" ]; then
+              echo "ERROR: headroom-floor-guardrail job did not succeed (${GUARDRAIL_RESULT})" >&2
+              exit 1
+            fi
+          elif [ "${GUARDRAIL_RESULT}" != "success" ] && [ "${GUARDRAIL_RESULT}" != "skipped" ]; then
+            echo "ERROR: headroom-floor-guardrail job did not succeed or skip (${GUARDRAIL_RESULT})" >&2
             exit 1
           fi
 
