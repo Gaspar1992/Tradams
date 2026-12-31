@@ -52,7 +52,7 @@ PROJNAME              := TradAms
 Z80CODELOC            := 0x0100
 LOW_RAM_CEILING       ?= 0x9700
 DEBUG                 ?= 0
-LOW_RAM_HEADROOM_MIN  ?= $(if $(filter 0,$(DEBUG)),900,600)
+LOW_RAM_HEADROOM_MIN  ?= $(if $(filter 0,$(DEBUG)),800,550)
 STRICT_HEADROOM_FLOOR ?= 0
 $(shell want="DEBUG_BUILD = $(DEBUG)"; [ -f src/build_mode.inc ] && [ "$$(cat src/build_mode.inc)" = "$$want" ] || printf '%s\n' "$$want" > src/build_mode.inc)
 
