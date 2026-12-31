@@ -3,11 +3,13 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
+const controlsModalCssPath = new URL('../src/styles/controlsModal.css', import.meta.url).pathname;
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 
 describe('ControlsModal native dialog and tablist keyboard accessibility', () => {
   it('renders #controls-modal-overlay as a native <dialog> with ::backdrop styling', () => {
     const modalSource = readFileSync(controlsModalPath, 'utf8');
+    const modalCssSource = readFileSync(controlsModalCssPath, 'utf8');
 
     assert.match(
       modalSource,
@@ -26,8 +28,13 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
     );
     assert.match(
       modalSource,
+      /dialog\.controls-modal-dialog:not\(\[open\]\)\s*\{\s*display:\s*none;\s*\}/,
+      'Expected closed-state dialog.controls-modal-dialog:not([open]) rule in ControlsModal.astro',
+    );
+    assert.match(
+      modalCssSource,
       /dialog\.controls-modal-dialog::backdrop\s*\{/,
-      'Expected dialog.controls-modal-dialog::backdrop styling',
+      'Expected dialog.controls-modal-dialog::backdrop styling in controlsModal.css',
     );
   });
 
@@ -165,10 +172,11 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
       'Expected legacy <div class="bindings-table-wrapper"> elements to be replaced by ScrollRegion',
     );
 
-    const wrapperRuleMatch = modalSource.match(
-      /(?:\.bindings-panel\s+:global\(\.bindings-table-wrapper\)|\.bindings-table-wrapper)\s*\{[\s\S]*?\}/,
+    const modalCssSource = readFileSync(controlsModalCssPath, 'utf8');
+    const wrapperRuleMatch = modalCssSource.match(
+      /(?:\.bindings-panel\s+\.bindings-table-wrapper|\.bindings-table-wrapper)\s*\{[\s\S]*?\}/,
     );
-    assert.ok(wrapperRuleMatch, 'Expected .bindings-table-wrapper CSS rule in ControlsModal.astro');
+    assert.ok(wrapperRuleMatch, 'Expected .bindings-table-wrapper CSS rule in controlsModal.css');
     assert.doesNotMatch(
       wrapperRuleMatch[0],
       /\boverflow:\s*hidden\s*;/,
@@ -180,9 +188,9 @@ describe('ControlsModal native dialog and tablist keyboard accessibility', () =>
       'Expected .bindings-table-wrapper to allow horizontal scrolling via overflow-x: auto',
     );
     assert.match(
-      modalSource,
+      modalCssSource,
       /@media\s*\(max-width:\s*400px\)[\s\S]*?\.bindings-table\s+th,\s*[\s\S]*?\.bindings-table\s+td[\s\S]*?overflow-wrap:\s*break-word;[\s\S]*?\.keycap-btn[\s\S]*?min-width:\s*min\(96px,\s*100%\);/,
-      'Expected narrow-viewport responsive rules for .bindings-table cells and .keycap-btn',
+      'Expected narrow-viewport responsive rules for .bindings-table cells and .keycap-btn in controlsModal.css',
     );
   });
 });

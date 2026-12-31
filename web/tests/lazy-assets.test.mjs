@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { createLazyStylesheetLoader } from '../src/utils/lazyStylesheet.ts';
+
+const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
+const virtualGamepadLazyPath = new URL('../src/utils/virtualGamepadLazy.ts', import.meta.url).pathname;
+const controlsModalStylesPath = new URL('../src/utils/controlsModalStyles.ts', import.meta.url).pathname;
+const distDirPath = new URL('../dist', import.meta.url).pathname;
+
+function createMockStylesheetDocument() {
+  const appendedLinks = [];
+
+  const doc = {
+    querySelector(selector) {
+      const match = selector.match(/^link\[([^\]]+)\]$/);
+      if (!match) return null;
+      const attr = match[1];
+      return appendedLinks.find((link) => !link.removed && link.attrs.has(attr)) ?? null;
+    },
+    createElement(tagName) {
+      assert.equal(tagName, 'link');
+      const listeners = new Map();
+      const link = {
+        rel: '',
+        href: '',
+        attrs: new Map(),
+        removed: false,
+        setAttribute(name, value) {
+          this.attrs.set(name, value);
+        },
+        addEventListener(type, listener) {
+          const list = listeners.get(type) ?? [];
+          list.push(listener);
+          listeners.set(type, list);
+        },
+        dispatch(type) {
+          const list = listeners.get(type) ?? [];
+          listeners.set(type, []);
+          for (const listener of list) {
+            listener();
+          }
+        },
+        remove() {
+          this.removed = true;
+        },
+      };
+      return link;
+    },
+    head: {
+      appendChild(node) {
+        appendedLinks.push(node);
+        return node;
+      },
+    },
+  };
+
+  return { doc, appendedLinks };
+}
+
+describe('createLazyStylesheetLoader', () => {
+  it('injects a single <link rel="stylesheet">, deduplicates concurrent loads, and caches success', async () => {
+    const { doc, appendedLinks } = createMockStylesheetDocument();
+    const ensureStyles = createLazyStylesheetLoader({
+      href: '/Tradams/_astro/controlsModal.hash.css',
+      dataAttr: 'data-controls-modal-styles',
+    });
+
+    const p1 = ensureStyles(doc);
+    const p2 = ensureStyles(doc);
+
+    assert.strictEqual(p1, p2, 'Expected concurrent loads to share the same promise');
+    assert.equal(appendedLinks.length, 1);
+    assert.equal(appendedLinks[0].rel, 'stylesheet');
+    assert.equal(appendedLinks[0].href, '/Tradams/_astro/controlsModal.hash.css');
+    assert.equal(appendedLinks[0].attrs.get('data-controls-modal-styles'), 'true');
+
+    appendedLinks[0].dispatch('load');
+    await Promise.all([p1, p2]);
+
+    await ensureStyles(doc);
+    assert.equal(appendedLinks.length, 1, 'Expected cached promise not to inject duplicate <link>');
+  });
+
+  it('short-circuits when matching stylesheet link already exists in document', async () => {
+    const { doc, appendedLinks } = createMockStylesheetDocument();
+    const existing = doc.createElement('link');
+    existing.setAttribute('data-virtual-gamepad-styles', 'true');
+    doc.head.appendChild(existing);
+
+    const ensureStyles = createLazyStylesheetLoader({
+      href: '/Tradams/_astro/virtualGamepad.hash.css',
+      dataAttr: 'data-virtual-gamepad-styles',
+    });
+
+    await ensureStyles(doc);
+    assert.equal(appendedLinks.length, 1, 'Expected existing <link> to be reused');
+  });
+
+  it('removes failed <link>, resets cached promise on error, and allows retry', async () => {
+    const { doc, appendedLinks } = createMockStylesheetDocument();
+    const ensureStyles = createLazyStylesheetLoader({
+      href: '/Tradams/_astro/virtualGamepad.hash.css',
+      dataAttr: 'data-virtual-gamepad-styles',
+    });
+
+    const firstAttempt = ensureStyles(doc);
+    assert.equal(appendedLinks.length, 1);
+    appendedLinks[0].dispatch('error');
+    await firstAttempt;
+
+    assert.equal(appendedLinks[0].removed, true, 'Expected failed <link> to be removed');
+
+    const retryAttempt = ensureStyles(doc);
+    assert.equal(appendedLinks.length, 2, 'Expected retry after error to inject a fresh <link>');
+    appendedLinks[1].dispatch('load');
+    await retryAttempt;
+    assert.equal(appendedLinks[1].removed, false);
+  });
+});
+
+describe('Lazy-loading contracts for virtual gamepad, screenshot capture, and controls modal', () => {
+  it('excludes static virtualGamepad controller and screenshotCapture imports from index.astro', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+    const modalSource = readFileSync(controlsModalPath, 'utf8');
+    const vgpLazySource = readFileSync(virtualGamepadLazyPath, 'utf8');
+    const modalStylesSource = readFileSync(controlsModalStylesPath, 'utf8');
+
+    assert.doesNotMatch(
+      indexSource,
+      /import\s*\{[\s\S]*?\bcreateVirtualGamepadController\b[\s\S]*?\}\s*from\s*'\.\.\/utils\/virtualGamepad'/,
+      'Expected index.astro not to statically import createVirtualGamepadController',
+    );
+    assert.doesNotMatch(
+      indexSource,
+      /import\s*\{[\s\S]*?\bcaptureWebGLScreenshot\b[\s\S]*?\}\s*from\s*'\.\.\/utils\/screenshotCapture'/,
+      'Expected index.astro not to statically import captureWebGLScreenshot',
+    );
+    assert.match(
+      indexSource,
+      /import\('\.\.\/utils\/virtualGamepadLazy'\)/,
+      'Expected index.astro to dynamically import virtualGamepadLazy',
+    );
+    assert.match(
+      indexSource,
+      /import\('\.\.\/utils\/screenshotCapture'\)/,
+      'Expected index.astro to dynamically import screenshotCapture',
+    );
+    assert.match(
+      indexSource,
+      /\.virtual-gamepad\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/,
+      'Expected index.astro to retain minimal .virtual-gamepad[hidden] rule',
+    );
+    assert.match(
+      modalSource,
+      /dialog\.controls-modal-dialog:not\(\[open\]\)\s*\{\s*display:\s*none;\s*\}/,
+      'Expected ControlsModal.astro to retain minimal closed-state hiding rule',
+    );
+    assert.match(
+      vgpLazySource,
+      /\.\.\/styles\/virtualGamepad\.css\?url/,
+      'Expected virtualGamepadLazy.ts to import virtualGamepad.css?url',
+    );
+    assert.match(
+      modalStylesSource,
+      /\.\.\/styles\/controlsModal\.css\?url/,
+      'Expected controlsModalStyles.ts to import controlsModal.css?url',
+    );
+  });
+
+  it('emits separate lazy JS/CSS chunks, excludes optional CSS from index.css, and precaches them in sw.js', () => {
+    const indexHtmlPath = join(distDirPath, 'index.html');
+    if (!existsSync(indexHtmlPath)) {
+      return;
+    }
+
+    const indexHtml = readFileSync(indexHtmlPath, 'utf8');
+    assert.doesNotMatch(
+      indexHtml,
+      /virtualGamepad[^"']*\.css/,
+      'Expected dist/index.html not to statically link virtualGamepad CSS',
+    );
+    assert.doesNotMatch(
+      indexHtml,
+      /controlsModal[^"']*\.css/,
+      'Expected dist/index.html not to statically link controlsModal CSS',
+    );
+
+    const astroDir = join(distDirPath, '_astro');
+    const astroFiles = readdirSync(astroDir);
+    const indexCssFile = astroFiles.find((f) => /^index\.[^.]+\.css$/.test(f));
+    const vgpCssFile = astroFiles.find((f) => /^virtualGamepad\.[^.]+\.css$/.test(f));
+    const modalCssFile = astroFiles.find((f) => /^controlsModal\.[^.]+\.css$/.test(f));
+    const vgpJsFile = astroFiles.find((f) => /^virtualGamepadLazy\.[^.]+\.js$/.test(f));
+    const screenshotJsFile = astroFiles.find((f) => /^screenshotCapture\.[^.]+\.js$/.test(f));
+
+    assert.ok(indexCssFile, 'Expected index.*.css in dist/_astro');
+    assert.ok(vgpCssFile, 'Expected lazy virtualGamepad.*.css in dist/_astro');
+    assert.ok(modalCssFile, 'Expected lazy controlsModal.*.css in dist/_astro');
+    assert.ok(vgpJsFile, 'Expected lazy virtualGamepadLazy.*.js in dist/_astro');
+    assert.ok(screenshotJsFile, 'Expected lazy screenshotCapture.*.js in dist/_astro');
+
+    const indexCss = readFileSync(join(astroDir, indexCssFile), 'utf8');
+    assert.doesNotMatch(indexCss, /\.virtual-gamepad-controls/, 'Expected index.css to omit virtual gamepad styles');
+    assert.doesNotMatch(indexCss, /\.dpad-ring/, 'Expected index.css to omit D-pad styles');
+    assert.doesNotMatch(indexCss, /\.controls-modal-header/, 'Expected index.css to omit controls modal styles');
+    assert.doesNotMatch(indexCss, /\.keycap-btn/, 'Expected index.css to omit controls modal keycap styles');
+    assert.match(
+      indexCss,
+      /\.virtual-gamepad(?:\[data-astro-cid-[^\]]+\])?\[hidden\]/,
+      'Expected index.css to keep .virtual-gamepad[hidden]',
+    );
+    assert.match(
+      indexCss,
+      /dialog(?:\[data-astro-cid-[^\]]+\])?\.controls-modal-dialog(?:\[data-astro-cid-[^\]]+\])?:not\(\[open\]\)/,
+      'Expected index.css to keep dialog.controls-modal-dialog:not([open])',
+    );
+
+    const swPath = join(distDirPath, 'sw.js');
+    assert.ok(existsSync(swPath), 'Expected dist/sw.js to exist');
+    const swSource = readFileSync(swPath, 'utf8');
+    assert.ok(swSource.includes(`/Tradams/_astro/${vgpCssFile}`), 'Expected sw.js to precache virtualGamepad CSS');
+    assert.ok(swSource.includes(`/Tradams/_astro/${modalCssFile}`), 'Expected sw.js to precache controlsModal CSS');
+    assert.ok(swSource.includes(`/Tradams/_astro/${vgpJsFile}`), 'Expected sw.js to precache virtualGamepadLazy JS');
+    assert.ok(
+      swSource.includes(`/Tradams/_astro/${screenshotJsFile}`),
+      'Expected sw.js to precache screenshotCapture JS',
+    );
+  });
+});

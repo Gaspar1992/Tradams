@@ -3,6 +3,17 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
+  CORE_EN_TRANSLATIONS,
+  CORE_ES_TRANSLATIONS,
+  CORE_TRANSLATIONS,
+  applyChromeTranslations,
+  tCore,
+} from '../src/utils/i18nCore.ts';
+import {
+  PLAY_EN_TRANSLATIONS,
+  PLAY_ES_TRANSLATIONS,
+} from '../src/utils/i18nPlay.ts';
+import {
   CHROME_LANG_SELECTOR,
   LOCALE_STORAGE_KEY,
   TRANSLATIONS,
@@ -468,5 +479,86 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
 
     guideFilterController.setCategory('Reliquia de Jefe');
     assert.equal(statusEl.textContent, 'Showing 1 of 2 items');
+  });
+
+  it('splits 12 layout chrome keys into i18nCore and 273 play-page keys into i18nPlay with zero overlap', () => {
+    const coreEsKeys = Object.keys(CORE_ES_TRANSLATIONS).sort();
+    const coreEnKeys = Object.keys(CORE_EN_TRANSLATIONS).sort();
+    const playEsKeys = Object.keys(PLAY_ES_TRANSLATIONS).sort();
+    const playEnKeys = Object.keys(PLAY_EN_TRANSLATIONS).sort();
+
+    assert.deepEqual(coreEnKeys, coreEsKeys);
+    assert.deepEqual(playEnKeys, playEsKeys);
+    assert.equal(coreEsKeys.length, 12);
+    assert.equal(playEsKeys.length, 273);
+
+    const coreSet = new Set(coreEsKeys);
+    for (const key of playEsKeys) {
+      assert.ok(!coreSet.has(key), `Unexpected overlapping key "${key}" between i18nCore and i18nPlay`);
+    }
+
+    assert.equal(Object.keys(TRANSLATIONS.es).length, 285);
+    assert.equal(Object.keys(TRANSLATIONS.en).length, 285);
+    assert.equal(tCore('nav.play', 'es'), 'Jugar CPC 6128');
+    assert.equal(tCore('nav.play', 'en'), 'Play CPC 6128');
+    assert.deepEqual(Object.keys(CORE_TRANSLATIONS.es).sort(), coreEsKeys);
+    assert.deepEqual(Object.keys(CORE_TRANSLATIONS.en).sort(), coreEnKeys);
+  });
+
+  it('translates only chrome keys in applyChromeTranslations and leaves play-page keys untouched', () => {
+    const createEl = (dataset = {}, textContent = '') => {
+      const attrs = new Map();
+      return {
+        dataset,
+        textContent,
+        setAttribute(name, value) {
+          attrs.set(name, String(value));
+        },
+        removeAttribute(name) {
+          attrs.delete(name);
+        },
+        getAttribute(name) {
+          return attrs.has(name) ? attrs.get(name) : null;
+        },
+      };
+    };
+
+    const navPlay = createEl({ i18n: 'nav.play' }, 'Jugar CPC 6128');
+    const heroSubtitle = createEl({ i18n: 'hero.subtitle' }, 'Original ES hero');
+    const navLandmark = createEl({ i18nAria: 'nav.aria' });
+    const stageScreen = createEl({ i18nAria: 'stage.screenAria' });
+
+    const root = {
+      querySelectorAll(selector) {
+        if (selector === '[data-i18n]') return [navPlay, heroSubtitle];
+        if (selector === '[data-i18n-aria]') return [navLandmark, stageScreen];
+        return [];
+      },
+    };
+
+    applyChromeTranslations(root, 'en', 'es');
+    assert.equal(navPlay.textContent, 'Play CPC 6128');
+    assert.equal(heroSubtitle.textContent, 'Original ES hero');
+    assert.equal(navLandmark.getAttribute('aria-label'), 'Main navigation');
+    assert.equal(stageScreen.getAttribute('aria-label'), null);
+  });
+
+  it('wires BaseLayout.astro to i18nCore with skipped initial Spanish sweep and index.astro to full applyDocumentTranslations', () => {
+    const baseLayoutSource = readFileSync(
+      new URL('../src/layouts/BaseLayout.astro', import.meta.url).pathname,
+      'utf8',
+    );
+    const indexSource = readFileSync(
+      new URL('../src/pages/index.astro', import.meta.url).pathname,
+      'utf8',
+    );
+
+    assert.match(baseLayoutSource, /from '\.\.\/utils\/i18nCore'/);
+    assert.doesNotMatch(baseLayoutSource, /from '\.\.\/utils\/i18n'/);
+    assert.match(baseLayoutSource, /applyChromeTranslations\(document,\s*locale,\s*pageLang\)/);
+    assert.match(baseLayoutSource, /if\s*\(initialLocale === 'es'\)/);
+
+    assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?applyDocumentTranslations\(document,\s*currentLocale,\s*currentLocale\)/);
+    assert.match(indexSource, /if\s*\(currentLocale === 'en'\)\s*\{\s*applyDocumentTranslations\(document,\s*currentLocale,\s*currentLocale\);/);
   });
 });

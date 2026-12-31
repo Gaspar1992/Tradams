@@ -163,9 +163,10 @@ glitch_return_dir::   .db #0
 ;; TOOLS
 .globl simple_loop_inc_hl
 .globl sfx_play_id_asm
-.globl cpct_getScreenPtr_asm
+.globl fast_get_screen_ptr_asm
 .globl cpct_drawSprite_asm
-.globl cpct_drawSolidBox_asm
+.globl draw_sprite_4w_vram_asm
+.globl draw_solid_box_at_asm
 .globl zx7b_decrunch_preserve_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl collision_entities_asm
@@ -473,8 +474,7 @@ draw_door_tile:
 	inc hl 							;; Next Pointer Position  (X Value)
 	ld b , (hl)						;; C = X Value
 
-	ld de , #Screen_Start			;; Pointer to Screen
-	call cpct_getScreenPtr_asm		;; Get Screen Pointer
+	call fast_get_screen_ptr_asm	;; HL = VRAM pointer (fallback-safe)
 	ex    de, hl                    ;; DE = pointer to video memory location to draw the sprite
 
 	pop bc 							;; Recover BC Values
@@ -498,15 +498,12 @@ _closed_door_draw:
 	ld l , c						;; L = Second Part of Pointer
 
 _draw_tile:
-	pop bc 							;; Recover Size
+	pop bc 							;; Recover Size (B = height, C = width)
 	ld a  , (door_draw_idx)
 	cp #1
-	jr z  , _draw_tile_vflip
-	call cpct_drawSprite_asm		;; Draw Sprite
-ret
-_draw_tile_vflip:
-	call draw_sprite_vflip_asm
-ret
+	jp z  , draw_sprite_vflip_asm	;; UP door (8x16, V-flipped)
+	jp c  , cpct_drawSprite_asm		;; DOWN door (8x16)
+	jp draw_sprite_4w_vram_asm		;; RIGHT/LEFT doors (4x32)
 
 draw_sprite_vflip_asm:
 	push de
@@ -784,6 +781,7 @@ draw_secret_wall_crack_asm::
 	ld c  , #1
 	jp draw_door_room
 _dswc_crack:
+	push ix
 	ld a  , (secret_wall_dir)
 	add a
 	ld hl , #DOORS_POSITIONS
@@ -802,18 +800,16 @@ _dswc_stroke_loop:
 	ld a  , d
 	add 1(ix)
 	ld b  , a						;; B = base_y + dy
-	ld de , #0xC000
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	ld c  , 2(ix)					;; width
-	ld b  , 3(ix)					;; height
+	ld e  , 2(ix)					;; width
+	ld d  , 3(ix)					;; height
 	ld a  , 4(ix)					;; color byte
-	call cpct_drawSolidBox_asm
+	call draw_solid_box_at_asm
 	ld de , #5
 	add ix , de
 	pop de
 	pop bc
 	djnz _dswc_stroke_loop
+	pop ix
 ret
 
 

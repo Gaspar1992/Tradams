@@ -13,6 +13,7 @@
 
 .globl player_position
 .globl enemy_stun_timer
+.globl enemy_stun_mask
 .globl ENEMY_BIT_MASKS
 .globl get_indexed_ptr_asm
 .globl get_enemy_position
@@ -37,21 +38,78 @@ enemy_subcount::    .ds 8
 ;; Preserves: BC, IX
 ;;===============================================================================
 ai_check_stun_asm::
+	ld a  , (enemy_stun_mask)
+	or a
+	ret z
 	push bc
+	ld b  , a
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	call get_indexed_ptr_asm
+	ld a  , (hl)
+	and b
+	jr z  , _acs_ready
+	ld b  , a							;; B = slot C bitmask (set in enemy_stun_mask)
 	ld a  , c
 	ld hl , #enemy_stun_timer
 	call get_indexed_ptr_asm
 	ld a  , (hl)
 	or a
-	jr z  , _acs_ready
-	dec (hl)
+	jr z  , _acs_clear_ready
+	dec a
+	ld (hl) , a
+	jr nz , _acs_stunned
+	call _acs_clear_bit_b
+_acs_stunned:
 	pop bc
-	ld a  , #1
-	or a
+	or #1
 	ret
+_acs_clear_ready:
+	call _acs_clear_bit_b
 _acs_ready:
 	pop bc
 	xor a
+	ret
+_acs_clear_bit_b:
+	ld hl , #enemy_stun_mask
+	ld a  , (hl)
+	xor b
+	ld (hl) , a
+	ret
+
+;;===============================================================================
+;; AI_CLEAR_STUN_SLOT_ASM / AI_SET_STUN_ASM
+;; Writes enemy_stun_timer[C] = A (0 for clear entry) and updates bit C in
+;; enemy_stun_mask accordingly.
+;; Input:  C = enemy slot (0..7), A = stun duration (ai_set_stun_asm only)
+;; Output: None
+;; Preserves: BC, DE, IX, IY (clobbers AF, HL)
+;;===============================================================================
+ai_clear_stun_slot_asm::
+	xor a
+ai_set_stun_asm::
+	push af
+	ld a  , c
+	ld hl , #enemy_stun_timer
+	call get_indexed_ptr_asm
+	pop af
+	ld (hl) , a
+	or a
+	ld a  , c
+	ld hl , #ENEMY_BIT_MASKS
+	push af								;; Preserve Z flag (A == 0) across pointer add
+	call get_indexed_ptr_asm
+	pop af
+	ld a  , (hl)
+	ld hl , #enemy_stun_mask
+	jr z  , _ass_clear
+	or (hl)
+	ld (hl) , a
+	ret
+_ass_clear:
+	cpl
+	and (hl)
+	ld (hl) , a
 	ret
 
 ;;===============================================================================
