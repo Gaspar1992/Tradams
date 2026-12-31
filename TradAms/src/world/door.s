@@ -165,7 +165,7 @@ glitch_return_dir::   .db #0
 .globl sfx_play_id_asm
 .globl cpct_getScreenPtr_asm
 .globl cpct_drawSprite_asm
-.globl cpct_drawSolidBox_asm
+.globl draw_solid_box_at_asm
 .globl zx7b_decrunch_preserve_asm
 .globl cpct_getRandom_xsp40_u8_asm
 .globl collision_entities_asm
@@ -802,13 +802,10 @@ _dswc_stroke_loop:
 	ld a  , d
 	add 1(ix)
 	ld b  , a						;; B = base_y + dy
-	ld de , #0xC000
-	call cpct_getScreenPtr_asm
-	ex de , hl
-	ld c  , 2(ix)					;; width
-	ld b  , 3(ix)					;; height
+	ld e  , 2(ix)					;; width
+	ld d  , 3(ix)					;; height
 	ld a  , 4(ix)					;; color byte
-	call cpct_drawSolidBox_asm
+	call draw_solid_box_at_asm
 	ld de , #5
 	add ix , de
 	pop de

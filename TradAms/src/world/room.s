@@ -333,8 +333,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl AUX_INDEX
 .globl EXISTING_DOORS
 
-.globl cpct_drawSprite_asm
-.globl cpct_getScreenPtr_asm
+.globl draw_sprite_at_asm
 .globl draw_solid_box_at_asm
 
 .globl draw_door_room
@@ -556,18 +555,8 @@ ret
 ;; Input:  B = Y, C = X, HL = tile sprite pointer
 ;;===============================================================================
 draw_room_tile::
-
-	push hl 						;; Save Pointer to Tile
-	ld de , #Screen_Start			;; Pointer to Screen
-	call cpct_getScreenPtr_asm		;; Get Screen Pointer
-	ex    de, hl                    ;; DE = pointer to video memory location to draw the sprite
-
-
-	ld c , #Tile_Width				;; Constant Tile Width
-	ld b , #Tile_Height				;; Constant Tile Height
-	pop hl 							;; Recover Pointer to Tile
-	call cpct_drawSprite_asm		;; Draw Sprite
-ret
+	ld de , #(Tile_Height << 8) | Tile_Width	;; D = Tile_Height (16), E = Tile_Width (4)
+	jp draw_sprite_at_asm						;; Draw Sprite via shared _dsa_4 fast path
 ;;===============================================================================
 ;; FUNCTION DRAW_ROOM_ASM
 ;; Renders the room perimeter walls (full draw if room_walls_drawn == 0,

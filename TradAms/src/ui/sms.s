@@ -238,8 +238,7 @@ CharSet::
                         ;;   S    E   E   D   _   0    0    FN
     _SMS_SEED_BUF:      .db 19 , 5 , 5 , 4 , 0 , 27 , 27 , 99
 
-.globl cpct_getScreenPtr_asm
-.globl cpct_drawSprite_asm
+.globl draw_sprite_at_asm
 .globl draw_solid_box_at_asm
 .globl clear_solid_box_at_asm
 .globl fast_get_screen_ptr_asm
@@ -601,15 +600,10 @@ _dci_draw_marker:
     ld b  , #0
     ld hl , #CharSet
     add hl , bc
-    push hl                         ;; Save glyph sprite ptr
     ld c  , e                       ;; C = slot X
     ld b  , #95                     ;; B = slot Y
-    ld de , #pvideomem
-    call cpct_getScreenPtr_asm
-    ex de , hl
-    pop hl
-    ld bc , #(Chars_Height << 8) | Chars_Width
-    call cpct_drawSprite_asm
+    ld de , #(Chars_Height << 8) | Chars_Width
+    call draw_sprite_at_asm
     pop bc
     pop hl
 _dci_next_slot:
