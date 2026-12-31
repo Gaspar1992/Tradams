@@ -43,6 +43,33 @@ def test_door_sprites_zx7b_decrunch_populates_buffer(vm: TradAmsVM) -> None:
     assert any(vm.read_bytes(0xAB00, 128))
 
 
+def test_world_sprites_zx7b_decrunch_matches_original_bytes(vm: TradAmsVM) -> None:
+    """Verify init_world_sprites_asm decrunches all 1,180 B at 0xB3C0..0xB85B identically to originals."""
+    import hashlib
+
+    world_start = vm.addr("TRADAMS_TILE_1")
+    assert world_start == 0xB3C0
+    vm.write_u8(vm.addr("world_sprites_ready"), 0)
+    vm.write_bytes(world_start, b"\x00" * 1180)
+
+    vm.call("init_world_sprites_asm")
+    assert vm.read_u8(vm.addr("world_sprites_ready")) == 1
+
+    unpacked = vm.read_bytes(world_start, 1180)
+    assert (
+        hashlib.sha256(unpacked).hexdigest()
+        == "45fb295e4294a1b9bd143e6b27a7cc712f25adbd778a1111ba0582e00cd3cb02"
+    )
+
+    # Verify TRADAMS_TILE_SET pointers resolve to High-RAM TRADAMS_TILE_1..11
+    tile_set_addr = vm.addr("TRADAMS_TILE_SET")
+    for idx in range(11):
+        lo = vm.read_u8(tile_set_addr + idx * 2)
+        hi = vm.read_u8(tile_set_addr + idx * 2 + 1)
+        ptr = lo | (hi << 8)
+        assert ptr == vm.addr(f"TRADAMS_TILE_{idx + 1}") == 0xB3C0 + idx * 64
+
+
 def test_doors_blocked_while_room_combat_locked(vm: TradAmsVM) -> None:
     """Verify doors_collision_asm prevents room transitions while room_combat_locked is set."""
     vm.call("initialize_player_asm")
@@ -1276,7 +1303,7 @@ def test_blast_locked_door_range_boundaries(
     dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT (x=76, y=88)
     door_x = vm.read_u8(dp_addr)
     door_y = vm.read_u8(dp_addr + 1)
-    mine_ent = 0x9000
+    mine_ent = 0xB900
     vm.write_entity(mine_ent, x=door_x + dx, w=4, y=door_y + dy, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
 
