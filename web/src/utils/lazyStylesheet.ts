@@ -17,16 +17,20 @@ export interface LazyStylesheetDocumentLike {
 export interface LazyStylesheetOptions {
   href: string;
   dataAttr: string;
+  errorMessage?: string;
 }
 
 /**
- * Creates a deduplicated `<link rel="stylesheet">` loader with error recovery,
- * matching the pattern in `guideDrawerLazy.ts`.
+ * Creates a deduplicated `<link rel="stylesheet">` loader with error recovery
+ * shared across lazy stylesheet callers.
+ *
+ * When `errorMessage` is provided, load failures reject with `new Error(errorMessage)`;
+ * otherwise they resolve after cleanup so callers can degrade gracefully.
  */
 export function createLazyStylesheetLoader(
   options: LazyStylesheetOptions,
 ): (doc?: LazyStylesheetDocumentLike) => Promise<void> {
-  const { href, dataAttr } = options;
+  const { href, dataAttr, errorMessage } = options;
   let stylesheetPromise: Promise<void> | null = null;
 
   return function ensureStylesheet(
@@ -40,7 +44,7 @@ export function createLazyStylesheetLoader(
       stylesheetPromise = Promise.resolve();
       return stylesheetPromise;
     }
-    stylesheetPromise = new Promise<void>((resolve) => {
+    stylesheetPromise = new Promise<void>((resolve, reject) => {
       const link = doc.createElement('link');
       link.rel = 'stylesheet';
       link.href = href;
@@ -51,7 +55,11 @@ export function createLazyStylesheetLoader(
         () => {
           link.remove();
           stylesheetPromise = null;
-          resolve();
+          if (errorMessage !== undefined) {
+            reject(new Error(errorMessage));
+          } else {
+            resolve();
+          }
         },
         { once: true },
       );
