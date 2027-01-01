@@ -11,6 +11,14 @@ export function getLocalStorage(): StorageLike | null {
   }
 }
 
+export function getSessionStorage(): StorageLike | null {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 export function readStorageItem(key: string, storage?: StorageLike | null): string | null {
   if (!storage) return null;
   try {
