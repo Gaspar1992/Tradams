@@ -225,8 +225,18 @@ _cme_chk_flash:
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld  a , (hl)
-	or a
-	jp nz , _cme_clean_defer_dirty
+	and #2
+	jr z  , _cme_flash_on
+	ld  b , #0
+	ld hl , #ENEMY_BIT_MASKS
+	add hl , bc
+	ld  a , (hl)
+	cpl
+	ld hl , #enemy_dirty_mask
+	and (hl)
+	ld (hl) , a
+	jp _cme_clean_and_next
+_cme_flash_on:
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
@@ -348,10 +358,6 @@ _cme_clean_and_next:
 	pop de
 	call _cme_erase_saved_box
 	jr _next_clean_moved_e
-_cme_clean_defer_dirty:
-	pop de
-	call _cme_erase_saved_box
-	jr _cme_defer_dirty
 _cme_clean_defer_masked:
 	pop de
 	call _cme_erase_saved_box

@@ -3,62 +3,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { createLazyStylesheetLoader } from '../src/utils/lazyStylesheet.ts';
+import { createMockStylesheetDocument } from './helpers/mockStylesheetDocument.mjs';
 
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
 const virtualGamepadLazyPath = new URL('../src/utils/virtualGamepadLazy.ts', import.meta.url).pathname;
 const controlsModalStylesPath = new URL('../src/utils/controlsModalStyles.ts', import.meta.url).pathname;
 const distDirPath = new URL('../dist', import.meta.url).pathname;
-
-function createMockStylesheetDocument() {
-  const appendedLinks = [];
-
-  const doc = {
-    querySelector(selector) {
-      const match = selector.match(/^link\[([^\]]+)\]$/);
-      if (!match) return null;
-      const attr = match[1];
-      return appendedLinks.find((link) => !link.removed && link.attrs.has(attr)) ?? null;
-    },
-    createElement(tagName) {
-      assert.equal(tagName, 'link');
-      const listeners = new Map();
-      const link = {
-        rel: '',
-        href: '',
-        attrs: new Map(),
-        removed: false,
-        setAttribute(name, value) {
-          this.attrs.set(name, value);
-        },
-        addEventListener(type, listener) {
-          const list = listeners.get(type) ?? [];
-          list.push(listener);
-          listeners.set(type, list);
-        },
-        dispatch(type) {
-          const list = listeners.get(type) ?? [];
-          listeners.set(type, []);
-          for (const listener of list) {
-            listener();
-          }
-        },
-        remove() {
-          this.removed = true;
-        },
-      };
-      return link;
-    },
-    head: {
-      appendChild(node) {
-        appendedLinks.push(node);
-        return node;
-      },
-    },
-  };
-
-  return { doc, appendedLinks };
-}
 
 describe('createLazyStylesheetLoader', () => {
   it('injects a single <link rel="stylesheet">, deduplicates concurrent loads, and caches success', async () => {
@@ -119,6 +70,32 @@ describe('createLazyStylesheetLoader', () => {
     await retryAttempt;
     assert.equal(appendedLinks[1].removed, false);
   });
+
+  it('rejects with configured errorMessage on error, removes failed <link>, and allows retry', async () => {
+    const { doc, appendedLinks } = createMockStylesheetDocument();
+    const ensureStyles = createLazyStylesheetLoader({
+      href: '/Tradams/_astro/guideDrawer.hash.css',
+      dataAttr: 'data-guide-drawer-styles',
+      errorMessage: 'Failed to load GuideDrawer stylesheet',
+    });
+
+    const firstAttempt = ensureStyles(doc);
+    assert.equal(appendedLinks.length, 1);
+    appendedLinks[0].dispatch('error');
+    await assert.rejects(firstAttempt, /Failed to load GuideDrawer stylesheet/);
+
+    assert.equal(appendedLinks[0].removed, true, 'Expected failed <link> to be removed');
+    assert.equal(doc.querySelector('link[data-guide-drawer-styles]'), null);
+
+    const retryAttempt = ensureStyles(doc);
+    assert.equal(appendedLinks.length, 2, 'Expected retry after rejection to inject a fresh <link>');
+    appendedLinks[1].dispatch('load');
+    await retryAttempt;
+    assert.equal(appendedLinks[1].removed, false);
+
+    await ensureStyles(doc);
+    assert.equal(appendedLinks.length, 2, 'Expected cached promise after retry not to inject duplicate <link>');
+  });
 });
 
 describe('Lazy-loading contracts for virtual gamepad, screenshot capture, and controls modal', () => {
@@ -167,6 +144,46 @@ describe('Lazy-loading contracts for virtual gamepad, screenshot capture, and co
       modalStylesSource,
       /\.\.\/styles\/controlsModal\.css\?url/,
       'Expected controlsModalStyles.ts to import controlsModal.css?url',
+    );
+  });
+
+  it('aligns virtual gamepad pre-mount check and lazy controller on getSessionStorage and guards toggleVirtualGamepadLazy', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(
+      indexSource,
+      /import\s*\{[^}]*\bgetSessionStorage\b[^}]*\}\s*from\s*'\.\.\/utils\/storage'/,
+      'Expected index.astro to import getSessionStorage from ../utils/storage',
+    );
+    assert.match(
+      indexSource,
+      /const\s+touchPreferenceStorage\s*=\s*getSessionStorage\(\)/,
+      'Expected index.astro to resolve shared touchPreferenceStorage via getSessionStorage()',
+    );
+    assert.match(
+      indexSource,
+      /loadAndCreateVirtualGamepadController\(\{[\s\S]*?\bstorage:\s*touchPreferenceStorage\b/,
+      'Expected ensureVirtualGamepadMounted to pass touchPreferenceStorage to loadAndCreateVirtualGamepadController',
+    );
+    assert.match(
+      indexSource,
+      /readTouchPreference\(touchPreferenceStorage\)/,
+      'Expected pre-mount check in index.astro to read touch preference from touchPreferenceStorage',
+    );
+    assert.doesNotMatch(
+      indexSource,
+      /readTouchPreference\(getLocalStorage\(\)\)/,
+      'Expected index.astro not to read touch preference from getLocalStorage()',
+    );
+    assert.match(
+      indexSource,
+      /async\s+function\s+toggleVirtualGamepadLazy\(\)\s*\{[\s\S]*?if\s*\(controller\s*&&\s*!controller\.isVisible\(\)\)\s*\{\s*controller\.setVisible\(true,\s*\{\s*persist:\s*true,\s*announceChange:\s*true\s*\}\);\s*\}/,
+      'Expected toggleVirtualGamepadLazy to only show controller when !controller.isVisible()',
+    );
+    assert.doesNotMatch(
+      indexSource,
+      /async\s+function\s+toggleVirtualGamepadLazy\(\)\s*\{[\s\S]*?controller\?\.toggle\(\)/,
+      'Expected toggleVirtualGamepadLazy not to call controller?.toggle() unconditionally',
     );
   });
 

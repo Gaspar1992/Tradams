@@ -54,6 +54,7 @@ _aabb_y2: .db #0
 
 .globl enemy_hit_flash
 .globl mark_enemy_c_timers_asm
+.globl mark_enemy_c_dirty_asm
 .globl ai_set_stun_asm
 .globl enemy_ai_timer
 .globl enemy_spawn_grace
@@ -816,7 +817,10 @@ _aed_hp_ok:
 	ld a  , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
+	ld a  , (hl)
 	ld (hl) , #10
+	and #2
+	call z , mark_enemy_c_dirty_asm
 	jp mark_enemy_c_timers_asm
 
 ;;===============================================================================

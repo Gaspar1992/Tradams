@@ -95,7 +95,7 @@ LEVEL_ROOMS::   .db NUMBER_PUZZLE_ROOM , NUMBER_TEMPLE_ROOM , NUMBER_SURVIVE_ROO
 .globl cpct_getRandom_lcg_u8_asm
 .globl cpct_setSeed_lcg_u8_asm
 ;; TOOLS
-.globl simple_loop_inc_hl
+.globl get_indexed_ptr_asm
 .globl get_level_tier_asm
 ;; ROOMS
 .globl reset_generated_rooms_asm
@@ -177,7 +177,7 @@ init_number_of_rooms:
 _inr_idx_ok:
     ld b  , a                       ;; B = clamped tier index (0..3)
     ld hl , #TIER_ROOM_COUNTS
-    call simple_loop_inc_hl
+    call get_indexed_ptr_asm
     ld a  , (hl)
     ld (NUMBER_OF_ROOMS) , a
     ld a  , b
@@ -185,7 +185,7 @@ _inr_idx_ok:
     add a
     add a                           ;; A = idx * 8 (0, 8, 16, 24)
     ld hl , #TIER_ROOMS_L1_2
-    call simple_loop_inc_hl
+    call get_indexed_ptr_asm
     ld de , #LEVEL_ROOMS
     ld bc , #NUMBER_OF_TYPE_ROOMS
     ldir
@@ -228,7 +228,7 @@ select_initial_position_and_include_initial_room::
     ld hl , #INDEX                  ;; HL = Pointer to Index
     ld (hl) , a                     ;; (HL)Index = Random Number(A) and Level Mask(A)
     ld hl   , #LEVEL_MATRIX         ;; HL = Pointer to Level Matrix
-    call simple_loop_inc_hl         ;; GOTO SPECIF MATRIX POS
+    call get_indexed_ptr_asm         ;; GOTO SPECIF MATRIX POS
     ;; Return parameters:  HL => Specific position into Array
     ld (hl) , #INITIAL_ROOM_ID      ;; (HL) Matrix Pos = Initial Room ID
 ret
@@ -300,7 +300,7 @@ _empty_matrix_position:
     push hl                             ;; Save HL Values
     ld hl , #LEVEL_MATRIX               ;; HL = Pointer to Level Matrix
     ld c , a                            ;; C = A
-    call simple_loop_inc_hl             ;; Loop - Matrix Pos
+    call get_indexed_ptr_asm             ;; Loop - Matrix Pos
     ld a , (hl)                         ;; A = Level Matrix Pos Value
     or a                                ;; Active Flags
     ld a , c                            ;; A = C
@@ -353,7 +353,7 @@ add_connector_rooms::
     ld b  , a                                       ;; B = A
     ld hl , #ROOM_HOLES                             ;; HL = Pointer to Room Holes
     push bc                                         ;; Save Iterator(B)
-    call simple_loop_inc_hl                         ;; HL LOOP
+    call get_indexed_ptr_asm                         ;; HL LOOP
     pop  bc                                         ;; Recover Iterator(B)
     ld c  , #PPOSITIONS                             ;; C = remaining probes (4)
 _loop_add_connector_rooms:          
@@ -386,7 +386,7 @@ add_connector_room_to_room_hole:
     add c                           ;; A = Room Hole Value - First Room ID
     ld (hl) , #CONNECTOR_ROOM_ID    ;; (HL)Room Hole Value = Connector Room ID
     ld hl , #LEVEL_ROOMS            ;; DE = Pointer to Level Rooms
-    call simple_loop_inc_hl         ;; HL LOOP
+    call get_indexed_ptr_asm         ;; HL LOOP
     inc (hl)                        ;; Increment Level Room Value
     ld hl , #NUMBER_OF_ROOMS        ;; HL = Pointer to Number of Room
     inc (hl)                        ;; Increment Number of Room Value
@@ -410,7 +410,7 @@ _loop_rooms_into_matrix:
     push hl                                 ;; Save Index Hole Pointer
     ld hl , #LEVEL_MATRIX                   ;; HL = Level Matrix Pointer
     push bc                                 ;; Save Iterator(B)
-    call simple_loop_inc_hl                 ;; HL LOOP
+    call get_indexed_ptr_asm                 ;; HL LOOP
     pop  bc                                 ;; Recover Iterator(B)
     ld  a , (de)                            ;; A = Room Hole Value
     ld (hl) , a                             ;; (HL)Level Matrix Value = Room Hole Value(A)
@@ -469,7 +469,7 @@ get_level_room::
     ld  b , a                       ;; B = Random Number(A) and Sec Room Filter(A)
     ld hl , #LEVEL_ROOMS            ;; HL = Pointer to Level Rooms
     push bc                         ;; BC = Save Iterator
-    call simple_loop_inc_hl         ;; HL LOOP
+    call get_indexed_ptr_asm         ;; HL LOOP
     pop  bc                         ;; BC = Iterator
 _loop_get_level_room:
     ld a , (hl)                     ;; A = Level Room Value(HL)
@@ -503,7 +503,7 @@ generate_actual_level_rooms:
     ld hl , #AUX_INDEX              ;; HL = AUX Index Pointer
     ld (hl) , a                     ;; HL Value = Index Value(A)
     ld hl , #LEVEL_MATRIX           ;; HL = Pointer to Level Matrix
-    call simple_loop_inc_hl         ;; HL LOOP
+    call get_indexed_ptr_asm         ;; HL LOOP
     ld b  , (hl)                    ;;  B = Room Value(HL)
     ld a , (de)                     ;;  A = Last Index Value
     ld de , #INDEX_HOLES            ;; DE = Pointer to Index Hole

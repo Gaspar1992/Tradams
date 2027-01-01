@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { z } from 'astro/zod';
 
 import { DOCUMENT_LANG, getTitleLangAttr } from '../src/utils/releaseLang.ts';
+import { syncLangPartAttributes } from '../src/utils/i18nCore.ts';
 
 const RELEASES_DIR = new URL('../src/content/releases', import.meta.url).pathname;
 const RELEASE_TEMPLATES = [
@@ -124,5 +125,46 @@ describe('release templates lang attribute guard', () => {
         `Expected ${relPath} to call getTitleLangAttr()`,
       );
     }
+  });
+
+  it('wires data-i18n-lang-part on index.astro latest release title so syncLangPartAttributes toggles lang="es" in EN mode', () => {
+    const indexPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
+    const indexSource = readFileSync(indexPath, 'utf8');
+
+    assert.match(
+      indexSource,
+      /import\s*\{\s*DOCUMENT_LANG,\s*getTitleLangAttr\s*\}\s*from\s*'\.\.\/utils\/releaseLang'/,
+      'Expected index.astro to import DOCUMENT_LANG alongside getTitleLangAttr',
+    );
+    assert.match(
+      indexSource,
+      /<span\s+lang=\{getTitleLangAttr\(latest\.data\.titleLang\)\}\s+data-i18n-lang-part=\{latest\.data\.titleLang\s*\?\?\s*DOCUMENT_LANG\}>\{latest\.data\.title\}<\/span>/,
+      'Expected latest release title span in index.astro to include data-i18n-lang-part with DOCUMENT_LANG fallback',
+    );
+
+    const attrs = new Map();
+    const titleSpan = {
+      dataset: { i18nLangPart: DOCUMENT_LANG },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+    };
+    const root = {
+      querySelectorAll(selector) {
+        return selector === '[data-i18n-lang-part]' ? [titleSpan] : [];
+      },
+    };
+
+    syncLangPartAttributes(root, 'en');
+    assert.equal(titleSpan.getAttribute('lang'), 'es');
+
+    syncLangPartAttributes(root, 'es');
+    assert.equal(titleSpan.getAttribute('lang'), null);
   });
 });

@@ -715,7 +715,7 @@ def test_check_spike_collision_early_exit_and_preserves_registers(vm: TradAmsVM)
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_special_room_asm")
 
-    ent = 0xB900
+    ent = 0x9600
     vm.write_entity(ent, x=28, w=4, y=84, h=16)
 
     # Empty spike room -> fast early exit (< 50T), A == 0 (Z), preserves BC/DE/HL/IX/IY

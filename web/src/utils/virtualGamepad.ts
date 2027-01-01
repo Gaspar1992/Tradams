@@ -3,6 +3,7 @@ import {
   createSyntheticKeyboardEvent as createSharedSyntheticKeyboardEvent,
   type CpcKeyId,
 } from './cpcKeyboard.ts';
+import { getSessionStorage } from './storage.ts';
 import {
   detectTouchDevice,
   readTouchPreference,
@@ -354,7 +355,7 @@ export function createVirtualGamepadController(
     },
     win = window,
     doc = document,
-    storage = typeof window !== 'undefined' ? window.sessionStorage : null,
+    storage = getSessionStorage(),
     EventCtor = KeyboardEvent,
     clickReleaseDelayMs = DEFAULT_CLICK_RELEASE_DELAY_MS,
   } = options;
