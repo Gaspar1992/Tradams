@@ -1270,6 +1270,183 @@ def test_perf_redraw_room_floor_art_8_enemies_single_bit_budget(vm: TradAmsVM) -
     assert t_mark < 1_649, f"8-enemy 1-bit mark_enemies_dirty_for_floor_mask_asm cost {t_mark}T (need >= 4,000T drop from 5,649T)"
 
 
+def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM) -> None:
+    """Verify bit-identical VRAM and zero ghost trails for strip-erase and full-box fallback paths."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
+
+    def _assert_vram_matches_single_sprite(
+        x: int, y: int, w: int, h: int, spr_addr: int, label: str
+    ) -> None:
+        expected_spr = vm.read_bytes(spr_addr, w * h)
+        for row in range(h):
+            actual_row = vm.read_bytes(vm.cpc_vram_addr(x, y + row), w)
+            exp_row = expected_spr[row * w : (row + 1) * w]
+            assert actual_row == exp_row, f"{label}: VRAM mismatch on row {row}"
+        vm.erase_box_vram(x, y, w, h)
+        assert vm.find_leftover_playfield_pixels() == [], f"{label}: leftover ghost pixels"
+
+    # 1. Horizontal (dx = +-1, +-2) and vertical (dy = +-1, +-2, +-4) on 4x16 Robot
+    robot_spr = vm.addr("Tradams_Robot_0")
+    for dx, dy in (
+        (1, 0), (-1, 0), (2, 0), (-2, 0),
+        (0, 1), (0, -1), (0, 2), (0, -2), (0, 4), (0, -4),
+    ):
+        vm.call("reset_enemies_room_asm")
+        vm.clear_playfield_vram()
+        vm.write_bytes(
+            vm.addr("all_defined_enemies"),
+            [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0],
+        )
+        vm.call("get_enemy_position", bc=0)
+        epos = vm.cpu.hl
+        lx, ly = 20, 64
+        vm.write_entity(epos, x=lx, w=4, y=ly, h=16, lx=lx, ly=ly)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+        vm.write_u8(vm.addr("dirty_groups"), 0x04)
+        vm.call("rebuild_active_enemies_asm")
+        vm.call("draw_all_enemies_asm")
+
+        nx, ny = lx + dx, ly + dy
+        vm.write_entity(epos, x=nx, w=4, y=ny, h=16, lx=lx, ly=ly)
+        vm.call("clean_moved_enemies_asm")
+        assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x00
+        _assert_vram_matches_single_sprite(nx, ny, 4, 16, robot_spr, f"Robot dx={dx},dy={dy}")
+
+    # 2. Stationary sprite swap via enemy_clean_mask (dx == 0, dy == 0)
+    robot_spr1 = vm.addr("Tradams_Robot_1")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0],
+    )
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=20, w=4, y=64, h=16, lx=20, ly=64)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("draw_all_enemies_asm")
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, (robot_spr1 >> 8) & 0xFF, robot_spr1 & 0xFF, 1, 0],
+    )
+    vm.write_u8(vm.addr("enemy_clean_mask"), 0x01)
+    vm.call("clean_moved_enemies_asm")
+    _assert_vram_matches_single_sprite(20, 64, 4, 16, robot_spr1, "Stationary sprite swap")
+
+    # 3. Overlord 12x48 horizontal moves (dx = +-1, +-2)
+    for dx in (1, -1, 2, -2):
+        vm.call("set_overlord_boss_asm")
+        vm.clear_playfield_vram()
+        row0 = vm.read_bytes(vm.addr("all_defined_enemies"), 5)
+        ovl_spr = (row0[1] << 8) | row0[2]
+        vm.call("get_enemy_position", bc=0)
+        epos = vm.cpu.hl
+        lx, ly = 24, 76
+        vm.write_entity(epos, x=lx, w=12, y=ly, h=48, lx=lx, ly=ly)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+        vm.write_u8(vm.addr("dirty_groups"), 0x04)
+        vm.call("draw_all_enemies_asm")
+
+        nx = lx + dx
+        vm.write_entity(epos, x=nx, w=12, y=ly, h=48, lx=lx, ly=ly)
+        vm.call("clean_moved_enemies_asm")
+        assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+        _assert_vram_matches_single_sprite(nx, ly, 12, 48, ovl_spr, f"Overlord dx={dx}")
+
+    # 4. Diagonal moves: Hopper (3x12) and Jumper (12x48) fall back to full-box erase
+    hopper_spr = vm.addr("Tradams_Hopper_0")
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, (hopper_spr >> 8) & 0xFF, hopper_spr & 0xFF, 10, 0],
+    )
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=20, w=3, y=64, h=12, lx=20, ly=64)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("draw_all_enemies_asm")
+    vm.write_entity(epos, x=21, w=3, y=66, h=12, lx=20, ly=64)
+    vm.call("clean_moved_enemies_asm")
+    _assert_vram_matches_single_sprite(21, 66, 3, 12, hopper_spr, "Hopper diagonal")
+
+    vm.call("set_jumper_boss_asm")
+    vm.clear_playfield_vram()
+    row0 = vm.read_bytes(vm.addr("all_defined_enemies"), 5)
+    jmp_spr = (row0[1] << 8) | row0[2]
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=20, w=12, y=64, h=48, lx=20, ly=64)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+    vm.write_entity(epos, x=22, w=12, y=68, h=48, lx=20, ly=64)
+    vm.call("clean_moved_enemies_asm")
+    _assert_vram_matches_single_sprite(22, 68, 12, 48, jmp_spr, "Jumper diagonal")
+
+    # 5. Disjoint teleport move: Burrower (12x48) falls back to full-box erase
+    vm.call("set_burrower_boss_asm")
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("burrower_hidden"), 0)
+    row0 = vm.read_bytes(vm.addr("all_defined_enemies"), 5)
+    bur_spr = (row0[1] << 8) | row0[2]
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=14, w=12, y=64, h=48, lx=14, ly=64)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+    vm.write_entity(epos, x=50, w=12, y=64, h=48, lx=14, ly=64)
+    vm.call("clean_moved_enemies_asm")
+    _assert_vram_matches_single_sprite(50, 64, 12, 48, bur_spr, "Burrower disjoint teleport")
+
+    # 6. Hidden move (burrower_hidden = 1): full old box erased, nothing drawn
+    vm.call("set_burrower_boss_asm")
+    vm.clear_playfield_vram()
+    vm.write_u8(vm.addr("burrower_hidden"), 0)
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=14, w=12, y=64, h=48, lx=14, ly=64)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("draw_all_enemies_asm")
+    vm.write_u8(vm.addr("burrower_hidden"), 1)
+    vm.write_entity(epos, x=15, w=12, y=64, h=48, lx=14, ly=64)
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x00
+    assert vm.find_leftover_playfield_pixels() == [], "Hidden Burrower left ghost pixels"
+
+    # 7. Hit-flash move (flash-off, bit 1 set): full old box erased once without deferring dirty
+    vm.call("reset_enemies_room_asm")
+    vm.clear_playfield_vram()
+    vm.write_bytes(
+        vm.addr("all_defined_enemies"),
+        [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0],
+    )
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=20, w=4, y=64, h=16, lx=20, ly=64)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("draw_all_enemies_asm")
+    vm.write_u8(vm.addr("enemy_hit_flash"), 3)
+    vm.write_entity(epos, x=21, w=4, y=64, h=16, lx=20, ly=64)
+    vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x00
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+    assert vm.find_leftover_playfield_pixels() == [], "Hit-flash enemy left un-erased pixels"
+
+
+
 
 
 
