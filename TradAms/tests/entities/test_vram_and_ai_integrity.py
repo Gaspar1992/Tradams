@@ -1424,7 +1424,7 @@ def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM)
     assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x00
     assert vm.find_leftover_playfield_pixels() == [], "Hidden Burrower left ghost pixels"
 
-    # 7. Hit-flash move (enemy_hit_flash != 0): full old box erased and deferred dirty
+    # 7. Hit-flash move (flash-off, bit 1 set): full old box erased once without deferring dirty
     vm.call("reset_enemies_room_asm")
     vm.clear_playfield_vram()
     vm.write_bytes(
@@ -1442,7 +1442,7 @@ def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM)
     vm.write_entity(epos, x=21, w=4, y=64, h=16, lx=20, ly=64)
     vm.call("clean_moved_enemies_asm")
     assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x00
-    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
     assert vm.find_leftover_playfield_pixels() == [], "Hit-flash enemy left un-erased pixels"
 
 

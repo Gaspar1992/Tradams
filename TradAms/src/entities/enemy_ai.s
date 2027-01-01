@@ -271,7 +271,8 @@ _eu_tick_slot_timers:
 	ld (hl) , a
 	or b
 	ld b  , a
-	call mark_enemy_c_dirty_asm
+	bit 0 , a
+	call nz , mark_enemy_c_dirty_asm
 _no_flash_dec:
 	ld a  , c
 	ld hl , #enemy_spawn_grace
