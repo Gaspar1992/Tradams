@@ -1057,7 +1057,7 @@ def test_perf_enemies_update_lookup_budget_and_semantics(vm: TradAmsVM) -> None:
     vm.call("enemies_update_asm")
     assert vm.read_u8(flash_addr + 1) == 0
     assert vm.read_u8(grace_addr + 1) == 1
-    assert (vm.read_u8(dirty_addr) & (1 << 1)) != 0, "Final flash tick to 0 must still mark slot dirty"
+    assert (vm.read_u8(dirty_addr) & (1 << 1)) == 0, "Final flash tick 1->0 keeps bit 1 clear and must not dirty slot"
     assert vm.read_u8(mask_addr) == (1 << 1), "Timer mask bit must stay set while spawn_grace > 0"
 
     vm.write_u8(dirty_addr, 0)
@@ -1194,6 +1194,142 @@ def test_perf_stun_mask_dir_lut_and_miner_checks(vm: TradAmsVM) -> None:
     t_miner = vm.call("miner_state_machine", ix=def0, bc=0)
     print(f"\n[PERF] stun_fast={t_stun_fast}T | dir_lut={t_dir}T | miner_tick={t_miner}T")
     assert t_miner < 1_500, f"miner_state_machine active tick took {t_miner}T (expected <1,500T)"
+
+
+def test_hit_flash_bit1_dirty_transitions_10_to_0(vm: TradAmsVM) -> None:
+    """Verify _eu_tick_slot_timers marks dirty only on bit-1 transitions across 10->0."""
+    init_playfield(vm, level=1, room_type=1)
+    vm.call("reset_enemies_room_asm")
+    base = vm.addr("all_defined_enemies")
+    # Use ENEMY_SNAKE_BODY (type 6, AI = ret) so only _eu_tick_slot_timers touches dirty state
+    vm.write_bytes(base + 2 * 5, [1, 0, 0, 6, 0])
+    vm.call("get_enemy_skills", bc=2)
+    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+
+    flash_addr = vm.addr("enemy_hit_flash")
+    dirty_addr = vm.addr("enemy_dirty_mask")
+    timers_addr = vm.addr("enemy_timers_mask")
+    dirty_groups_addr = vm.addr("dirty_groups")
+
+    vm.write_u8(flash_addr + 2, 10)
+    vm.call("rebuild_active_enemies_asm")
+    assert vm.read_u8(timers_addr) == (1 << 2)
+
+    for expected_new in range(9, -1, -1):
+        vm.write_u8(dirty_addr, 0)
+        vm.write_u8(dirty_groups_addr, 0)
+        vm.call("enemies_update_asm")
+        assert vm.read_u8(flash_addr + 2) == expected_new
+        expected_dirty = (1 << 2) if (expected_new & 1) else 0
+        assert (vm.read_u8(dirty_addr) & (1 << 2)) == expected_dirty, (
+            f"Transition {expected_new + 1}->{expected_new}: expected dirty={expected_dirty:#x}, "
+            f"got {vm.read_u8(dirty_addr):#x}"
+        )
+        expected_timers = (1 << 2) if expected_new > 0 else 0
+        assert vm.read_u8(timers_addr) == expected_timers
+
+
+def test_hit_flash_moving_enemy_single_erase_and_fast_draw(vm: TradAmsVM) -> None:
+    """Verify moving flash-off enemy erases once (no second erase in draw_all_enemies_asm) and flash-on fast-draws."""
+    init_playfield(vm, level=1, room_type=1)
+    _spawn_typed_enemies(vm, [(1, "Tradams_Robot_0", 4, 16)])
+
+    flash_addr = vm.addr("enemy_hit_flash")
+    dirty_addr = vm.addr("enemy_dirty_mask")
+    drawn_addr = vm.addr("enemy_drawn_mask")
+    dirty_groups_addr = vm.addr("dirty_groups")
+    draw_count_addr = vm.addr("_dae_draw_count")
+
+    # 1. Moving enemy on flash-off tick (bit 1 set, e.g. 10) with dirty bit pre-set from timer/damage
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=24, w=4, y=72, h=16, lx=20, ly=72)
+    vm.write_u8(flash_addr + 0, 10)
+    vm.write_u8(dirty_addr, 1)
+    vm.write_u8(dirty_groups_addr, 0x04)
+
+    t_clean_off = vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(dirty_addr) == 0, "clean_moved_enemies_asm must clear dirty bit on flash-off tick"
+    assert vm.read_u8(drawn_addr) == 0, "Flash-off enemy must not be marked drawn"
+
+    t_draw_off = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(draw_count_addr) == 0, "draw_all_enemies_asm must skip already-erased moving flash-off enemy"
+    assert t_draw_off < 200, (
+        f"draw_all_enemies_asm took {t_draw_off}T (expected <200T; second erase costs >2,200T)"
+    )
+
+    # 2. Moving enemy on flash-on tick (bit 1 clear, e.g. 9) takes immediate _cme_fast_draw path
+    vm.write_entity(epos, x=28, w=4, y=72, h=16, lx=24, ly=72)
+    vm.write_u8(flash_addr + 0, 9)
+    vm.write_u8(dirty_addr, 1)
+    vm.write_u8(dirty_groups_addr, 0x04)
+
+    t_clean_on = vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(dirty_addr) == 0, "Fast-drawn moving flash-on enemy must clear its dirty bit"
+    assert vm.read_u8(drawn_addr) == 1, "Fast-drawn moving flash-on enemy must set enemy_drawn_mask"
+
+    t_draw_on = vm.call("draw_all_enemies_asm")
+    assert vm.read_u8(draw_count_addr) == 0, "Fast-drawn moving flash-on enemy needs no deferred draw"
+    assert t_draw_on < 200
+    print(
+        f"\n[PERF] moving flash-off: clean={t_clean_off}T draw={t_draw_off}T | "
+        f"moving flash-on: clean={t_clean_on}T draw={t_draw_on}T"
+    )
+
+
+def test_hit_flash_piercing_shot_stationary_enemy_initial_dirty(vm: TradAmsVM) -> None:
+    """Verify piercing-shot hit on a stationary enemy marks dirty on initial flash-off and skips redundant dirty when already flash-off."""
+    init_playfield(vm, level=1, room_type=1)
+    _spawn_typed_enemies(vm, [(1, "Tradams_Robot_0", 4, 16)])
+
+    flash_addr = vm.addr("enemy_hit_flash")
+    dirty_addr = vm.addr("enemy_dirty_mask")
+    dirty_groups_addr = vm.addr("dirty_groups")
+    timers_addr = vm.addr("enemy_timers_mask")
+
+    # Draw stationary enemy into VRAM first so we can verify initial flash-off erases it
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=20, w=4, y=72, h=16, lx=20, ly=72)
+    vm.write_u8(flash_addr + 0, 0)
+    vm.write_u8(dirty_addr, 1)
+    vm.write_u8(dirty_groups_addr, 0x04)
+    vm.call("draw_all_enemies_asm")
+
+    # Set up a piercing shot overlapping the stationary enemy
+    vm.write_u8(vm.addr("player_shot_flags"), 0x01)  # SHOT_PIERCE
+    vm.write_u8(vm.addr("attack_pierce_cd"), 0)
+    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 2])  # active=1, life=10, dmg=2
+    vm.call("get_attack_position", bc=0)
+    vm.write_entity(vm.cpu.hl, x=20, w=2, y=74, h=4, lx=20, ly=74)
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(dirty_addr, 0)
+    vm.write_u8(dirty_groups_addr, 0)
+    vm.write_u8(timers_addr, 0)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    assert vm.read_u8(flash_addr + 0) == 10
+    assert (vm.read_u8(dirty_addr) & 1) != 0, "Initial flash-off on piercing hit must mark stationary enemy dirty"
+    assert (vm.read_u8(dirty_groups_addr) & 0x04) != 0
+    assert (vm.read_u8(timers_addr) & 1) != 0
+
+    # Drawing this frame erases the stationary enemy cleanly
+    vm.call("draw_all_enemies_asm")
+    for y in range(72, 88):
+        assert vm.read_bytes(vm.cpc_vram_addr(20, y), 4) == b"\x00\x00\x00\x00"
+
+    # Re-hitting while already flash-off (bit 1 set, e.g. 6) resets flash to 10 without marking dirty again
+    vm.write_u8(flash_addr + 0, 6)
+    vm.write_u8(vm.addr("attack_pierce_cd"), 0)
+    vm.write_u8(dirty_addr, 0)
+    vm.write_u8(dirty_groups_addr, 0)
+
+    vm.call("enemies_bullet_collision_asm")
+
+    assert vm.read_u8(flash_addr + 0) == 10
+    assert (vm.read_u8(dirty_addr) & 1) == 0, "Re-hitting an already flash-off enemy must not mark dirty"
+
 
 
 
