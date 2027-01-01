@@ -200,7 +200,7 @@ jobs:
       - name: Install pytest
         run: python3 -m pip install pytest
 
-      - name: Run wave dispatch planner unit tests
+      - name: Run workflow guardrail and governance script tests
         run: pytest -v tests/scripts/
 
       - name: Validate hotspot surfaces manifest

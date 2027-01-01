@@ -8,7 +8,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 DRIFT_SCRIPT = REPO_ROOT / "scripts" / "check-ci-gate-drift.sh"
 SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync-protect-master-ruleset.sh"
 
