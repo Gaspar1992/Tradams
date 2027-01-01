@@ -67,7 +67,6 @@ MOLE_HEIGHT = #12
 .globl all_enemy_position
 .globl all_enemy_skills
 .globl enemy_skills
-.globl simple_loop_inc_hl
 .globl clean_last_position_entity
 .globl collision_entities_asm
 .globl number_of_skill_parameters
@@ -331,7 +330,7 @@ _loop_enemies_room:
 	push af
 	ld a , c
 	ld hl , #enemy_attack_timer
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	pop af
 	ld (hl) , a
 	pop bc
@@ -386,7 +385,7 @@ _ser_var_chk:
 _no_breach_buff:
 	pop hl 								;; Recover HL Values ----------------(5)
 	ld a,  #defined_enemy_params		;; A = Defined Enemy Params
-	call simple_loop_inc_hl	
+	call get_indexed_ptr_asm	
 	pop bc 								;; Recover BC Values ----------------(4)
 	inc c								;; Increment Array Pos
 	dec b
@@ -565,7 +564,7 @@ _spawn_ovl_diff:
 _spawn_ovl_next:
 	pop hl
 	ld a  , #defined_enemy_params
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	pop bc
 	inc c
 	djnz _loop_spawn_ovl
@@ -772,7 +771,7 @@ _loop_reset_enemies:
 _next_reset_enemies_iteration:
 	ld a , #defined_enemy_params		;; Defined enemy params
 	pop  hl 							;; Recover HL Values ------------------(2)
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	pop bc 								;; Recover BC Values ------------------(1)
 	inc c 								;; Incremente Array Position
 	djnz _loop_reset_enemies

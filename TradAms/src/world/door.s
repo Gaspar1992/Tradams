@@ -161,7 +161,6 @@ glitch_return_dir::   .db #0
 
 
 ;; TOOLS
-.globl simple_loop_inc_hl
 .globl sfx_play_id_asm
 .globl fast_get_screen_ptr_asm
 .globl cpct_drawSprite_asm
@@ -305,7 +304,7 @@ _pc_normal:
 	ld a , b 						;; A = B
 	dec a 
 	push bc 						;; Save BC
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	pop bc 							;; Recover BC
 	ld a, (hl)						;; A = Connect Comp.. Value
 	ld (ix) , a 					;; Update Change Room
@@ -364,7 +363,7 @@ _cdc_unlock:
 	push bc 								;; Save BC Values
 	dec b 									;; Decrement B to Adapt
 	ld a , b 								;; A = B
-	call simple_loop_inc_hl					;; Simple HL Loop
+	call get_indexed_ptr_asm					;; Simple HL Loop
 	ld a , 1(ix)							;; A = Connection Value
 	add (hl)								;; A = A + Door Open Value
 	ld 1(ix) , a 							;; IX = New Connection Value
@@ -409,13 +408,13 @@ draw_door_room::
     ld hl , #DOORS_WIDTH    ;; HL = Pointer to Doors Width
     ld  a , b               ;; A  = Number of Door
     push bc                 ;; Save BC Values
-    call simple_loop_inc_hl ;; HL LOOP
+    call get_indexed_ptr_asm ;; HL LOOP
     ld e , (hl)             ;; E  = Width Value(HL)
     pop  bc                 ;; Recover BC Values
     push bc                 ;; Save BC Values 
     ld  a , b               ;; A  = Number of Door
     ld hl , #DOORS_HEIGHT   ;; HL = Pointer to Doors Height
-    call simple_loop_inc_hl ;; HL LOOP
+    call get_indexed_ptr_asm ;; HL LOOP
     ld d , (hl)             ;; D  = height Value(HL)
     pop  bc                 ;; Recover BC Values
     push bc                 ;; Save BC Values 
@@ -467,7 +466,7 @@ draw_door_tile:
 	ld a , b 						;; A = Number of Door(B)
 	add b 							;; A = Number of Door(B)*2
 	ld hl , #DOORS_POSITIONS		;; HL = Doors Positions
-	call simple_loop_inc_hl 		;; HL LOOP
+	call get_indexed_ptr_asm 		;; HL LOOP
 	;; GET POSITION YX INTO HL
 
 	ld c , (hl)						;; B = Y Value (HL)
@@ -489,7 +488,7 @@ _opened_door_draw:
 	ld a , b 						;; A = Tile Door Open(B)
 	add b 							;; A = Tile Door Open(A)*2
 
-	call simple_loop_inc_hl		
+	call get_indexed_ptr_asm		
 _closed_door_draw:		
 	ld c , (hl)						;; GET FIRST PART VALUE
 	inc hl 							;; GET NEXT PART VALUE

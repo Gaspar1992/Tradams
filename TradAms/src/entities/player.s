@@ -130,7 +130,7 @@ SHOT_BOUNCE    = #0x04
 ;; TOOLS
 .globl move_entity_asm
 .globl check_sprite_draw
-.globl simple_loop_inc_hl
+.globl get_indexed_ptr_asm
 .globl clean_last_position_entity
 .globl draw_sprite_at_asm
 .globl draw_sprite_masked_at_asm
@@ -236,11 +236,11 @@ ret
 player_add_skills_values_asm::
 	ld d  , a 							;; D = skill index
 	ld hl , #player_limit_skills
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld b  , (hl)						;; B = max skill limit
 	ld a  , d
 	ld hl , #player_skills
-	call simple_loop_inc_hl				;; HL = &player_skills[D]
+	call get_indexed_ptr_asm				;; HL = &player_skills[D]
 	ld a  , d
 	cp #2
 	jr nz , _non_life_skill
@@ -276,15 +276,15 @@ _mark_hud_life:
 player_add_consumables_values_asm::
 	ld d  , a 							;; D = bag index
 	ld hl , #player_limit_bag
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld b  , (hl)						;; B = max bag limit
 	ld a  , d
 	ld hl , #player_bag
-	call simple_loop_inc_hl				;; HL = &player_bag[D]
+	call get_indexed_ptr_asm				;; HL = &player_bag[D]
 	call _clamp_add_hl_0
 	ld hl , #hud_changes + 1
 	ld a  , d
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 _mark_hud_dirty_hl:
 	inc (hl)
 	ld a  , #1
@@ -504,7 +504,7 @@ select_player_sprite:
 	ld    a , b 			;; A = B
 	add   a 				;; A = A + A
 	ld  hl , #player_sprites;; Pointer to Player Sprites
-	call simple_loop_inc_hl ;; HL = Player Sprite Position
+	call get_indexed_ptr_asm ;; HL = Player Sprite Position
 	ld   e , (hl)			;; First Part of Sprite
 	inc hl 					;; Next Position
 	ld   d , (hl)			;; Second Part of Pointer
