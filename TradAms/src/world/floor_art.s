@@ -78,20 +78,24 @@ redraw_room_floor_art_asm::
 	or a
 	ret z
 	ld (hl) , #0
-	;; Suppress all floor-decor heals (bits 0..6) while a 12x48 boss is active and visible
+	;; Suppress all floor-decor heals (bits 0..6) while a boss is active and visible
 	ld c  , a
 	ld a  , (all_defined_enemies)
 	or a
 	jr z  , _rrfa_restore_c
 	ld a  , (all_defined_enemies + 3)
+	cp #ENEMY_BURROWER
+	jr nz , _rrfa_not_burrower
+	ld a  , (burrower_hidden)
+	or a
+	ret z
+	jr _rrfa_restore_c
+_rrfa_not_burrower:
 	cp #ENEMY_OVERLORD
 	ret z
 	cp #ENEMY_JUMPER
 	ret z
-	cp #ENEMY_BURROWER
-	jr nz , _rrfa_restore_c
-	ld a  , (burrower_hidden)
-	or a
+	cp #ENEMY_SNAKE_HEAD
 	ret z
 _rrfa_restore_c:
 	ld a  , c
