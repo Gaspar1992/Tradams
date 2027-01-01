@@ -57,7 +57,6 @@
 .globl Tradams_Mole_1
 .globl Tradams_Mole_2
 .globl get_indexed_ptr_asm
-.globl simple_loop_inc_hl
 .globl get_enemy_position
 .globl get_enemy_archetype_asm
 .globl clean_last_position_entity
@@ -629,7 +628,7 @@ _t_dir_ok:
 	push bc
 	ld a  , c
 	ld hl , #enemy_attack_timer
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld a  , (hl)
 	or a
 	jr z , _t_fire

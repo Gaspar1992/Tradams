@@ -233,7 +233,6 @@ object_room_variant:: .db #0
 
 ;; Functions
 .globl collision_entities_asm
-.globl simple_loop_inc_hl
 .globl clean_last_position_entity
 .globl get_indexed_ptr_asm
 .globl get_object_by_id
@@ -581,7 +580,7 @@ get_object_position_by_array_pos:
 _getter_object_by_array_loop:
     add a , c                               ;; A = A + C
     djnz _getter_object_by_array_loop
-    call simple_loop_inc_hl
+    call get_indexed_ptr_asm
 ret
 
 ;;=============================================================
@@ -740,7 +739,7 @@ use_object_asm::
     pop  de                         ;; Recover DE
     ld  a , e                       ;; A = Array Pos 
     ld hl , #all_objects            ;; HL = All Objects Pointer
-    call simple_loop_inc_hl         ;; HL Loop
+    call get_indexed_ptr_asm         ;; HL Loop
     ld a  , (hl)
     or a
     jr z  , _uo_slot_empty
