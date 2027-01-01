@@ -547,17 +547,20 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
   it('tracks loading state, cancellation, focus preservation, and error announcements in index.astro', () => {
     const indexSource = readFileSync(indexAstroPath, 'utf8');
 
-    assert.match(indexSource, /let isGuideDrawerLoading = false;/, 'Expected isGuideDrawerLoading state');
-    assert.match(indexSource, /let guideDrawerOpenRequestId = 0;/, 'Expected monotonic guideDrawerOpenRequestId counter');
     assert.match(
       indexSource,
-      /guideBtn\?\.setAttribute\('aria-busy',\s*'true'\)/,
-      'Expected aria-busy="true" while GuideDrawer is loading',
+      /const guideOverlayLoader = createLazyOverlayLoader<GuideDrawerController,\s*HTMLElement>\(\{/,
+      'Expected guideOverlayLoader to use shared createLazyOverlayLoader',
     );
     assert.match(
       indexSource,
-      /guideBtn\?\.removeAttribute\('aria-busy'\)/,
-      'Expected aria-busy removal when GuideDrawer load finishes, cancels, or fails',
+      /busyTarget:\s*guideBtn,/,
+      'Expected guideOverlayLoader to manage aria-busy on guideBtn',
+    );
+    assert.match(
+      indexSource,
+      /checkFocusShift:\s*true,/,
+      'Expected guideOverlayLoader to guard against focus shift while loading',
     );
     assert.match(
       indexSource,
@@ -566,7 +569,7 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
     );
     assert.match(
       indexSource,
-      /if \(isGuideDrawerLoading && e\.key === 'Escape'\)/,
+      /guideOverlayLoader\.handleEscape\(e\)/,
       'Expected capture-phase Escape handling while GuideDrawer is loading',
     );
     assert.match(
@@ -591,6 +594,9 @@ describe('ensureGuideDrawerStylesheet lazy CSS loader', () => {
         }
         if (specifier === './guideDrawerClient') {
           return nextResolve('./guideDrawerClient.ts', context);
+        }
+        if (specifier === './lazyStylesheet') {
+          return nextResolve('./lazyStylesheet.ts', context);
         }
         return nextResolve(specifier, context);
       }
@@ -626,7 +632,14 @@ describe('ensureGuideDrawerStylesheet lazy CSS loader', () => {
           rel: '',
           href: '',
           dataset: {},
+          attrs: new Map(),
           removed: false,
+          setAttribute(name, value) {
+            this.attrs.set(name, String(value));
+            if (name === 'data-guide-drawer-styles') {
+              this.dataset.guideDrawerStyles = String(value);
+            }
+          },
           addEventListener(type, fn) {
             listeners.set(type, fn);
           },

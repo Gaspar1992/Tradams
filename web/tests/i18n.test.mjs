@@ -481,7 +481,7 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.equal(statusEl.textContent, 'Showing 1 of 2 items');
   });
 
-  it('splits 12 layout chrome keys into i18nCore and 273 play-page keys into i18nPlay with zero overlap', () => {
+  it('splits 12 layout chrome keys into i18nCore and 277 play-page keys into i18nPlay with zero overlap', () => {
     const coreEsKeys = Object.keys(CORE_ES_TRANSLATIONS).sort();
     const coreEnKeys = Object.keys(CORE_EN_TRANSLATIONS).sort();
     const playEsKeys = Object.keys(PLAY_ES_TRANSLATIONS).sort();
@@ -490,19 +490,40 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.deepEqual(coreEnKeys, coreEsKeys);
     assert.deepEqual(playEnKeys, playEsKeys);
     assert.equal(coreEsKeys.length, 12);
-    assert.equal(playEsKeys.length, 273);
+    assert.equal(playEsKeys.length, 277);
 
     const coreSet = new Set(coreEsKeys);
     for (const key of playEsKeys) {
       assert.ok(!coreSet.has(key), `Unexpected overlapping key "${key}" between i18nCore and i18nPlay`);
     }
 
-    assert.equal(Object.keys(TRANSLATIONS.es).length, 285);
-    assert.equal(Object.keys(TRANSLATIONS.en).length, 285);
+    assert.equal(Object.keys(TRANSLATIONS.es).length, 289);
+    assert.equal(Object.keys(TRANSLATIONS.en).length, 289);
     assert.equal(tCore('nav.play', 'es'), 'Jugar CPC 6128');
     assert.equal(tCore('nav.play', 'en'), 'Play CPC 6128');
     assert.deepEqual(Object.keys(CORE_TRANSLATIONS.es).sort(), coreEsKeys);
     assert.deepEqual(Object.keys(CORE_TRANSLATIONS.en).sort(), coreEnKeys);
+
+    assert.equal(
+      t('modal.loadErrorAnnounce', 'es'),
+      'No se pudo cargar la configuración de controles. Inténtalo de nuevo.',
+    );
+    assert.equal(
+      t('modal.loadErrorAnnounce', 'en'),
+      'Could not load controls configuration. Please try again.',
+    );
+    assert.equal(t('modal.loadCancelledAnnounce', 'es'), 'Carga de la configuración de controles cancelada.');
+    assert.equal(t('modal.loadCancelledAnnounce', 'en'), 'Controls configuration loading cancelled.');
+    assert.equal(
+      t('vpad.loadErrorAnnounce', 'es'),
+      'No se pudieron cargar los controles táctiles. Inténtalo de nuevo.',
+    );
+    assert.equal(
+      t('vpad.loadErrorAnnounce', 'en'),
+      'Could not load touch controls. Please try again.',
+    );
+    assert.equal(t('vpad.loadCancelledAnnounce', 'es'), 'Carga de los controles táctiles cancelada.');
+    assert.equal(t('vpad.loadCancelledAnnounce', 'en'), 'Touch controls loading cancelled.');
   });
 
   it('translates only chrome keys in applyChromeTranslations and leaves play-page keys untouched', () => {
