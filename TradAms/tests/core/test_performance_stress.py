@@ -1196,5 +1196,92 @@ def test_perf_stun_mask_dir_lut_and_miner_checks(vm: TradAmsVM) -> None:
     assert t_miner < 1_500, f"miner_state_machine active tick took {t_miner}T (expected <1,500T)"
 
 
+def test_perf_clean_moved_enemies_strip_erase_savings(vm: TradAmsVM) -> None:
+    """Confirm axis-aligned draw-then-strip-erase cuts clean_moved_enemies_asm T-states vs full-box erasure."""
+    init_playfield(vm, level=16, room_type=1)
+    base = vm.addr("all_defined_enemies")
+
+    # 1. Overlord 12x48 horizontal patrol (dx=+1 and dx=+2 vs disjoint full-box ~25,759T)
+    vm.call("set_overlord_boss_asm")
+    vm.call("get_enemy_position", bc=0)
+    epos = vm.cpu.hl
+    vm.write_entity(epos, x=25, w=12, y=76, h=48, lx=24, ly=76)
+    t_ovl_dx1 = vm.call("clean_moved_enemies_asm")
+    vm.write_entity(epos, x=26, w=12, y=76, h=48, lx=24, ly=76)
+    t_ovl_dx2 = vm.call("clean_moved_enemies_asm")
+    vm.write_entity(epos, x=40, w=12, y=76, h=48, lx=24, ly=76)
+    t_ovl_full = vm.call("clean_moved_enemies_asm")
+
+    assert t_ovl_full - t_ovl_dx1 >= 6_000, (
+        f"Overlord dx=+1 strip-erase saved {t_ovl_full - t_ovl_dx1}T (expected >=6,000T)"
+    )
+    assert t_ovl_full - t_ovl_dx2 >= 5_500, (
+        f"Overlord dx=+2 strip-erase saved {t_ovl_full - t_ovl_dx2}T (expected >=5,500T)"
+    )
+    assert t_ovl_dx2 < 21_000, f"Overlord dx=+2 clean_moved_enemies_asm took {t_ovl_dx2}T (expected <21,000T)"
+
+    # 2. Snake interior body 4x16 (dx=+2 and dy=+4 vs disjoint full-box ~6,357T)
+    vm.call("set_snake_boss_asm")
+    for slot in range(6):
+        if slot != 2:
+            vm.write_u8(base + slot * 5, 0)
+    vm.call("rebuild_active_enemies_asm")
+    vm.call("get_enemy_position", bc=2)
+    bpos = vm.cpu.hl
+    vm.write_entity(bpos, x=22, w=4, y=80, h=16, lx=20, ly=80)
+    t_snake_dx2 = vm.call("clean_moved_enemies_asm")
+    vm.write_entity(bpos, x=20, w=4, y=84, h=16, lx=20, ly=80)
+    t_snake_dy4 = vm.call("clean_moved_enemies_asm")
+    vm.write_entity(bpos, x=26, w=4, y=80, h=16, lx=20, ly=80)
+    t_snake_full = vm.call("clean_moved_enemies_asm")
+
+    assert t_snake_dx2 < t_snake_full - 350, (
+        f"Snake body dx=+2 ({t_snake_dx2}T) did not beat full-box ({t_snake_full}T) by >=350T"
+    )
+    assert t_snake_dy4 < t_snake_full - 800, (
+        f"Snake body dy=+4 ({t_snake_dy4}T) did not beat full-box ({t_snake_full}T) by >=800T"
+    )
+
+    # 3. 8-enemy room axis-aligned moves (dx=+1 and dy=+2 vs disjoint full-box ~69,543T)
+    vm.call("reset_enemies_room_asm")
+    spr_r = vm.addr("Tradams_Robot_0")
+    for slot in range(8):
+        vm.write_bytes(base + slot * 5, [1, (spr_r >> 8) & 0xFF, spr_r & 0xFF, 1, 0])
+    vm.call("rebuild_active_enemies_asm")
+    coords = [(12, 64), (24, 64), (48, 64), (60, 64), (12, 124), (24, 124), (48, 124), (60, 124)]
+
+    def _run_8(dx: int, dy: int) -> int:
+        for slot, (x, y) in enumerate(coords):
+            vm.call("get_enemy_position", bc=slot)
+            vm.write_entity(vm.cpu.hl, x=x + dx, w=4, y=y + dy, h=16, lx=x, ly=y)
+        t = vm.call("clean_moved_enemies_asm")
+        assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0xFF
+        return t
+
+    t_8_dx1 = _run_8(1, 0)
+    t_8_dy2 = _run_8(0, 2)
+    t_8_full = _run_8(6, 0)
+
+    print(
+        f"\n[PERF] Strip-erase clean_moved_enemies_asm: "
+        f"Overlord(dx1={t_ovl_dx1:,}T, dx2={t_ovl_dx2:,}T, full={t_ovl_full:,}T) | "
+        f"SnakeBody(dx2={t_snake_dx2:,}T, dy4={t_snake_dy4:,}T, full={t_snake_full:,}T) | "
+        f"8xRobot(dx1={t_8_dx1:,}T, dy2={t_8_dy2:,}T, full={t_8_full:,}T)"
+    )
+    assert t_8_full - t_8_dx1 >= 3_500, (
+        f"8-enemy dx=+1 strip-erase saved {t_8_full - t_8_dx1}T (expected >=3,500T)"
+    )
+    assert t_8_full - t_8_dy2 >= 6_500, (
+        f"8-enemy dy=+2 strip-erase saved {t_8_full - t_8_dy2}T (expected >=6,500T)"
+    )
+
+    # 4. Lv16 Mainframe Overlord Enraged end-to-end renderT stays >=5,500T below 40,178T baseline
+    ovl_summary = summarize_frames(run_overlord_enraged_scenario(vm))
+    assert ovl_summary["renderT"] <= 34_678, (
+        f"Overlord Enraged renderT={ovl_summary['renderT']}T (expected <=34,678T, >=5,500T below 40,178T)"
+    )
+
+
+
 
 

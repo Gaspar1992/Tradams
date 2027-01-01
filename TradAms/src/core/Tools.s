@@ -846,13 +846,12 @@ no_collision:
     xor a
     ret
 ;; ============================================================================
-;; simple_loop_inc_hl / get_indexed_ptr_asm
+;; get_indexed_ptr_asm
 ;;   Adds an unsigned 8-bit offset A to 16-bit base pointer HL.
 ;; Inputs: HL = base address, A = unsigned 8-bit offset.
 ;; Outputs: HL = HL + A.
 ;; Preserves: BC, DE, IX, IY (clobbers A).
 ;; ============================================================================
-simple_loop_inc_hl::
 get_indexed_ptr_asm::
     add l
     ld l , a

@@ -141,7 +141,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 .globl draw_solid_box_at_asm
 
 .globl draw_door_room
-.globl simple_loop_inc_hl
+.globl get_indexed_ptr_asm
 .globl select_palette_colour
 .globl glitch_room_active
 .globl frame_redraw_dirty
@@ -502,7 +502,7 @@ draw_connection_room::
 	ld a , #NUMBER_CONNECTIONS						;; A = ITERATOR
 	dec a 											;; DECREMENT A
 	ld hl , #CONNECTION_VALUES						;; VALUES TO COMPARATE
-	call simple_loop_inc_hl							;; HL LOOP
+	call get_indexed_ptr_asm							;; HL LOOP
 	ld b , #NUMBER_CONNECTIONS						;; B = ITERATOR
 _loop_draw_connection_room:			
 	ld a , (de)										;; A = Room Connection Values
@@ -518,7 +518,7 @@ _loop_draw_connection_room:
 	ld a , b										;; A = Iterator
 	dec a 											;; Decrement A
 	ld hl , #CONNECTIONS_OPENED						;; HL = Pointer to Connections Open
-	call simple_loop_inc_hl							;; HL LOOP
+	call get_indexed_ptr_asm							;; HL LOOP
 	ld a , (de)										;; A = Room Connection Values
 	and (hl)										;; A = Room Connection Values(A) and Especific Door State(HL)
 	cp (hl)											;; Compare
@@ -658,7 +658,7 @@ _loop_find_by_id:
 	ret z 									;; Return IF CP == 0
 	push bc 								;; Save BC
 	ld  a , #N_ROOMS_PARAMETERS				;; A = N_ROOM_PARAMETERS
-	call simple_loop_inc_hl					;; Simple Loop
+	call get_indexed_ptr_asm					;; Simple Loop
 	pop bc 									;; Recover BC
 	ld a , c 								;; A = C
 	djnz _loop_find_by_id

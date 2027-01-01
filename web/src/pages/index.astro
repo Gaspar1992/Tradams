@@ -1947,7 +1947,7 @@ const latest = allReleases[0];
       bindPortalDialogController,
       bindRovingTablistController,
     } from '../utils/portalDialog';
-    import { getLocalStorage } from '../utils/storage';
+    import { getLocalStorage, getSessionStorage } from '../utils/storage';
 
     let currentLocale: Locale = resolveInitialLocale();
 
@@ -4101,6 +4101,7 @@ const latest = allReleases[0];
 
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
     const touchToggleBtn = document.getElementById('btn-touch-controls');
+    const touchPreferenceStorage = getSessionStorage();
     let virtualGamepadController: VirtualGamepadController | null = null;
     let virtualGamepadMountPromise: Promise<VirtualGamepadController | null> | null = null;
 
@@ -4124,6 +4125,7 @@ const latest = allReleases[0];
             return createVirtualGamepadController({
               panel: virtualGamepadEl,
               toggleButton: touchToggleBtn,
+              storage: touchPreferenceStorage,
               getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
               onPressStart: (source) => {
                 if (source === 'pointer') {
@@ -4157,7 +4159,9 @@ const latest = allReleases[0];
       isBlocked: () => !virtualGamepadEl,
       load: ({ signal }) => ensureVirtualGamepadMounted({ isCancelled: signal.isCancelled }),
       onSuccess: (controller) => {
-        controller?.toggle();
+        if (controller && !controller.isVisible()) {
+          controller.setVisible(true, { persist: true, announceChange: true });
+        }
       },
       onError: () => {
         announce(tr('vpad.loadErrorAnnounce'));
@@ -4179,7 +4183,7 @@ const latest = allReleases[0];
       void toggleVirtualGamepadLazy();
     });
 
-    const savedTouchPreference = readTouchPreference(getLocalStorage());
+    const savedTouchPreference = readTouchPreference(touchPreferenceStorage);
     const shouldAutoShowVirtualGamepad =
       savedTouchPreference !== null ? savedTouchPreference : detectTouchDevice(window);
     if (virtualGamepadEl && shouldAutoShowVirtualGamepad) {

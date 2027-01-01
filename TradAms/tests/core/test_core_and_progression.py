@@ -216,7 +216,7 @@ def test_int_to_string_formats_two_digits(vm: TradAmsVM) -> None:
 
 
 def test_tools_move_entity_safe_and_core_helpers(vm: TradAmsVM) -> None:
-    """Verify move_entity_safe_asm, simple_loop_inc_hl, floor decor overlap, and draw helpers."""
+    """Verify move_entity_safe_asm, get_indexed_ptr_asm, floor decor overlap, and draw helpers."""
     vm.call("clear_room_obstacles_asm")
     ent = 0x7000
     vm.write_entity(ent, x=36, w=4, y=92, h=16, lx=36, ly=92)
@@ -230,8 +230,8 @@ def test_tools_move_entity_safe_and_core_helpers(vm: TradAmsVM) -> None:
     vm.call("move_entity_safe_asm", hl=ent, bc=(2 << 8) | 0)
     assert vm.read_u8(ent) == 38
 
-    # simple_loop_inc_hl
-    vm.call("simple_loop_inc_hl", hl=0x7000, a=5)
+    # get_indexed_ptr_asm (non-carry addition)
+    vm.call("get_indexed_ptr_asm", hl=0x7000, a=5)
     assert vm.cpu.hl == 0x7005
 
     # check_floor_decor_overlap_asm on center CPU chip

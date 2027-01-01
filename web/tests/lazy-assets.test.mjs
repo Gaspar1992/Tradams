@@ -190,6 +190,46 @@ describe('Lazy-loading contracts for virtual gamepad, screenshot capture, and co
     );
   });
 
+  it('aligns virtual gamepad pre-mount check and lazy controller on getSessionStorage and guards toggleVirtualGamepadLazy', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+
+    assert.match(
+      indexSource,
+      /import\s*\{[^}]*\bgetSessionStorage\b[^}]*\}\s*from\s*'\.\.\/utils\/storage'/,
+      'Expected index.astro to import getSessionStorage from ../utils/storage',
+    );
+    assert.match(
+      indexSource,
+      /const\s+touchPreferenceStorage\s*=\s*getSessionStorage\(\)/,
+      'Expected index.astro to resolve shared touchPreferenceStorage via getSessionStorage()',
+    );
+    assert.match(
+      indexSource,
+      /createVirtualGamepadController\(\{[\s\S]*?\bstorage:\s*touchPreferenceStorage\b/,
+      'Expected ensureVirtualGamepadMounted to pass touchPreferenceStorage to createVirtualGamepadController',
+    );
+    assert.match(
+      indexSource,
+      /readTouchPreference\(touchPreferenceStorage\)/,
+      'Expected pre-mount check in index.astro to read touch preference from touchPreferenceStorage',
+    );
+    assert.doesNotMatch(
+      indexSource,
+      /readTouchPreference\(getLocalStorage\(\)\)/,
+      'Expected index.astro not to read touch preference from getLocalStorage()',
+    );
+    assert.match(
+      indexSource,
+      /virtualGamepadOverlayLoader\s*=\s*createLazyOverlayLoader[\s\S]*?onSuccess:\s*\(controller\)\s*=>\s*\{\s*if\s*\(controller\s*&&\s*!controller\.isVisible\(\)\)\s*\{\s*controller\.setVisible\(true,\s*\{\s*persist:\s*true,\s*announceChange:\s*true\s*\}\);\s*\}\s*\}/,
+      'Expected virtualGamepadOverlayLoader to only show controller when !controller.isVisible()',
+    );
+    assert.doesNotMatch(
+      indexSource,
+      /virtualGamepadOverlayLoader\s*=\s*createLazyOverlayLoader[\s\S]*?controller\?\.toggle\(\)/,
+      'Expected virtualGamepadOverlayLoader not to call controller?.toggle() unconditionally',
+    );
+  });
+
   it('emits separate lazy JS/CSS chunks, excludes optional CSS from index.css, and precaches them in sw.js', () => {
     const indexHtmlPath = join(distDirPath, 'index.html');
     if (!existsSync(indexHtmlPath)) {
