@@ -49,7 +49,9 @@ enemy_draw_y_cache: .ds 8
 .globl check_sprite_draw
 .globl clean_last_position_entity
 .globl clean_last_position_vram_only_asm
+.globl mark_overlap_dirty_entity_asm
 .globl mark_snake_interior_overlap_asm
+.globl clear_solid_box_at_asm
 .globl snake_tail_slot
 .globl update_entity_position
 .globl ai_is_slot_hidden_asm
@@ -188,53 +190,55 @@ _cme_do_clean:
 	call get_enemy_def_ptr_asm
 	push hl
 	pop ix								;; IX = all_defined_enemies[c]
-	push bc
+	;; Run overlap dirtying while 2(iy), 5(iy) still hold (lx, ly)
 	push iy
 	pop hl
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_BODY
-	jr nz , _cme_clean_full
+	jr nz , _cme_mark_full
 	ld a  , (snake_tail_slot)
 	cp c
-	jr z  , _cme_clean_full
+	jr z  , _cme_mark_full
+	push bc
 	call mark_snake_interior_overlap_asm
-	call clean_last_position_vram_only_asm
-	jr _cme_after_clean
-_cme_clean_full:
-	call clean_last_position_entity
-_cme_after_clean:
 	pop bc
-	push iy
-	pop hl
-	call update_entity_position
-	;; If Burrower or Mole is hidden underground, do not draw or mark dirty
+	jr _cme_after_mark
+_cme_mark_full:
+	call mark_overlap_dirty_entity_asm
+_cme_after_mark:
+	;; Save (lx, ly) on stack (0 B static RAM) before updating (lx, ly) = (x, y)
+	ld e  , 2(iy)
+	ld d  , 5(iy)
+	push de
+	call update_entity_position			;; HL is already IY
+	;; If Burrower or Mole is hidden underground, erase old box and skip draw
 	call ai_is_slot_hidden_asm
-	jp nz , _next_clean_moved_e
+	jp nz , _cme_clean_and_next
 	ld  a , 3(ix)
 	cp #ENEMY_BURROWER
 	jr nz , _cme_chk_flash
 	ld  a , (burrower_hidden)
 	or a
-	jp nz , _next_clean_moved_e
+	jp nz , _cme_clean_and_next
 _cme_chk_flash:
 	ld  a , c
 	ld hl , #enemy_hit_flash
 	call get_indexed_ptr_asm
 	ld  a , (hl)
 	or a
-	jp nz , _cme_defer_dirty
+	jp nz , _cme_clean_defer_dirty
 	push iy
 	pop hl
 	call check_floor_decor_overlap_asm
 	call nz , _cme_chk_decor_boss
-	jr nz , _cme_defer_masked
+	jp nz , _cme_clean_defer_masked
 _cme_chk_snake:
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
 	jr nz , _cme_chk_snake_body
 	call check_other_enemy_collision_asm
 	or a
-	jr nz , _cme_defer_masked
+	jp nz , _cme_clean_defer_masked
 	jr _cme_fast_draw
 _cme_chk_snake_body:
 	cp #ENEMY_SNAKE_BODY
@@ -257,9 +261,10 @@ _cme_chk_other:
 	ld hl , #enemy_masked_draw_mask
 	or (hl)
 	ld (hl) , a
-	jr _cme_defer_masked
+	jp _cme_clean_defer_masked
 _cme_fast_draw:
-	;; Fast path: immediate erase->draw with zero overlap, skip Y-sort pass
+	;; Fast path: draw-then-strip-erase on axis-aligned overlapping moves,
+	;; full-box erase-then-draw on diagonal or disjoint moves.
 	ld b  , #0
 	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
@@ -273,14 +278,83 @@ _cme_fast_draw:
 	ld hl , #enemy_dirty_mask
 	and (hl)
 	ld (hl) , a
-	ld c  , 0(iy)
-	ld b  , 3(iy)
-	ld e  , 1(iy)
-	ld d  , 4(iy)
-	ld h  , 1(ix)
-	ld l  , 2(ix)
-	call draw_sprite_at_asm
+	pop de								;; E = lx, D = ly
+	ld a  , 3(iy)						;; A = y
+	sub d								;; A = y - ly = dy
+	jr nz , _cme_fd_dy_nz
+	;; dy == 0: check dx = x - lx
+	ld a  , 0(iy)						;; A = x
+	sub e								;; A = x - lx = dx
+	jr z  , _cme_fd_draw_only			;; dx == 0 && dy == 0: stationary sprite swap
+	jr c  , _cme_fd_move_left			;; x < lx
+	;; Right move: dx > 0
+	cp 1(iy)							;; dx < w?
+	jr nc , _cme_fd_full_erase			;; Disjoint (dx >= w)
+	ld c  , e							;; strip_x = lx
+	ld b  , d							;; strip_y = ly
+	ld e  , a							;; strip_w = dx
+	ld d  , 4(iy)						;; strip_h = h
+	jr _cme_fd_draw_then_strip
+_cme_fd_move_left:
+	neg									;; A = lx - x = |dx|
+	cp 1(iy)							;; |dx| < w?
+	jr nc , _cme_fd_full_erase			;; Disjoint (|dx| >= w)
+	ld e  , a							;; strip_w = |dx|
+	ld a  , 0(iy)
+	add 1(iy)
+	ld c  , a							;; strip_x = x + w
+	ld b  , d							;; strip_y = ly
+	ld d  , 4(iy)						;; strip_h = h
+	jr _cme_fd_draw_then_strip
+_cme_fd_dy_nz:
+	ld a  , 0(iy)
+	cp e								;; dx == 0?
+	jr nz , _cme_fd_full_erase			;; Diagonal (dx != 0 && dy != 0)
+	ld a  , 3(iy)
+	sub d								;; A = y - ly (C if y < ly)
+	jr c  , _cme_fd_move_up
+	;; Down move: dy > 0
+	cp 4(iy)							;; dy < h?
+	jr nc , _cme_fd_full_erase			;; Disjoint (dy >= h)
+	ld c  , e							;; strip_x = lx
+	ld b  , d							;; strip_y = ly
+	ld e  , 1(iy)						;; strip_w = w
+	ld d  , a							;; strip_h = dy
+	jr _cme_fd_draw_then_strip
+_cme_fd_move_up:
+	neg									;; A = ly - y = |dy|
+	cp 4(iy)							;; |dy| < h?
+	jr nc , _cme_fd_full_erase			;; Disjoint (|dy| >= h)
+	ld d  , a							;; strip_h = |dy|
+	ld a  , 3(iy)
+	add 4(iy)
+	ld b  , a							;; strip_y = y + h
+	ld c  , e							;; strip_x = lx
+	ld e  , 1(iy)						;; strip_w = w
+_cme_fd_draw_then_strip:
+	push bc								;; Save strip (B=strip_y, C=strip_x)
+	push de								;; Save strip (D=strip_h, E=strip_w)
+	call _cme_draw_iy_ix
+	pop de
+	pop bc
+	call clear_solid_box_at_asm
 	jr _next_clean_moved_e
+_cme_fd_full_erase:
+	call _cme_erase_saved_box
+_cme_fd_draw_only:
+	call _cme_draw_iy_ix
+	jr _next_clean_moved_e
+_cme_clean_and_next:
+	pop de
+	call _cme_erase_saved_box
+	jr _next_clean_moved_e
+_cme_clean_defer_dirty:
+	pop de
+	call _cme_erase_saved_box
+	jr _cme_defer_dirty
+_cme_clean_defer_masked:
+	pop de
+	call _cme_erase_saved_box
 _cme_defer_masked:
 	ld b  , #0
 	ld hl , #ENEMY_BIT_MASKS
@@ -298,6 +372,34 @@ _next_clean_moved_e:
 	dec b
 	jp nz , _loop_clean_moved_e
 ret
+
+;; Module-private helper: draws enemy sprite IX at TEntity IY via draw_sprite_at_asm.
+;; Preserves: IX, IY (clobbers AF, BC, DE, HL).
+_cme_draw_iy_ix:
+	ld c  , 0(iy)
+	ld b  , 3(iy)
+	ld e  , 1(iy)
+	ld d  , 4(iy)
+	ld h  , 1(ix)
+	ld l  , 2(ix)
+	jp draw_sprite_at_asm
+
+;; Module-private helper: erases full previous box (E=lx, D=ly, w=1(iy), h=4(iy))
+;; in VRAM while preserving 2(iy)=x and 5(iy)=y.
+;; Preserves: BC, IX, IY (clobbers AF, DE, HL).
+_cme_erase_saved_box:
+	push bc
+	ld 2(iy) , e
+	ld 5(iy) , d
+	push iy
+	pop hl
+	call clean_last_position_vram_only_asm
+	ld a  , 0(iy)
+	ld 2(iy) , a
+	ld a  , 3(iy)
+	ld 5(iy) , a
+	pop bc
+	ret
 
 ;;===============================================================================
 ;; FUNCTION DRAW_ALL_ENEMIES_ASM
