@@ -89,14 +89,14 @@ def test_perf_stress_lv16_tactical_room_chaos(vm: TradAmsVM) -> None:
 
 
 def test_perf_stress_snake_boss_6_entities(vm: TradAmsVM) -> None:
-    """Verify Lv 15 Snake boss (6 segments + shots + Boss HP bar) stays within 25Hz steady-state budget."""
+    """Verify Lv 15 Snake boss (6 segments + shots + Boss HP bar) stays within 50Hz steady-state budget."""
     frames = run_snake_boss_scenario(vm)
 
     mean_t, peak_t, steady_mean, steady_peak = _report(
         "Lv15 Snake Boss (6 entities + shots + Boss HP bar)", frames
     )
-    assert steady_mean < CPC_25HZ_FRAME_T
-    assert steady_peak < 175_000  # 6-segment simultaneous step spike (~165k T)
+    assert steady_mean < CPC_50HZ_FRAME_T
+    assert steady_peak < CPC_50HZ_FRAME_T
     assert mean_t < CPC_25HZ_FRAME_T
     assert peak_t < 350_000
 
@@ -666,6 +666,37 @@ def test_perf_overlord_bit4_trace_patrol_and_boss_floor_heal_suppression(vm: Tra
         assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
         assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
         assert vm.call("draw_all_enemies_asm") < 200
+
+    # Snake Boss over center emblem (bit 6): floor-decor heals suppressed while active,
+    # disjoint Head + body segments take fast unmasked draw, and heals resume after death.
+    vm.call("reset_enemies_room_asm")
+    vm.call("set_snake_boss_asm")
+    vm.call("rebuild_active_enemies_asm")
+    head_pos = vm.addr("all_enemy_position")
+    vm.write_entity(head_pos, x=38, w=6, y=92, h=16, lx=36, ly=92)
+    vm.write_entity(head_pos + 6, x=32, w=4, y=92, h=16, lx=30, ly=92)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("enemy_masked_draw_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("clean_moved_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x03) == 0
+    assert vm.call("draw_all_enemies_asm") < 200
+
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x7F)
+    t_snake_floor = vm.call("redraw_room_floor_art_asm")
+    assert t_snake_floor < 150, f"Snake redraw_room_floor_art_asm took {t_snake_floor}T"
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+
+    # Post-boss restoration: once Snake slot 0 is inactive, floor-art healing resumes
+    vm.write_u8(vm.addr("all_defined_enemies"), 0)
+    vm.write_u8(vm.addr("floor_heal_needed"), 0x40)
+    t_post_boss_floor = vm.call("redraw_room_floor_art_asm")
+    assert t_post_boss_floor > 500, (
+        f"Expected floor-art healing to resume after Snake death, got {t_post_boss_floor}T"
+    )
+    assert vm.read_u8(vm.addr("floor_heal_needed")) == 0
 
 
 def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None:

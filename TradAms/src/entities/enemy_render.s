@@ -231,12 +231,20 @@ _cme_chk_flash:
 _cme_chk_snake:
 	ld a  , 3(ix)
 	cp #ENEMY_SNAKE_HEAD
-	jr z  , _cme_defer_masked
+	jr nz , _cme_chk_snake_body
+	call check_other_enemy_collision_asm
+	or a
+	jr nz , _cme_defer_masked
+	jr _cme_fast_draw
+_cme_chk_snake_body:
 	cp #ENEMY_SNAKE_BODY
 	jr nz , _cme_chk_other
 	ld a  , c
 	cp #1
 	jr nz , _cme_fast_draw
+	call _check_other_enemy_mask_asm
+	rrca
+	jr nc , _cme_fast_draw
 	ld hl , #enemy_dirty_mask
 	set 0 , (hl)
 	ld hl , #dirty_groups
@@ -454,8 +462,6 @@ _dse_fallback_chk:
 	jr nz , _use_masked_e
 _dse_chk_snake:
 	ld a  , 3(ix)
-	cp #ENEMY_SNAKE_HEAD
-	jr z  , _use_masked_e
 	cp #ENEMY_SNAKE_BODY
 	jr z  , _dse_fast_draw
 	call check_other_enemy_collision_asm
@@ -677,13 +683,20 @@ extract_entity_last_aabb_asm::
 ;; Preserves: BC, DE, HL, IX, IY
 ;;===============================================================================
 check_other_enemy_collision_asm::
+	call _check_other_enemy_mask_asm
+	ret z
+	ld a  , #1
+	ret
+
+;; Input:  C = enemy slot index (0..7), IY = enemy TEntity
+;; Output: A = bitmask of overlapping active enemies (0/Z if none, NZ if any)
+;; Preserves: BC, DE, HL, IX, IY
+_check_other_enemy_mask_asm:
 	push bc
 	push de
 	push hl
 	call _setup_enemy_iy_overlap_asm
 	call _scan_enemy_aabb_overlap_asm
-	jr z  , _other_enemy_done
-	ld a  , #1
 	jr _other_enemy_done
 
 ;; Input: C = moved slot (0..7), IY = moved enemy TEntity.
@@ -748,7 +761,7 @@ _med_no_excl:
 ;;===============================================================================
 ;; _CME_CHK_DECOR_BOSS (module-private helper)
 ;; Input:  A = non-zero floor decor bitmask (bits 0..6), IX = enemy def ptr.
-;; Output: Z=1 if 12x48 boss suppresses floor-decor masking (bits 0..6) in
+;; Output: Z=1 if boss suppresses floor-decor masking (bits 0..6) in
 ;;         clean_moved_enemies_asm and draw_all_enemies_asm, NZ if masked needed.
 ;;===============================================================================
 _cme_chk_decor_boss:
@@ -758,6 +771,10 @@ _cme_chk_decor_boss:
 	cp #ENEMY_BURROWER
 	ret z
 	cp #ENEMY_JUMPER
+	ret z
+	cp #ENEMY_SNAKE_HEAD
+	ret z
+	cp #ENEMY_SNAKE_BODY
 	ret
 
 ;;===============================================================================

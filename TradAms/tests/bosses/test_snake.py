@@ -835,5 +835,69 @@ def test_snake_head_state_machine_tstate_budget(vm: TradAmsVM) -> None:
     assert t_turn_blocked < 4_900, f"Blocked turn regressed to {t_turn_blocked} T"
 
 
+def test_snake_head_masking_gated_on_aabb_overlap(vm: TradAmsVM) -> None:
+    """Verify ENEMY_SNAKE_HEAD uses fast unmasked draw on disjoint horizontal steps and masked draw on overlap."""
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_snake_boss_asm")
+    vm.call("rebuild_active_enemies_asm")
+    vm.erase_box_vram(4, 36, 72, 148)
+
+    head = vm.addr("all_enemy_position")
+
+    # 1. Disjoint horizontal step (Head [38,44) vs Slot 1 [32,36), overlapping center emblem):
+    #    Head takes _cme_fast_draw and Slot 1 does NOT re-dirty Slot 0.
+    vm.write_entity(head, x=38, w=6, y=92, h=16, lx=36, ly=92)
+    vm.write_entity(head + 6, x=32, w=4, y=92, h=16, lx=30, ly=92)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("enemy_masked_draw_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("clean_moved_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0
+    assert (vm.read_u8(vm.addr("enemy_masked_draw_mask")) & 0x01) == 0
+    assert vm.call("draw_all_enemies_asm") < 200
+
+    # Direct draw_all_enemies_asm on disjoint Head uses unmasked _dsa_6 (~6.4k T vs ~9.5k+ T masked)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+    vm.write_u8(vm.addr("enemy_masked_draw_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0x04)
+    t_disjoint_draw = vm.call("draw_all_enemies_asm")
+    assert t_disjoint_draw < 7_200, f"Disjoint Snake Head draw was masked: {t_disjoint_draw}T"
+
+    # 2. Overlapping vertical/turn step (Head [36,42)x[88,104) overlaps Slot 1 [36,40)x[96,112)):
+    #    Head defers to masked draw in draw_all_enemies_asm.
+    vm.write_entity(head, x=36, w=6, y=88, h=16, lx=36, ly=92)
+    vm.write_entity(head + 6, x=36, w=4, y=96, h=16, lx=36, ly=100)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("enemy_masked_draw_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("clean_moved_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("enemy_masked_draw_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    t_overlap_draw = vm.call("draw_all_enemies_asm")
+    assert t_overlap_draw > t_disjoint_draw + 1_800, (
+        f"Overlapping Snake Head draw was not masked: {t_overlap_draw}T vs disjoint {t_disjoint_draw}T"
+    )
+
+    # 3. Stationary Head + Slot 1 moving into AABB overlap: Slot 1 dirties Slot 0 for masked redraw.
+    vm.write_entity(head, x=36, w=6, y=88, h=16, lx=36, ly=88)
+    vm.write_entity(head + 6, x=36, w=4, y=96, h=16, lx=36, ly=100)
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("enemy_masked_draw_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    vm.call("clean_moved_enemies_asm")
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    t_re_dirty_draw = vm.call("draw_all_enemies_asm")
+    assert t_re_dirty_draw > t_disjoint_draw + 2_500, (
+        f"Slot 1->0 overlapping redraw was not masked: {t_re_dirty_draw}T vs disjoint {t_disjoint_draw}T"
+    )
+
+
+
 
 
