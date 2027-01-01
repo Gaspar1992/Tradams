@@ -13,6 +13,7 @@ import {
 import { getItemIconKind } from '../src/utils/guideDrawerClient.ts';
 import { GUIDE_ITEMS } from '../src/data/guideCatalog.ts';
 import { t } from '../src/utils/i18n.ts';
+import { createMockStylesheetDocument } from './helpers/mockStylesheetDocument.mjs';
 
 const guideDrawerPath = new URL('../src/components/GuideDrawer.astro', import.meta.url).pathname;
 const guideDrawerClientPath = new URL('../src/utils/guideDrawerClient.ts', import.meta.url).pathname;
@@ -592,6 +593,9 @@ describe('ensureGuideDrawerStylesheet lazy CSS loader', () => {
         if (specifier === './guideDrawerClient') {
           return nextResolve('./guideDrawerClient.ts', context);
         }
+        if (specifier === './lazyStylesheet') {
+          return nextResolve('./lazyStylesheet.ts', context);
+        }
         return nextResolve(specifier, context);
       }
       export async function load(url, context, nextLoad) {
@@ -611,43 +615,7 @@ describe('ensureGuideDrawerStylesheet lazy CSS loader', () => {
       `../src/utils/guideDrawerLazy.ts?test=${Date.now()}`
     );
 
-    const appendedLinks = [];
-    const fakeDoc = {
-      querySelector(selector) {
-        if (selector === 'link[data-guide-drawer-styles]') {
-          return appendedLinks.find((link) => link.dataset.guideDrawerStyles === 'true') ?? null;
-        }
-        return null;
-      },
-      createElement(tag) {
-        assert.equal(tag, 'link');
-        const listeners = new Map();
-        const link = {
-          rel: '',
-          href: '',
-          dataset: {},
-          removed: false,
-          addEventListener(type, fn) {
-            listeners.set(type, fn);
-          },
-          dispatch(type) {
-            listeners.get(type)?.();
-          },
-          remove() {
-            this.removed = true;
-            const idx = appendedLinks.indexOf(this);
-            if (idx >= 0) appendedLinks.splice(idx, 1);
-          },
-        };
-        return link;
-      },
-      head: {
-        appendChild(link) {
-          appendedLinks.push(link);
-          return link;
-        },
-      },
-    };
+    const { doc: fakeDoc, appendedLinks } = createMockStylesheetDocument();
 
     // First attempt fails with <link> error
     const firstAttempt = ensureGuideDrawerStylesheet(fakeDoc);
@@ -655,24 +623,24 @@ describe('ensureGuideDrawerStylesheet lazy CSS loader', () => {
     const failedLink = appendedLinks[0];
     assert.equal(failedLink.rel, 'stylesheet');
     assert.equal(failedLink.href, '/Tradams/_astro/guideDrawer.test.css');
-    assert.equal(failedLink.dataset.guideDrawerStyles, 'true');
+    assert.equal(failedLink.attrs.get('data-guide-drawer-styles'), 'true');
 
     failedLink.dispatch('error');
     await assert.rejects(firstAttempt, /Failed to load GuideDrawer stylesheet/);
     assert.equal(failedLink.removed, true);
-    assert.equal(appendedLinks.length, 0);
+    assert.equal(fakeDoc.querySelector('link[data-guide-drawer-styles]'), null);
 
     // Second attempt retries cleanly and resolves on <link> load
     const secondAttempt = ensureGuideDrawerStylesheet(fakeDoc);
-    assert.equal(appendedLinks.length, 1);
-    const retryLink = appendedLinks[0];
+    assert.equal(appendedLinks.length, 2);
+    const retryLink = appendedLinks[1];
     retryLink.dispatch('load');
     await secondAttempt;
     assert.equal(retryLink.removed, false);
-    assert.equal(appendedLinks.length, 1);
+    assert.equal(fakeDoc.querySelector('link[data-guide-drawer-styles]'), retryLink);
 
     // Third attempt reuses the resolved cached promise without appending another link
     await ensureGuideDrawerStylesheet(fakeDoc);
-    assert.equal(appendedLinks.length, 1);
+    assert.equal(appendedLinks.length, 2);
   });
 });
