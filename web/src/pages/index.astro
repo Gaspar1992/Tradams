@@ -1857,6 +1857,7 @@ const latest = allReleases[0];
     } from '../utils/virtualGamepadConfig';
     import type { VirtualGamepadController } from '../utils/virtualGamepad';
     import { ensureControlsModalStylesheet } from '../utils/controlsModalStyles';
+    import { createLazyOverlayLoader } from '../utils/lazyOverlayLoader';
     import {
       getDisplayVolume,
       getEffectiveGain,
@@ -4107,9 +4108,10 @@ const latest = allReleases[0];
     const touchPreferenceStorage = getSessionStorage();
     let virtualGamepadController: VirtualGamepadController | null = null;
     let virtualGamepadMountPromise: Promise<VirtualGamepadController | null> | null = null;
-    let isTogglingVirtualGamepadLazy = false;
 
-    function ensureVirtualGamepadMounted(): Promise<VirtualGamepadController | null> {
+    function ensureVirtualGamepadMounted(
+      options: { isCancelled?: () => boolean } = {},
+    ): Promise<VirtualGamepadController | null> {
       if (!virtualGamepadEl) {
         return Promise.resolve(null);
       }
@@ -4118,8 +4120,13 @@ const latest = allReleases[0];
       }
       if (!virtualGamepadMountPromise) {
         virtualGamepadMountPromise = import('../utils/virtualGamepadLazy')
-          .then(({ loadAndCreateVirtualGamepadController }) =>
-            loadAndCreateVirtualGamepadController({
+          .then(async ({ ensureVirtualGamepadStylesheet, createVirtualGamepadController }) => {
+            await ensureVirtualGamepadStylesheet(virtualGamepadEl.ownerDocument);
+            if (options.isCancelled?.()) {
+              virtualGamepadMountPromise = null;
+              return null;
+            }
+            return createVirtualGamepadController({
               panel: virtualGamepadEl,
               toggleButton: touchToggleBtn,
               storage: touchPreferenceStorage,
@@ -4135,10 +4142,12 @@ const latest = allReleases[0];
               },
               announce,
               getAnnouncement: (visible) => tr(visible ? 'vpad.shownAnnounce' : 'vpad.hiddenAnnounce'),
-            }),
-          )
+            });
+          })
           .then((controller) => {
-            virtualGamepadController = controller;
+            if (controller) {
+              virtualGamepadController = controller;
+            }
             return controller;
           })
           .catch((err) => {
@@ -4149,19 +4158,28 @@ const latest = allReleases[0];
       return virtualGamepadMountPromise;
     }
 
-    async function toggleVirtualGamepadLazy() {
-      if (virtualGamepadController || isTogglingVirtualGamepadLazy) return;
-      isTogglingVirtualGamepadLazy = true;
-      try {
-        const controller = await ensureVirtualGamepadMounted();
+    const virtualGamepadOverlayLoader = createLazyOverlayLoader<VirtualGamepadController | null, HTMLElement>({
+      busyTarget: touchToggleBtn,
+      isBlocked: () => !virtualGamepadEl,
+      load: ({ signal }) => ensureVirtualGamepadMounted({ isCancelled: signal.isCancelled }),
+      onSuccess: (controller) => {
         if (controller && !controller.isVisible()) {
           controller.setVisible(true, { persist: true, announceChange: true });
         }
-      } catch {
-        // Transient load failure resets virtualGamepadMountPromise so the user can retry.
-      } finally {
-        isTogglingVirtualGamepadLazy = false;
-      }
+      },
+      onError: () => {
+        announce(tr('vpad.loadErrorAnnounce'));
+      },
+      onCancel: ({ announceCancel }) => {
+        if (announceCancel) {
+          announce(tr('vpad.loadCancelledAnnounce'));
+        }
+      },
+    });
+
+    async function toggleVirtualGamepadLazy() {
+      if (virtualGamepadController) return;
+      await virtualGamepadOverlayLoader.trigger(touchToggleBtn);
     }
 
     touchToggleBtn?.addEventListener('click', () => {
@@ -4485,24 +4503,32 @@ const latest = allReleases[0];
       controlsDialog.close();
     }
 
-    let isControlsModalOpening = false;
+    const controlsOverlayLoader = createLazyOverlayLoader<void, HTMLElement>({
+      busyTarget: controlsBtn,
+      isBlocked: () =>
+        !modalOverlay ||
+        controlsDialog.isOpen() ||
+        guideDialog.isOpen() ||
+        restartDialogController.isOpen(),
+      checkFocusShift: true,
+      load: () => ensureControlsModalStylesheet(modalOverlay!.ownerDocument),
+      onSuccess: (_result, { trigger }) => {
+        controlsDialog.open(trigger ?? controlsBtn);
+      },
+      onError: () => {
+        announce(tr('modal.loadErrorAnnounce'));
+      },
+      onCancel: ({ announceCancel }) => {
+        if (announceCancel) {
+          announce(tr('modal.loadCancelledAnnounce'));
+        }
+      },
+    });
 
     async function openControlsModal(triggerEl: HTMLElement | null = null) {
-      if (!modalOverlay || controlsDialog.isOpen() || isControlsModalOpening || guideDialog.isOpen()) {
-        return;
-      }
       const resolvedTrigger =
         triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : controlsBtn);
-      isControlsModalOpening = true;
-      try {
-        await ensureControlsModalStylesheet(modalOverlay.ownerDocument);
-      } finally {
-        isControlsModalOpening = false;
-      }
-      if (guideDialog.isOpen() || controlsDialog.isOpen()) {
-        return;
-      }
-      controlsDialog.open(resolvedTrigger);
+      await controlsOverlayLoader.trigger(resolvedTrigger);
     }
 
     controlsBtn?.addEventListener('click', () => {
@@ -4528,8 +4554,6 @@ const latest = allReleases[0];
     const navGuideLink = document.querySelector<HTMLAnchorElement>('a[data-nav-guide]');
 
     let isGuideDrawerOpen = false;
-    let isGuideDrawerLoading = false;
-    let guideDrawerOpenRequestId = 0;
     let lastFocusedBeforeGuide: HTMLElement | null = null;
     let mountedGuideDrawer: GuideDrawerController | null = null;
     let guideDrawerMountPromise: Promise<GuideDrawerController> | null = null;
@@ -4584,11 +4608,7 @@ const latest = allReleases[0];
       }
     }
 
-    function cancelPendingGuideDrawerOpen(options: { announceCancel?: boolean } = {}) {
-      if (!isGuideDrawerLoading) return;
-      guideDrawerOpenRequestId += 1;
-      isGuideDrawerLoading = false;
-      guideBtn?.removeAttribute('aria-busy');
+    function restoreGuideDrawerPreloadState() {
       guideBtn?.setAttribute('aria-expanded', 'false');
       guideBtn?.classList.remove('active');
       if (!controlsDialog.isOpen() && !restartDialogController.isOpen()) {
@@ -4598,9 +4618,62 @@ const latest = allReleases[0];
           ensureGamepadLoop();
         }
       }
-      if (options.announceCancel) {
-        announce(tr('guide.loadCancelledAnnounce'));
+    }
+
+    function showGuideDrawer(controller: GuideDrawerController) {
+      syncGuidePauseIndicator();
+      if (typeof guideDrawer!.showModal === 'function') {
+        if (!guideDrawer!.open) {
+          guideDrawer!.showModal();
+        }
+      } else {
+        guideDrawer!.setAttribute('open', '');
       }
+      isGuideDrawerOpen = true;
+      guideBtn?.setAttribute('aria-expanded', 'true');
+      guideBtn?.classList.add('active');
+      controller.focusInitial();
+      announce(tr('guide.openedAnnounce'));
+    }
+
+    const guideOverlayLoader = createLazyOverlayLoader<GuideDrawerController, HTMLElement>({
+      busyTarget: guideBtn,
+      isBlocked: () =>
+        !guideDrawer ||
+        isGuideDrawerOpen ||
+        controlsDialog.isOpen() ||
+        restartDialogController.isOpen(),
+      checkFocusShift: true,
+      onBeforeLoad: ({ trigger }) => {
+        lastFocusedBeforeGuide = trigger ?? guideBtn;
+        releaseAllSyntheticKeys();
+        virtualGamepadController?.releaseAllKeys();
+        stopGamepadLoop();
+        requestAutoPause('modal');
+      },
+      load: () => ensureGuideDrawerMounted(),
+      onSuccess: (controller) => {
+        showGuideDrawer(controller);
+      },
+      onAbort: ({ reason }) => {
+        if (reason === 'focus-moved') {
+          restoreGuideDrawerPreloadState();
+        }
+      },
+      onError: () => {
+        restoreGuideDrawerPreloadState();
+        announce(tr('guide.loadErrorAnnounce'));
+      },
+      onCancel: ({ announceCancel }) => {
+        restoreGuideDrawerPreloadState();
+        if (announceCancel) {
+          announce(tr('guide.loadCancelledAnnounce'));
+        }
+      },
+    });
+
+    function cancelPendingGuideDrawerOpen(options: { announceCancel?: boolean } = {}) {
+      guideOverlayLoader.cancel(options);
     }
 
     const guideDialog = {
@@ -4611,10 +4684,7 @@ const latest = allReleases[0];
       close: () => closeGuideDrawer(),
       handleEscapeFallback: (e: KeyboardEvent) => {
         if (e.key !== 'Escape') return;
-        if (isGuideDrawerLoading) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          cancelPendingGuideDrawerOpen({ announceCancel: true });
+        if (guideOverlayLoader.handleEscape(e)) {
           return;
         }
         if (
@@ -4628,91 +4698,25 @@ const latest = allReleases[0];
     };
 
     async function openGuideDrawer(triggerEl: HTMLElement | null = null) {
-      if (!guideDrawer || isGuideDrawerOpen || controlsDialog.isOpen() || restartDialogController.isOpen()) return;
-      if (isGuideDrawerLoading) {
-        cancelPendingGuideDrawerOpen({ announceCancel: true });
+      const resolvedTrigger =
+        triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
+
+      if (mountedGuideDrawer && !guideOverlayLoader.isLoading()) {
+        if (!guideDrawer || isGuideDrawerOpen || controlsDialog.isOpen() || restartDialogController.isOpen()) return;
+        lastFocusedBeforeGuide = resolvedTrigger;
+        releaseAllSyntheticKeys();
+        virtualGamepadController?.releaseAllKeys();
+        stopGamepadLoop();
+        requestAutoPause('modal');
+        showGuideDrawer(mountedGuideDrawer);
         return;
       }
 
-      const resolvedTrigger =
-        triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : guideBtn);
-      lastFocusedBeforeGuide = resolvedTrigger;
-
-      releaseAllSyntheticKeys();
-      virtualGamepadController?.releaseAllKeys();
-      stopGamepadLoop();
-      requestAutoPause('modal');
-
-      const requestId = ++guideDrawerOpenRequestId;
-      let controller = mountedGuideDrawer;
-      if (!controller) {
-        isGuideDrawerLoading = true;
-        guideBtn?.setAttribute('aria-busy', 'true');
-        try {
-          controller = await ensureGuideDrawerMounted();
-        } catch {
-          if (requestId === guideDrawerOpenRequestId) {
-            isGuideDrawerLoading = false;
-            guideBtn?.removeAttribute('aria-busy');
-            guideBtn?.setAttribute('aria-expanded', 'false');
-            guideBtn?.classList.remove('active');
-            if (!controlsDialog.isOpen() && !restartDialogController.isOpen()) {
-              if (autoPausedByPortal === 'modal') {
-                resumeFromAutoPause({ focusCanvas: false, announceResume: false });
-              } else if (canPollGamepad()) {
-                ensureGamepadLoop();
-              }
-            }
-            announce(tr('guide.loadErrorAnnounce'));
-          }
-          return;
-        }
-
-        if (requestId !== guideDrawerOpenRequestId) {
-          return;
-        }
-
-        isGuideDrawerLoading = false;
-        guideBtn?.removeAttribute('aria-busy');
-
-        if (controlsDialog.isOpen() || restartDialogController.isOpen()) {
-          return;
-        }
-
-        const activeEl = document.activeElement;
-        const focusMovedElsewhere =
-          activeEl instanceof HTMLElement &&
-          activeEl !== document.body &&
-          activeEl !== document.documentElement &&
-          activeEl !== resolvedTrigger &&
-          !(resolvedTrigger && resolvedTrigger.contains(activeEl));
-        if (focusMovedElsewhere) {
-          if (autoPausedByPortal === 'modal') {
-            resumeFromAutoPause({ focusCanvas: false, announceResume: false });
-          } else if (canPollGamepad()) {
-            ensureGamepadLoop();
-          }
-          return;
-        }
-      }
-
-      syncGuidePauseIndicator();
-      if (typeof guideDrawer.showModal === 'function') {
-        if (!guideDrawer.open) {
-          guideDrawer.showModal();
-        }
-      } else {
-        guideDrawer.setAttribute('open', '');
-      }
-      isGuideDrawerOpen = true;
-      guideBtn?.setAttribute('aria-expanded', 'true');
-      guideBtn?.classList.add('active');
-      controller.focusInitial();
-      announce(tr('guide.openedAnnounce'));
+      await guideOverlayLoader.trigger(resolvedTrigger);
     }
 
     function closeGuideDrawer() {
-      if (isGuideDrawerLoading) {
+      if (guideOverlayLoader.isLoading()) {
         cancelPendingGuideDrawerOpen();
         return;
       }
@@ -4962,8 +4966,12 @@ const latest = allReleases[0];
           return;
         }
 
-        if (isGuideDrawerLoading && e.key === 'Escape') {
-          guideDialog.handleEscapeFallback(e);
+        if (
+          e.key === 'Escape' &&
+          (controlsOverlayLoader.handleEscape(e) ||
+            virtualGamepadOverlayLoader.handleEscape(e) ||
+            guideOverlayLoader.handleEscape(e))
+        ) {
           return;
         }
 

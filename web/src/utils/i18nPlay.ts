@@ -52,6 +52,8 @@ export const PLAY_ES_TRANSLATIONS = {
   'vpad.scaleLabel': 'Escala',
   'vpad.shownAnnounce': 'Controles táctiles mostrados.',
   'vpad.hiddenAnnounce': 'Controles táctiles ocultos.',
+  'vpad.loadErrorAnnounce': 'No se pudieron cargar los controles táctiles. Inténtalo de nuevo.',
+  'vpad.loadCancelledAnnounce': 'Carga de los controles táctiles cancelada.',
 
   // Audio controls
   'audio.groupAria': 'Controles de audio',
@@ -219,6 +221,8 @@ export const PLAY_ES_TRANSLATIONS = {
   'modal.reset': 'Restablecer',
   'modal.save': 'Guardar',
   'modal.openedAnnounce': 'Modal de configuración de controles abierto.',
+  'modal.loadErrorAnnounce': 'No se pudo cargar la configuración de controles. Inténtalo de nuevo.',
+  'modal.loadCancelledAnnounce': 'Carga de la configuración de controles cancelada.',
   'modal.savedAnnounce': 'Configuración de controles guardada.',
   'modal.resetFeedback': 'Controles restablecidos a los valores por defecto (QWERTY).',
   'modal.resetAnnounce': 'Controles restablecidos a QWERTY por defecto.',
@@ -381,6 +385,8 @@ export const PLAY_EN_TRANSLATIONS: Record<PlayTranslationKey, string> = {
   'vpad.scaleLabel': 'Scale',
   'vpad.shownAnnounce': 'Touch controls shown.',
   'vpad.hiddenAnnounce': 'Touch controls hidden.',
+  'vpad.loadErrorAnnounce': 'Could not load touch controls. Please try again.',
+  'vpad.loadCancelledAnnounce': 'Touch controls loading cancelled.',
 
   // Audio controls
   'audio.groupAria': 'Audio controls',
@@ -548,6 +554,8 @@ export const PLAY_EN_TRANSLATIONS: Record<PlayTranslationKey, string> = {
   'modal.reset': 'Reset',
   'modal.save': 'Save',
   'modal.openedAnnounce': 'Controls configuration modal opened.',
+  'modal.loadErrorAnnounce': 'Could not load controls configuration. Please try again.',
+  'modal.loadCancelledAnnounce': 'Controls configuration loading cancelled.',
   'modal.savedAnnounce': 'Controls configuration saved.',
   'modal.resetFeedback': 'Controls reset to default values (QWERTY).',
   'modal.resetAnnounce': 'Controls reset to QWERTY defaults.',

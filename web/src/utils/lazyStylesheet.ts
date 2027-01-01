@@ -22,10 +22,8 @@ export interface LazyStylesheetOptions {
 
 /**
  * Creates a deduplicated `<link rel="stylesheet">` loader with error recovery
- * shared across lazy stylesheet callers.
- *
- * When `errorMessage` is provided, load failures reject with `new Error(errorMessage)`;
- * otherwise they resolve after cleanup so callers can degrade gracefully.
+ * shared across lazy stylesheet callers that rejects on `<link>` error so
+ * callers never mount unstyled overlays.
  */
 export function createLazyStylesheetLoader(
   options: LazyStylesheetOptions,
@@ -55,11 +53,7 @@ export function createLazyStylesheetLoader(
         () => {
           link.remove();
           stylesheetPromise = null;
-          if (errorMessage !== undefined) {
-            reject(new Error(errorMessage));
-          } else {
-            resolve();
-          }
+          reject(new Error(errorMessage ?? `Failed to load stylesheet: ${href}`));
         },
         { once: true },
       );

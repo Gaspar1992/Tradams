@@ -9,6 +9,7 @@ const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).path
 const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
 const virtualGamepadLazyPath = new URL('../src/utils/virtualGamepadLazy.ts', import.meta.url).pathname;
 const controlsModalStylesPath = new URL('../src/utils/controlsModalStyles.ts', import.meta.url).pathname;
+const guideDrawerLazyPath = new URL('../src/utils/guideDrawerLazy.ts', import.meta.url).pathname;
 const distDirPath = new URL('../dist', import.meta.url).pathname;
 
 describe('createLazyStylesheetLoader', () => {
@@ -50,7 +51,7 @@ describe('createLazyStylesheetLoader', () => {
     assert.equal(appendedLinks.length, 1, 'Expected existing <link> to be reused');
   });
 
-  it('removes failed <link>, resets cached promise on error, and allows retry', async () => {
+  it('rejects on <link> error, removes failed <link>, resets cached promise, and allows retry', async () => {
     const { doc, appendedLinks } = createMockStylesheetDocument();
     const ensureStyles = createLazyStylesheetLoader({
       href: '/Tradams/_astro/virtualGamepad.hash.css',
@@ -60,7 +61,10 @@ describe('createLazyStylesheetLoader', () => {
     const firstAttempt = ensureStyles(doc);
     assert.equal(appendedLinks.length, 1);
     appendedLinks[0].dispatch('error');
-    await firstAttempt;
+    await assert.rejects(
+      firstAttempt,
+      /Failed to load stylesheet: \/Tradams\/_astro\/virtualGamepad\.hash\.css/,
+    );
 
     assert.equal(appendedLinks[0].removed, true, 'Expected failed <link> to be removed');
 
@@ -145,6 +149,22 @@ describe('Lazy-loading contracts for virtual gamepad, screenshot capture, and co
       /\.\.\/styles\/controlsModal\.css\?url/,
       'Expected controlsModalStyles.ts to import controlsModal.css?url',
     );
+    const guideDrawerLazySource = readFileSync(guideDrawerLazyPath, 'utf8');
+    assert.match(
+      guideDrawerLazySource,
+      /createLazyStylesheetLoader\(/,
+      'Expected guideDrawerLazy.ts to reuse createLazyStylesheetLoader',
+    );
+    assert.match(
+      vgpLazySource,
+      /createLazyStylesheetLoader\(/,
+      'Expected virtualGamepadLazy.ts to reuse createLazyStylesheetLoader',
+    );
+    assert.match(
+      modalStylesSource,
+      /createLazyStylesheetLoader\(/,
+      'Expected controlsModalStyles.ts to reuse createLazyStylesheetLoader',
+    );
   });
 
   it('aligns virtual gamepad pre-mount check and lazy controller on getSessionStorage and guards toggleVirtualGamepadLazy', () => {
@@ -162,8 +182,8 @@ describe('Lazy-loading contracts for virtual gamepad, screenshot capture, and co
     );
     assert.match(
       indexSource,
-      /loadAndCreateVirtualGamepadController\(\{[\s\S]*?\bstorage:\s*touchPreferenceStorage\b/,
-      'Expected ensureVirtualGamepadMounted to pass touchPreferenceStorage to loadAndCreateVirtualGamepadController',
+      /createVirtualGamepadController\(\{[\s\S]*?\bstorage:\s*touchPreferenceStorage\b/,
+      'Expected ensureVirtualGamepadMounted to pass touchPreferenceStorage to createVirtualGamepadController',
     );
     assert.match(
       indexSource,
@@ -177,13 +197,13 @@ describe('Lazy-loading contracts for virtual gamepad, screenshot capture, and co
     );
     assert.match(
       indexSource,
-      /async\s+function\s+toggleVirtualGamepadLazy\(\)\s*\{[\s\S]*?if\s*\(controller\s*&&\s*!controller\.isVisible\(\)\)\s*\{\s*controller\.setVisible\(true,\s*\{\s*persist:\s*true,\s*announceChange:\s*true\s*\}\);\s*\}/,
-      'Expected toggleVirtualGamepadLazy to only show controller when !controller.isVisible()',
+      /virtualGamepadOverlayLoader\s*=\s*createLazyOverlayLoader[\s\S]*?onSuccess:\s*\(controller\)\s*=>\s*\{\s*if\s*\(controller\s*&&\s*!controller\.isVisible\(\)\)\s*\{\s*controller\.setVisible\(true,\s*\{\s*persist:\s*true,\s*announceChange:\s*true\s*\}\);\s*\}\s*\}/,
+      'Expected virtualGamepadOverlayLoader to only show controller when !controller.isVisible()',
     );
     assert.doesNotMatch(
       indexSource,
-      /async\s+function\s+toggleVirtualGamepadLazy\(\)\s*\{[\s\S]*?controller\?\.toggle\(\)/,
-      'Expected toggleVirtualGamepadLazy not to call controller?.toggle() unconditionally',
+      /virtualGamepadOverlayLoader\s*=\s*createLazyOverlayLoader[\s\S]*?controller\?\.toggle\(\)/,
+      'Expected virtualGamepadOverlayLoader not to call controller?.toggle() unconditionally',
     );
   });
 
