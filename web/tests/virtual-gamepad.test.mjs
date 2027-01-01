@@ -23,6 +23,7 @@ import {
   detectTouchDevice,
   parseTouchLayoutConfig,
   readTouchLayoutConfig,
+  readTouchPreference,
   resolveAimPadDirection,
   resolveDpadDirections,
   serializeTouchLayoutConfig,
@@ -1865,6 +1866,161 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
     assert.ok(landscapeUtility, 'Expected mobile landscape .utility-row rule');
     assert.doesNotMatch(landscapeDpad[0], /backdrop-filter/i);
     assert.doesNotMatch(landscapeUtility[0], /backdrop-filter/i);
+  });
+
+  it('defaults storage to getSessionStorage safely and falls back when window.sessionStorage throws', () => {
+    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+    try {
+      const sessionStorage = createMemoryStorage();
+      sessionStorage.setItem(TOUCH_PREF_STORAGE_KEY, 'shown');
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: { sessionStorage },
+      });
+
+      const panel1 = {
+        hidden: true,
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      const win = new MockEventTarget();
+      win.matchMedia = () => ({ matches: false });
+      win.navigator = { maxTouchPoints: 0 };
+      const doc = new MockEventTarget();
+
+      const c1 = createVirtualGamepadController({
+        panel: panel1,
+        getEventTarget: () => doc,
+        win,
+        doc,
+        EventCtor: MockKeyboardEvent,
+      });
+      assert.equal(c1.isVisible(), true, 'Expected default storage to read saved sessionStorage preference');
+      c1.destroy();
+
+      const restrictedWindow = {};
+      Object.defineProperty(restrictedWindow, 'sessionStorage', {
+        configurable: true,
+        get() {
+          throw new Error('SecurityError');
+        },
+      });
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: restrictedWindow,
+      });
+
+      const touchWin = new MockEventTarget();
+      touchWin.matchMedia = () => ({ matches: true });
+      touchWin.navigator = { maxTouchPoints: 5 };
+      const panel2 = {
+        hidden: true,
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        addEventListener() {},
+        removeEventListener() {},
+      };
+
+      const c2 = createVirtualGamepadController({
+        panel: panel2,
+        getEventTarget: () => doc,
+        win: touchWin,
+        doc,
+        EventCtor: MockKeyboardEvent,
+      });
+      assert.equal(c2.isVisible(), true, 'Expected restricted sessionStorage to fall back to detectTouchDevice');
+      c2.destroy();
+    } finally {
+      if (hadWindow && originalDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalDescriptor);
+      } else {
+        delete globalThis.window;
+      }
+    }
+  });
+
+  it('preserves reload visibility on shared sessionStorage and avoids lazy first-click toggle inversion', () => {
+    const sharedSessionStorage = createMemoryStorage();
+    const announcements = [];
+    const doc = new MockEventTarget();
+    const desktopWin = new MockEventTarget();
+    desktopWin.matchMedia = () => ({ matches: false });
+    desktopWin.navigator = { maxTouchPoints: 0 };
+
+    function mountController(win) {
+      const attrs = new Map();
+      const toggleButton = new MockEventTarget();
+      toggleButton.setAttribute = (k, v) => attrs.set(k, v);
+      const panel = {
+        hidden: true,
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      const controller = createVirtualGamepadController({
+        panel,
+        toggleButton,
+        storage: sharedSessionStorage,
+        getEventTarget: () => doc,
+        announce: (msg) => announcements.push(msg),
+        win,
+        doc,
+        EventCtor: MockKeyboardEvent,
+      });
+      return { controller, panel, toggleButton, attrs };
+    }
+
+    // Session 1: desktop user opens virtual gamepad -> persisted in sessionStorage
+    const session1 = mountController(desktopWin);
+    assert.equal(session1.controller.isVisible(), false);
+    session1.controller.setVisible(true, { persist: true, announceChange: true });
+    assert.equal(sharedSessionStorage.getItem(TOUCH_PREF_STORAGE_KEY), 'shown');
+    session1.controller.destroy();
+
+    // Session 2 (reload): pre-mount check reads the same sessionStorage and auto-shows
+    const savedOnReload = readTouchPreference(sharedSessionStorage);
+    assert.equal(savedOnReload, true);
+    const session2 = mountController(desktopWin);
+    assert.equal(session2.controller.isVisible(), true);
+    assert.equal(session2.panel.hidden, false);
+
+    // Guarded lazy toggle during in-flight auto-mount does not invert visibility
+    if (session2.controller && !session2.controller.isVisible()) {
+      session2.controller.setVisible(true, { persist: true, announceChange: true });
+    }
+    assert.equal(session2.controller.isVisible(), true);
+    assert.equal(sharedSessionStorage.getItem(TOUCH_PREF_STORAGE_KEY), 'shown');
+
+    // User hides gamepad -> persisted as 'hidden'
+    session2.toggleButton.dispatchEvent({ type: 'click' });
+    assert.equal(session2.controller.isVisible(), false);
+    assert.equal(sharedSessionStorage.getItem(TOUCH_PREF_STORAGE_KEY), 'hidden');
+    session2.controller.destroy();
+
+    // Session 3 (reload on touch device after hiding): pre-mount check skips auto-show
+    const touchWin = new MockEventTarget();
+    touchWin.matchMedia = () => ({ matches: true });
+    touchWin.navigator = { maxTouchPoints: 5 };
+    const savedTouchReload = readTouchPreference(sharedSessionStorage);
+    assert.equal(savedTouchReload, false);
+
+    // Clicking toggle lazily mounts hidden controller and explicitly shows it
+    const session3 = mountController(touchWin);
+    assert.equal(session3.controller.isVisible(), false);
+    if (session3.controller && !session3.controller.isVisible()) {
+      session3.controller.setVisible(true, { persist: true, announceChange: true });
+    }
+    assert.equal(session3.controller.isVisible(), true);
+    assert.equal(session3.panel.hidden, false);
+    assert.equal(sharedSessionStorage.getItem(TOUCH_PREF_STORAGE_KEY), 'shown');
+    session3.controller.destroy();
   });
 });
 
