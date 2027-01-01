@@ -3,7 +3,7 @@ import { getCollection } from 'astro:content';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ControlsModal from '../components/ControlsModal.astro';
 import GuideDrawer from '../components/GuideDrawer.astro';
-import { getTitleLangAttr } from '../utils/releaseLang';
+import { DOCUMENT_LANG, getTitleLangAttr } from '../utils/releaseLang';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const allReleases = (await getCollection('releases')).sort((a, b) => b.data.order - a.data.order);
@@ -576,7 +576,7 @@ const latest = allReleases[0];
   {latest && (
     <section class="card telemetry-strip">
       <div class="telemetry-head">
-        <span><span data-i18n="telemetry.latestVersion">Última versión:</span> <strong>{latest.data.version}</strong> — <span lang={getTitleLangAttr(latest.data.titleLang)}>{latest.data.title}</span></span>
+        <span><span data-i18n="telemetry.latestVersion">Última versión:</span> <strong>{latest.data.version}</strong> — <span lang={getTitleLangAttr(latest.data.titleLang)} data-i18n-lang-part={latest.data.titleLang ?? DOCUMENT_LANG}>{latest.data.title}</span></span>
         <a href={`${base}/releases/${latest.id}`} data-i18n="telemetry.readDevlog">Leer devlog técnico →</a>
       </div>
       <div class="stats">
@@ -2562,7 +2562,11 @@ const latest = allReleases[0];
       root.querySelectorAll<HTMLElement>('.rvmLogo').forEach((logo) => {
         setAttrIfChanged(logo, 'role', 'button');
         setAttrIfChanged(logo, 'tabindex', '0');
-        setAttrIfChanged(logo, 'aria-label', buildEmulatorLaunchLabel(logo.textContent));
+        setAttrIfChanged(
+          logo,
+          'aria-label',
+          buildEmulatorLaunchLabel(logo.textContent, tr('emu.launchLabel')),
+        );
         logo.querySelectorAll('p').forEach((p) => {
           setAttrIfChanged(p, 'lang', 'en');
         });
@@ -4269,6 +4273,7 @@ const latest = allReleases[0];
             actionLabel: getActionLabel(actionId, currentLocale),
             inputType,
             isCapturing,
+            locale: currentLocale,
           }),
         );
         const row = btn.closest('tr');
@@ -4296,7 +4301,7 @@ const latest = allReleases[0];
         kbButtons,
         'kbAction',
         capturingKbAction,
-        'Pulsa tecla...',
+        tr('modal.captureKeyPrompt'),
         (actionId) => formatKeyLabel(config.keyboard[actionId]),
         'keyboard',
       );
@@ -4305,7 +4310,7 @@ const latest = allReleases[0];
         gpButtons,
         'gpAction',
         capturingGpAction,
-        'Pulsa botón...',
+        tr('modal.captureButtonPrompt'),
         (actionId) => formatGamepadButton(config.gamepad[actionId]),
         'gamepad',
       );
@@ -4797,16 +4802,16 @@ const latest = allReleases[0];
       btn.addEventListener('click', () => {
         const actionId = btn.dataset.kbAction as ActionId | undefined;
         if (!actionId) return;
-        const actionLabel = ACTION_BY_ID[actionId].label;
+        const actionLabel = getActionLabel(actionId, currentLocale);
         if (capturingKbAction === actionId) {
           capturingKbAction = null;
           setFeedback(null);
-          announce(`Captura de tecla cancelada para ${actionLabel}.`);
+          announce(tr('modal.cancelKeyCaptureAnnounce', { action: actionLabel }));
         } else {
           capturingKbAction = actionId;
           capturingGpAction = null;
           stopGamepadLoop();
-          const prompt = tr('modal.promptKey', { action: getActionLabel(actionId, currentLocale) });
+          const prompt = tr('modal.promptKey', { action: actionLabel });
           setFeedback(prompt);
           announce(prompt);
         }
@@ -4824,17 +4829,17 @@ const latest = allReleases[0];
           announce(tr('modal.noGamepadAnnounce'));
           return;
         }
-        const actionLabel = ACTION_BY_ID[actionId].label;
+        const actionLabel = getActionLabel(actionId, currentLocale);
         if (capturingGpAction === actionId) {
           capturingGpAction = null;
           stopGamepadLoop();
           setFeedback(null);
-          announce(`Captura de botón de mando cancelada para ${actionLabel}.`);
+          announce(tr('modal.cancelButtonCaptureAnnounce', { action: actionLabel }));
         } else {
           capturingGpAction = actionId;
           capturingKbAction = null;
           gpCapturePrevButtons = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.5));
-          const prompt = tr('modal.promptButton', { action: getActionLabel(actionId, currentLocale) });
+          const prompt = tr('modal.promptButton', { action: actionLabel });
           setFeedback(prompt);
           announce(prompt);
           ensureGamepadLoop();
@@ -4899,7 +4904,7 @@ const latest = allReleases[0];
               const cancelledLabel = getActionLabel(capturingKbAction, currentLocale);
               capturingKbAction = null;
               renderModalState();
-              const cancelMsg = `Asignación de tecla para ${cancelledLabel} cancelada.`;
+              const cancelMsg = tr('modal.cancelKeyAssignment', { action: cancelledLabel });
               setFeedback(cancelMsg);
               announce(cancelMsg);
               return;
@@ -4909,7 +4914,7 @@ const latest = allReleases[0];
               const cancelledLabel = getActionLabel(capturingKbAction, currentLocale);
               capturingKbAction = null;
               renderModalState();
-              const cancelMsg = `Asignación de tecla para ${cancelledLabel} cancelada.`;
+              const cancelMsg = tr('modal.cancelKeyAssignment', { action: cancelledLabel });
               setFeedback(cancelMsg);
               announce(cancelMsg);
             } else {
@@ -4917,7 +4922,7 @@ const latest = allReleases[0];
               e.stopImmediatePropagation();
               const normalized = normalizeKeyboardKey(e.key);
               if (!normalized) {
-                const ignoredMsg = 'Esa tecla no se puede asignar. Pulsa otra tecla o Esc para cancelar.';
+                const ignoredMsg = tr('modal.unbindableKey');
                 setFeedback(ignoredMsg);
                 announce(ignoredMsg);
                 return;

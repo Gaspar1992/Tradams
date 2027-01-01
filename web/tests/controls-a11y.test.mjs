@@ -15,7 +15,9 @@ import {
   KEYBOARD_PRESETS,
   formatGamepadButton,
   formatKeyLabel,
+  getActionLabel,
 } from '../src/utils/controlsConfig.ts';
+import { t } from '../src/utils/i18n.ts';
 
 const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
@@ -81,6 +83,57 @@ describe('controlsA11y shared accessible-name helpers', () => {
     }
   });
 
+  it('formats English keyboard and gamepad keycap accessible names for both idle and capture states', () => {
+    const kbPrompt = t('modal.captureKeyPrompt', 'en');
+    const gpPrompt = t('modal.captureButtonPrompt', 'en');
+    assert.equal(kbPrompt, 'Press key...');
+    assert.equal(gpPrompt, 'Press button...');
+
+    for (const action of ACTIONS) {
+      const enActionLabel = getActionLabel(action.id, 'en');
+      const keyLabel = formatKeyLabel(KEYBOARD_PRESETS.qwerty[action.id]);
+
+      const kbIdle = buildKeycapAccessibleName({
+        visibleText: keyLabel,
+        actionLabel: enActionLabel,
+        inputType: 'keyboard',
+        locale: 'en',
+      });
+      assert.equal(kbIdle, `${keyLabel} — Change key for ${enActionLabel}`);
+      assert.equal(kbIdle.startsWith(keyLabel), true);
+
+      const kbCapture = buildKeycapAccessibleName({
+        visibleText: kbPrompt,
+        actionLabel: enActionLabel,
+        inputType: 'keyboard',
+        isCapturing: true,
+        locale: 'en',
+      });
+      assert.equal(kbCapture, `${kbPrompt} — Waiting for key for ${enActionLabel}`);
+      assert.equal(kbCapture.startsWith(kbPrompt), true);
+
+      const gpLabel = formatGamepadButton(DEFAULT_GAMEPAD_BINDINGS[action.id]);
+      const gpIdle = buildKeycapAccessibleName({
+        visibleText: gpLabel,
+        actionLabel: enActionLabel,
+        inputType: 'gamepad',
+        locale: 'en',
+      });
+      assert.equal(gpIdle, `${gpLabel} — Change gamepad button for ${enActionLabel}`);
+      assert.equal(gpIdle.startsWith(gpLabel), true);
+
+      const gpCapture = buildKeycapAccessibleName({
+        visibleText: gpPrompt,
+        actionLabel: enActionLabel,
+        inputType: 'gamepad',
+        isCapturing: true,
+        locale: 'en',
+      });
+      assert.equal(gpCapture, `${gpPrompt} — Waiting for gamepad button for ${enActionLabel}`);
+      assert.equal(gpCapture.startsWith(gpPrompt), true);
+    }
+  });
+
   it('prefixes .rvmLogo visible text before the emulator launch description and falls back when empty', () => {
     assert.equal(
       buildEmulatorLaunchLabel('  Retro Virtual Machine\nClick to start '),
@@ -89,6 +142,13 @@ describe('controlsA11y shared accessible-name helpers', () => {
     assert.equal(buildEmulatorLaunchLabel(''), DEFAULT_EMULATOR_LAUNCH_LABEL);
     assert.equal(buildEmulatorLaunchLabel('   \n\t '), DEFAULT_EMULATOR_LAUNCH_LABEL);
     assert.equal(buildEmulatorLaunchLabel(null), DEFAULT_EMULATOR_LAUNCH_LABEL);
+
+    const enLaunchLabel = t('emu.launchLabel', 'en');
+    assert.equal(
+      buildEmulatorLaunchLabel('CLICK TO PLAY', enLaunchLabel),
+      `CLICK TO PLAY — ${enLaunchLabel}`,
+    );
+    assert.equal(buildEmulatorLaunchLabel('', enLaunchLabel), enLaunchLabel);
   });
 });
 
@@ -179,8 +239,8 @@ describe('ControlsModal and index.astro accessibility contracts', () => {
     );
     assert.match(
       indexSource,
-      /buildEmulatorLaunchLabel\(logo\.textContent\)/,
-      'Expected patchEmulatorA11y to compute .rvmLogo aria-label via buildEmulatorLaunchLabel',
+      /buildEmulatorLaunchLabel\(logo\.textContent,\s*tr\('emu\.launchLabel'\)\)/,
+      'Expected patchEmulatorA11y to compute .rvmLogo aria-label via buildEmulatorLaunchLabel with localized fallback',
     );
     assert.doesNotMatch(
       indexSource,
@@ -194,13 +254,38 @@ describe('ControlsModal and index.astro accessibility contracts', () => {
     );
     assert.match(
       indexSource,
-      /announce\(`Captura de tecla cancelada para \$\{actionLabel\}\.`\)/,
-      'Expected keyboard capture cancel handler to call announce()',
+      /buildKeycapAccessibleName\(\{[\s\S]*?locale:\s*currentLocale,[\s\S]*?\}\)/,
+      'Expected renderKeycapButtons to pass locale: currentLocale into buildKeycapAccessibleName',
     );
     assert.match(
       indexSource,
-      /announce\(`Captura de botón de mando cancelada para \$\{actionLabel\}\.`\)/,
-      'Expected gamepad capture cancel handler to call announce()',
+      /tr\('modal\.captureKeyPrompt'\)/,
+      'Expected renderModalState to use localized keyboard capture prompt',
+    );
+    assert.match(
+      indexSource,
+      /tr\('modal\.captureButtonPrompt'\)/,
+      'Expected renderModalState to use localized gamepad capture prompt',
+    );
+    assert.match(
+      indexSource,
+      /announce\(tr\('modal\.cancelKeyCaptureAnnounce',\s*\{\s*action:\s*actionLabel\s*\}\)\)/,
+      'Expected keyboard capture cancel handler to call announce() with localized key',
+    );
+    assert.match(
+      indexSource,
+      /announce\(tr\('modal\.cancelButtonCaptureAnnounce',\s*\{\s*action:\s*actionLabel\s*\}\)\)/,
+      'Expected gamepad capture cancel handler to call announce() with localized key',
+    );
+    assert.match(
+      indexSource,
+      /tr\('modal\.cancelKeyAssignment',\s*\{\s*action:\s*cancelledLabel\s*\}\)/,
+      'Expected Escape/Tab capture cancel handlers to use localized key',
+    );
+    assert.match(
+      indexSource,
+      /tr\('modal\.unbindableKey'\)/,
+      'Expected unbindable key handler to use localized key',
     );
   });
 
