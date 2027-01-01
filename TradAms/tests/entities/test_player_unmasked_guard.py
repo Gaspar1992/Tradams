@@ -213,3 +213,123 @@ def test_draw_player_asm_pause_restore_and_pass3_overlap_stay_masked() -> None:
     vm = _setup_open_floor_vm()
     vm.write_u8(vm.addr("player_dirty_after"), 1)
     assert _trace_blitter_calls(vm, "redraw_player_if_enemy_overlap_asm") == ["masked"]
+
+
+def test_five_disjoint_pool_entities_still_draw_unmasked() -> None:
+    """Up to 5 combined active disjoint pool entities keep scanning and select unmasked."""
+    vm = _setup_open_floor_vm()
+    # 1 stairs + 2 enemy bullets + 1 player mine + 1 player bullet = 5 disjoint entities
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.write_entity(vm.addr("exit_position"), 60, 4, 140, 16)
+
+    eh = vm.addr("enemy_hazards")
+    for s in range(2):
+        vm.write_u8(eh + s * 10, 1)
+        vm.write_entity(eh + s * 10 + 4, 60, 1, 100 + s * 8, 4)
+    vm.write_u8(vm.addr("enemy_hazards_active"), 2)
+
+    pm = vm.addr("player_mines")
+    vm.write_bytes(pm, [1, 30, 56, 2, 56, 120, 8, 120])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("all_attacks"), 1)
+    vm.write_entity(vm.addr("all_attack_position"), 60, 2, 160, 4)
+
+    assert _trace_blitter_calls(vm, "draw_player_early_asm") == ["unmasked"]
+
+
+def test_six_disjoint_pool_entities_short_circuit_to_masked() -> None:
+    """At 6 combined active pool entities (even all disjoint), guard short-circuits to masked."""
+    vm = _setup_open_floor_vm()
+    # 1 stairs + 2 enemy bullets + 1 player mine + 1 player bullet + 1 object = 6 disjoint entities
+    vm.write_u8(vm.addr("set_stairs"), 1)
+    vm.write_entity(vm.addr("exit_position"), 60, 4, 140, 16)
+
+    eh = vm.addr("enemy_hazards")
+    for s in range(2):
+        vm.write_u8(eh + s * 10, 1)
+        vm.write_entity(eh + s * 10 + 4, 60, 1, 100 + s * 8, 4)
+    vm.write_u8(vm.addr("enemy_hazards_active"), 2)
+
+    pm = vm.addr("player_mines")
+    vm.write_bytes(pm, [1, 30, 56, 2, 56, 120, 8, 120])
+    vm.write_u8(vm.addr("player_mines_active"), 1)
+
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("all_attacks"), 1)
+    vm.write_entity(vm.addr("all_attack_position"), 60, 2, 160, 4)
+
+    vm.write_u8(vm.addr("active_objects_count"), 1)
+    vm.write_u8(vm.addr("all_objects"), 1)
+    vm.write_entity(vm.addr("all_position_objects"), 64, 4, 140, 16)
+
+    assert _trace_blitter_calls(vm, "draw_player_early_asm") == ["masked"]
+
+
+def test_bullet_hell_dense_guard_short_circuit_tstates() -> None:
+    """Dense Bullet Hell pools short-circuit in O(1) to masked draw with reduced T-states."""
+    vm = _setup_open_floor_vm()
+    eh = vm.addr("enemy_hazards")
+    for s in range(6):
+        vm.write_u8(eh + s * 10, 1)
+        vm.write_entity(eh + s * 10 + 4, OPEN_X, 1, 130 + s * 6, 4)
+    vm.write_u8(vm.addr("enemy_hazards_active"), 6)
+
+    pm = vm.addr("player_mines")
+    for m in range(3):
+        vm.write_bytes(pm + m * 8, [1, 30, OPEN_X, 2, OPEN_X, 150 + m * 10, 8, 150 + m * 10])
+    vm.write_u8(vm.addr("player_mines_active"), 3)
+
+    for b in range(3):
+        vm.write_u8(vm.addr("all_attacks") + b * 5, 1)
+        vm.write_entity(vm.addr("all_attack_position") + b * 6, OPEN_X, 2, 120 + b * 6, 4)
+    vm.write_u8(vm.addr("active_attack_count"), 3)
+
+    assert _trace_blitter_calls(vm, "draw_player_early_asm") == ["masked"]
+
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    t_dense = vm.call("draw_player_early_asm")
+    # O(1) short-circuit skips scanning 12 entities (~5,634 T vs ~7,500-8,500+ T baseline)
+    assert t_dense < 5800, f"Expected dense short-circuit < 5800 T, got {t_dense} T"
+
+
+def test_sparse_slot9_tstates_and_stride_accuracy() -> None:
+    """Sparse slot-9 scan draws unmasked under tightened T-state budget and detects late-slot overlap."""
+    vm = _setup_open_floor_vm()
+    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.write_u8(vm.addr("all_attacks") + 9 * 5, 1)
+    vm.write_entity(vm.addr("all_attack_position") + 9 * 6, 60, 2, 140, 4)
+
+    assert _trace_blitter_calls(vm, "draw_player_early_asm") == ["unmasked"]
+
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    t_slot9 = vm.call("draw_player_early_asm")
+    # Tightened _pog_slot_loop saves 432 T on 9 skipped slots (~5,146 T vs 5,578 T baseline)
+    assert t_slot9 < 5300, f"Expected sparse slot-9 draw < 5300 T, got {t_slot9} T"
+
+    # Moving the slot-9 bullet onto the player must trigger masked fallback (verifies strides 5/6)
+    vm.write_entity(vm.addr("all_attack_position") + 9 * 6, OPEN_X + 1, 2, OPEN_Y + 4, 4)
+    vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
+    assert _trace_blitter_calls(vm, "draw_player_early_asm") == ["masked"]
+
+    # Verify late-slot overlap detection for objects (slot 9, strides 1/6), hazards (slot 5, 10/10), mines (slot 2, 8/8)
+    vm_obj = _setup_open_floor_vm()
+    vm_obj.write_u8(vm_obj.addr("active_objects_count"), 1)
+    vm_obj.write_u8(vm_obj.addr("all_objects") + 9, 1)
+    vm_obj.write_entity(vm_obj.addr("all_position_objects") + 9 * 6, OPEN_X + 1, 4, OPEN_Y + 2, 16)
+    assert _trace_blitter_calls(vm_obj, "draw_player_early_asm") == ["masked"]
+
+    vm_haz = _setup_open_floor_vm()
+    eh = vm_haz.addr("enemy_hazards")
+    vm_haz.write_u8(vm_haz.addr("enemy_hazards_active"), 1)
+    vm_haz.write_u8(eh + 5 * 10, 1)
+    vm_haz.write_entity(eh + 5 * 10 + 4, OPEN_X + 1, 1, OPEN_Y + 4, 4)
+    assert _trace_blitter_calls(vm_haz, "draw_player_early_asm") == ["masked"]
+
+    vm_mine = _setup_open_floor_vm()
+    pm = vm_mine.addr("player_mines")
+    vm_mine.write_u8(vm_mine.addr("player_mines_active"), 1)
+    vm_mine.write_bytes(pm + 2 * 8, [1, 30, OPEN_X + 1, 2, OPEN_X + 1, OPEN_Y + 4, 8, OPEN_Y + 4])
+    assert _trace_blitter_calls(vm_mine, "draw_player_early_asm") == ["masked"]
+
