@@ -881,6 +881,7 @@ player_attack::
 	ret nz
 	ld a  , (player_skills + 5)
 	ld (player_cooldown) , a
+	ld ix , #player_skills
 	ld de , #player_position
 	ld hl , #player_vision
 	jp set_attack_into_screen
