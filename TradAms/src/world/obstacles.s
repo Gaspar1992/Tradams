@@ -25,7 +25,7 @@ MAX_ROOM_OBSTACLES = 8
 
 .globl actual_room
 .globl actual_level
-.globl simple_loop_inc_hl
+.globl get_indexed_ptr_asm
 .globl get_level_tier_asm
 .globl clean_last_position_entity
 .globl draw_sprite_at_asm
@@ -124,7 +124,7 @@ _aos_mod:
 _aos_ok:
 	add a
 	ld hl , #SAFE_OBSTACLE_SLOTS
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	ld a  , (hl)
 	ld 0(iy) , a
 	ld 1(iy) , #4
@@ -174,7 +174,7 @@ _obs_room_allowed:
 	add a                           ;; * 8
 	add b                           ;; * 10
 	ld hl , #TACTICAL_ROOM_TEMPLATES
-	call simple_loop_inc_hl
+	call get_indexed_ptr_asm
 	push hl                         ;; Save template base ptr
 	ld b  , (hl)                    ;; B = obs_count
 	inc hl

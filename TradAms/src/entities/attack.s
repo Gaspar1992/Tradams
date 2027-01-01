@@ -21,7 +21,6 @@
 ;;===============================================================================
 
 
-.globl simple_loop_inc_hl
 .globl draw_entity_asm
 .globl clean_last_position_entity
 .globl move_entity_asm
@@ -196,7 +195,7 @@ set_attack_into_screen::
     ld 5(ix) , a                        ;; Attack Y last pos = A
     ld hl , #attack_aux                 ;; Attack Aux
     ld a , #3                           ;; A = 3
-    call simple_loop_inc_hl             ;; HL Loop
+    call get_indexed_ptr_asm             ;; HL Loop
 ;; Vision ( 0 = DOWN , 1 = UP , 2 = RIGHT , 3 = LEFT)****
     ld a , (hl)                         ;; A = Aux Direction
     cp #1                               ;; UP
@@ -293,7 +292,7 @@ _loop_get_disabled_attack:
     ret z                                   ;; IF Attack Disabled RETURN
     ld a , #entity_attack_parameters        ;; A = entity_attack_parameters
     push bc                                 ;; Save BC Values
-    call simple_loop_inc_hl                 ;; HL Loop
+    call get_indexed_ptr_asm                 ;; HL Loop
     pop  bc                                 ;; Recover BC Values
     inc c                                   ;; increment C
     djnz _loop_get_disabled_attack
