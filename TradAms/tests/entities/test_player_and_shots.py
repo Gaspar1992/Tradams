@@ -1530,4 +1530,75 @@ def test_death_frame_hud_draws_empty_hearts_after_overkill(vm: TradAmsVM) -> Non
     assert vm.read_heart_bar(3) == empty_hearts
 
 
+def test_player_attack_loads_ix_skills_and_propagates_upgrades(vm: TradAmsVM) -> None:
+    """Verify player_attack loads IX with player_skills even when IX is poisoned, including after stat upgrades."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_attacks_asm")
+
+    ppos = vm.addr("player_position")
+    vision = vm.addr("player_vision")
+    skills = vm.addr("player_skills")
+    cooldown = vm.addr("player_cooldown")
+    atk = vm.addr("all_attacks")
+    active_cnt = vm.addr("active_attack_count")
+
+    # Poison IX with a scratch address containing sentinel bytes distinct from player_skills
+    sentinel_addr = 0xB800
+    vm.write_bytes(sentinel_addr, [0xA1, 0xA2, 0xA3, 0xA4, 0x77, 0x66, 0x55, 0x44])
+
+    init_damage = vm.read_u8(skills + 4)
+    init_fire_rate = vm.read_u8(skills + 5)
+    init_speed = vm.read_u8(skills + 6)
+    init_range = vm.read_u8(skills + 7)
+    assert init_damage != 0x77
+    assert init_speed != 0x55
+    assert init_range != 0x44
+
+    vm.write_entity(ppos, x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.write_u8(vision, 2)  # RIGHT
+    vm.write_u8(cooldown, 0)
+
+    vm.call("player_attack", ix=sentinel_addr)
+    assert vm.read_u8(atk + 0) == 1
+    assert vm.read_u8(active_cnt) == 1
+    assert vm.read_u8(atk + 1) == init_speed
+    assert vm.read_u8(atk + 2) == init_range
+    assert vm.read_u8(atk + 3) == 2
+    assert vm.read_u8(atk + 4) == init_damage
+    assert vm.read_u8(cooldown) == init_fire_rate
+
+    # Non-zero cooldown must return early without modifying IX or spawning a projectile
+    vm.call("reset_attacks_asm")
+    vm.write_u8(cooldown, 5)
+    vm.call("player_attack", ix=sentinel_addr)
+    assert vm.cpu.ix == sentinel_addr
+    assert vm.read_u8(atk + 0) == 0
+    assert vm.read_u8(active_cnt) == 0
+    assert vm.read_u8(cooldown) == 5
+
+    # Upgrade damage (+2), shot speed (+1), and shot range (+3) and verify propagation with poisoned IX
+    vm.call("player_add_skills_values_asm", a=4, e=2)
+    vm.call("player_add_skills_values_asm", a=6, e=1)
+    vm.call("player_add_skills_values_asm", a=7, e=3)
+
+    upg_damage = vm.read_u8(skills + 4)
+    upg_speed = vm.read_u8(skills + 6)
+    upg_range = vm.read_u8(skills + 7)
+    assert upg_damage > init_damage
+    assert upg_speed > init_speed
+    assert upg_range > init_range
+
+    vm.call("reset_attacks_asm")
+    vm.write_u8(cooldown, 0)
+    vm.call("player_attack", ix=sentinel_addr)
+    assert vm.read_u8(atk + 0) == 1
+    assert vm.read_u8(active_cnt) == 1
+    assert vm.read_u8(atk + 1) == upg_speed
+    assert vm.read_u8(atk + 2) == upg_range
+    assert vm.read_u8(atk + 3) == 2
+    assert vm.read_u8(atk + 4) == upg_damage
+
+
+
 

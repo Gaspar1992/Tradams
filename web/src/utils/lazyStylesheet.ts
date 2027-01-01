@@ -22,7 +22,8 @@ export interface LazyStylesheetOptions {
 
 /**
  * Creates a deduplicated `<link rel="stylesheet">` loader with error recovery
- * that rejects on `<link>` error so callers never mount unstyled overlays.
+ * shared across lazy stylesheet callers that rejects on `<link>` error so
+ * callers never mount unstyled overlays.
  */
 export function createLazyStylesheetLoader(
   options: LazyStylesheetOptions,

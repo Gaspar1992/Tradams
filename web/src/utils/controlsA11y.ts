@@ -1,3 +1,5 @@
+import { t, type Locale } from './i18n.ts';
+
 export type ControlInputType = 'keyboard' | 'gamepad';
 
 export interface KeycapAccessibleNameOptions {
@@ -5,9 +7,10 @@ export interface KeycapAccessibleNameOptions {
   readonly actionLabel: string;
   readonly inputType: ControlInputType;
   readonly isCapturing?: boolean;
+  readonly locale?: Locale;
 }
 
-export const DEFAULT_EMULATOR_LAUNCH_LABEL = 'Iniciar emulador Amstrad CPC 6128';
+export const DEFAULT_EMULATOR_LAUNCH_LABEL = t('emu.launchLabel', 'es');
 
 /**
  * Collapses runs of whitespace and trims leading/trailing whitespace from visible DOM text.
@@ -44,16 +47,18 @@ export function buildKeycapAccessibleName({
   actionLabel,
   inputType,
   isCapturing = false,
+  locale = 'es',
 }: KeycapAccessibleNameOptions): string {
   const cleanAction = normalizeVisibleText(actionLabel);
-  const context =
+  const key =
     inputType === 'gamepad'
       ? isCapturing
-        ? `Esperando botón de mando para ${cleanAction}`
-        : `Cambiar botón de mando para ${cleanAction}`
+        ? 'modal.keycapWaitingButton'
+        : 'modal.keycapChangeButton'
       : isCapturing
-        ? `Esperando tecla para ${cleanAction}`
-        : `Cambiar tecla para ${cleanAction}`;
+        ? 'modal.keycapWaitingKey'
+        : 'modal.keycapChangeKey';
+  const context = t(key, locale, { action: cleanAction });
 
   return buildAccessibleName(visibleText, context);
 }

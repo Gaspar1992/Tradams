@@ -629,17 +629,20 @@ _player_overlap_guard_asm:
 	;;    (_ovl_ly)=py, (_ovl_ly2)=py+ph)
 	call check_player_enemy_overlap_asm
 	jr nz , _pog_hit
-	;; 4. O(1) combined zero-count early exit across stairs/objects/hazards/mines/bullets
+	;; 4. O(1) combined count check across stairs/objects/hazards/mines/bullets
+	;;    Max sum = 1 + 10 + 6 + 3 + 10 = 30 (< 256, never overflows -> Carry = 0)
 	ld a  , (set_stairs)
 	ld hl , #active_objects_count
-	or (hl)
+	add (hl)
 	ld hl , #enemy_hazards_active
-	or (hl)
+	add (hl)
 	ld hl , #player_mines_active
-	or (hl)
+	add (hl)
 	ld hl , #active_attack_count
-	or (hl)
+	add (hl)
 	ret z                           ;; All 5 pools empty -> Carry = 0
+	cp #6
+	jr nc , _pog_hit                ;; >= 6 active pool entities: masked draw beats scan cost
 	;; 5. Bounded per-entity AABB pool scans with O(1) per-pool zero-count early exits
 	ld (_ovl_ent_lx2) , de
 	ld hl , #_POG_POOLS
@@ -649,8 +652,6 @@ _pog_pool_loop:
 	ret z                           ;; All pools disjoint -> Carry = 0
 	inc hl
 	ld b  , a                       ;; B = max_count
-	ld c  , (hl)                    ;; C = flag_stride
-	inc hl
 	ld e  , (hl)
 	inc hl
 	ld d  , (hl)                    ;; DE = counter_ptr
@@ -658,12 +659,11 @@ _pog_pool_loop:
 	ld a  , (de)                    ;; A = active count
 	or a
 	jr nz , _pog_scan_pool
-	inc hl                          ;; Skip flag_ptr (2B) + tentity_ptr (2B)
-	inc hl
-	inc hl
-	inc hl
+	ld de , #6                      ;; Skip flag_ptr (2B) + tentity_ptr (2B) + strides (2B)
+	add hl , de
 	jr _pog_pool_loop
 _pog_scan_pool:
+	ld c  , a                       ;; C = remaining active count
 	ld e  , (hl)
 	inc hl
 	ld d  , (hl)                    ;; DE = flag_ptr
@@ -674,61 +674,66 @@ _pog_scan_pool:
 	inc hl
 	ld d  , (hl)                    ;; DE = tentity_ptr
 	inc hl
-	push hl                         ;; Save next table entry pointer
-	ex de , hl                      ;; HL = tentity_ptr
+	push de                         ;; Stack: [tentity_ptr]
+	ld d  , (hl)                    ;; D = flag_stride
+	inc hl
+	ld e  , (hl)                    ;; E = tentity_stride
+	inc hl                          ;; HL = next table entry pointer
+	ex (sp) , hl                    ;; Stack: [next_table_ptr], HL = tentity_ptr
 _pog_slot_loop:
-	push af                         ;; Save remaining active count
 	ld a  , 0(ix)
 	or a
 	jr z  , _pog_slot_next
 	push bc
+	push de
 	push hl
 	ld de , (_ovl_ent_lx2)          ;; D = px, E = px + pw
 	ld bc , (_ovl_ly)               ;; C = py, B = py + ph
 	call _test_entity_aabb_overlap
 	pop hl
+	pop de
 	pop bc
 	jr c  , _pog_pool_hit
-	pop af                          ;; A = remaining active count
-	dec a
+	dec c
 	jr z  , _pog_pool_done          ;; Early exit once all active slots visited
-	push af
 _pog_slot_next:
-	ld d  , #0
-	ld e  , c
+	push de                         ;; Preserve D=flag_stride, E=tentity_stride
+	ld a  , d                       ;; A = flag_stride
+	ld d  , #0                      ;; DE = tentity_stride
+	add hl , de                     ;; HL += tentity_stride
+	ld e  , a                       ;; DE = flag_stride
 	add ix , de                     ;; IX += flag_stride
-	ld a  , c
-	cp #6
-	jr nc , _pog_adv_hl
-	ld a  , #6
-_pog_adv_hl:
-	call get_indexed_ptr_asm         ;; HL += max(6, flag_stride)
-	pop af
+	pop de                          ;; Restore D=flag_stride, E=tentity_stride
 	djnz _pog_slot_loop
 _pog_pool_done:
 	pop hl                          ;; Restore next table entry pointer
 	jr _pog_pool_loop
 _pog_pool_hit:
-	pop af                          ;; Discard remaining active count
 	pop hl                          ;; Discard next table entry pointer
 _pog_hit:
 	scf                             ;; Carry = 1 (overlap -> masked draw)
 ret
 
-;; Pool descriptor table (8 bytes/entry + 0 sentinel):
-;;   .db max_count, flag_stride
+;; Pool descriptor table (9 bytes/entry + 0 sentinel):
+;;   .db max_count
 ;;   .dw counter_ptr, flag_ptr, tentity_ptr
+;;   .db flag_stride, tentity_stride
 _POG_POOLS:
-	.db #1  , #0
+	.db #1
 	.dw set_stairs           , set_stairs    , exit_position
-	.db #6  , #10
+	.db #0  , #6
+	.db #6
 	.dw enemy_hazards_active , enemy_hazards , enemy_hazards + 4
-	.db #3  , #8
+	.db #10 , #10
+	.db #3
 	.dw player_mines_active  , player_mines  , player_mines + 2
-	.db #10 , #5
+	.db #8  , #8
+	.db #10
 	.dw active_attack_count  , all_attacks   , all_attack_position
-	.db #10 , #1
+	.db #5  , #6
+	.db #10
 	.dw active_objects_count , all_objects   , all_position_objects
+	.db #1  , #6
 	.db #0
 
 ;;===============================================================================
@@ -881,6 +886,7 @@ player_attack::
 	ret nz
 	ld a  , (player_skills + 5)
 	ld (player_cooldown) , a
+	ld ix , #player_skills
 	ld de , #player_position
 	ld hl , #player_vision
 	jp set_attack_into_screen

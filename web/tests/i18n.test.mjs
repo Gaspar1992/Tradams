@@ -266,6 +266,22 @@ describe('i18n dictionary parity and interpolation', () => {
       t('screenshot.savedClipboard', 'en', { filename: 'tradams.png' }),
       'Screenshot saved: tradams.png · Copied to clipboard',
     );
+
+    assert.equal(t('modal.captureKeyPrompt', 'es'), 'Pulsa tecla...');
+    assert.equal(t('modal.captureKeyPrompt', 'en'), 'Press key...');
+    assert.equal(t('modal.captureButtonPrompt', 'es'), 'Pulsa botón...');
+    assert.equal(t('modal.captureButtonPrompt', 'en'), 'Press button...');
+    assert.equal(t('modal.keycapChangeKey', 'es', { action: 'Disparar' }), 'Cambiar tecla para Disparar');
+    assert.equal(t('modal.keycapChangeKey', 'en', { action: 'Shoot' }), 'Change key for Shoot');
+    assert.equal(t('modal.keycapWaitingKey', 'en', { action: 'Shoot' }), 'Waiting for key for Shoot');
+    assert.equal(t('modal.keycapChangeButton', 'en', { action: 'Shoot' }), 'Change gamepad button for Shoot');
+    assert.equal(t('modal.keycapWaitingButton', 'en', { action: 'Shoot' }), 'Waiting for gamepad button for Shoot');
+    assert.equal(t('modal.cancelKeyCaptureAnnounce', 'en', { action: 'Shoot' }), 'Key capture cancelled for Shoot.');
+    assert.equal(t('modal.cancelButtonCaptureAnnounce', 'en', { action: 'Shoot' }), 'Gamepad button capture cancelled for Shoot.');
+    assert.equal(t('modal.cancelKeyAssignment', 'en', { action: 'Shoot' }), 'Key assignment for Shoot cancelled.');
+    assert.equal(t('modal.unbindableKey', 'en'), 'That key cannot be assigned. Press another key or Esc to cancel.');
+    assert.equal(t('emu.launchLabel', 'es'), 'Iniciar emulador Amstrad CPC 6128');
+    assert.equal(t('emu.launchLabel', 'en'), 'Launch Amstrad CPC 6128 emulator');
   });
 
   it('syncs data-i18n-placeholder, data-i18n-title, and data-i18n-lang-part via applyDocumentTranslations and syncLangPartAttributes', () => {
@@ -481,7 +497,7 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.equal(statusEl.textContent, 'Showing 1 of 2 items');
   });
 
-  it('splits 12 layout chrome keys into i18nCore and 277 play-page keys into i18nPlay with zero overlap', () => {
+  it('splits 12 layout chrome keys into i18nCore and 288 play-page keys into i18nPlay with zero overlap', () => {
     const coreEsKeys = Object.keys(CORE_ES_TRANSLATIONS).sort();
     const coreEnKeys = Object.keys(CORE_EN_TRANSLATIONS).sort();
     const playEsKeys = Object.keys(PLAY_ES_TRANSLATIONS).sort();
@@ -490,15 +506,15 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.deepEqual(coreEnKeys, coreEsKeys);
     assert.deepEqual(playEnKeys, playEsKeys);
     assert.equal(coreEsKeys.length, 12);
-    assert.equal(playEsKeys.length, 277);
+    assert.equal(playEsKeys.length, 288);
 
     const coreSet = new Set(coreEsKeys);
     for (const key of playEsKeys) {
       assert.ok(!coreSet.has(key), `Unexpected overlapping key "${key}" between i18nCore and i18nPlay`);
     }
 
-    assert.equal(Object.keys(TRANSLATIONS.es).length, 289);
-    assert.equal(Object.keys(TRANSLATIONS.en).length, 289);
+    assert.equal(Object.keys(TRANSLATIONS.es).length, 300);
+    assert.equal(Object.keys(TRANSLATIONS.en).length, 300);
     assert.equal(tCore('nav.play', 'es'), 'Jugar CPC 6128');
     assert.equal(tCore('nav.play', 'en'), 'Play CPC 6128');
     assert.deepEqual(Object.keys(CORE_TRANSLATIONS.es).sort(), coreEsKeys);
