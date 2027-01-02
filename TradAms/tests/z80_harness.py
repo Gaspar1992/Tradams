@@ -242,6 +242,32 @@ class TradAmsVM:
         for y in range(40, 184):
             self.write_bytes(self.cpc_vram_addr(4, y), zero_row)
 
+    def reset_playfield(
+        self,
+        *,
+        init_mask_lut: bool = False,
+        init_player: bool = True,
+        init_hud: bool = False,
+        init_world_sprites: bool = False,
+    ) -> None:
+        """Reset playfield entity and room subsystems with optional init routines."""
+        if init_mask_lut:
+            self.call("init_mask_lut_asm")
+        if init_world_sprites:
+            self.call("init_world_sprites_asm")
+        if init_player:
+            self.call("initialize_player_asm")
+        if init_hud:
+            self.call("initialize_player_hud_asm")
+        self.call("reset_objects_asm")
+        self.call("reset_enemies_room_asm")
+        self.call("reset_enemy_hazards_asm")
+        self.call("reset_player_mines_asm")
+        self.call("reset_attacks_asm")
+        self.call("reset_blast_fx_asm")
+        self.call("clear_room_obstacles_asm")
+        self.call("reset_special_room_asm")
+
     def read_box_nonzero_count(self, x: int, y: int, w: int, h: int) -> int:
         """Count non-zero VRAM bytes inside the rectangle [x..x+w, y..y+h)."""
         nz = 0

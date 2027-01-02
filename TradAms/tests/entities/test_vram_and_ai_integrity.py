@@ -119,10 +119,7 @@ def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> No
 
 def test_stationary_overlap_breaks_mutual_redraw_loop_and_fast_draw_repaints_player(vm: TradAmsVM) -> None:
     """Verify stationary overlap stops redrawing on Frame N+1, idle scan is <100T, and _cme_fast_draw still repaints player."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     hspr = vm.addr("Tradams_Hopper_0")
@@ -271,10 +268,7 @@ def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
 
 def test_floor_redraw_preserves_stationary_player_when_shooting_center(vm: TradAmsVM) -> None:
     """Verify pass-1 and pass-3 floor art healing while shooting from room center preserves player VRAM."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
     vm.clear_playfield_vram()
 
     # Paint center emblem (EMBLEM_CPU_SOCKET at 37..43, 100..112) and stationary player at (40, 100)
@@ -764,13 +758,7 @@ def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: Tra
 
 def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAmsVM) -> None:
     """Verify bullet hits restore obstacles pixel-identically in PASS 2, blast marks only overlaps, and compaction remaps dirty bits."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("reset_blast_fx_asm")
-    vm.call("clear_room_obstacles_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     obs_addr = vm.addr("room_obstacles")
@@ -854,10 +842,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
 def test_parabolic_shot_dirties_overlapped_obstacles_on_draw_and_disable(vm: TradAmsVM) -> None:
     """Verify SHOT_PARABOLIC bullets mark overlapped obstacles dirty on draw and disable, while regular shots skip."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("clear_room_obstacles_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     obs_addr = vm.addr("room_obstacles")
@@ -940,10 +925,7 @@ def test_scan_enemy_aabb_overlap_has_zero_ix_and_zero_stack_traffic() -> None:
 
 def test_draw_attack_and_draw_entity_blitter_vram_integrity(vm: TradAmsVM) -> None:
     """Verify _dsa_dispatch in draw_entity_asm and early-exit draw_attack_asm produce pixel-identical VRAM."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("clear_room_obstacles_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     expected_bullet = [
@@ -992,10 +974,7 @@ def test_draw_attack_and_draw_entity_blitter_vram_integrity(vm: TradAmsVM) -> No
         assert vm.read_box_vram(x, y, width, height) == expected_rows
 def test_enemy_masked_draw_mask_caches_pass3_overlap_and_preserves_stationary_fallback(vm: TradAmsVM) -> None:
     """Verify clean_moved_enemies_asm caches enemy_masked_draw_mask, draw_all_enemies_asm consumes & clears it, and stationary fallback stays intact."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     # Place player far away initially

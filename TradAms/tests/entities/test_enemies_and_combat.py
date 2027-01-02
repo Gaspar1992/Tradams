@@ -504,10 +504,7 @@ def test_enemy_sprites_zx7b_decompress_to_high_ram(vm: TradAmsVM) -> None:
 
 def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
     """Verify Sentinel patrols and spawns an enemy hazard bullet toward the player."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
 
     spr0 = vm.addr("Tradams_Sentinel_0")
     spr1 = vm.addr("Tradams_Sentinel_1")
@@ -555,10 +552,7 @@ def test_sentinel_patrols_and_fires_bullet(vm: TradAmsVM) -> None:
 
 def test_sentinel_unstucks_when_obstacle_blocks_path_toward_player(vm: TradAmsVM) -> None:
     """Verify Sentinel changes direction when an interior obstacle blocks its direct path to the player."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
+    vm.reset_playfield()
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("setup_room_spikes_asm")
 
@@ -908,10 +902,7 @@ def test_shop_purchase_clears_price_tag_vram_at_item_position(vm: TradAmsVM) -> 
 
 def test_miner_stun_decrement_and_4way_movement_without_wall_steering(vm: TradAmsVM) -> None:
     """Verify miner_state_machine uses ai_check_stun_asm and ai_move_4way_dir_asm without Snake steering."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
+    vm.reset_playfield()
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("setup_room_spikes_asm")
     vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
@@ -987,10 +978,7 @@ def test_miner_stun_decrement_and_4way_movement_without_wall_steering(vm: TradAm
 
 def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM) -> None:
     """Verify robot_state_machine and sentinel_state_machine revert and unstuck on mines, spikes, and obstacles."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
+    vm.reset_playfield()
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM, room_id=1
     vm.write_entity(vm.addr("player_position"), x=24, w=4, y=140, h=16, lx=24, ly=140)
 
@@ -1223,10 +1211,7 @@ def test_set_enemy_skills_scales_common_by_tier_and_preserves_bosses_and_clamps(
 
 def test_bullet_overkill_clamps_hp_to_zero_and_skips_same_frame_contact(vm: TradAmsVM) -> None:
     """Regression: overkill bullet clamps HP to 0 and dead enemy deals no same-frame contact damage/knockback."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
 
     # Active Robot (type 1, contact dmg + knockback) at (40, 80, 4x16) with 2 HP and 2 contact dmg
     spr0 = vm.addr("Tradams_Robot_0")
@@ -1600,10 +1585,7 @@ def test_enemy_stun_mask_lifecycle_and_robot_state_to_dir_lut(vm: TradAmsVM) -> 
         assert vm.cpu.hl == 0x5678
 
     # 2. Robot unstuck sets enemy_stun_timer=6 and enemy_stun_mask bit, then clears on countdown to 0
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
+    vm.reset_playfield()
     vm.write_u8(vm.addr("actual_level"), 1)
     vm.call("setup_room_spikes_asm")
     vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)

@@ -177,10 +177,7 @@ def test_draw_sprite_masked_at_asm_width12_beats_baseline_on_jumper(vm: TradAmsV
 
 def test_overlord_fast_unmasked_draw_on_center_and_player_overlap_masked_on_minion(vm: TradAmsVM) -> None:
     """Verify Overlord uses unmasked draw over center emblem & player overlap, and masked draw on minion overlap."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.write_u8(vm.addr("actual_level"), 16)
     vm.call("set_overlord_boss_asm")
 
@@ -236,10 +233,7 @@ def test_burrower_and_jumper_unmasked_over_center_emblem_and_player_intact(
     vm: TradAmsVM, boss_setup: str
 ) -> None:
     """Verify Burrower and Jumper take unmasked fast draw over center emblem, suppress emblem heal, and keep player intact."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call(boss_setup)
@@ -336,10 +330,7 @@ def test_burrower_hidden_underground_restores_center_emblem_healing(vm: TradAmsV
 
 def test_overlord_fast_unmasked_draw_over_bit4_trace_and_suppresses_floor_heal(vm: TradAmsVM) -> None:
     """Verify Overlord at X=50, Y=76 (bit-4 trace) uses fast unmasked draw and suppresses floor-decor heals."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
     vm.write_u8(vm.addr("actual_level"), 16)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
@@ -394,10 +385,7 @@ def test_burrower_and_jumper_unmasked_over_corners_and_traces(
     vm: TradAmsVM, boss_setup: str
 ) -> None:
     """Verify Burrower and Jumper take fast unmasked draws and suppress heals over corners and PCB traces."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
     vm.call(boss_setup)

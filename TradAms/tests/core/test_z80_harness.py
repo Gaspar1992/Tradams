@@ -188,3 +188,86 @@ def test_attach_ay_capture_preserves_input_callback(tmp_path: Path) -> None:
     vm.attach_ay_capture()
     vm.call("do_in", bc=0xF400)
     assert vm.cpu.a == 0x5A
+
+
+_ROOM_RESET_ROUTINES = [
+    "reset_objects_asm",
+    "reset_enemies_room_asm",
+    "reset_enemy_hazards_asm",
+    "reset_player_mines_asm",
+    "reset_attacks_asm",
+    "reset_blast_fx_asm",
+    "clear_room_obstacles_asm",
+    "reset_special_room_asm",
+]
+
+_OPTIONAL_INIT_ROUTINES = [
+    "init_mask_lut_asm",
+    "init_world_sprites_asm",
+    "initialize_player_asm",
+    "initialize_player_hud_asm",
+]
+
+
+def _make_reset_stub_vm(tmp_path: Path) -> tuple[TradAmsVM, list[str]]:
+    """Create a stub TradAmsVM with RET stubs for all reset_playfield routines and record call order."""
+    all_syms = _OPTIONAL_INIT_ROUTINES + _ROOM_RESET_ROUTINES
+    bin_path = tmp_path / "reset_stub.bin"
+    noi_path = tmp_path / "reset_stub.noi"
+    # One RET (0xC9) per symbol at consecutive addresses starting at LOAD_ADDR
+    bin_path.write_bytes(bytes([0xC9] * len(all_syms)))
+    noi_lines = [f"DEF {sym} 0x{LOAD_ADDR + idx:04X}" for idx, sym in enumerate(all_syms)]
+    noi_path.write_text("\n".join(noi_lines) + "\n", encoding="utf-8")
+
+    vm = TradAmsVM(bin_path=bin_path, noi_path=noi_path)
+    calls: list[str] = []
+    orig_call = vm.call
+
+    def recording_call(symbol: str, max_ticks: int = 2_000_000, **regs: int) -> int:
+        calls.append(symbol)
+        return orig_call(symbol, max_ticks=max_ticks, **regs)
+
+    vm.call = recording_call  # type: ignore[method-assign]
+    return vm, calls
+
+
+def test_reset_playfield_default_flags(tmp_path: Path) -> None:
+    """Verify reset_playfield() calls initialize_player_asm followed by the 8 room resets."""
+    vm, calls = _make_reset_stub_vm(tmp_path)
+    vm.reset_playfield()
+    assert calls == ["initialize_player_asm", *_ROOM_RESET_ROUTINES]
+
+
+def test_reset_playfield_without_player_init(tmp_path: Path) -> None:
+    """Verify reset_playfield(init_player=False) omits initialize_player_asm and runs only the 8 room resets."""
+    vm, calls = _make_reset_stub_vm(tmp_path)
+    vm.reset_playfield(init_player=False)
+    assert calls == _ROOM_RESET_ROUTINES
+
+
+def test_reset_playfield_optional_init_flags(tmp_path: Path) -> None:
+    """Verify each optional init flag and full combination invoke the exact expected routine sequence."""
+    cases = [
+        ({"init_mask_lut": True}, ["init_mask_lut_asm", "initialize_player_asm", *_ROOM_RESET_ROUTINES]),
+        ({"init_world_sprites": True}, ["init_world_sprites_asm", "initialize_player_asm", *_ROOM_RESET_ROUTINES]),
+        ({"init_hud": True}, ["initialize_player_asm", "initialize_player_hud_asm", *_ROOM_RESET_ROUTINES]),
+        (
+            {"init_mask_lut": True, "init_player": False},
+            ["init_mask_lut_asm", *_ROOM_RESET_ROUTINES],
+        ),
+        (
+            {"init_mask_lut": True, "init_world_sprites": True, "init_hud": True},
+            [
+                "init_mask_lut_asm",
+                "init_world_sprites_asm",
+                "initialize_player_asm",
+                "initialize_player_hud_asm",
+                *_ROOM_RESET_ROUTINES,
+            ],
+        ),
+    ]
+    for kwargs, expected in cases:
+        vm, calls = _make_reset_stub_vm(tmp_path)
+        vm.reset_playfield(**kwargs)
+        assert calls == expected, f"Mismatch for kwargs={kwargs}: got {calls}"
+

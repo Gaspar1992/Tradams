@@ -7,10 +7,7 @@ from z80_harness import TradAmsVM
 @pytest.mark.parametrize("flags", range(8))
 def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
     """Verify obstacle and enemy-collision behavior across all 8 combinations of shot flags 0..7."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
 
     if flags:
         vm.call("player_add_shot_flag_asm", a=flags)

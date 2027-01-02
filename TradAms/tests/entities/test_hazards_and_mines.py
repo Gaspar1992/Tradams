@@ -69,10 +69,7 @@ def test_enemy_mine_spawns_and_triggers_collision(vm: TradAmsVM) -> None:
 
 def test_player_mine_arms_explodes_and_updates_blast_fx(vm: TradAmsVM) -> None:
     """Verify player mines count down, detonate, and drive the blast FX lifecycle."""
-    vm.call("initialize_player_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_blast_fx_asm")
+    vm.reset_playfield()
 
     # Spawn robot at (36, 92) and player mine at (36, 92)
     vm.call("set_enemy_skills", bc=0)
@@ -112,12 +109,7 @@ def test_hazard_and_mine_draw_routines_stay_in_budget(vm: TradAmsVM) -> None:
 
 def test_mines_stay_solid_visible_without_blinking_and_explode_at_2_5s(vm: TradAmsVM) -> None:
     """Verify both enemy and player mines remain solidly visible (no blink) and explode at 125 ticks (2.5s)."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_blast_fx_asm")
+    vm.reset_playfield()
 
     # 1. Player mine spawns with 125-tick (2.5s) fuse and stays solid after player walks off
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=100, h=16, lx=36, ly=100)
@@ -156,11 +148,7 @@ def test_mines_stay_solid_visible_without_blinking_and_explode_at_2_5s(vm: TradA
 
 def test_static_mines_skip_redundant_redraws_and_repaint_on_overlap(vm: TradAmsVM) -> None:
     """Verify static mines skip idle redraws, preserve registers, repaint on overlap, and erase on blast."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield()
     vm.clear_playfield_vram()
 
     # Spawn 1 player mine at (25, 94) and 1 enemy mine at (40, 100)
@@ -292,12 +280,7 @@ def test_mine_blast_render_matches_when_lut_uninitialized_or_ready(vm: TradAmsVM
     pm = vm.addr("player_mines")
 
     def arm_and_detonate() -> None:
-        vm.call("initialize_player_asm")
-        vm.call("clear_room_obstacles_asm")
-        vm.call("reset_enemies_room_asm")
-        vm.call("reset_enemy_hazards_asm")
-        vm.call("reset_player_mines_asm")
-        vm.call("reset_blast_fx_asm")
+        vm.reset_playfield()
         vm.write_bytes(pm, [1, 1, 36, 2, 36, 96, 8, 96])
         vm.write_u8(vm.addr("player_mines_active"), 1)
         seed_playfield()
@@ -320,12 +303,7 @@ def test_mine_blast_render_matches_when_lut_uninitialized_or_ready(vm: TradAmsVM
 
 def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: TradAmsVM) -> None:
     """Verify destroy_obstacles_near_asm marks overlapping entities dirty via batched union scan and skips when 0 destroyed."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield(init_mask_lut=True)
 
     obs_addr = vm.addr("room_obstacles")
     mine_ent = 0x9600
@@ -408,13 +386,7 @@ def test_mine_contact_detects_second_enemy_when_first_is_distant(vm: TradAmsVM) 
 
 def test_blast_fx_erasure_marks_all_overlapping_layers_dirty(vm: TradAmsVM) -> None:
     """Verify blast octagon expiration and replacement mark overlapping non-obstacle layers dirty."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_blast_fx_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     # Place blast center near center emblem (35..45, 86..114) and overlapping layers:
@@ -488,12 +460,7 @@ def test_blast_fx_erasure_marks_all_overlapping_layers_dirty(vm: TradAmsVM) -> N
 
 def test_moving_enemy_bullet_erasure_marks_overlapping_layers_dirty(vm: TradAmsVM) -> None:
     """Verify draw_enemy_hazards_asm marks overlapping layers dirty when erasing a moved 1x4 bullet."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     # Place player, enemy, and player mine all overlapping (38, 96)
@@ -866,13 +833,7 @@ def test_same_frame_dual_mine_detonation_coalesces_blast_fx_and_skips_same_coord
 ) -> None:
     """Verify multiple same-frame player mine detonations only render the final blast octagon once,
     and re-triggering an active blast at identical coordinates refreshes the timer without redrawing."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_blast_fx_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     # Keep player far from both mines so player damage is not triggered
@@ -930,13 +891,7 @@ def test_same_frame_dual_mine_detonation_coalesces_blast_fx_and_skips_same_coord
 def test_hazard_and_mine_loops_early_exit_after_active_entries(vm: TradAmsVM) -> None:
     """Verify update_enemy_hazards_asm, draw_enemy_hazards_asm, and update_player_mines_asm
     stop scanning once all active entries finish, while still handling trailing slots and blast FX."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_blast_fx_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     # Keep player far away from test coordinates
@@ -1048,12 +1003,7 @@ def test_enemy_hazard_hoisted_player_aabb_matches_collision_entities_and_cooldow
 def test_enemy_bullet_1x4_vram_wrap_and_full_layer_overlap_dirtying(vm: TradAmsVM) -> None:
     """Verify 1x4 bullet erase/draw handles 0xC050 VRAM bank wraps cleanly and dirties
     all overlapping layers including stairs, special rooms, enemy mines, and player mines."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.clear_playfield_vram()
 
     # Place stairs, special room, enemy mine, and player mine overlapping (38, 62..66)

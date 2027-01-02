@@ -538,12 +538,7 @@ def test_mine_explode_skips_killed_snake_tail_and_compacts_active_list(vm: TradA
 
 def test_snake_interior_erasure_vram_integrity_over_400_frames(vm: TradAmsVM) -> None:
     """Verify interior Snake body VRAM-only erasure leaves zero ghost pixels and keeps player & mine sprites intact over 400 frames."""
-    vm.call("init_mask_lut_asm")
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield(init_mask_lut=True)
     vm.write_u8(vm.addr("actual_level"), 15)
     vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
 

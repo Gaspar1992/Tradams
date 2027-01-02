@@ -273,11 +273,7 @@ def test_secret_codes_unlock_tiers_and_reject_invalid(vm: TradAmsVM) -> None:
 
 def test_fast_erase_and_sprite_blit_exact_vram_match_all_alignments(vm: TradAmsVM) -> None:
     """Verify unrolled VRAM erase/blit (w=2,3,4,6) across all 8 scanline alignments and bank wraps."""
-    vm.call("init_mask_lut_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_objects_asm")
+    vm.reset_playfield(init_mask_lut=True, init_player=False)
 
     sprite_buf = 0x8E00
     ent_buf = 0x8F00
@@ -786,12 +782,7 @@ def test_mark_all_mines_dirty_early_exit_and_selective_marking(vm: TradAmsVM) ->
 
 def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> None:
     """Verify active player and enemy mines inside pause overlay bounds survive pause/resume."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
-    vm.call("reset_special_room_asm")
+    vm.reset_playfield()
     vm.write_u8(vm.addr("actual_room") + 2, 1)  # CONNECTOR_ROOM
     vm.write_u8(vm.addr("set_stairs"), 0)
     vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
@@ -860,11 +851,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
 
 def test_pause_restore_repaints_special_room_props_and_spikes(vm: TradAmsVM) -> None:
     """Verify pause_restore_room_asm immediately restores special room props and floor spikes."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_enemy_hazards_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield()
     vm.write_u8(vm.addr("set_stairs"), 0)
     vm.write_u8(vm.addr("NUMBER_OF_GENERATED_ROOMS"), 0)
     vm.write_entity(vm.addr("player_position"), x=12, w=4, y=140, h=16, lx=12, ly=140)

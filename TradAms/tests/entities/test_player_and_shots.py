@@ -174,10 +174,7 @@ def test_shot_bounce_reverses_once_on_obstacle(vm: TradAmsVM) -> None:
 
 def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> None:
     """Verify SHOT_PIERCE | SHOT_PARABOLIC | SHOT_BOUNCE combine cleanly in one bullet lifecycle."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
 
     # Enable SHOT_PIERCE | SHOT_PARABOLIC | SHOT_BOUNCE
     vm.call("player_add_shot_flag_asm", a=0x07)
@@ -292,10 +289,7 @@ def test_player_consumables_clamp_underflow_and_unsigned_upper_limit(vm: TradAms
 
 def test_player_update_movement_attack_mine_and_render_helpers(vm: TradAmsVM) -> None:
     """Verify player_update_asm movement, shooting, mine placement, and render/clean helpers."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield()
 
     pos = vm.addr("player_position")
     vm.write_entity(pos, x=36, w=4, y=92, h=16, lx=36, ly=92)
@@ -480,10 +474,7 @@ def test_move_player_sticky_diagonal_facing(vm: TradAmsVM) -> None:
 
 def test_player_mine_cooldown_independent_from_attack_cooldown(vm: TradAmsVM) -> None:
     """Verify player_place_mine uses player_mine_cooldown and neither blocks nor is blocked by player_attack."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield()
 
     assert vm.read_u8(vm.addr("player_cooldown")) == 0
     assert vm.read_u8(vm.addr("player_mine_cooldown")) == 0
@@ -638,11 +629,7 @@ def test_player_dash_single_pass_speed_and_vertical_cap(vm: TradAmsVM) -> None:
 
 def test_player_attack_and_mine_work_during_dash(vm: TradAmsVM) -> None:
     """Verify skipping walk during dash still executes player_attack (bit 4) and player_place_mine (bit 6)."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield()
 
     ppos = vm.addr("player_position")
     vm.write_entity(ppos, x=36, w=4, y=92, h=16, lx=36, ly=92)
@@ -671,10 +658,7 @@ def test_player_attack_and_mine_work_during_dash(vm: TradAmsVM) -> None:
 
 def test_player_cursor_aim_standing_and_independent_kiting(vm: TradAmsVM) -> None:
     """Verify aim_action aims/fires while standing still and kiting independently of WASD movement."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
 
     # initialize_player_asm must clear aim_action
     vm.write_u8(vm.addr("aim_action"), 0x0F)
@@ -738,10 +722,7 @@ def test_player_cursor_aim_standing_and_independent_kiting(vm: TradAmsVM) -> Non
 
 def test_player_hold_fire_strafe_lock_and_release(vm: TradAmsVM) -> None:
     """Verify holding SPACE/Joy0_Fire1 locks player_vision while backpedaling and releasing restores facing."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
 
     ppos = vm.addr("player_position")
     vision = vm.addr("player_vision")
@@ -898,10 +879,7 @@ def test_player_dash_cursor_aim_kiting_and_mid_dash_aim_change(vm: TradAmsVM) ->
 
 def test_player_dash_strafe_lock_kiting_keeps_facing_and_dashes_held_dir(vm: TradAmsVM) -> None:
     """Verify SPACE strafe-lock kiting dashes along held movement for all 4 ticks while firing along locked facing."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
 
     ppos = vm.addr("player_position")
     vision = vm.addr("player_vision")
@@ -1220,11 +1198,7 @@ def test_shot_bounce_parabolic_resets_arc_and_recovers_over_multiple_ticks(vm: T
 
 def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art(vm: TradAmsVM) -> None:
     """Verify blink-off frames preserve frame_redraw_dirty for PASS 2 and never punch a PASS 3 cutout."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
-    vm.call("reset_player_mines_asm")
+    vm.reset_playfield()
     vm.clear_playfield_vram()
 
     # Place player over the center room floor-art emblem and spawn an overlapping enemy
@@ -1323,10 +1297,7 @@ def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art
 
 def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixels(vm: TradAmsVM) -> None:
     """Verify stationary cursor-aim turns and wall-blocked turns erase old asymmetric sprite pixels before drawing."""
-    vm.call("initialize_player_asm")
-    vm.call("clear_room_obstacles_asm")
-    vm.call("reset_enemies_room_asm")
-    vm.call("reset_attacks_asm")
+    vm.reset_playfield()
     vm.clear_playfield_vram()
 
     ppos = vm.addr("player_position")
