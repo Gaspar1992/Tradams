@@ -425,4 +425,52 @@ def test_overlord_death_in_enemies_update_skips_deactivated_minions(vm: TradAmsV
     assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0
 
 
+def test_overlord_enraged_barrage_spawns_outside_aabb_with_zero_stationary_redraws(vm: TradAmsVM) -> None:
+    """Verify Level 16 enraged Overlord 3-way barrage spawns on muzzle edges and does not dirty
+    the stationary Overlord slot on subsequent bullet movement/erase frames."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.call("reset_enemy_hazards_asm")
+    vm.clear_playfield_vram()
+
+    vm.write_u8(vm.addr("actual_level"), 16)
+    vm.call("set_overlord_boss_asm")
+    vm.write_entity(vm.addr("player_position"), x=8, w=4, y=156, h=16, lx=8, ly=156)
+
+    vm.call("get_enemy_position", bc=0)
+    pos_addr = vm.cpu.hl
+    ex, ew, ey, eh = 40, 12, 76, 48
+    vm.write_entity(pos_addr, x=ex, w=ew, y=ey, h=eh, lx=ex, ly=ey)
+    vm.write_u8(vm.addr("overlord_enraged"), 1)
+    vm.write_u8(vm.addr("overlord_shot_cd"), 1)
+
+    # Fire enraged 3-way barrage (DOWN, RIGHT, LEFT); Overlord steps horizontally by 1 first
+    vm.call("overlord_state_machine")
+    ex_after = vm.read_u8(pos_addr)
+    ey_after = vm.read_u8(pos_addr + 3)
+    # Sync lx/ly so Overlord is stationary for subsequent frames
+    vm.write_entity(pos_addr, x=ex_after, w=ew, y=ey_after, h=eh, lx=ex_after, ly=ey_after)
+
+    hz = vm.addr("enemy_hazards")
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 3
+    spawned = [(vm.read_u8(hz + i * 10 + 4), vm.read_u8(hz + i * 10 + 7)) for i in range(3)]
+    assert spawned == [
+        (ex_after + ((ew - 1) >> 1), ey_after + eh),          # DOWN
+        (ex_after + ew, ey_after + ((eh - 4) >> 1)),          # RIGHT
+        (ex_after - 1, ey_after + ((eh - 4) >> 1)),           # LEFT
+    ]
+
+    # Advance and render bullets over 6 stationary frames: Overlord (bit 0) must never be dirtied
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+    for frame in range(6):
+        vm.call("update_enemy_hazards_asm")
+        vm.call("draw_enemy_hazards_asm")
+        assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) == 0, (
+            f"stationary Overlord dirtied by own barrage on frame {frame}"
+        )
+
+
+
 

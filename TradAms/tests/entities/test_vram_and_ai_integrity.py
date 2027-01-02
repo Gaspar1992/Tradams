@@ -779,7 +779,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
     # 4. Mine compaction in destroy_obstacles_near_asm remaps bit 3 -> bit 0 and clears bit 3
     vm.write_u8(vm.addr("obstacle_dirty_mask"), (1 << 0) | (1 << 3))
-    mine_probe = 0xB900
+    mine_probe = 0xBC00
     vm.write_entity(mine_probe, x=18, w=2, y=64, h=8, lx=18, ly=64)
     vm.call("destroy_obstacles_near_asm", iy=mine_probe)
     assert vm.cpu.a == 1
@@ -1283,31 +1283,55 @@ def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM)
         assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
         _assert_vram_matches_single_sprite(nx, ly, 12, 48, ovl_spr, f"Overlord dx={dx}")
 
-    # 4. Diagonal moves: Hopper (3x12) and Jumper (12x48) fall back to full-box erase
+    # 4. Diagonal moves: Hopper (3x12, 4x16) fall back to full-box erase;
+    #    Jumper (12x48) uses 2-strip L-erase across all 4 quadrants and falls
+    #    back to full-box erase on disjoint diagonal teleports.
     hopper_spr = vm.addr("Tradams_Hopper_0")
-    vm.call("reset_enemies_room_asm")
-    vm.clear_playfield_vram()
-    epos = vm.spawn_enemy(0, 10, x=20, y=64, w=3, h=12, sprite=hopper_spr, rebuild=True)
-    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
-    vm.write_u8(vm.addr("dirty_groups"), 0x04)
-    vm.call("draw_all_enemies_asm")
-    vm.write_entity(epos, x=21, w=3, y=66, h=12, lx=20, ly=64)
-    vm.call("clean_moved_enemies_asm")
-    _assert_vram_matches_single_sprite(21, 66, 3, 12, hopper_spr, "Hopper diagonal")
+    for hw, hh, hspr, hlabel in (
+        (3, 12, hopper_spr, "Hopper 3x12 diagonal"),
+        (4, 16, robot_spr, "Hopper 4x16 diagonal"),
+    ):
+        for dx, dy in ((1, 2), (-1, -2), (2, -4), (-2, 4)):
+            vm.call("reset_enemies_room_asm")
+            vm.clear_playfield_vram()
+            lx, ly = 20, 64
+            epos = vm.spawn_enemy(0, 10, x=lx, y=ly, w=hw, h=hh, sprite=hspr, rebuild=True)
+            vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+            vm.write_u8(vm.addr("dirty_groups"), 0x04)
+            vm.call("draw_all_enemies_asm")
+            nx, ny = lx + dx, ly + dy
+            vm.write_entity(epos, x=nx, w=hw, y=ny, h=hh, lx=lx, ly=ly)
+            vm.call("clean_moved_enemies_asm")
+            assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+            assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x00
+            _assert_vram_matches_single_sprite(
+                nx, ny, hw, hh, hspr, f"{hlabel} dx={dx},dy={dy}"
+            )
 
-    vm.call("set_jumper_boss_asm")
-    vm.clear_playfield_vram()
-    row0 = vm.read_bytes(vm.addr("all_defined_enemies"), 5)
-    jmp_spr = (row0[1] << 8) | row0[2]
-    vm.call("get_enemy_position", bc=0)
-    epos = vm.cpu.hl
-    vm.write_entity(epos, x=20, w=12, y=64, h=48, lx=20, ly=64)
-    vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
-    vm.write_u8(vm.addr("dirty_groups"), 0x04)
-    vm.call("draw_all_enemies_asm")
-    vm.write_entity(epos, x=22, w=12, y=68, h=48, lx=20, ly=64)
-    vm.call("clean_moved_enemies_asm")
-    _assert_vram_matches_single_sprite(22, 68, 12, 48, jmp_spr, "Jumper diagonal")
+    for dx, dy in (
+        (2, 8), (-2, 8), (2, -8), (-2, -8),
+        (4, 12), (-4, 12), (4, -12), (-4, -12),
+        (12, 8), (-12, -8), (2, 48), (-4, -48),
+    ):
+        vm.call("set_jumper_boss_asm")
+        vm.clear_playfield_vram()
+        row0 = vm.read_bytes(vm.addr("all_defined_enemies"), 5)
+        jmp_spr = (row0[1] << 8) | row0[2]
+        vm.call("get_enemy_position", bc=0)
+        epos = vm.cpu.hl
+        lx, ly = 32, 88
+        vm.write_entity(epos, x=lx, w=12, y=ly, h=48, lx=lx, ly=ly)
+        vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
+        vm.write_u8(vm.addr("dirty_groups"), 0x04)
+        vm.call("draw_all_enemies_asm")
+        nx, ny = lx + dx, ly + dy
+        vm.write_entity(epos, x=nx, w=12, y=ny, h=48, lx=lx, ly=ly)
+        vm.call("clean_moved_enemies_asm")
+        assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+        assert vm.read_u8(vm.addr("enemy_dirty_mask")) == 0x00
+        _assert_vram_matches_single_sprite(
+            nx, ny, 12, 48, jmp_spr, f"Jumper diagonal dx={dx},dy={dy}"
+        )
 
     # 5. Disjoint teleport move: Burrower (12x48) falls back to full-box erase
     vm.call("set_burrower_boss_asm")

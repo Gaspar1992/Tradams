@@ -319,6 +319,7 @@ def test_player_update_movement_attack_mine_and_render_helpers(vm: TradAmsVM) ->
 
 def test_bouncing_bullet_clean_marks_player_dirty_and_redraws(vm: TradAmsVM) -> None:
     """Verify cleaning a rect overlapping the player sets player_dirty_after and triggers redraw."""
+    vm.call("init_core_sprites_asm")
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
@@ -378,6 +379,7 @@ def test_player_dash_moves_grants_iframes_and_enforces_cooldown(vm: TradAmsVM) -
 
 def test_player_dash_same_frame_boosted_speed_collision_and_no_damage_blink(vm: TradAmsVM) -> None:
     """Verify Q-dash moves on the same frame faster than walking, reverts on obstacles, and stays solid."""
+    vm.call("init_core_sprites_asm")
     vm.call("initialize_player_asm")
     vm.write_u8(vm.addr("room_obstacles_count"), 0)
     vm.write_u8(vm.addr("active_enemy_count"), 0)
@@ -1214,6 +1216,7 @@ def test_shot_bounce_parabolic_resets_arc_and_recovers_over_multiple_ticks(vm: T
 
 def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art(vm: TradAmsVM) -> None:
     """Verify blink-off frames preserve frame_redraw_dirty for PASS 2 and never punch a PASS 3 cutout."""
+    vm.call("init_core_sprites_asm")
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
@@ -1314,6 +1317,7 @@ def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art
 
 def test_stationary_cursor_aim_and_wall_blocked_turns_erase_old_asymmetric_pixels(vm: TradAmsVM) -> None:
     """Verify stationary cursor-aim turns and wall-blocked turns erase old asymmetric sprite pixels before drawing."""
+    vm.call("init_core_sprites_asm")
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")

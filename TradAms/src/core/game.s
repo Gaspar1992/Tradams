@@ -936,7 +936,6 @@ _pause_teardown_common:
     ld (change_level) , a
     call wait_vsync_reset_raster
     call reset_room_state
-    call unset_stairs_asm
     jp _set_default_palette
 
 ;; ============================================================================
@@ -1003,10 +1002,12 @@ ret
 ;; ============================================================================
 ;; reset_room_state
 ;;   Resets all room entities, hazards, attacks, obstacles, special-room state,
-;;   and HUD boss bar/message banners, then clears room_walls_drawn and
+;;   HUD boss bar/message banners, and exit stairs state (set_stairs = 0,
+;;   dirty_groups bit 3 cleared), then clears room_walls_drawn and
 ;;   breached_room_hard.
 ;; Inputs: None.
-;; Outputs: A = 0 (Z set); room_walls_drawn = 0; breached_room_hard = 0.
+;; Outputs: A = 0 (Z set); set_stairs = 0; room_walls_drawn = 0;
+;;          breached_room_hard = 0.
 ;; Preserves: None (clobbers AF, BC, DE, HL, IX, IY).
 ;; ============================================================================
 reset_room_state::
@@ -1021,6 +1022,7 @@ reset_room_state::
     call hud_reset_boss_bar_asm
     call hud_clear_msg_asm
     call reset_border_flash_asm
+    call unset_stairs_asm
     ld hl , #breached_room_id
     ld (hl) , #0xFF
     xor a

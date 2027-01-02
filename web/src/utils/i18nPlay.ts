@@ -20,6 +20,7 @@ export const PLAY_ES_TRANSLATIONS = {
   // Boot phases
   'boot.starting': 'Iniciando Amstrad CPC 6128...',
   'boot.restarting': 'Reiniciando Amstrad CPC 6128...',
+  'boot.disk': 'Cargando disco TradAms.dsk...',
   'boot.running': 'Ejecutando run"tradams...',
   'boot.syncing': 'Sincronizando audio y teclado...',
 
@@ -61,6 +62,9 @@ export const PLAY_ES_TRANSLATIONS = {
   'audio.unmuteAction': 'Activar',
   'audio.volumeAria': 'Volumen de audio',
   'audio.mutedValueText': 'Silenciado (0%)',
+  'audio.unmutedVolumeAnnounce': 'Audio activado al {pct}%.',
+  'audio.mutedZeroAnnounce': 'Audio silenciado (0%).',
+  'audio.volumeSetAnnounce': 'Volumen ajustado al {pct}%.',
   'audio.fallbackTitle': 'Control de volumen no disponible en modo de respaldo; usa el botón Silenciar.',
 
   // Toolbar
@@ -122,6 +126,7 @@ export const PLAY_ES_TRANSLATIONS = {
   'guide.filterTier4': 'Tier 4',
   'guide.filterBossRelic': 'Reliquias de Jefe',
   'guide.resultsStatus': 'Mostrando {visible} de {total} objetos',
+  'guide.itemsListAria': 'Lista de objetos y reliquias',
   'guide.emptyMessage': 'No hay objetos que coincidan con la búsqueda o el filtro activo.',
   'guide.resetFilters': 'Mostrar todos los objetos',
   'guide.hudFlagTitle': 'Indicador HUD {flag}',
@@ -327,6 +332,8 @@ export const PLAY_ES_TRANSLATIONS = {
   'emu.pauseToggledAnnounce': 'Pausa y minimapa alternados (tecla P).',
   'emu.fullscreenUnsupported': 'Tu navegador no admite el modo de pantalla completa.',
   'emu.fullscreenError': 'No se pudo cambiar el modo de pantalla completa en este navegador.',
+  'emu.fullscreenExitUnsupported': 'Tu navegador no permite salir de pantalla completa desde este botón.',
+  'emu.fullscreenExitError': 'No se pudo salir del modo de pantalla completa en este navegador.',
 } as const;
 
 export type PlayTranslationKey = keyof typeof PLAY_ES_TRANSLATIONS;
@@ -353,6 +360,7 @@ export const PLAY_EN_TRANSLATIONS: Record<PlayTranslationKey, string> = {
   // Boot phases
   'boot.starting': 'Starting Amstrad CPC 6128...',
   'boot.restarting': 'Restarting Amstrad CPC 6128...',
+  'boot.disk': 'Loading TradAms.dsk disk...',
   'boot.running': 'Running run"tradams...',
   'boot.syncing': 'Syncing audio and keyboard...',
 
@@ -394,6 +402,9 @@ export const PLAY_EN_TRANSLATIONS: Record<PlayTranslationKey, string> = {
   'audio.unmuteAction': 'Unmute',
   'audio.volumeAria': 'Audio volume',
   'audio.mutedValueText': 'Muted (0%)',
+  'audio.unmutedVolumeAnnounce': 'Audio unmuted at {pct}%.',
+  'audio.mutedZeroAnnounce': 'Audio muted (0%).',
+  'audio.volumeSetAnnounce': 'Volume set to {pct}%.',
   'audio.fallbackTitle': 'Volume control unavailable in fallback mode; use the Mute button.',
 
   // Toolbar
@@ -455,6 +466,7 @@ export const PLAY_EN_TRANSLATIONS: Record<PlayTranslationKey, string> = {
   'guide.filterTier4': 'Tier 4',
   'guide.filterBossRelic': 'Boss Relics',
   'guide.resultsStatus': 'Showing {visible} of {total} items',
+  'guide.itemsListAria': 'Items and relics list',
   'guide.emptyMessage': 'No items match the current search or active filter.',
   'guide.resetFilters': 'Show all items',
   'guide.hudFlagTitle': 'HUD indicator {flag}',
@@ -660,4 +672,6 @@ export const PLAY_EN_TRANSLATIONS: Record<PlayTranslationKey, string> = {
   'emu.pauseToggledAnnounce': 'Pause and minimap toggled (P key).',
   'emu.fullscreenUnsupported': 'Your browser does not support fullscreen mode.',
   'emu.fullscreenError': 'Could not toggle fullscreen mode in this browser.',
+  'emu.fullscreenExitUnsupported': 'Your browser does not allow exiting fullscreen from this button.',
+  'emu.fullscreenExitError': 'Could not exit fullscreen mode in this browser.',
 };

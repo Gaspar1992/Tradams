@@ -1868,6 +1868,41 @@ describe('pad geometry caching, D-pad click suppression, and overlay blur remova
     assert.doesNotMatch(landscapeUtility[0], /backdrop-filter/i);
   });
 
+  it('inherits shared --btn-border on .utility-btn across base, fullscreen, and mobile landscape rules', () => {
+    const virtualGamepadCssPath = new URL('../src/styles/virtualGamepad.css', import.meta.url).pathname;
+    const source = readFileSync(virtualGamepadCssPath, 'utf8');
+
+    const gamepadBtnRule = source.match(/(?:^|\n)\.gamepad-btn\s*\{[^}]*\}/);
+    const baseUtilityBtnRule = source.match(/(?:^|\n)\.utility-btn\s*\{[^}]*\}/);
+    const fullscreenUtilityBtnRule = source.match(/#emulator-stage:fullscreen\s+\.utility-btn\s*\{[^}]*\}/);
+    const landscapeBlock = source.match(
+      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*540px\)\s*\{[\s\S]*?@media\s*\(max-width:\s*359px\)/,
+    );
+
+    assert.ok(gamepadBtnRule, 'Expected base .gamepad-btn rule');
+    assert.ok(baseUtilityBtnRule, 'Expected base .utility-btn rule');
+    assert.ok(fullscreenUtilityBtnRule, 'Expected #emulator-stage:fullscreen .utility-btn rule');
+    assert.ok(landscapeBlock, 'Expected mobile landscape media query block');
+
+    const landscapeUtilityBtnRule = landscapeBlock[0].match(/\.utility-btn\s*\{[^}]*\}/);
+    assert.ok(landscapeUtilityBtnRule, 'Expected mobile landscape .utility-btn rule');
+
+    assert.match(gamepadBtnRule[0], /border:\s*1px\s+solid\s+var\(--btn-border\)\s*;/);
+
+    for (const [label, rule] of [
+      ['base .utility-btn', baseUtilityBtnRule[0]],
+      ['fullscreen .utility-btn', fullscreenUtilityBtnRule[0]],
+      ['mobile landscape .utility-btn', landscapeUtilityBtnRule[0]],
+    ]) {
+      assert.doesNotMatch(rule, /#253543/i, `${label} must not use low-contrast #253543 border`);
+      assert.doesNotMatch(
+        rule,
+        /\bborder(?:-color)?\s*:/i,
+        `${label} must inherit var(--btn-border) from .gamepad-btn instead of overriding border-color`,
+      );
+    }
+  });
+
   it('defaults storage to getSessionStorage safely and falls back when window.sessionStorage throws', () => {
     const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
     const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');

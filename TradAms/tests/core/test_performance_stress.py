@@ -762,7 +762,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.write_entity(vm.addr("exit_position"), x=38, w=4, y=150, h=16)
     vm.write_u8(vm.addr("sr_mode"), 1)
 
-    probe = 0xB900
+    probe = 0xBC00
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Full register preservation on mark_overlap_dirty_entity_asm
@@ -805,7 +805,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.call("check_floor_decor_overlap_asm", hl=probe)
     assert (vm.cpu.af >> 8) == 0x40
     assert vm.read_u8(vm.addr("floor_heal_needed")) == 0x7F
-    miss_ent = 0xB910
+    miss_ent = 0xBC10
     vm.write_entity(miss_ent, x=20, w=4, y=60, h=8, lx=20, ly=60)
     vm.call("check_floor_decor_overlap_asm", hl=miss_ent)
     assert (vm.cpu.af >> 8) == 0
@@ -857,7 +857,7 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
 def test_perf_mark_overlap_dirty_entity_tstate_ceilings(vm: TradAmsVM) -> None:
     """Enforce T-state ceilings for mark_overlap_dirty_entity_asm across cold and already-dirty scenarios."""
     init_playfield(vm, level=8, room_type=1)
-    probe = 0xB900
+    probe = 0xBC00
     vm.write_entity(probe, x=36, w=4, y=92, h=16, lx=36, ly=92)
 
     # 1. Empty room: cold vs already-dirty
@@ -1433,7 +1433,36 @@ def test_perf_clean_moved_enemies_strip_erase_savings(vm: TradAmsVM) -> None:
         f"8-enemy dy=+2 strip-erase saved {t_8_full - t_8_dy2}T (expected >=6,500T)"
     )
 
-    # 4. Lv16 Mainframe Overlord Enraged end-to-end renderT stays >=5,500T below 40,178T baseline
+    # 4. Jumper 12x48 diagonal L-strip (dx=+2,dy=+8 base & dx=+4,dy=+12 max vs disjoint full-box)
+    vm.call("reset_enemies_room_asm")
+    vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
+    vm.call("set_jumper_boss_asm")
+    vm.call("get_enemy_position", bc=0)
+    jpos = vm.cpu.hl
+    vm.write_entity(jpos, x=14, w=12, y=72, h=48, lx=12, ly=64)
+    t_jmp_base = vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+    vm.write_entity(jpos, x=16, w=12, y=76, h=48, lx=12, ly=64)
+    t_jmp_max = vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+    vm.write_entity(jpos, x=26, w=12, y=72, h=48, lx=12, ly=64)
+    t_jmp_full = vm.call("clean_moved_enemies_asm")
+    assert vm.read_u8(vm.addr("enemy_drawn_mask")) == 0x01
+
+    print(
+        f"[PERF] Jumper diagonal L-strip clean_moved_enemies_asm: "
+        f"base(dx2,dy8)={t_jmp_base:,}T (-{t_jmp_full - t_jmp_base:,}T) | "
+        f"max(dx4,dy12)={t_jmp_max:,}T (-{t_jmp_full - t_jmp_max:,}T) | "
+        f"full={t_jmp_full:,}T"
+    )
+    assert t_jmp_full - t_jmp_base >= 4_000, (
+        f"Jumper base diagonal (dx=+2,dy=+8) saved {t_jmp_full - t_jmp_base}T (expected >=4,000T)"
+    )
+    assert t_jmp_full - t_jmp_max >= 1_500, (
+        f"Jumper max diagonal (dx=+4,dy=+12) saved {t_jmp_full - t_jmp_max}T (expected >=1,500T)"
+    )
+
+    # 5. Lv16 Mainframe Overlord Enraged end-to-end renderT stays >=5,500T below 40,178T baseline
     ovl_summary = summarize_frames(run_overlord_enraged_scenario(vm))
     assert ovl_summary["renderT"] <= 34_678, (
         f"Overlord Enraged renderT={ovl_summary['renderT']}T (expected <=34,678T, >=5,500T below 40,178T)"
