@@ -240,7 +240,10 @@ jobs:
 
       - name: Verify CI Gate governance alignment
         shell: bash
-        run: ./scripts/check-ci-gate-drift.sh
+        env:
+          GH_TOKEN: ${{ secrets.RULESET_AUDIT_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+        run: ./scripts/check-ci-gate-drift.sh --live-ruleset
 
       - name: Verify required CI results
         shell: bash

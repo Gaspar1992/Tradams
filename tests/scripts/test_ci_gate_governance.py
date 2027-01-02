@@ -248,3 +248,200 @@ def test_sync_protect_master_ruleset_check_apply_and_idempotency(tmp_path: Path)
     assert apply_second.returncode == 0, apply_second.stderr
     assert "already aligned" in apply_second.stdout
     assert log_file.read_text(encoding="utf-8").count("PUT") == put_count_before
+
+
+def _make_failing_gh(tmp_path: Path, exit_code: int, stderr_message: str) -> Path:
+    fake_gh = tmp_path / f"fake-gh-fail-{exit_code}"
+    fake_gh.write_text(
+        f"""#!/usr/bin/env python3
+import sys
+
+sys.stderr.write({stderr_message!r} + "\\n")
+sys.exit({exit_code})
+""",
+        encoding="utf-8",
+    )
+    fake_gh.chmod(fake_gh.stat().st_mode | stat.S_IXUSR)
+    return fake_gh
+
+
+def _aligned_ruleset() -> dict:
+    return {
+        "id": 30408985,
+        "name": "Protect master",
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [
+            {"type": "deletion"},
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": True,
+                    "do_not_enforce_on_create": False,
+                    "required_status_checks": [{"context": "CI Gate", "integration_id": None}],
+                },
+            },
+        ],
+    }
+
+
+def _drifted_ruleset() -> dict:
+    return {
+        "id": 30408985,
+        "name": "Protect master",
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [
+            {"type": "deletion"},
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": False,
+                    "do_not_enforce_on_create": False,
+                    "required_status_checks": [{"context": "build-and-test", "integration_id": None}],
+                },
+            },
+        ],
+    }
+
+
+def test_ci_gate_drift_check_live_ruleset_aligned_passes(tmp_path: Path) -> None:
+    fake_gh, _, log_file = _make_fake_gh(tmp_path, _aligned_ruleset())
+    env = {**os.environ, "GH_BIN": str(fake_gh)}
+
+    result = subprocess.run(
+        [str(DRIFT_SCRIPT), "--root", str(REPO_ROOT), "--live-ruleset"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OK: Ruleset 30408985" in result.stdout
+    assert "OK: .github/workflows/ci.yml" in result.stdout
+    assert "::warning" not in result.stdout
+    assert "::error" not in result.stdout
+    assert "api repos/Gaspar1992/Tradams/rulesets/30408985" in log_file.read_text(encoding="utf-8")
+
+
+def test_ci_gate_drift_check_live_ruleset_drift_fails(tmp_path: Path) -> None:
+    fake_gh, _, _ = _make_fake_gh(tmp_path, _drifted_ruleset())
+    env = {**os.environ, "GH_BIN": str(fake_gh)}
+
+    result = subprocess.run(
+        [str(DRIFT_SCRIPT), "--root", str(REPO_ROOT), "--live-ruleset"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "DRIFT DETECTED:" in result.stderr
+    assert "::error title=CI Gate live ruleset drift detected::" in result.stdout
+
+
+def test_ci_gate_drift_check_live_ruleset_permission_denied_emits_warning(tmp_path: Path) -> None:
+    for status_code, message in (
+        (401, "gh: Bad credentials (HTTP 401)"),
+        (403, "gh: Resource not accessible by integration (HTTP 403)"),
+    ):
+        case_dir = tmp_path / f"http-{status_code}"
+        case_dir.mkdir()
+        fake_gh = _make_failing_gh(case_dir, 1, message)
+        env = {**os.environ, "GH_BIN": str(fake_gh)}
+
+        # Direct sync script exits 3 on HTTP 401/403
+        sync_res = subprocess.run(
+            [str(SYNC_SCRIPT), "--check"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        assert sync_res.returncode == 3
+        assert "PERMISSION DENIED:" in sync_res.stderr
+
+        # Drift check emits visible GitHub Actions warning annotation and does not fail fork PRs
+        drift_res = subprocess.run(
+            [str(DRIFT_SCRIPT), "--root", str(REPO_ROOT), "--live-ruleset"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        assert drift_res.returncode == 0, drift_res.stderr
+        assert "::warning title=CI Gate live ruleset drift check skipped::" in drift_res.stdout
+        assert "HTTP 401/403" in drift_res.stdout
+
+
+def test_ci_gate_drift_check_permission_warning_does_not_mask_static_failure(tmp_path: Path) -> None:
+    _copy_governance_files(tmp_path)
+    pr_template = tmp_path / ".github" / "pull_request_template.md"
+    pr_template.write_text(
+        pr_template.read_text(encoding="utf-8").replace("CI Gate", "legacy-check"),
+        encoding="utf-8",
+    )
+    fake_gh = _make_failing_gh(tmp_path, 1, "gh: Resource not accessible by integration (HTTP 403)")
+    env = {**os.environ, "GH_BIN": str(fake_gh)}
+
+    result = subprocess.run(
+        [str(DRIFT_SCRIPT), "--root", str(tmp_path), "--live-ruleset"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "::warning title=CI Gate live ruleset drift check skipped::" in result.stdout
+    assert "pull_request_template.md" in result.stderr
+
+
+def test_ci_gate_drift_check_live_ruleset_unexpected_api_error_fails(tmp_path: Path) -> None:
+    fake_gh = _make_failing_gh(tmp_path, 1, "gh: Internal Server Error (HTTP 500)")
+    env = {**os.environ, "GH_BIN": str(fake_gh)}
+
+    result = subprocess.run(
+        [str(DRIFT_SCRIPT), "--root", str(REPO_ROOT), "--live-ruleset"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "::error title=CI Gate live ruleset drift check failed::" in result.stdout
+    assert "::warning" not in result.stdout
+
+
+def test_ci_gate_drift_check_skip_live_ruleset_stays_offline(tmp_path: Path) -> None:
+    fake_gh = _make_failing_gh(tmp_path, 1, "gh: should not be called")
+    env = {**os.environ, "GH_BIN": str(fake_gh)}
+
+    result = subprocess.run(
+        [str(DRIFT_SCRIPT), "--root", str(REPO_ROOT), "--skip-live-ruleset"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OK:" in result.stdout
+
+
+def test_workflows_wire_live_ruleset_drift_check_and_scheduled_audit() -> None:
+    ci_workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "GH_TOKEN:" in ci_workflow
+    assert "./scripts/check-ci-gate-drift.sh --live-ruleset" in ci_workflow
+
+    audit_workflow_path = REPO_ROOT / ".github" / "workflows" / "governance-audit.yml"
+    assert audit_workflow_path.is_file(), "Scheduled governance audit workflow must exist"
+    audit_workflow = audit_workflow_path.read_text(encoding="utf-8")
+    assert "schedule:" in audit_workflow
+    assert "cron:" in audit_workflow
+    assert "workflow_dispatch:" in audit_workflow
+    assert "GH_TOKEN:" in audit_workflow
+    assert "./scripts/check-ci-gate-drift.sh --live-ruleset" in audit_workflow
+

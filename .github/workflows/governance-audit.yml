@@ -1,0 +1,30 @@
+name: CI Gate Governance Audit
+
+on:
+  schedule:
+    # Run daily at 06:00 UTC to detect live ruleset drift between pull requests.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ruleset-drift-audit:
+    name: Live Ruleset Drift Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify CI Gate governance and live ruleset alignment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RULESET_AUDIT_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+        run: ./scripts/check-ci-gate-drift.sh --live-ruleset

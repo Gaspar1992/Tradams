@@ -16,7 +16,7 @@ strict_required_status_checks_policy enabled, while preserving name, target,
 enforcement, bypass_actors, conditions, and all non-status-check rules.
 
 Options:
-  --check   Read-only check; exits 0 if aligned, non-zero if drifted.
+  --check   Read-only check; exits 0 if aligned, 1 if drifted/error, 3 if HTTP 401/403 permission denied.
   --apply   Idempotently update the ruleset via gh api PUT and print verified JSON.
   -h, --help
             Show this help message.
@@ -78,7 +78,23 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 ENDPOINT="repos/${REPO}/rulesets/${RULESET_ID}"
-RULESET_JSON="$("$GH_BIN" api "$ENDPOINT")"
+API_ERR_FILE="$(mktemp)"
+trap 'rm -f "$API_ERR_FILE"' EXIT
+
+API_RC=0
+RULESET_JSON="$("$GH_BIN" api "$ENDPOINT" 2>"$API_ERR_FILE")" || API_RC=$?
+if [ "$API_RC" -ne 0 ]; then
+  API_ERR="$(cat "$API_ERR_FILE")"
+  if [ -n "$API_ERR" ]; then
+    printf '%s\n' "$API_ERR" >&2
+  fi
+  if [ "$API_RC" -eq 4 ] || printf '%s\n%s\n' "$API_ERR" "$RULESET_JSON" | grep -Eiq '(HTTP[[:space:]]+40[13]|"status"[[:space:]]*:[[:space:]]*"?40[13]"?|401[[:space:]]+Unauthorized|403[[:space:]]+Forbidden|Resource not accessible by integration|Must have admin rights|Requires authentication|Bad credentials|gh auth login|GH_TOKEN)'; then
+    echo "PERMISSION DENIED: Unable to read ruleset ${RULESET_ID} on ${REPO} (HTTP 401/403 or missing auth)." >&2
+    exit 3
+  fi
+  echo "ERROR: Failed to query GitHub API endpoint '${ENDPOINT}' (exit ${API_RC})." >&2
+  exit 1
+fi
 
 is_aligned() {
   local json="$1"
