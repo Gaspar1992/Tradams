@@ -1589,43 +1589,25 @@ def test_game_over_bucle_quick_restart_and_menu_exit(vm: TradAmsVM) -> None:
         (0x8005, 0x8005, 0),  # Key_Space -> menu exit (A=0)
     ]
     for entry_code, press_code, expected_ret in cases:
-        matrix = [0xFF] * 10
-        selected_row = 0
         vsync_ticks = 0
 
-        def set_matrix_for_tick(
-            tick: int, ec: int = entry_code, pc: int = press_code
+        # ticks 1..2: held key on entry (must wait in _go_wait_release1)
+        # ticks 3..4: all released (enters _go_wait_press)
+        # ticks 5..6: target key pressed (enters _go_wait_release2)
+        # ticks 7+:   all released (clears screen and returns A)
+        def handle_vsync(
+            kbd: CPCKeyboardMatrix, ec: int = entry_code, pc: int = press_code
         ) -> None:
-            for i in range(10):
-                matrix[i] = 0xFF
-            # ticks 1..2: held key on entry (must wait in _go_wait_release1)
-            # ticks 3..4: all released (enters _go_wait_press)
-            # ticks 5..6: target key pressed (enters _go_wait_release2)
-            # ticks 7+:   all released (clears screen and returns A)
-            if tick in (1, 2):
-                matrix[ec & 0xFF] &= (~((ec >> 8) & 0xFF)) & 0xFF
-            elif tick in (5, 6):
-                matrix[pc & 0xFF] &= (~((pc >> 8) & 0xFF)) & 0xFF
-
-        def on_out(port: int, val: int) -> None:
-            nonlocal selected_row
-            if (port >> 8) == 0xF6 and (val & 0xC0) == 0x40:
-                selected_row = val & 0x0F
-
-        def on_in(port: int) -> int:
             nonlocal vsync_ticks
-            hi = port >> 8
-            if hi == 0xF5:
-                vsync_ticks += 1
-                set_matrix_for_tick(vsync_ticks)
-                return 0xFF
-            if hi == 0xF4 and 0 <= selected_row < 10:
-                return matrix[selected_row]
-            return 0xFF
+            vsync_ticks += 1
+            kbd.reset()
+            if vsync_ticks in (1, 2):
+                kbd.press(ec)
+            elif vsync_ticks in (5, 6):
+                kbd.press(pc)
 
         vm.write_u8(vm.addr("last_damage_source"), 2)  # ROBOT
-        vm.cpu.set_output_callback(on_out)
-        vm.cpu.set_input_callback(on_in)
+        vm.attach_keyboard(on_vsync=handle_vsync)
         vm.call("game_over_bucle", max_ticks=5_000_000)
 
         assert vsync_ticks >= 7, (
