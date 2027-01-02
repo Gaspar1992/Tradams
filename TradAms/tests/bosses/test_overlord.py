@@ -3,15 +3,6 @@
 from z80_harness import TradAmsVM
 
 
-def _fire_bullet_at_overlord(vm: TradAmsVM, dmg: int = 10) -> None:
-    vm.call("reset_attacks_asm")
-    atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 1, 5, 2, dmg])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=2, y=84, h=6)
-
-
 def test_overlord_spawns_on_milestone_levels_8_12_16(vm: TradAmsVM) -> None:
     """Verify Overlord spawns on milestone boss levels 8, 12, and 16."""
     for lvl in (8, 12, 16):
@@ -51,7 +42,7 @@ def test_overlord_armor_vulnerable_cycle_and_summon(vm: TradAmsVM) -> None:
 
     # Armored during BARRAGE
     assert vm.read_u8(vm.addr("overlord_vulnerable")) == 0
-    _fire_bullet_at_overlord(vm, dmg=10)
+    vm.spawn_player_bullet(x=36, y=84, w=2, h=6, speed=1, life=5, direction=2, damage=10, reset=True)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life
 
@@ -64,7 +55,7 @@ def test_overlord_armor_vulnerable_cycle_and_summon(vm: TradAmsVM) -> None:
     assert vm.read_u8(vm.addr("all_defined_enemies") + 5) == 1  # summoned Robot in slot 1
 
     # Vulnerable: bullet now deals damage
-    _fire_bullet_at_overlord(vm, dmg=10)
+    vm.spawn_player_bullet(x=36, y=84, w=2, h=6, speed=1, life=5, direction=2, damage=10, reset=True)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life - 10
 

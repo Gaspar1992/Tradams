@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from z80_harness import LOAD_ADDR, TradAmsVM
 
 
@@ -188,3 +189,77 @@ def test_attach_ay_capture_preserves_input_callback(tmp_path: Path) -> None:
     vm.attach_ay_capture()
     vm.call("do_in", bc=0xF400)
     assert vm.cpu.a == 0x5A
+
+
+def _make_bullet_stub_vm(tmp_path: Path) -> TradAmsVM:
+    """Create a minimal TradAmsVM with bullet table symbols and a reset_attacks_asm stub."""
+    # reset_attacks_asm at LOAD_ADDR:
+    #   3E 00       ld a, 0
+    #   32 00 21    ld (0x2100), a   ; active_attack_count = 0
+    #   32 00 20    ld (0x2000), a   ; all_attacks[0].active = 0
+    #   C9          ret
+    code = bytes([0x3E, 0x00, 0x32, 0x00, 0x21, 0x32, 0x00, 0x20, 0xC9])
+    bin_path = tmp_path / "bullet_stub.bin"
+    noi_path = tmp_path / "bullet_stub.noi"
+    bin_path.write_bytes(code)
+    noi_path.write_text(
+        "\n".join(
+            [
+                f"DEF reset_attacks_asm 0x{LOAD_ADDR:04X}",
+                "DEF all_attacks 0x2000",
+                "DEF all_attack_position 0x2040",
+                "DEF active_attack_count 0x2100",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return TradAmsVM(bin_path=bin_path, noi_path=noi_path)
+
+
+def test_spawn_player_bullet_writes_attack_position_and_count(tmp_path: Path) -> None:
+    """Verify spawn_player_bullet writes all_attacks, all_attack_position, and active_attack_count."""
+    vm = _make_bullet_stub_vm(tmp_path)
+
+    pos0 = vm.spawn_player_bullet(x=36, y=84, w=2, h=4, speed=0xFE, life=15, direction=3, damage=7)
+    assert pos0 == 0x2040
+    assert list(vm.read_bytes(0x2000, 5)) == [1, 0xFE, 15, 3, 7]
+    assert list(vm.read_bytes(pos0, 6)) == [36, 2, 36, 84, 4, 84]
+    assert vm.read_u8(0x2100) == 1
+
+    # Slot 9 with explicit lx/ly and active_count=None preserves existing active_attack_count
+    pos9 = vm.spawn_player_bullet(
+        x=40,
+        y=90,
+        w=2,
+        h=6,
+        lx=38,
+        ly=88,
+        speed=1,
+        life=5,
+        direction=0,
+        damage=4,
+        slot=9,
+        active_count=None,
+    )
+    assert pos9 == 0x2040 + 9 * 6
+    assert list(vm.read_bytes(0x2000 + 9 * 5, 5)) == [1, 1, 5, 0, 4]
+    assert list(vm.read_bytes(pos9, 6)) == [40, 2, 38, 90, 6, 88]
+    assert vm.read_u8(0x2100) == 1
+
+
+def test_spawn_player_bullet_reset_and_slot_validation(tmp_path: Path) -> None:
+    """Verify reset=True calls reset_attacks_asm first and invalid slots raise ValueError."""
+    vm = _make_bullet_stub_vm(tmp_path)
+
+    vm.write_u8(0x2000, 1)
+    vm.write_u8(0x2100, 3)
+    pos1 = vm.spawn_player_bullet(x=12, y=60, slot=1, active_count=1, reset=True)
+    assert pos1 == 0x2040 + 6
+    assert vm.read_u8(0x2000) == 0  # cleared by reset_attacks_asm
+    assert list(vm.read_bytes(0x2000 + 5, 5)) == [1, 2, 10, 2, 5]
+    assert vm.read_u8(0x2100) == 1
+
+    for bad_slot in (-1, 10, 11):
+        with pytest.raises(ValueError, match="slot must be in 0..9"):
+            vm.spawn_player_bullet(x=10, y=50, slot=bad_slot)

@@ -9,14 +9,6 @@ def _spawn_boss(vm: TradAmsVM) -> int:
     return vm.cpu.hl
 
 
-def _fire_bullet_at_boss(vm: TradAmsVM) -> None:
-    atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 1, 5, 2, 4])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=2, y=84, h=6)
-
-
 def test_boss_is_jumper_three_times_player_size(vm: TradAmsVM) -> None:
     """Verify Jumper boss dimensions are 3x the player sprite size."""
     pos = _spawn_boss(vm)
@@ -53,13 +45,13 @@ def test_jumper_only_takes_damage_while_tired(vm: TradAmsVM) -> None:
     start_life = vm.read_u8(life_addr)
 
     vm.write_u8(vm.addr("jumper_tired"), 0)
-    _fire_bullet_at_boss(vm)
+    vm.spawn_player_bullet(x=36, y=84, w=2, h=6, speed=1, life=5, direction=2, damage=4)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life          # armored
     assert vm.read_u8(vm.addr("all_attacks") + 2) == 0  # bullet absorbed
 
     vm.write_u8(vm.addr("jumper_tired"), 1)
-    _fire_bullet_at_boss(vm)
+    vm.spawn_player_bullet(x=36, y=84, w=2, h=6, speed=1, life=5, direction=2, damage=4)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life - 4
 
@@ -170,7 +162,7 @@ def test_burrower_dives_hides_and_ignores_bullets_underground(vm: TradAmsVM) -> 
 
     life_addr = vm.addr("all_enemy_skills") + 2
     start_life = vm.read_u8(life_addr)
-    _fire_bullet_at_boss(vm)
+    vm.spawn_player_bullet(x=36, y=84, w=2, h=6, speed=1, life=5, direction=2, damage=4)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life
     assert vm.read_u8(vm.addr("all_attacks") + 2) == 5  # bullet passes over
@@ -189,7 +181,7 @@ def test_burrower_emerge_miss_stuns_and_allows_damage(vm: TradAmsVM) -> None:
     # Armored before stun
     life_addr = vm.addr("all_enemy_skills") + 2
     start_life = vm.read_u8(life_addr)
-    _fire_bullet_at_boss(vm)
+    vm.spawn_player_bullet(x=36, y=84, w=2, h=6, speed=1, life=5, direction=2, damage=4)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life
 
@@ -198,7 +190,7 @@ def test_burrower_emerge_miss_stuns_and_allows_damage(vm: TradAmsVM) -> None:
         vm.call("burrower_state_machine")
     assert vm.read_u8(vm.addr("burrower_stunned")) == 1
 
-    _fire_bullet_at_boss(vm)
+    vm.spawn_player_bullet(x=36, y=84, w=2, h=6, speed=1, life=5, direction=2, damage=4)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(life_addr) == start_life - 4
 

@@ -404,8 +404,7 @@ def test_perf_update_attacks_early_exit_and_fast_paths(vm: TradAmsVM) -> None:
         init_playfield(vm, level=8, room_type=1)
         vm.write_u8(vm.addr("player_shot_flags"), flags)
         for s in slots:
-            vm.write_bytes(base_atk + s * 5, [1, 2, 20, 2, 1])  # active, speed=2, life=20, RIGHT, dmg=1
-            vm.write_bytes(base_pos + s * 6, [x, 2, x, y, 6, y])
+            vm.spawn_player_bullet(x=x, y=y, w=2, h=6, speed=2, life=20, direction=2, damage=1, slot=s, active_count=None)
         vm.write_u8(vm.addr("active_attack_count"), len(slots))
 
     # 1. Early exit: 1 active bullet in slot 0 vs slot 9 vs full 10-slot pool
@@ -956,14 +955,23 @@ def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> Non
     """Verify hoisted enemy/bullet AABB collision stays fast in 8-enemy combat and preserves exact semantics."""
     init_playfield(vm, level=16, room_type=1)
     spawn_n_active_enemies(vm, 8)
-    atk = vm.addr("all_attacks")
 
     # 1. 8 active enemies x 4 non-colliding bullets: hoisted AABB must stay well under baseline (~20,155T)
     for slot in range(4):
-        vm.write_bytes(atk + slot * 5, [1, 2, 20, 2, 5])
-        vm.call("get_attack_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=4 + slot * 2, w=2, y=40, h=6, lx=4 + slot * 2, ly=40)
-    vm.write_u8(vm.addr("active_attack_count"), 4)
+        vm.spawn_player_bullet(
+            x=4 + slot * 2,
+            y=40,
+            w=2,
+            h=6,
+            lx=4 + slot * 2,
+            ly=40,
+            speed=2,
+            life=20,
+            direction=2,
+            damage=5,
+            slot=slot,
+            active_count=4,
+        )
 
     t_8e4b = vm.call("enemies_bullet_collision_asm")
     print(f"\n[PERF] enemies_bullet_collision_asm (8 enemies x 4 bullets miss): {t_8e4b:,}T")
@@ -979,10 +987,9 @@ def test_perf_enemies_bullet_collision_hoisted_aabb_budget(vm: TradAmsVM) -> Non
         (12, 70),  # by1 == ey2 (70)
     )
     for slot, (bx, by) in enumerate(touching):
-        vm.write_bytes(atk + slot * 5, [1, 2, 20, 2, 5])
-        vm.call("get_attack_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6, lx=bx, ly=by)
-    vm.write_u8(vm.addr("active_attack_count"), 4)
+        vm.spawn_player_bullet(
+            x=bx, y=by, w=2, h=6, lx=bx, ly=by, speed=2, life=20, direction=2, damage=5, slot=slot, active_count=4
+        )
 
     vm.call("get_enemy_skills", c=0)
     hp_before = vm.read_u8(vm.cpu.hl + 2)
@@ -997,13 +1004,12 @@ def test_perf_draw_attack_unrolled_blitter_and_early_exit(vm: TradAmsVM) -> None
 
     def _measure_slots(slots: list[int]) -> int:
         init_playfield(vm, level=1, room_type=1)
-        base_atk = vm.addr("all_attacks")
-        base_pos = vm.addr("all_attack_position")
         for s in slots:
-            vm.write_bytes(base_atk + s * 5, [1, 2, 10, 2, 1])
             x = 12 + (s % 5) * 12
             y = 60 + (s // 5) * 20
-            vm.write_entity(base_pos + s * 6, x=x, w=2, y=y, h=6, lx=x, ly=y)
+            vm.spawn_player_bullet(
+                x=x, y=y, w=2, h=6, lx=x, ly=y, speed=2, life=10, direction=2, damage=1, slot=s, active_count=None
+            )
         vm.write_u8(vm.addr("active_attack_count"), len(slots))
         return vm.call("draw_attack_asm")
 
@@ -1330,10 +1336,7 @@ def test_hit_flash_piercing_shot_stationary_enemy_initial_dirty(vm: TradAmsVM) -
     # Set up a piercing shot overlapping the stationary enemy
     vm.write_u8(vm.addr("player_shot_flags"), 0x01)  # SHOT_PIERCE
     vm.write_u8(vm.addr("attack_pierce_cd"), 0)
-    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 2])  # active=1, life=10, dmg=2
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=20, w=2, y=74, h=4, lx=20, ly=74)
-    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.spawn_player_bullet(x=20, y=74, w=2, h=4, lx=20, ly=74, speed=0, life=10, direction=1, damage=2)
     vm.write_u8(dirty_addr, 0)
     vm.write_u8(dirty_groups_addr, 0)
     vm.write_u8(timers_addr, 0)

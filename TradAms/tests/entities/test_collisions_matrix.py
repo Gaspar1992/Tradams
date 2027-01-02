@@ -210,10 +210,7 @@ def test_normal_bullet_dies_on_obstacle_and_all_four_walls(
     vm.call("reset_attacks_asm")
 
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, speed, 15, direction, 4])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6)
+    vm.spawn_player_bullet(x=bx, y=by, w=2, h=6, speed=speed, life=15, direction=direction, damage=4)
     vm.call("update_attacks_asm")
     assert vm.read_u8(atk) == 0
 
@@ -221,10 +218,7 @@ def test_normal_bullet_dies_on_obstacle_and_all_four_walls(
     vm.call("reset_attacks_asm")
     vm.write_u8(vm.addr("room_obstacles_count"), 1)
     vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
-    vm.write_bytes(atk, [1, 2, 15, 2, 4])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
+    vm.spawn_player_bullet(x=40, y=82, w=2, h=6, speed=2, life=15, direction=2, damage=4)
     vm.call("update_attacks_asm")
     assert vm.read_u8(atk) == 0
 
@@ -246,11 +240,7 @@ def test_piercing_bullet_hits_two_enemies_in_line(vm: TradAmsVM) -> None:
     vm.call("rebuild_active_enemies_asm")
 
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    pos = vm.cpu.hl
-    vm.write_entity(pos, x=40, w=2, y=82, h=6)
+    vm.spawn_player_bullet(x=40, y=82, w=2, h=6, speed=2, life=20, direction=2, damage=5)
     vm.write_u8(vm.addr("attack_pierce_cd"), 0)
 
     vm.call("enemies_bullet_collision_asm")
@@ -516,10 +506,7 @@ def test_non_piercing_bullet_hits_one_enemy_and_deactivates_before_draw(vm: Trad
 
     # Single active non-piercing bullet overlapping both robots
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6, lx=40, ly=82)
+    vm.spawn_player_bullet(x=40, y=82, w=2, h=6, lx=40, ly=82, speed=2, life=20, direction=2, damage=5)
 
     # Render bullet into VRAM first so we can verify erasure on impact
     vm.call("draw_attack_asm")
@@ -572,11 +559,10 @@ def test_second_active_bullet_hits_second_enemy_after_first_bullet_dies(vm: Trad
 
     # Two active non-piercing bullets, one on each enemy
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 2, 20, 2, 5, 1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 2)
     for slot, bx in ((0, 20), (1, 50)):
-        vm.call("get_attack_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=bx, w=2, y=82, h=6, lx=bx, ly=82)
+        vm.spawn_player_bullet(
+            x=bx, y=82, w=2, h=6, lx=bx, ly=82, speed=2, life=20, direction=2, damage=5, slot=slot, active_count=2
+        )
 
     vm.call("enemies_bullet_collision_asm")
 
@@ -635,10 +621,7 @@ def test_intangible_mole_and_burrower_preserve_bullets_and_take_damage_when_tang
     vm.write_u8(vm.addr("enemy_phase"), 2)
 
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=30, w=2, y=82, h=6, lx=30, ly=82)
+    vm.spawn_player_bullet(x=30, y=82, w=2, h=6, lx=30, ly=82, speed=2, life=20, direction=2, damage=5)
 
     vm.call("enemies_bullet_collision_asm")
 
@@ -668,10 +651,7 @@ def test_intangible_mole_and_burrower_preserve_bullets_and_take_damage_when_tang
     vm.write_u8(vm.addr("burrower_phase"), 3)  # TELEGRAPH
     vm.call("rebuild_active_enemies_asm")
 
-    vm.write_bytes(atk, [1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=32, w=2, y=90, h=6, lx=32, ly=90)
+    vm.spawn_player_bullet(x=32, y=90, w=2, h=6, lx=32, ly=90, speed=2, life=20, direction=2, damage=5)
 
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(atk) == 1

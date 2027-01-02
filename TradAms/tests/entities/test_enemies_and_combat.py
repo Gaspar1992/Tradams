@@ -421,9 +421,7 @@ def test_charger_dashes_and_dies_normally(vm: TradAmsVM) -> None:
     # Hit Charger with player bullet -> dies normally (not treated as boss)
     vm.call("get_enemy_position", bc=0)
     cur_x = vm.read_u8(vm.cpu.hl)
-    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.write_entity(vm.addr("all_attack_position"), x=cur_x, w=2, y=100, h=4, lx=cur_x, ly=100)
+    vm.spawn_player_bullet(x=cur_x, y=100, w=2, h=4, lx=cur_x, ly=100, speed=2, life=10, direction=2, damage=5)
     vm.call("enemies_bullet_collision_asm")
     vm.call("enemies_update_asm")
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 0
@@ -689,9 +687,7 @@ def test_mole_hides_intangible_telegraphs_and_emerges(vm: TradAmsVM) -> None:
     vm.call("get_enemy_position", bc=0)
     mx = vm.read_u8(vm.cpu.hl)
     my = vm.read_u8(vm.cpu.hl + 3)
-    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.write_entity(vm.addr("all_attack_position"), x=mx, w=2, y=my, h=4, lx=mx, ly=my)
+    vm.spawn_player_bullet(x=mx, y=my, w=2, h=4, lx=mx, ly=my, speed=2, life=10, direction=2, damage=5)
     vm.call("enemies_bullet_collision_asm")
     vm.call("get_enemy_skills", bc=0)
     assert vm.read_u8(vm.cpu.hl + 2) == 5
@@ -719,9 +715,7 @@ def test_mole_hides_intangible_telegraphs_and_emerges(vm: TradAmsVM) -> None:
     vm.call("get_enemy_position", bc=0)
     mx = vm.read_u8(vm.cpu.hl)
     my = vm.read_u8(vm.cpu.hl + 3)
-    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 10, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.write_entity(vm.addr("all_attack_position"), x=mx, w=2, y=my, h=4, lx=mx, ly=my)
+    vm.spawn_player_bullet(x=mx, y=my, w=2, h=4, lx=mx, ly=my, speed=2, life=10, direction=2, damage=5)
     vm.call("enemies_bullet_collision_asm")
     vm.call("enemies_update_asm")
     assert vm.read_u8(vm.addr("all_defined_enemies")) == 0
@@ -844,12 +838,12 @@ def test_multi_bullet_collision_hits_enemy_after_earlier_bullet_misses(vm: TradA
 
     # Bullet 0 misses at (10, 82); Bullet 1 hits enemy slot 0 at (40, 82)
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 2, 20, 2, 5, 1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 2)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=10, w=2, y=82, h=6, lx=10, ly=82)
-    vm.call("get_attack_position", bc=1)
-    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6, lx=40, ly=82)
+    vm.spawn_player_bullet(
+        x=10, y=82, w=2, h=6, lx=10, ly=82, speed=2, life=20, direction=2, damage=5, slot=0, active_count=None
+    )
+    vm.spawn_player_bullet(
+        x=40, y=82, w=2, h=6, lx=40, ly=82, speed=2, life=20, direction=2, damage=5, slot=1, active_count=2
+    )
 
     vm.call("enemies_bullet_collision_asm")
 
@@ -1076,11 +1070,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
     row2_before = vm.read_hud_row2()
 
     # Place an active player bullet overlapping the armored boss
-    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 3])  # active=1, life=10, dmg=3
-    vm.call("get_attack_position", bc=0)
-    apos = vm.cpu.hl
-    vm.write_entity(apos, x=36, w=2, y=92, h=4)
-    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.spawn_player_bullet(x=36, y=92, w=2, h=4, speed=0, life=10, direction=1, damage=3)
     vm.write_u8(vm.addr("sfx_active"), 0)
     vm.write_u8(vm.addr("sfx_prio"), 0)
     vm.write_u8(vm.addr("border_flash_timer"), 0)
@@ -1102,9 +1092,7 @@ def test_robot_and_sentinel_post_move_mine_spike_and_stuck_reverts(vm: TradAmsVM
 
     # When vulnerable (overlord_vulnerable = 1), bullet deals normal damage and plays SFX_ENEMY_HIT (5)
     vm.write_u8(vm.addr("overlord_vulnerable"), 1)
-    vm.write_bytes(vm.addr("all_attacks"), [1, 0, 10, 1, 3])
-    vm.write_entity(apos, x=36, w=2, y=92, h=4)
-    vm.write_u8(vm.addr("active_attack_count"), 1)
+    vm.spawn_player_bullet(x=36, y=92, w=2, h=4, speed=0, life=10, direction=1, damage=3)
     vm.write_u8(vm.addr("sfx_active"), 0)
     vm.write_u8(vm.addr("sfx_prio"), 0)
 
@@ -1241,10 +1229,7 @@ def test_bullet_overkill_clamps_hp_to_zero_and_skips_same_frame_contact(vm: Trad
     vm.call("rebuild_active_enemies_asm")
 
     # Overkill bullet (damage 5 > 2 HP) overlaps enemy
-    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6, lx=40, ly=82)
+    vm.spawn_player_bullet(x=40, y=82, w=2, h=6, lx=40, ly=82, speed=2, life=20, direction=2, damage=5)
 
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(eskills + 2) == 0

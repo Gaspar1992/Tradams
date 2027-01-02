@@ -1118,10 +1118,7 @@ def test_boss_hp_bar_renders_zero_fill_on_overkill_frame(vm: TradAmsVM) -> None:
     vm.call("get_enemy_position", bc=0)
     bx = vm.read_u8(vm.cpu.hl)
     by = vm.read_u8(vm.cpu.hl + 3)
-    vm.write_bytes(vm.addr("all_attacks"), [1, 2, 20, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=bx, w=2, y=by, h=6, lx=bx, ly=by)
+    vm.spawn_player_bullet(x=bx, y=by, w=2, h=6, lx=bx, ly=by, speed=2, life=20, direction=2, damage=5)
 
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(skills_ptr + 2) == 0

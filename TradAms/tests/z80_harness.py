@@ -195,6 +195,38 @@ class TradAmsVM:
         ly = y if ly is None else ly
         self.write_bytes(addr, [x & 0xFF, w & 0xFF, lx & 0xFF, y & 0xFF, h & 0xFF, ly & 0xFF])
 
+    def spawn_player_bullet(
+        self,
+        x: int,
+        y: int,
+        *,
+        w: int = 2,
+        h: int = 6,
+        lx: int | None = None,
+        ly: int | None = None,
+        speed: int = 2,
+        life: int = 10,
+        direction: int = 2,
+        damage: int = 5,
+        slot: int = 0,
+        active_count: int | None = 1,
+        reset: bool = False,
+    ) -> int:
+        """Populate a player bullet slot in all_attacks/all_attack_position and return its position address."""
+        if not 0 <= slot < 10:
+            raise ValueError(f"slot must be in 0..9 (max_attack_into_screen=10), got {slot}")
+        if reset:
+            self.call("reset_attacks_asm")
+        self.write_bytes(
+            self.addr("all_attacks") + slot * 5,
+            [1, speed & 0xFF, life & 0xFF, direction & 0xFF, damage & 0xFF],
+        )
+        pos_addr = self.addr("all_attack_position") + slot * 6
+        self.write_entity(pos_addr, x=x, w=w, y=y, h=h, lx=lx, ly=ly)
+        if active_count is not None:
+            self.write_u8(self.addr("active_attack_count"), active_count)
+        return pos_addr
+
     def set_overlap_aabb(self, lx: int, w: int, ly: int, h: int) -> None:
         """Populate shared AABB scratch bytes _ovl_ent_lx2.._ovl_ent_ly2 for *_aabb_asm routines."""
         self.write_bytes(

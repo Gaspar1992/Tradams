@@ -13,16 +13,6 @@ def _enemy_skills_addr(vm: TradAmsVM, slot: int) -> int:
     return vm.cpu.hl
 
 
-def _spawn_player_bullet_at(vm: TradAmsVM, x: int, y: int, dmg: int = 10) -> None:
-    vm.call("reset_attacks_asm")
-    atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 2, 10, 0, dmg])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    pos = vm.cpu.hl
-    vm.write_entity(pos, x=x, w=2, y=y, h=4)
-
-
 def test_boss_rotation_three_way(vm: TradAmsVM) -> None:
     """Verify boss rooms rotate cleanly across Jumper, Burrower, and Snake."""
     vm.call("reset_enemies_room_asm")
@@ -69,7 +59,7 @@ def test_snake_head_is_immune_to_bullets(vm: TradAmsVM) -> None:
     head_hp_before = vm.read_u8(head_skills + 2)
     tail_hp_before = vm.read_u8(_enemy_skills_addr(vm, 5) + 2)
 
-    _spawn_player_bullet_at(vm, x=36, y=92, dmg=20)
+    vm.spawn_player_bullet(x=36, y=92, w=2, h=4, speed=2, life=10, direction=0, damage=20, reset=True)
     vm.call("enemies_bullet_collision_asm")
 
     assert vm.read_u8(head_skills + 2) == head_hp_before
@@ -88,7 +78,7 @@ def test_snake_body_destroys_from_tail_inward(vm: TradAmsVM) -> None:
     # damage must always route to the farthest active tail (5 -> 4 -> 3 -> 2 -> 1).
     for expected_tail in (5, 4, 3, 2, 1):
         assert vm.read_u8(vm.addr("snake_tail_slot")) == expected_tail
-        _spawn_player_bullet_at(vm, x=30, y=92, dmg=50)
+        vm.spawn_player_bullet(x=30, y=92, w=2, h=4, speed=2, life=10, direction=0, damage=50, reset=True)
         vm.call("enemies_bullet_collision_asm")
 
         assert vm.read_u8(base + expected_tail * 5) == 0  # tail destroyed
@@ -433,7 +423,7 @@ def test_snake_body_bullet_hits_play_sfx_and_compact_active_list(vm: TradAmsVM) 
     # Non-lethal hit -> SFX ID 5, list unchanged (6 active)
     vm.write_u8(vm.addr("sfx_active"), 0)
     vm.write_u8(vm.addr("sfx_prio"), 0)
-    _spawn_player_bullet_at(vm, x=30, y=92, dmg=3)
+    vm.spawn_player_bullet(x=30, y=92, w=2, h=4, speed=2, life=10, direction=0, damage=3, reset=True)
     vm.call("enemies_bullet_collision_asm")
     assert vm.read_u8(vm.addr("sfx_active")) == 5
     assert vm.read_u8(vm.addr("active_enemy_count")) == 6
@@ -443,7 +433,7 @@ def test_snake_body_bullet_hits_play_sfx_and_compact_active_list(vm: TradAmsVM) 
     for expected_tail in (5, 4, 3, 2, 1):
         vm.write_u8(vm.addr("sfx_active"), 0)
         vm.write_u8(vm.addr("sfx_prio"), 0)
-        _spawn_player_bullet_at(vm, x=30, y=92, dmg=50)
+        vm.spawn_player_bullet(x=30, y=92, w=2, h=4, speed=2, life=10, direction=0, damage=50, reset=True)
         vm.call("enemies_bullet_collision_asm")
         assert vm.read_u8(vm.addr("sfx_active")) == 2
         assert vm.read_u8(vm.addr("active_enemies_dirty")) == 0

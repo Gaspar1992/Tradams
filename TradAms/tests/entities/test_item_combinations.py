@@ -21,11 +21,7 @@ def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
     vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
 
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, 2, 15, 2, 5])  # RIGHT, speed=2, life=15, dmg=5
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    pos = vm.cpu.hl
-    vm.write_entity(pos, x=40, w=2, y=82, h=6)
+    pos = vm.spawn_player_bullet(x=40, y=82, w=2, h=6, speed=2, life=15, direction=2, damage=5)
     vm.write_u8(vm.addr("attack_arc_step"), 0)
     vm.write_u8(vm.addr("attack_pierce_cd"), 0)
     vm.write_u8(vm.addr("attack_bounced"), 0)
@@ -51,10 +47,7 @@ def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 20)
 
-    vm.write_bytes(atk, [1, 2, 10, 2, 5])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=2, y=82, h=6)
+    vm.spawn_player_bullet(x=40, y=82, w=2, h=6, speed=2, life=10, direction=2, damage=5)
     vm.write_u8(vm.addr("attack_pierce_cd"), 0)
 
     vm.call("enemies_bullet_collision_asm")
@@ -87,10 +80,7 @@ def test_full_synergy_bounce_all_four_directions(
     vm.call("player_add_shot_flag_asm", a=0x07)
 
     atk = vm.addr("all_attacks")
-    vm.write_bytes(atk, [1, speed, 15, direction, 4])
-    vm.write_u8(vm.addr("active_attack_count"), 1)
-    vm.call("get_attack_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=x, w=2, y=y, h=6)
+    vm.spawn_player_bullet(x=x, y=y, w=2, h=6, speed=speed, life=15, direction=direction, damage=4)
     vm.write_u8(vm.addr("attack_bounced"), 0)
 
     vm.call("update_attacks_asm")
