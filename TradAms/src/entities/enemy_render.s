@@ -273,8 +273,9 @@ _cme_chk_other:
 	ld (hl) , a
 	jp _cme_clean_defer_masked
 _cme_fast_draw:
-	;; Fast path: draw-then-strip-erase on axis-aligned overlapping moves,
-	;; full-box erase-then-draw on diagonal or disjoint moves.
+	;; Fast path: draw-then-strip-erase on axis-aligned overlapping moves and
+	;; wide (w >= 6) diagonal overlapping moves (2-strip L-erase),
+	;; full-box erase-then-draw on small diagonal or disjoint moves.
 	ld b  , #0
 	ld hl , #ENEMY_BIT_MASKS
 	add hl , bc
@@ -317,34 +318,30 @@ _cme_fd_move_left:
 	ld d  , 4(iy)						;; strip_h = h
 	jr _cme_fd_draw_then_strip
 _cme_fd_dy_nz:
-	ld a  , 0(iy)
-	cp e								;; dx == 0?
-	jr nz , _cme_fd_full_erase			;; Diagonal (dx != 0 && dy != 0)
-	ld a  , 3(iy)
-	sub d								;; A = y - ly (C if y < ly)
-	jr c  , _cme_fd_move_up
-	;; Down move: dy > 0
-	cp 4(iy)							;; dy < h?
-	jr nc , _cme_fd_full_erase			;; Disjoint (dy >= h)
-	ld c  , e							;; strip_x = lx
-	ld b  , d							;; strip_y = ly
-	ld e  , 1(iy)						;; strip_w = w
-	ld d  , a							;; strip_h = dy
-	jr _cme_fd_draw_then_strip
-_cme_fd_move_up:
+	;; A = y - ly (non-zero), C set if y < ly, E = lx, D = ly
+	ld b  , d							;; strip2_y = ly (dy > 0)
+	ld c  , e							;; strip2_x = lx (both vertical and diagonal)
+	jr nc , _cme_fd_dy_pos
 	neg									;; A = ly - y = |dy|
-	cp 4(iy)							;; |dy| < h?
-	jr nc , _cme_fd_full_erase			;; Disjoint (|dy| >= h)
-	ld d  , a							;; strip_h = |dy|
+	ld h  , a							;; Save |dy|
 	ld a  , 3(iy)
 	add 4(iy)
-	ld b  , a							;; strip_y = y + h
-	ld c  , e							;; strip_x = lx
+	ld b  , a							;; strip2_y = y + h (dy < 0)
+	ld a  , h
+_cme_fd_dy_pos:
+	cp 4(iy)							;; |dy| < h?
+	jr nc , _cme_fd_full_erase			;; Disjoint Y (DE intact)
+	ld h  , a							;; H = |dy| (strip2_h)
+	ld a  , 0(iy)
+	sub e								;; A = x - lx = dx (C if dx < 0)
+	jr nz , _cme_fd_diag				;; Diagonal (dx != 0 && dy != 0)
+	ld d  , h							;; strip_h = |dy|
 	ld e  , 1(iy)						;; strip_w = w
 _cme_fd_draw_then_strip:
 	push bc								;; Save strip (B=strip_y, C=strip_x)
 	push de								;; Save strip (D=strip_h, E=strip_w)
 	call _cme_draw_iy_ix
+_cme_fd_pop_clear:
 	pop de
 	pop bc
 	call clear_solid_box_at_asm
@@ -354,6 +351,44 @@ _cme_fd_full_erase:
 _cme_fd_draw_only:
 	call _cme_draw_iy_ix
 	jr _next_clean_moved_e
+_cme_fd_diag:
+	;; Diagonal (dx != 0 && dy != 0, |dy| < h):
+	;; A=dx (C if dx<0), B=strip2_y, C=lx, D=ly, E=lx, H=|dy|
+	bit 3 , 1(iy)						;; Wide sprite (w >= 8, e.g. 12x48)? Preserves A, C!
+	jr z  , _cme_fd_full_erase			;; Small enemies (3x12, 4x16) stay on full erase
+	ld l  , e							;; L = lx (strip1_x if dx > 0)
+	jr nc , _cme_fd_dx_pos
+	neg									;; A = |dx|
+	ld c  , a							;; Temp save |dx|
+	ld a  , 0(iy)
+	add 1(iy)
+	ld l  , a							;; L = x + w (strip1_x if dx < 0)
+	ld a  , c
+	ld c  , e							;; Restore C = lx (strip2_x)
+_cme_fd_dx_pos:
+	cp 1(iy)							;; |dx| < w?
+	jr nc , _cme_fd_full_erase			;; Disjoint X (DE intact)
+	push bc								;; Push Strip 2 (B=strip2_y, C=lx)
+	ld c  , l							;; C = strip1_x
+	ld e  , a							;; E = |dx| (strip1_w)
+	ld l  , 1(iy)						;; HL = (H=|dy|=strip2_h, L=w=strip2_w)
+	push hl								;; Push Strip 2 (D=strip2_h, E=strip2_w on pop)
+	ld a  , 3(iy)						;; A = y
+	cp d								;; y < ly?
+	jr nc , _cme_fd_s1y_ok
+	ld a  , d							;; strip1_y = max(ly, y) = ly
+_cme_fd_s1y_ok:
+	ld b  , a							;; B = strip1_y = max(ly, y)
+	ld a  , 4(iy)
+	sub h								;; A = h - |dy| (strip1_h)
+	ld d  , a							;; D = strip1_h
+	push bc								;; Push Strip 1 (B=strip1_y, C=strip1_x)
+	push de								;; Push Strip 1 (D=strip1_h, E=strip1_w)
+	call _cme_draw_iy_ix
+	pop de
+	pop bc
+	call clear_solid_box_at_asm			;; Clear Strip 1 (vertical, h-|dy| rows)
+	jr _cme_fd_pop_clear				;; Pop & clear Strip 2 (horizontal, w x |dy|)
 _cme_clean_and_next:
 	pop de
 	call _cme_erase_saved_box
