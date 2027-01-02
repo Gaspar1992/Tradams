@@ -25,7 +25,6 @@
 
 number_of_position_parameters:: .db #6
 number_of_skill_parameters::    .db #8
-number_of_bag_parameters::      .db #3
 
 .macro defineEntityPosition name , x , y , x_last , y_last , width , height
     name'_position::

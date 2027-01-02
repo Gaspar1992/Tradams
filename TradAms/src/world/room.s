@@ -29,7 +29,6 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
-.include "src/constants.inc"
 .include "src/world/room_constants.inc"
 
 TRADAMS_TILE_SET::
