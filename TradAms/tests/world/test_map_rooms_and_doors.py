@@ -339,6 +339,65 @@ def test_spikes_setup_and_collision_damage(vm: TradAmsVM) -> None:
     assert vm.cpu.a == 0
 
 
+def test_spikes_draw_and_reset_erase_vram(vm: TradAmsVM) -> None:
+    """Verify draw_special_room_asm renders room spikes to VRAM and reset_special_room_asm clears VRAM and count."""
+    vm.call("initialize_player_asm")
+    vm.call("clear_room_obstacles_asm")
+    vm.call("reset_special_room_asm")
+    vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])  # CONNECTOR_ROOM, room_id=1
+    vm.write_u8(vm.addr("actual_level"), 3)
+    vm.call("setup_room_spikes_asm")
+
+    count = vm.read_u8(vm.addr("room_spikes_count"))
+    assert count == 2
+
+    spikes_base = vm.addr("room_spikes_count") + 1
+    spike_coords: list[tuple[int, int]] = []
+    for i in range(count):
+        entry = vm.read_bytes(spikes_base + i * 6, 6)
+        sx, sy = entry[0], entry[3]
+        spike_coords.append((sx, sy))
+        for dy in range(12):
+            vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=((sy + dy) << 8) | sx)
+            vm.write_bytes(vm.cpu.hl, [0] * 4)
+
+    # Draw spikes via draw_special_room_asm and verify non-zero pixels in VRAM
+    vm.call("draw_special_room_asm")
+    assert vm.read_u8(vm.addr("room_spikes_count")) == count
+    for sx, sy in spike_coords:
+        pixels = bytearray()
+        for dy in range(12):
+            vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=((sy + dy) << 8) | sx)
+            pixels.extend(vm.read_bytes(vm.cpu.hl, 4))
+        assert any(b != 0 for b in pixels), f"expected non-zero VRAM pixels for spike at ({sx}, {sy})"
+
+    # Cooldown active: overlapping a spike must not deal damage
+    sx0, sy0 = spike_coords[0]
+    vm.write_entity(vm.addr("player_position"), x=sx0, w=4, y=sy0, h=16, lx=sx0, ly=sy0)
+    vm.write_u8(vm.addr("last_damage_source"), 0)
+    vm.write_u8(vm.addr("player_damage_cooldown"), 10)
+    vm.call("update_special_room_asm")
+    assert vm.read_u8(vm.addr("last_damage_source")) == 0
+
+    # Erase spikes via reset_special_room_asm and verify VRAM + room_spikes_count cleared
+    vm.call("reset_special_room_asm")
+    assert vm.read_u8(vm.addr("room_spikes_count")) == 0
+    for sx, sy in spike_coords:
+        for dy in range(12):
+            vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=((sy + dy) << 8) | sx)
+            assert vm.read_bytes(vm.cpu.hl, 4) == b"\x00\x00\x00\x00"
+
+    # With room_spikes_count == 0, draw/reset must early-exit without touching VRAM
+    vm.write_u8(vm.addr("dirty_groups"), 1)
+    vm.call("draw_special_room_asm")
+    vm.call("reset_special_room_asm")
+    assert vm.read_u8(vm.addr("room_spikes_count")) == 0
+    for sx, sy in spike_coords:
+        for dy in range(12):
+            vm.call("cpct_getScreenPtr_asm", de=0xC000, bc=((sy + dy) << 8) | sx)
+            assert vm.read_bytes(vm.cpu.hl, 4) == b"\x00\x00\x00\x00"
+
+
 def test_stairs_draw_unset_and_secret_wall_crack(vm: TradAmsVM) -> None:
     """Verify stairs draw/unset, secret wall crack rendering, find_room_by_id, and room reset."""
     vm.call("clear_room_obstacles_asm")

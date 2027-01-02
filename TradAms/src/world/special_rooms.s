@@ -784,49 +784,46 @@ _sr_erase_room_spikes:
     ld a  , (hl)
     or a
     ret z
-    ld b  , a
     ld (hl) , #0
+    ld c  , #0
+    jr _sr_render_room_spikes
+
+_sr_draw_room_spikes:
+    ld a  , (room_spikes_count)
+    or a
+    ret z
+    ld c  , #1
+_sr_render_room_spikes:
+    ld b  , a
     ld ix , #room_spikes
-_loop_ers_spk:
+_loop_rnd_spk:
     push bc
-    push ix
+    ld a  , c
     ld c  , 0(ix)
     ld b  , 3(ix)
     ld e  , #4
     ld d  , #12
+    or a
+    jr z  , _rnd_spk_clear
+    ld hl , #Tradams_Spikes
+    call draw_sprite_masked_at_asm
+    jr _rnd_spk_next
+_rnd_spk_clear:
     call clear_solid_box_at_asm
-    pop ix
+_rnd_spk_next:
     ld de , #6
     add ix , de
     pop bc
-    djnz _loop_ers_spk
+    djnz _loop_rnd_spk
 ret
 
 _sr_update_room_spikes:
-    ld hl , #room_spikes_count
-    ld a  , (hl)
-    or a
-    ret z
-    ld hl , #player_damage_cooldown
-    ld a  , (hl)
+    ld a  , (player_damage_cooldown)
     or a
     ret nz
-    ld hl , #room_spikes_count
-    ld b  , (hl)
-    ld ix , #room_spikes
-_loop_upd_spk:
-    push bc
-    push ix
     ld iy , #player_position
-    call collision_entities_asm
-    pop ix
-    pop bc
-    or a
-    jr nz , _spk_hit_player
-    ld de , #6
-    add ix , de
-    djnz _loop_upd_spk
-ret
+    call check_spike_collision_asm
+    ret z
 _spk_hit_player:
     ld a  , #15                     ;; DMG_SRC_SPIKES
     ld (last_damage_source) , a
@@ -834,29 +831,6 @@ _spk_hit_player:
     ld e  , #-1
     call player_add_skills_values_asm
     call set_damage_cooldown
-ret
-
-_sr_draw_room_spikes:
-    ld hl , #room_spikes_count
-    ld a  , (hl)
-    or a
-    ret z
-    ld b  , a
-    ld ix , #room_spikes
-_loop_drw_spk:
-    push bc
-    push ix
-    ld c  , 0(ix)
-    ld b  , 3(ix)
-    ld e  , #4
-    ld d  , #12
-    ld hl , #Tradams_Spikes
-    call draw_sprite_masked_at_asm
-    pop ix
-    ld de , #6
-    add ix , de
-    pop bc
-    djnz _loop_drw_spk
 ret
 
 ;;===============================================================================
