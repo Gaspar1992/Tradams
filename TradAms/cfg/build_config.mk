@@ -169,9 +169,7 @@ $(OBJDIR)/core/debug.$(OBJ_EXT) $(OBJDIR)/core/game.$(OBJ_EXT): src/build_mode.i
 # Recompile assembly modules that include shared constant headers when they change
 $(OBJDIR)/core/Tools.$(OBJ_EXT) $(OBJDIR)/core/main.$(OBJ_EXT) \
 $(OBJDIR)/entities/attack.$(OBJ_EXT) $(OBJDIR)/entities/hazards.$(OBJ_EXT) \
-$(OBJDIR)/ui/MainMenu.$(OBJ_EXT) $(OBJDIR)/ui/sms.$(OBJ_EXT) \
-$(OBJDIR)/world/door.$(OBJ_EXT) $(OBJDIR)/world/room.$(OBJ_EXT) \
-$(OBJDIR)/world/room_flow.$(OBJ_EXT): src/constants.inc
+$(OBJDIR)/ui/MainMenu.$(OBJ_EXT) $(OBJDIR)/world/room_flow.$(OBJ_EXT): src/constants.inc
 
 $(OBJDIR)/world/floor_art.$(OBJ_EXT) $(OBJDIR)/world/obstacles.$(OBJ_EXT) \
 $(OBJDIR)/world/room.$(OBJ_EXT) $(OBJDIR)/world/room_flow.$(OBJ_EXT): src/world/room_constants.inc

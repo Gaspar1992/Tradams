@@ -26,8 +26,6 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
-.include "src/constants.inc"
-
 TRADAMS_DOWN_DOOR_TILESET: 
     .dw TRADAMS_DOWN_DOOR_1 , TRADAMS_DOWN_DOOR_2
     .dw TRADAMS_DOWN_DOOR_3 , TRADAMS_DOWN_DOOR_4

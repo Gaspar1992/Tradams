@@ -16,8 +16,6 @@
 ;; DEFINED CONSTANTS
 ;;===============================================================================
 
-.include "src/constants.inc"
-
 Chars_Width  = #1   ;; Charset Width (Bytes)
 Chars_Height = #6   ;; Charset height (Pixels)
 
