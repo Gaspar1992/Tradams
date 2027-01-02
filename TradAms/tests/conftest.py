@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 
 TESTS_DIR = Path(__file__).resolve().parent
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
+SCRIPTS_TESTS_DIR = Path(__file__).resolve().parents[2] / "tests" / "scripts"
+for path in (TESTS_DIR, SCRIPTS_TESTS_DIR):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
 
 from z80_harness import TradAmsVM  # noqa: E402
 

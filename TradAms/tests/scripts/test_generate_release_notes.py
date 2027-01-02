@@ -1,25 +1,17 @@
 """Unit tests for TradAms/scripts/generate_release_notes.py tag validation and CLI handling."""
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 import subprocess
 import sys
 
 import pytest
 
+from module_loader import load_script_module
+
 SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "generate_release_notes.py"
 
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("generate_release_notes", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-grn = _load_module()
+grn = load_script_module("generate_release_notes", SCRIPT_PATH)
 
 
 @pytest.mark.parametrize("tag", ["v0.0.1", "v1.2.3", "v10.20.30"])

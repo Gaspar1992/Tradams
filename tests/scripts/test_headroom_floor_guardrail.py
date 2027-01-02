@@ -1,28 +1,18 @@
 """Unit tests for scripts/check_headroom_floor_guardrail.py and .github/workflows/ci.yml wiring."""
 from __future__ import annotations
 
-import importlib.util
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from module_loader import load_script_module
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "check_headroom_floor_guardrail.py"
 CI_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("check_headroom_floor_guardrail", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-guardrail = _load_module()
+guardrail = load_script_module("check_headroom_floor_guardrail", SCRIPT_PATH)
 
 
 def _git(repo: Path, *args: str) -> str:

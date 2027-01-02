@@ -1,7 +1,6 @@
 """Unit tests for scripts/wave_dispatch_planner.py and docs/workflow/hotspot-surfaces.json."""
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -9,22 +8,14 @@ import sys
 
 import pytest
 
+from module_loader import load_script_module
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "wave_dispatch_planner.py"
 MANIFEST_PATH = REPO_ROOT / "docs" / "workflow" / "hotspot-surfaces.json"
 PROTOCOL_PATH = REPO_ROOT / "docs" / "workflow" / "wave-dispatch-protocol.md"
 
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("wave_dispatch_planner", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-wdp = _load_module()
+wdp = load_script_module("wave_dispatch_planner", SCRIPT_PATH)
 
 
 def test_manifest_and_protocol_exist_and_cover_top_colliding_files() -> None:
