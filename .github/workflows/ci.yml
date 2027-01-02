@@ -5,6 +5,7 @@ on:
     branches: [master, main]
   pull_request:
     branches: [master, main]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +18,24 @@ concurrency:
 jobs:
   changes:
     name: Detect Changed Paths
+    if: >-
+      github.event_name != 'pull_request' ||
+      (
+        !contains(github.event.pull_request.labels.*.name, 'skip-ci') &&
+        (
+          (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+          (
+            github.event.action != 'labeled' &&
+            (
+              (
+                github.event.pull_request.user.login != 'google-labs-stitch[bot]' &&
+                !startsWith(github.head_ref, 'stitch/')
+              ) ||
+              contains(github.event.pull_request.labels.*.name, 'run-ci')
+            )
+          )
+        )
+      )
     runs-on: ubuntu-latest
     outputs:
       run_z80: ${{ steps.filter.outputs.run_z80 }}
@@ -91,6 +110,7 @@ jobs:
 
   headroom-floor-guardrail:
     name: Headroom Floor Guardrail
+    needs: changes
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
 
@@ -159,6 +179,7 @@ jobs:
             TradAms/TradAms.cdt
 
   web-test-and-build:
+    needs: changes
     runs-on: ubuntu-22.04
     defaults:
       run:
@@ -186,6 +207,7 @@ jobs:
 
   workflow-guardrails:
     name: Workflow Guardrails
+    needs: changes
     runs-on: ubuntu-latest
 
     steps:
@@ -209,7 +231,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [changes, headroom-floor-guardrail, build-and-test, web-test-and-build, workflow-guardrails]
-    if: always() && !cancelled()
+    if: always() && !cancelled() && needs.changes.result != 'skipped'
     runs-on: ubuntu-latest
 
     steps:
