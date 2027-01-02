@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import { verifyDistDirectory } from '../scripts/verify-security.mjs';
+import { resolveOfflineBadgeState } from '../src/utils/serviceWorker.ts';
 
 const indexSourcePath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 const distDirPath = new URL('../dist', import.meta.url).pathname;
@@ -662,6 +663,161 @@ describe('click-to-play launch overlay and focus cue', () => {
     assert.match(executeRestartMatch[0], /pendingCanvasFocus = true;/);
     assert.match(executeRestartMatch[0], /startBootSequence\(\{\s*isRestart:\s*true\s*\}\)/);
     assert.doesNotMatch(executeRestartMatch[0], /focusEmulatorCanvas\(/);
+  });
+
+  it('exposes #launch-offline-pill as a polite status live region and guards offline transition announcements', () => {
+    const launchFooterTagMatch = source.match(/<div[^>]*class="launch-footer"[^>]*>/);
+    assert.ok(launchFooterTagMatch, 'Expected .launch-footer element in index.astro');
+    assert.doesNotMatch(launchFooterTagMatch[0], /aria-hidden\s*=/);
+
+    const statusPillTagMatch = source.match(/<span[^>]*class="launch-status-pill"[^>]*>/);
+    assert.ok(statusPillTagMatch, 'Expected .launch-status-pill element in index.astro');
+    assert.match(statusPillTagMatch[0], /aria-hidden="true"/);
+
+    const footerMetaTagMatch = source.match(/<span[^>]*class="launch-footer-meta"[^>]*>/);
+    assert.ok(footerMetaTagMatch, 'Expected .launch-footer-meta element in index.astro');
+    assert.match(footerMetaTagMatch[0], /aria-hidden="true"/);
+
+    const offlineIconTagMatch = source.match(/<svg[\s\S]*?class="launch-offline-icon"[\s\S]*?>/);
+    assert.ok(offlineIconTagMatch, 'Expected .launch-offline-icon element in index.astro');
+    assert.match(offlineIconTagMatch[0], /aria-hidden="true"/);
+
+    const offlinePillTagMatch = source.match(/<span[\s\S]*?id="launch-offline-pill"[\s\S]*?>/);
+    assert.ok(offlinePillTagMatch, 'Expected #launch-offline-pill element in index.astro');
+    assert.match(offlinePillTagMatch[0], /role="status"/);
+    assert.match(offlinePillTagMatch[0], /aria-live="polite"/);
+    assert.match(offlinePillTagMatch[0], /aria-atomic="true"/);
+
+    const offlineLogicMatch = source.match(
+      /let lastOfflineBadgeMode: OfflineBadgeState\['mode'\] = 'hidden';[\s\S]*?function syncOfflineIndicator\([\s\S]*?\n    \}/,
+    );
+    assert.ok(offlineLogicMatch, 'Expected lastOfflineBadgeMode and syncOfflineIndicator() in index.astro');
+
+    const jsSnippet = offlineLogicMatch[0]
+      .replace(/:\s*OfflineBadgeState\['mode'\]/g, '')
+      .replace(/\):\s*boolean\b/g, ')');
+
+    const factory = new Function(
+      'resolveOfflineBadgeState',
+      `
+      let swOfflineReady = false;
+      let online = true;
+      let narrowViewport = false;
+      let locale = 'es';
+      const translations = {
+        es: { 'offline.ready': 'Listo sin conexión', 'offline.mode': 'Modo sin conexión' },
+        en: { 'offline.ready': 'Ready offline', 'offline.mode': 'Offline mode' },
+      };
+      const tr = (key) => translations[locale][key] ?? key;
+      const operations = [];
+      const announcements = [];
+      const announce = (msg) => announcements.push(msg);
+
+      let pillHidden = true;
+      const launchOfflinePillEl = {
+        dataset: { offlineMode: 'hidden' },
+        get hidden() { return pillHidden; },
+        set hidden(value) {
+          pillHidden = Boolean(value);
+          operations.push('pill.hidden=' + pillHidden);
+        },
+      };
+
+      let pillText = 'Listo sin conexión';
+      const launchOfflineTextEl = {
+        dataset: { i18n: 'offline.ready' },
+        get textContent() { return pillText; },
+        set textContent(value) {
+          pillText = String(value);
+          operations.push('text=' + pillText);
+        },
+      };
+
+      const launchOverlayEl = { hidden: false };
+      const navigator = {
+        get onLine() { return online; },
+      };
+      const window = {
+        matchMedia: (query) => ({
+          matches: query === '(max-width: 520px)' ? narrowViewport : false,
+        }),
+      };
+
+      ${jsSnippet}
+
+      return {
+        syncOfflineIndicator,
+        launchOverlayEl,
+        launchOfflinePillEl,
+        launchOfflineTextEl,
+        operations,
+        announcements,
+        setState: (next) => {
+          if ('swReady' in next) swOfflineReady = next.swReady;
+          if ('online' in next) online = next.online;
+          if ('narrowViewport' in next) narrowViewport = next.narrowViewport;
+          if ('locale' in next) locale = next.locale;
+        },
+      };
+    `,
+    );
+
+    const harness = factory(resolveOfflineBadgeState);
+
+    // Initial state: online, SW not ready -> remains hidden, no announcement
+    harness.syncOfflineIndicator();
+    assert.equal(harness.launchOfflinePillEl.hidden, true);
+    assert.equal(harness.launchOfflinePillEl.dataset.offlineMode, 'hidden');
+    assert.deepEqual(harness.announcements, []);
+
+    // Transition hidden -> ready while overlay is visible and viewport > 520px:
+    // reveals pill before updating text and does not double-announce via #emu-status
+    harness.operations.length = 0;
+    harness.setState({ swReady: true, online: true });
+    harness.syncOfflineIndicator();
+    assert.equal(harness.launchOfflinePillEl.hidden, false);
+    assert.equal(harness.launchOfflinePillEl.dataset.offlineMode, 'ready');
+    assert.equal(harness.launchOfflineTextEl.dataset.i18n, 'offline.ready');
+    assert.equal(harness.launchOfflineTextEl.textContent, 'Listo sin conexión');
+    const unhideIdx = harness.operations.indexOf('pill.hidden=false');
+    const textSetIdx = harness.operations.lastIndexOf('text=Listo sin conexión');
+    assert.ok(unhideIdx !== -1, 'Expected #launch-offline-pill to be revealed');
+    assert.ok(textSetIdx > unhideIdx, 'Expected #launch-offline-pill to reveal before mutating #launch-offline-text');
+    assert.deepEqual(harness.announcements, []);
+
+    // Repeated SW ready callbacks for the same mode should not mutate text or announce
+    harness.operations.length = 0;
+    harness.syncOfflineIndicator();
+    assert.deepEqual(harness.operations, []);
+    assert.deepEqual(harness.announcements, []);
+
+    // Transition ready -> offline while pill is visible should not duplicate via #emu-status
+    harness.setState({ online: false });
+    harness.syncOfflineIndicator();
+    assert.equal(harness.launchOfflinePillEl.dataset.offlineMode, 'offline');
+    assert.equal(harness.launchOfflineTextEl.dataset.i18n, 'offline.mode');
+    assert.equal(harness.launchOfflineTextEl.textContent, 'Modo sin conexión');
+    assert.deepEqual(harness.announcements, []);
+
+    // Transition offline -> ready while #launch-overlay is hidden falls back to #emu-status once
+    harness.launchOverlayEl.hidden = true;
+    harness.setState({ online: true });
+    harness.syncOfflineIndicator();
+    assert.deepEqual(harness.announcements, ['Listo sin conexión']);
+    harness.syncOfflineIndicator();
+    assert.deepEqual(harness.announcements, ['Listo sin conexión']);
+
+    // Transition ready -> offline at max-width: 520px falls back to #emu-status once
+    harness.launchOverlayEl.hidden = false;
+    harness.setState({ narrowViewport: true, online: false });
+    harness.syncOfflineIndicator();
+    assert.deepEqual(harness.announcements, ['Listo sin conexión', 'Modo sin conexión']);
+
+    // Locale change updates #launch-offline-text silently without triggering announce()
+    harness.setState({ locale: 'en' });
+    harness.syncOfflineIndicator();
+    assert.equal(harness.launchOfflineTextEl.textContent, 'Offline mode');
+    assert.deepEqual(harness.announcements, ['Listo sin conexión', 'Modo sin conexión']);
   });
 
   it('passes security verification and renders async #rvmplayer-script on built dist directory when present', () => {

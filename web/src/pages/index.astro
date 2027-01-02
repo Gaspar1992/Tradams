@@ -109,15 +109,18 @@ const latest = allReleases[0];
         </div>
       </div>
 
-      <div class="launch-footer" aria-hidden="true">
+      <div class="launch-footer">
         <div class="launch-footer-status">
-          <span class="launch-status-pill">
+          <span class="launch-status-pill" aria-hidden="true">
             <span class="launch-status-dot"></span>
             <span id="launch-footer-text" data-i18n="launch.footerReady">CPC 6128 listo</span>
           </span>
           <span
             id="launch-offline-pill"
             class="launch-offline-pill"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
             data-offline-mode="hidden"
             hidden
           >
@@ -136,7 +139,7 @@ const latest = allReleases[0];
             <span id="launch-offline-text" data-i18n="offline.ready">Listo sin conexión</span>
           </span>
         </div>
-        <span class="launch-footer-meta">Mode 1 · 50 Hz</span>
+        <span class="launch-footer-meta" aria-hidden="true">Mode 1 · 50 Hz</span>
       </div>
     </div>
 
@@ -1935,6 +1938,7 @@ const latest = allReleases[0];
     import {
       SW_READY_EVENT,
       resolveOfflineBadgeState,
+      type OfflineBadgeState,
     } from '../utils/serviceWorker';
     import {
       readDisplayConfig,
@@ -3708,6 +3712,16 @@ const latest = allReleases[0];
 
     let swOfflineReady = Boolean(window.__tradamsSwReady);
     let offlineIndicatorInitialized = false;
+    let lastOfflineBadgeMode: OfflineBadgeState['mode'] = 'hidden';
+
+    function isLaunchOfflinePillExposed(): boolean {
+      if (!launchOfflinePillEl || launchOfflinePillEl.hidden) return false;
+      if (launchOverlayEl?.hidden) return false;
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        if (window.matchMedia('(max-width: 520px)').matches) return false;
+      }
+      return true;
+    }
 
     function syncOfflineIndicator() {
       if (!launchOfflinePillEl || !launchOfflineTextEl) return;
@@ -3715,11 +3729,33 @@ const latest = allReleases[0];
         swReady: swOfflineReady,
         online: navigator.onLine,
       });
-      launchOfflinePillEl.hidden = !state.visible;
+      const modeChanged = state.mode !== lastOfflineBadgeMode;
+      const wasHidden = launchOfflinePillEl.hidden;
+
       launchOfflinePillEl.dataset.offlineMode = state.mode;
+      if (!state.visible) {
+        launchOfflinePillEl.hidden = true;
+        lastOfflineBadgeMode = state.mode;
+        return;
+      }
+
+      const nextText = state.labelKey ? tr(state.labelKey) : '';
+      if (wasHidden) {
+        launchOfflinePillEl.hidden = false;
+      }
       if (state.labelKey) {
         launchOfflineTextEl.dataset.i18n = state.labelKey;
-        launchOfflineTextEl.textContent = tr(state.labelKey);
+        if (launchOfflineTextEl.textContent !== nextText) {
+          launchOfflineTextEl.textContent = nextText;
+        } else if (wasHidden) {
+          launchOfflineTextEl.textContent = '';
+          launchOfflineTextEl.textContent = nextText;
+        }
+      }
+
+      lastOfflineBadgeMode = state.mode;
+      if (modeChanged && nextText && !isLaunchOfflinePillExposed()) {
+        announce(nextText);
       }
     }
 
