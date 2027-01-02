@@ -27,6 +27,58 @@ function collectFiles(dir) {
   return results;
 }
 
+const srcDir = new URL('../src', import.meta.url).pathname;
+
+function assertWindowStorageGetter(storageKey, getStorage) {
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+  try {
+    delete globalThis.window;
+    assert.equal(getStorage(), null);
+
+    const memoryStorage = createMemoryStorage();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: { [storageKey]: memoryStorage },
+    });
+    assert.strictEqual(getStorage(), memoryStorage);
+
+    const restrictedWindow = {};
+    Object.defineProperty(restrictedWindow, storageKey, {
+      configurable: true,
+      get() {
+        throw new Error('SecurityError');
+      },
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: restrictedWindow,
+    });
+    assert.equal(getStorage(), null);
+  } finally {
+    if (hadWindow && originalDescriptor) {
+      Object.defineProperty(globalThis, 'window', originalDescriptor);
+    } else {
+      delete globalThis.window;
+    }
+  }
+}
+
+function assertSoleStorageSrcMatch(pattern, label) {
+  const matches = collectFiles(srcDir).filter((filePath) =>
+    pattern.test(readFileSync(filePath, 'utf8')),
+  );
+
+  assert.equal(matches.length, 1);
+  assert.ok(
+    matches[0].endsWith('/utils/storage.ts'),
+    `Expected sole ${label} in utils/storage.ts, found: ${matches.join(', ')}`,
+  );
+}
+
 describe('shared storage helper', () => {
   it('reads and writes values cleanly with a valid StorageLike backend', () => {
     const storage = createMemoryStorage();
@@ -54,117 +106,22 @@ describe('shared storage helper', () => {
   });
 
   it('resolves window.localStorage safely via getLocalStorage and catches restricted getters', () => {
-    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
-    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
-
-    try {
-      delete globalThis.window;
-      assert.equal(getLocalStorage(), null);
-
-      const memoryStorage = createMemoryStorage();
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        writable: true,
-        value: { localStorage: memoryStorage },
-      });
-      assert.strictEqual(getLocalStorage(), memoryStorage);
-
-      const restrictedWindow = {};
-      Object.defineProperty(restrictedWindow, 'localStorage', {
-        configurable: true,
-        get() {
-          throw new Error('SecurityError');
-        },
-      });
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        writable: true,
-        value: restrictedWindow,
-      });
-      assert.equal(getLocalStorage(), null);
-    } finally {
-      if (hadWindow && originalDescriptor) {
-        Object.defineProperty(globalThis, 'window', originalDescriptor);
-      } else {
-        delete globalThis.window;
-      }
-    }
+    assertWindowStorageGetter('localStorage', getLocalStorage);
   });
 
   it('resolves window.sessionStorage safely via getSessionStorage and catches restricted getters', () => {
-    const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
-    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
-
-    try {
-      delete globalThis.window;
-      assert.equal(getSessionStorage(), null);
-
-      const memoryStorage = createMemoryStorage();
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        writable: true,
-        value: { sessionStorage: memoryStorage },
-      });
-      assert.strictEqual(getSessionStorage(), memoryStorage);
-
-      const restrictedWindow = {};
-      Object.defineProperty(restrictedWindow, 'sessionStorage', {
-        configurable: true,
-        get() {
-          throw new Error('SecurityError');
-        },
-      });
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        writable: true,
-        value: restrictedWindow,
-      });
-      assert.equal(getSessionStorage(), null);
-    } finally {
-      if (hadWindow && originalDescriptor) {
-        Object.defineProperty(globalThis, 'window', originalDescriptor);
-      } else {
-        delete globalThis.window;
-      }
-    }
+    assertWindowStorageGetter('sessionStorage', getSessionStorage);
   });
 
   it('keeps StorageLike declared only once across web/src/', () => {
-    const srcDir = new URL('../src', import.meta.url).pathname;
-    const declarations = collectFiles(srcDir).filter((filePath) =>
-      /\binterface\s+StorageLike\b/.test(readFileSync(filePath, 'utf8')),
-    );
-
-    assert.equal(declarations.length, 1);
-    assert.ok(
-      declarations[0].endsWith('/utils/storage.ts'),
-      `Expected sole StorageLike declaration in utils/storage.ts, found: ${declarations.join(', ')}`,
-    );
+    assertSoleStorageSrcMatch(/\binterface\s+StorageLike\b/, 'StorageLike declaration');
   });
 
   it('prevents direct window.localStorage access outside web/src/utils/storage.ts', () => {
-    const srcDir = new URL('../src', import.meta.url).pathname;
-    const directAccesses = collectFiles(srcDir).filter((filePath) =>
-      /\bwindow\.localStorage\b/.test(readFileSync(filePath, 'utf8')),
-    );
-
-    assert.equal(directAccesses.length, 1);
-    assert.ok(
-      directAccesses[0].endsWith('/utils/storage.ts'),
-      `Expected sole window.localStorage access in utils/storage.ts, found: ${directAccesses.join(', ')}`,
-    );
+    assertSoleStorageSrcMatch(/\bwindow\.localStorage\b/, 'window.localStorage access');
   });
 
   it('prevents direct window.sessionStorage access outside web/src/utils/storage.ts', () => {
-    const srcDir = new URL('../src', import.meta.url).pathname;
-    const directAccesses = collectFiles(srcDir).filter((filePath) =>
-      /\bwindow\.sessionStorage\b/.test(readFileSync(filePath, 'utf8')),
-    );
-
-    assert.equal(directAccesses.length, 1);
-    assert.ok(
-      directAccesses[0].endsWith('/utils/storage.ts'),
-      `Expected sole window.sessionStorage access in utils/storage.ts, found: ${directAccesses.join(', ')}`,
-    );
+    assertSoleStorageSrcMatch(/\bwindow\.sessionStorage\b/, 'window.sessionStorage access');
   });
 });
