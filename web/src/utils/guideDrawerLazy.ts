@@ -1,11 +1,8 @@
 import guideDrawerCssUrl from '../styles/guideDrawer.css?url';
 import { createLazyStylesheetLoader } from './lazyStylesheet';
 import {
-  getItemIconKind,
   mountGuideDrawer,
   type GuideDrawerController,
-  type GuideItemIconKind,
-  type GuideTabId,
   type MountGuideDrawerOptions,
 } from './guideDrawerClient';
 
@@ -21,12 +18,3 @@ export async function loadAndMountGuideDrawer(
   await ensureGuideDrawerStylesheet(options.dialog.ownerDocument);
   return mountGuideDrawer(options);
 }
-
-export {
-  getItemIconKind,
-  mountGuideDrawer,
-  type GuideDrawerController,
-  type GuideItemIconKind,
-  type GuideTabId,
-  type MountGuideDrawerOptions,
-};
