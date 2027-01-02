@@ -142,6 +142,7 @@ CONNECTIONS_OPENED:: .db CONNECTION_DOWN_OPEN , CONNECTION_UP_OPEN
 
 .globl draw_door_room
 .globl get_indexed_ptr_asm
+.globl get_indexed_word_asm
 .globl select_palette_colour
 .globl glitch_room_active
 .globl frame_redraw_dirty
@@ -558,10 +559,11 @@ draw_room_construction:
 	ld a ,(hl)								;; A = Number Tile(HL)
 	or a 									;; Active Flags
 	jr z , _next_draw_hor_const_iteration	;; IF A == 0 THEN JUMP
-	ld b ,(hl)								;; B = Number Tile(HL)
 	push hl 								;; Save Pointer to Construction
 	push de 								;; Save Coordinates
-	call tile_selector						;; Tile Selector
+	dec a 									;; 0-based tile index
+	ld hl , #TRADAMS_TILE_SET				;; Pointer to Tile Set
+	call get_indexed_word_asm				;; Tile Selector
 	pop  de 								;; Recover Coordinates
 	ld b , d 								;; B = Coordinate Y (D)
 	ld c , e 								;; C = Coordinate X (E)
@@ -588,28 +590,6 @@ _width_selection_value:
 	ld e  , a 								;; E = A
 	jr _next_draw_hor_const_iteration_2
 
-;;===============================================================================
-;; FUNCTION TILE_SELECTOR:
-;;
-;; 	Input parameters :  B = Number of Tile  
-;; Output parameters : HL = Tile Memory Pos
-;;===============================================================================
-tile_selector:
-	ld hl , #TRADAMS_TILE_SET		;; Pointer to Tile Set
-	dec b 							;; Decrement Iterator
-	ld a , b 						;; A = B
-	or a 							;; Active Flags
-	jr z , _get_tile_value
-_loop_tile_selector:	
-	inc hl 							;; Second Part of Pointer
-	inc hl							;; Next Tile Pointer
-	djnz _loop_tile_selector		;; 
-_get_tile_value:
-	ld e , (hl)                     ;; E = First Middle Tile Part
-    inc hl                          ;; Next Position Array TileSet
-    ld d , (hl)                     ;; D = Second Middle Tile Part
-	ex de , hl 						;; Exchange DE <-> HL
-ret
 ;;===============================================================================
 ;; FUNCTION RESET_GENERATED_ROOMS_ASM
 ;; Clears NUMBER_OF_GENERATED_ROOMS to 0 and zeroes all previously used

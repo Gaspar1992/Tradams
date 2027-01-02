@@ -873,6 +873,26 @@ get_indexed_ptr_asm::
 ret
 
 ;; ============================================================================
+;; get_indexed_word_asm
+;;   Loads the 16-bit word at table[A] from word table HL (0 <= A <= 127).
+;; Inputs: HL = word-table base address, A = 0-based index (0..127).
+;; Outputs: HL = 16-bit word stored at HL + 2*A.
+;; Preserves: BC, DE, IX, IY (clobbers A).
+;; ============================================================================
+get_indexed_word_asm::
+    add a
+    add l
+    ld l , a
+    jr nc , _giw_no_carry
+    inc h
+_giw_no_carry:
+    ld a , (hl)
+    inc hl
+    ld h , (hl)
+    ld l , a
+ret
+
+;; ============================================================================
 ;; get_level_tier_asm
 ;;   Maps actual_level to progression tier 0..4:
 ;;     0-2 -> 0, 3-4 -> 1, 5-8 -> 2, 9-12 -> 3, 13-255 -> 4
