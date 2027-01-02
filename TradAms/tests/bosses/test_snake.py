@@ -898,6 +898,97 @@ def test_snake_head_masking_gated_on_aabb_overlap(vm: TradAmsVM) -> None:
     )
 
 
+def _setup_snake_interior_head_pass(
+    vm: TradAmsVM,
+    head_xy: tuple[int, int],
+    head_lxy: tuple[int, int],
+    slot3_xy: tuple[int, int],
+    slot3_lxy: tuple[int, int],
+) -> None:
+    vm.call("init_mask_lut_asm")
+    vm.call("initialize_player_asm")
+    vm.call("reset_enemies_room_asm")
+    vm.write_u8(vm.addr("actual_level"), 15)
+    vm.write_u8(vm.addr("actual_room") + 2, 9)  # BOSSES_ROOM
+    vm.call("set_snake_boss_asm")
+    vm.call("rebuild_active_enemies_asm")
+    vm.erase_box_vram(4, 36, 72, 148)
+
+    # Keep player and non-test Snake segments stationary and disjoint
+    vm.write_entity(vm.addr("player_position"), x=66, w=4, y=152, h=16, lx=66, ly=152)
+    head = vm.addr("all_enemy_position")
+    vm.write_entity(head, x=head_xy[0], w=6, y=head_xy[1], h=16, lx=head_lxy[0], ly=head_lxy[1])
+    for slot, sx in ((1, 6), (2, 14), (4, 22), (5, 30)):
+        vm.write_entity(head + slot * 6, x=sx, w=4, y=152, h=16, lx=sx, ly=152)
+    vm.write_entity(
+        head + 3 * 6,
+        x=slot3_xy[0],
+        w=4,
+        y=slot3_xy[1],
+        h=16,
+        lx=slot3_lxy[0],
+        ly=slot3_lxy[1],
+    )
+    vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
+    vm.write_u8(vm.addr("enemy_masked_draw_mask"), 0)
+    vm.write_u8(vm.addr("dirty_groups"), 0)
+
+
+def _assert_snake_head_vram_intact(vm: TradAmsVM, head_x: int, head_y: int) -> None:
+    head_sprite = vm.read_bytes(0x9D00, 96)
+    assert any(head_sprite)
+    for row in range(16):
+        vram_row = vm.read_bytes(vm.cpc_vram_addr(head_x, head_y + row), 6)
+        for col in range(6):
+            expected = head_sprite[row * 6 + col]
+            if expected != 0:
+                assert vram_row[col] == expected, (
+                    f"Snake Head VRAM byte corrupted at ({head_x + col}, {head_y + row}): "
+                    f"got 0x{vram_row[col]:02X}, expected 0x{expected:02X}"
+                )
+
+
+def test_snake_interior_body_horizontal_pass_repairs_head_vram(vm: TradAmsVM) -> None:
+    """Verify interior body strip erase overlapping Head on a horizontal pass dirties and repairs slot 0."""
+    _setup_snake_interior_head_pass(
+        vm,
+        head_xy=(16, 92),
+        head_lxy=(18, 92),
+        slot3_xy=(22, 92),
+        slot3_lxy=(20, 92),
+    )
+
+    vm.call("clean_moved_enemies_asm")
+
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    assert (vm.read_u8(vm.addr("enemy_masked_draw_mask")) & 0x01) == 0
+
+    vm.call("draw_all_enemies_asm")
+    _assert_snake_head_vram_intact(vm, 16, 92)
+
+
+def test_snake_interior_body_vertical_pass_repairs_head_vram(vm: TradAmsVM) -> None:
+    """Verify interior body strip erase overlapping Head on a vertical pass dirties and repairs slot 0."""
+    _setup_snake_interior_head_pass(
+        vm,
+        head_xy=(36, 68),
+        head_lxy=(36, 72),
+        slot3_xy=(36, 84),
+        slot3_lxy=(36, 80),
+    )
+
+    vm.call("clean_moved_enemies_asm")
+
+    assert (vm.read_u8(vm.addr("enemy_dirty_mask")) & 0x01) != 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x04) != 0
+    assert (vm.read_u8(vm.addr("enemy_masked_draw_mask")) & 0x01) == 0
+
+    vm.call("draw_all_enemies_asm")
+    _assert_snake_head_vram_intact(vm, 36, 68)
+
+
+
 
 
 
