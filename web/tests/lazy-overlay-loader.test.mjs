@@ -323,6 +323,231 @@ describe('createLazyOverlayLoader', () => {
     assert.deepEqual(abortReasons, ['blocked']);
     assert.equal(triggerBtn.getAttribute('aria-busy'), null);
   });
+
+  it('mounts and opens controller on cancel-then-retry over a shared deferred asset promise', async () => {
+    const triggerBtn = createMockElement('btn-touch-controls');
+    const sharedAssets = createDeferred();
+    let assetLoadCalls = 0;
+    let assetsPromise = null;
+    let controller = null;
+    let mountCount = 0;
+    let cancelCount = 0;
+    let successCount = 0;
+
+    function loadSharedAssets() {
+      if (!assetsPromise) {
+        assetLoadCalls += 1;
+        assetsPromise = sharedAssets.promise.catch((err) => {
+          assetsPromise = null;
+          throw err;
+        });
+      }
+      return assetsPromise;
+    }
+
+    async function ensureMounted({ isCancelled } = {}) {
+      if (controller) {
+        return controller;
+      }
+      const { createController } = await loadSharedAssets();
+      if (isCancelled?.()) {
+        return null;
+      }
+      if (!controller) {
+        controller = createController();
+      }
+      return controller;
+    }
+
+    const loader = createLazyOverlayLoader({
+      busyTarget: triggerBtn,
+      load: ({ signal }) => ensureMounted({ isCancelled: signal.isCancelled }),
+      onSuccess: (mounted) => {
+        successCount += 1;
+        if (mounted && !mounted.isVisible()) {
+          mounted.setVisible(true);
+        }
+      },
+      onCancel: () => {
+        cancelCount += 1;
+      },
+    });
+
+    const firstAttempt = loader.trigger(triggerBtn);
+    assert.equal(loader.isLoading(), true);
+    assert.equal(assetLoadCalls, 1);
+
+    const escapeHandled = loader.handleEscape({
+      key: 'Escape',
+      preventDefault: () => {},
+      stopImmediatePropagation: () => {},
+    });
+    assert.equal(escapeHandled, true);
+    assert.equal(cancelCount, 1);
+    assert.equal(loader.isLoading(), false);
+
+    // Retry while the shared asset promise is still pending
+    const retryAttempt = loader.trigger(triggerBtn);
+    assert.equal(loader.isLoading(), true);
+    assert.equal(triggerBtn.getAttribute('aria-busy'), 'true');
+    assert.equal(assetLoadCalls, 1);
+
+    sharedAssets.resolve({
+      createController: () => {
+        mountCount += 1;
+        let visible = false;
+        return {
+          isVisible: () => visible,
+          setVisible: (next) => {
+            visible = next;
+          },
+        };
+      },
+    });
+
+    assert.equal(await firstAttempt, false);
+    assert.equal(await retryAttempt, true);
+    assert.equal(mountCount, 1);
+    assert.equal(successCount, 1);
+    assert.ok(controller);
+    assert.equal(controller.isVisible(), true);
+    assert.equal(triggerBtn.getAttribute('aria-busy'), null);
+  });
+
+  it('skips mounting when cancelled without retry or when retry is also cancelled before shared assets resolve', async () => {
+    const triggerBtn = createMockElement('btn-touch-controls');
+
+    async function runScenario(retryAndCancelAgain) {
+      const sharedAssets = createDeferred();
+      let assetsPromise = null;
+      let controller = null;
+      let mountCount = 0;
+      let successCount = 0;
+
+      function loadSharedAssets() {
+        if (!assetsPromise) {
+          assetsPromise = sharedAssets.promise.catch((err) => {
+            assetsPromise = null;
+            throw err;
+          });
+        }
+        return assetsPromise;
+      }
+
+      async function ensureMounted({ isCancelled } = {}) {
+        if (controller) {
+          return controller;
+        }
+        const { createController } = await loadSharedAssets();
+        if (isCancelled?.()) {
+          return null;
+        }
+        if (!controller) {
+          controller = createController();
+        }
+        return controller;
+      }
+
+      const loader = createLazyOverlayLoader({
+        busyTarget: triggerBtn,
+        load: ({ signal }) => ensureMounted({ isCancelled: signal.isCancelled }),
+        onSuccess: () => {
+          successCount += 1;
+        },
+      });
+
+      const firstAttempt = loader.trigger(triggerBtn);
+      assert.equal(loader.cancel({ announceCancel: true }), true);
+
+      let retryAttempt = null;
+      if (retryAndCancelAgain) {
+        retryAttempt = loader.trigger(triggerBtn);
+        assert.equal(loader.cancel({ announceCancel: true }), true);
+      }
+
+      sharedAssets.resolve({
+        createController: () => {
+          mountCount += 1;
+          return { isVisible: () => false, setVisible: () => {} };
+        },
+      });
+
+      assert.equal(await firstAttempt, false);
+      if (retryAttempt) {
+        assert.equal(await retryAttempt, false);
+      }
+      assert.equal(mountCount, 0);
+      assert.equal(successCount, 0);
+      assert.equal(controller, null);
+    }
+
+    await runScenario(false);
+    await runScenario(true);
+  });
+
+  it('mounts controller once when overlapping uncancelled callers share the deferred asset promise', async () => {
+    const triggerBtn = createMockElement('btn-touch-controls');
+    const sharedAssets = createDeferred();
+    let assetsPromise = null;
+    let controller = null;
+    let mountCount = 0;
+
+    function loadSharedAssets() {
+      if (!assetsPromise) {
+        assetsPromise = sharedAssets.promise.catch((err) => {
+          assetsPromise = null;
+          throw err;
+        });
+      }
+      return assetsPromise;
+    }
+
+    async function ensureMounted({ isCancelled } = {}) {
+      if (controller) {
+        return controller;
+      }
+      const { createController } = await loadSharedAssets();
+      if (isCancelled?.()) {
+        return null;
+      }
+      if (!controller) {
+        controller = createController();
+      }
+      return controller;
+    }
+
+    const loader = createLazyOverlayLoader({
+      busyTarget: triggerBtn,
+      load: ({ signal }) => ensureMounted({ isCancelled: signal.isCancelled }),
+      onSuccess: (mounted) => {
+        if (mounted && !mounted.isVisible()) {
+          mounted.setVisible(true);
+        }
+      },
+    });
+
+    // Touch auto-show (no cancel predicate) overlaps with manual button trigger
+    const autoShowPromise = ensureMounted();
+    const manualPromise = loader.trigger(triggerBtn);
+
+    sharedAssets.resolve({
+      createController: () => {
+        mountCount += 1;
+        let visible = true;
+        return {
+          isVisible: () => visible,
+          setVisible: (next) => {
+            visible = next;
+          },
+        };
+      },
+    });
+
+    const autoShowController = await autoShowPromise;
+    assert.equal(await manualPromise, true);
+    assert.equal(mountCount, 1);
+    assert.equal(autoShowController, controller);
+  });
 });
 
 describe('index.astro unified lazy overlay loader wiring', () => {
@@ -340,5 +565,55 @@ describe('index.astro unified lazy overlay loader wiring', () => {
     assert.match(indexSource, /announce\(tr\('modal\.loadCancelledAnnounce'\)\)/);
     assert.match(indexSource, /announce\(tr\('vpad\.loadErrorAnnounce'\)\)/);
     assert.match(indexSource, /announce\(tr\('vpad\.loadCancelledAnnounce'\)\)/);
+  });
+
+  it('decouples memoized virtual gamepad asset loading from per-caller options.isCancelled checks in index.astro', () => {
+    const indexSource = readFileSync(indexAstroPath, 'utf8');
+
+    assert.doesNotMatch(
+      indexSource,
+      /\bvirtualGamepadMountPromise\b/,
+      'Expected index.astro not to memoize a shared mount promise with a single caller cancel check',
+    );
+
+    const assetsMatch = indexSource.match(
+      /function loadVirtualGamepadAssets\([\s\S]*?\n    \}/,
+    );
+    assert.ok(assetsMatch, 'Expected loadVirtualGamepadAssets helper in index.astro');
+    assert.match(
+      assetsMatch[0],
+      /virtualGamepadAssetsPromise\s*=\s*import\('\.\.\/utils\/virtualGamepadLazy'\)/,
+      'Expected loadVirtualGamepadAssets to memoize virtualGamepadLazy import',
+    );
+    assert.match(
+      assetsMatch[0],
+      /ensureVirtualGamepadStylesheet\(/,
+      'Expected loadVirtualGamepadAssets to await ensureVirtualGamepadStylesheet',
+    );
+    assert.match(
+      assetsMatch[0],
+      /\.catch\([\s\S]*?virtualGamepadAssetsPromise\s*=\s*null;/,
+      'Expected loadVirtualGamepadAssets to reset virtualGamepadAssetsPromise on error',
+    );
+    assert.doesNotMatch(
+      assetsMatch[0],
+      /isCancelled/,
+      'Expected loadVirtualGamepadAssets not to evaluate per-caller isCancelled inside the memoized asset promise',
+    );
+
+    const mountMatch = indexSource.match(
+      /async function ensureVirtualGamepadMounted\([\s\S]*?\n    \}/,
+    );
+    assert.ok(mountMatch, 'Expected async ensureVirtualGamepadMounted in index.astro');
+    assert.match(
+      mountMatch[0],
+      /await loadVirtualGamepadAssets\([\s\S]*?\);\s*if\s*\(options\.isCancelled\?\.\(\)\)\s*\{\s*return null;\s*\}/,
+      'Expected ensureVirtualGamepadMounted to check options.isCancelled after awaiting shared assets',
+    );
+    assert.match(
+      mountMatch[0],
+      /if\s*\(!virtualGamepadController\)\s*\{\s*virtualGamepadController\s*=\s*createVirtualGamepadController\(/,
+      'Expected ensureVirtualGamepadMounted to re-check virtualGamepadController before mounting',
+    );
   });
 });
