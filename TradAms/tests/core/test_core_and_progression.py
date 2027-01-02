@@ -757,10 +757,10 @@ def test_mark_all_mines_dirty_early_exit_and_selective_marking(vm: TradAmsVM) ->
     assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
 
     # Mix of an enemy bullet (slot 0, type=1, vx=2) and an enemy mine (slot 1, type=2, dirty=0)
-    shooter = 0xB900
+    shooter = 0xBC00
     vm.write_entity(shooter, x=30, w=4, y=80, h=16, lx=30, ly=80)
     vm.call("spawn_enemy_bullet_asm", iy=shooter, a=2)  # direction RIGHT -> 1(ix) = vx = 2
-    miner = 0xB910
+    miner = 0xBC10
     vm.write_entity(miner, x=40, w=4, y=100, h=16, lx=40, ly=100)
     vm.call("spawn_enemy_mine_asm", iy=miner)
 
@@ -808,7 +808,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
     vm.write_entity(vm.addr("player_position"), x=12, w=4, y=140, h=16, lx=12, ly=140)
 
     # Spawn an enemy mine inside X=24..55, Y=58..171 (mine at X=44, Y=120)
-    miner = 0xB900
+    miner = 0xBC00
     vm.write_entity(miner, x=44, w=4, y=120, h=16, lx=44, ly=120)
     vm.call("spawn_enemy_mine_asm", iy=miner)
     hz = vm.addr("enemy_hazards")
@@ -834,7 +834,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
     # Also verify an overlapping enemy does not obscure the mine (draw_front_mines_asm runs after draw_all_enemies_asm)
     vm.call("init_mask_lut_asm")
     mask_lut = vm.read_bytes(0x9700, 256)
-    solid_enemy_spr = 0xB920
+    solid_enemy_spr = 0xBC20
     vm.write_bytes(solid_enemy_spr, b"\xFF" * (4 * 16))
     vm.call("set_enemy_skills", bc=0)
     vm.write_bytes(

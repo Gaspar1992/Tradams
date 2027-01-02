@@ -9,6 +9,7 @@ from z80_harness import (
     NOI_PATH,
     ROOT_DIR,
     STACK_TOP,
+    TradAmsVM,
     load_symbols,
 )
 
@@ -47,6 +48,8 @@ BEC_BULLET_TABLE_START = 0xB380
 BEC_BULLET_TABLE_END = 0xB3B2  # exclusive (0xB380..0xB3B1, 10 x 5 B = 50 B)
 WORLD_SPRITES_START = 0xB3C0
 WORLD_SPRITES_END = 0xB85C  # exclusive (0xB3C0..0xB85B, 1,180 B)
+CORE_SPRITES_START = 0xB860
+CORE_SPRITES_END = 0xBB60  # exclusive (0xB860..0xBB5F, 12 x 64 B = 768 B)
 STACK_RESERVE_512_START = 0xBE00  # 512 B reserve below SP = 0xC000
 STACK_RESERVE_START = 0xBF00  # 256 B reserve below SP = 0xC000
 
@@ -71,6 +74,21 @@ WORLD_SPRITE_LAYOUT = (
     ("WALL_LED_OFF", 64),
     ("Tradams_Obstacle_Tile", 64),
     ("Tradams_Obstacle_Chip", 64),
+)
+
+CORE_SPRITE_LAYOUT = (
+    ("TradamsLife", 64),
+    ("Tradams3_5", 64),
+    ("Tradams256Kbs", 64),
+    ("CDisk", 64),
+    ("usb", 64),
+    ("jostick", 64),
+    ("glitch", 64),
+    ("symbol_a", 64),
+    ("sprite_player_1", 64),
+    ("sprite_player_2", 64),
+    ("sprite_player_3", 64),
+    ("sprite_player_4", 64),
 )
 
 
@@ -164,4 +182,66 @@ def test_world_sprites_sit_in_high_ram_without_overlap() -> None:
     assert bec_end <= world_start
     assert world_end <= STACK_RESERVE_512_START
     assert STACK_TOP - world_end >= 512
+
+
+def test_core_sprites_sit_in_high_ram_without_overlap() -> None:
+    """Verify core object and player sprites occupy 0xB860..0xBB5F with zero High-RAM overlap."""
+    syms = load_symbols(NOI_PATH)
+
+    expected_addr = CORE_SPRITES_START
+    for sym, size in CORE_SPRITE_LAYOUT:
+        assert sym in syms, f"Missing exported core sprite symbol {sym} in {NOI_PATH}"
+        actual = syms[sym]
+        assert actual == expected_addr, f"{sym} at 0x{actual:04X}, expected 0x{expected_addr:04X}"
+        expected_addr += size
+    assert expected_addr == CORE_SPRITES_END
+
+    core_start = syms["TradamsLife"]
+    core_end = syms["sprite_player_4"] + 64
+    assert (core_start, core_end) == (CORE_SPRITES_START, CORE_SPRITES_END)
+
+    # Must sit strictly above WORLD_SPRITES_END (0xB85C) and below STACK_RESERVE_512_START (0xBE00)
+    world_end = syms["Tradams_Obstacle_Chip"] + 64
+    assert world_end == WORLD_SPRITES_END
+    assert world_end <= core_start
+    assert core_end <= STACK_RESERVE_512_START
+    assert STACK_TOP - core_end >= 512
+
+
+def test_core_sprites_zx7b_decrunch_matches_original_bytes(vm: TradAmsVM) -> None:
+    """Verify init_core_sprites_asm decrunches all 768 B at 0xB860..0xBB5F identically to originals."""
+    import hashlib
+
+    core_start = vm.addr("TradamsLife")
+    assert core_start == CORE_SPRITES_START
+    vm.write_u8(vm.addr("core_sprites_ready"), 0)
+    vm.write_bytes(core_start, b"\x00" * 768)
+
+    vm.call("init_core_sprites_asm")
+    assert vm.read_u8(vm.addr("core_sprites_ready")) == 1
+
+    unpacked = vm.read_bytes(core_start, 768)
+    assert (
+        hashlib.sha256(unpacked).hexdigest()
+        == "497f4d5f7f2008731aa3ffef5d6c535807615c4d8e2eaf4d163a668dad6094f6"
+    )
+
+    # Verify defined_objects_id descriptors for IDs 6, 9..16 resolve to High-RAM core object sprites
+    expected_obj_ids = (
+        (6, "TradamsLife"),
+        (9, "Tradams3_5"),
+        (10, "Tradams256Kbs"),
+        (11, "CDisk"),
+        (12, "usb"),
+        (13, "jostick"),
+        (14, "jostick"),
+        (15, "glitch"),
+        (16, "symbol_a"),
+    )
+    table_base = vm.addr("defined_objects_id")
+    for obj_id, sym in expected_obj_ids:
+        rec = table_base + (obj_id - 1) * 8
+        ptr = vm.read_u8(rec + 1) | (vm.read_u8(rec + 2) << 8)
+        assert ptr == vm.addr(sym), f"Item ID {obj_id} sprite ptr 0x{ptr:04X} != {sym} (0x{vm.addr(sym):04X})"
+
 

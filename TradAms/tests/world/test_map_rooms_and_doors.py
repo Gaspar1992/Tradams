@@ -1259,7 +1259,7 @@ def _blast_locked_right_door(vm: TradAmsVM) -> None:
     dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT
     door_x = vm.read_u8(dp_addr)
     door_y = vm.read_u8(dp_addr + 1)
-    mine_ent = 0xB900
+    mine_ent = 0xBC00
     vm.write_entity(mine_ent, x=door_x, w=4, y=door_y, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
 
@@ -1303,7 +1303,7 @@ def test_blast_locked_door_range_boundaries(
     dp_addr = vm.addr("DOORS_POSITIONS") + 2 * 2  # dir 2 = RIGHT (x=76, y=88)
     door_x = vm.read_u8(dp_addr)
     door_y = vm.read_u8(dp_addr + 1)
-    mine_ent = 0xB900
+    mine_ent = 0xBC00
     vm.write_entity(mine_ent, x=door_x + dx, w=4, y=door_y + dy, h=12)
     vm.call("try_blast_locked_doors_asm", iy=mine_ent)
 

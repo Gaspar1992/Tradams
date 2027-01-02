@@ -125,7 +125,7 @@ def _make_12x48_masked_pattern() -> bytes:
 def test_draw_sprite_masked_at_asm_width12_matches_reference_and_preserves_ix_iy(x: int, y: int) -> None:
     """Verify _dsm_row_exact12 matches Mode 1 masked composition byte-for-byte across scanline wraps and preserves IX/IY."""
     pattern = _make_12x48_masked_pattern()
-    spr_addr = 0xB900
+    spr_addr = 0xBC00
 
     vm = TradAmsVM()
     vm.call("init_mask_lut_asm")
@@ -237,6 +237,7 @@ def test_burrower_and_jumper_unmasked_over_center_emblem_and_player_intact(
 ) -> None:
     """Verify Burrower and Jumper take unmasked fast draw over center emblem, suppress emblem heal, and keep player intact."""
     vm.call("init_mask_lut_asm")
+    vm.call("init_core_sprites_asm")
     vm.call("initialize_player_asm")
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
