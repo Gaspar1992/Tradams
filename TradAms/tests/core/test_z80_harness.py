@@ -204,6 +204,7 @@ _ROOM_RESET_ROUTINES = [
 _OPTIONAL_INIT_ROUTINES = [
     "init_mask_lut_asm",
     "init_world_sprites_asm",
+    "init_core_sprites_asm",
     "initialize_player_asm",
     "initialize_player_hud_asm",
 ]
@@ -250,16 +251,18 @@ def test_reset_playfield_optional_init_flags(tmp_path: Path) -> None:
     cases = [
         ({"init_mask_lut": True}, ["init_mask_lut_asm", "initialize_player_asm", *_ROOM_RESET_ROUTINES]),
         ({"init_world_sprites": True}, ["init_world_sprites_asm", "initialize_player_asm", *_ROOM_RESET_ROUTINES]),
+        ({"init_core_sprites": True}, ["init_core_sprites_asm", "initialize_player_asm", *_ROOM_RESET_ROUTINES]),
         ({"init_hud": True}, ["initialize_player_asm", "initialize_player_hud_asm", *_ROOM_RESET_ROUTINES]),
         (
             {"init_mask_lut": True, "init_player": False},
             ["init_mask_lut_asm", *_ROOM_RESET_ROUTINES],
         ),
         (
-            {"init_mask_lut": True, "init_world_sprites": True, "init_hud": True},
+            {"init_mask_lut": True, "init_world_sprites": True, "init_core_sprites": True, "init_hud": True},
             [
                 "init_mask_lut_asm",
                 "init_world_sprites_asm",
+                "init_core_sprites_asm",
                 "initialize_player_asm",
                 "initialize_player_hud_asm",
                 *_ROOM_RESET_ROUTINES,

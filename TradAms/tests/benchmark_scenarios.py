@@ -59,7 +59,7 @@ def spawn_n_active_enemies(vm: TradAmsVM, count: int) -> None:
 
 def init_playfield(vm: TradAmsVM, level: int, room_type: int) -> None:
     """Reset player, room, objects, hazards, and LUT state for a clean benchmark frame."""
-    vm.reset_playfield(init_mask_lut=True, init_world_sprites=True, init_hud=True)
+    vm.reset_playfield(init_mask_lut=True, init_world_sprites=True, init_core_sprites=True, init_hud=True)
     vm.write_u8(vm.addr("actual_level"), level)
     room_addr = vm.addr("actual_room")
     vm.write_u8(room_addr + 0, 0x12)

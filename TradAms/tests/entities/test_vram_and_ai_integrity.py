@@ -820,7 +820,7 @@ def test_dirty_obstacle_bullet_vram_restore_blast_mask_and_compaction(vm: TradAm
 
     # 4. Mine compaction in destroy_obstacles_near_asm remaps bit 3 -> bit 0 and clears bit 3
     vm.write_u8(vm.addr("obstacle_dirty_mask"), (1 << 0) | (1 << 3))
-    mine_probe = 0xB900
+    mine_probe = 0xBC00
     vm.write_entity(mine_probe, x=18, w=2, y=64, h=8, lx=18, ly=64)
     vm.call("destroy_obstacles_near_asm", iy=mine_probe)
     assert vm.cpu.a == 1

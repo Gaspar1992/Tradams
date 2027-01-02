@@ -249,12 +249,15 @@ class TradAmsVM:
         init_player: bool = True,
         init_hud: bool = False,
         init_world_sprites: bool = False,
+        init_core_sprites: bool = False,
     ) -> None:
         """Reset playfield entity and room subsystems with optional init routines."""
         if init_mask_lut:
             self.call("init_mask_lut_asm")
         if init_world_sprites:
             self.call("init_world_sprites_asm")
+        if init_core_sprites:
+            self.call("init_core_sprites_asm")
         if init_player:
             self.call("initialize_player_asm")
         if init_hud:

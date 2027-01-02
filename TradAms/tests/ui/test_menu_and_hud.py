@@ -1424,7 +1424,7 @@ def test_clear_sentence_single_span_vram_cursor_and_tstates(vm: TradAmsVM) -> No
     vm.call("init_mask_lut_asm")
     sv_addr = vm.addr("Sentences_values")
     first_x_addr = vm.addr("First_sentence_x_pos")
-    msg_addr = 0xB900  # High-RAM scratch above WORLD_SPRITES_END (0xB85C), below stack reserve (0xBE00)
+    msg_addr = 0xBC00  # High-RAM scratch above CORE_SPRITES_END (0xBB60), below stack reserve (0xBE00)
 
     # 1. Empty string (length 0): sets First_sentence_x_pos, leaves cursor & VRAM untouched
     vm.write_bytes(msg_addr, [99])

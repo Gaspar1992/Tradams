@@ -753,10 +753,10 @@ def test_mark_all_mines_dirty_early_exit_and_selective_marking(vm: TradAmsVM) ->
     assert vm.read_u8(vm.addr("player_mine_dirty_mask")) == 0
 
     # Mix of an enemy bullet (slot 0, type=1, vx=2) and an enemy mine (slot 1, type=2, dirty=0)
-    shooter = 0xB900
+    shooter = 0xBC00
     vm.write_entity(shooter, x=30, w=4, y=80, h=16, lx=30, ly=80)
     vm.call("spawn_enemy_bullet_asm", iy=shooter, a=2)  # direction RIGHT -> 1(ix) = vx = 2
-    miner = 0xB910
+    miner = 0xBC10
     vm.write_entity(miner, x=40, w=4, y=100, h=16, lx=40, ly=100)
     vm.call("spawn_enemy_mine_asm", iy=miner)
 
@@ -799,7 +799,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
     vm.write_entity(vm.addr("player_position"), x=12, w=4, y=140, h=16, lx=12, ly=140)
 
     # Spawn an enemy mine inside X=24..55, Y=58..171 (mine at X=44, Y=120)
-    miner = 0xB900
+    miner = 0xBC00
     vm.write_entity(miner, x=44, w=4, y=120, h=16, lx=44, ly=120)
     vm.call("spawn_enemy_mine_asm", iy=miner)
     hz = vm.addr("enemy_hazards")
@@ -825,7 +825,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
     # Also verify an overlapping enemy does not obscure the mine (draw_front_mines_asm runs after draw_all_enemies_asm)
     vm.call("init_mask_lut_asm")
     mask_lut = vm.read_bytes(0x9700, 256)
-    solid_enemy_spr = 0xB920
+    solid_enemy_spr = 0xBC20
     vm.write_bytes(solid_enemy_spr, b"\xFF" * (4 * 16))
     vm.call("set_enemy_skills", bc=0)
     vm.write_bytes(
@@ -1710,4 +1710,66 @@ def test_last_damage_source_tracks_contact_burrower_bullet_mine_and_spikes(vm: T
         if vm.read_u8(vm.addr("last_damage_source")) == 15:
             break
     assert vm.read_u8(vm.addr("last_damage_source")) == 15
+
+
+def test_reset_room_state_clears_stairs_and_prevents_frame1_level_skip(vm: TradAmsVM) -> None:
+    """Verify reset_room_state clears set_stairs and dirty_groups bit 3, preserves A=0/Z,
+    and prevents stale boss-room stairs from triggering change_level on Level 1 Frame 1."""
+    # Simulate clearing a boss room so set_stairs = 1, dirty_groups bit 3 = 1,
+    # and exit_position lands on default slot (38, 96) overlapping player spawn (40, 100).
+    vm.call("clear_room_obstacles_asm")
+    vm.write_u8(vm.addr("dirty_groups"), 0x05)  # other bits set alongside bit 3
+    vm.call("set_stairs_asm")
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0
+
+    # Simulate Game Over -> Main Menu teardown + Level 1 start reset via reset_room_state
+    vm.write_u8(vm.addr("change_level"), 0)
+    vm.call("reset_room_state")
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0, "Expected Z flag set on reset_room_state return"
+    assert vm.read_u8(vm.addr("set_stairs")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+    assert vm.read_u8(vm.addr("room_walls_drawn")) == 0
+    assert vm.read_u8(vm.addr("breached_room_hard")) == 0
+    assert vm.read_u8(vm.addr("breached_room_id")) == 0xFF
+
+    # Spawn player at Level 1 default position (40, 100) and run Frame 1 stairs collision
+    vm.call("reset_player_position_asm")
+    vm.call("stairs_collision_asm")
+    assert vm.read_u8(vm.addr("change_level")) == 0
+
+    # Calling reset_room_state when set_stairs is already 0 stays safe and preserves A=0/Z
+    vm.write_u8(vm.addr("dirty_groups"), 0x08)
+    vm.call("reset_room_state")
+    assert vm.cpu.a == 0
+    assert (vm.cpu.f & 0x40) != 0
+    assert vm.read_u8(vm.addr("set_stairs")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+
+
+def test_pause_teardown_paths_still_clear_exit_stairs(vm: TradAmsVM) -> None:
+    """Verify pause_restart_prepare_asm and pause_exit_to_title_asm still clear set_stairs
+    and dirty_groups bit 3 via reset_room_state after removing the duplicate call."""
+    # 1. pause_restart_prepare_asm
+    vm.call("clear_room_obstacles_asm")
+    vm.call("set_stairs_asm")
+    assert vm.read_u8(vm.addr("set_stairs")) == 1
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) != 0
+
+    vm.call("pause_restart_prepare_asm")
+    assert vm.read_u8(vm.addr("set_stairs")) == 0
+    assert (vm.read_u8(vm.addr("dirty_groups")) & 0x08) == 0
+
+    # 2. pause_exit_to_title_asm
+    vm2 = TradAmsVM()
+    vm2.call("clear_room_obstacles_asm")
+    vm2.call("set_stairs_asm")
+    assert vm2.read_u8(vm2.addr("set_stairs")) == 1
+    assert (vm2.read_u8(vm2.addr("dirty_groups")) & 0x08) != 0
+
+    vm2.call("pause_exit_to_title_asm")
+    assert vm2.read_u8(vm2.addr("set_stairs")) == 0
+    assert (vm2.read_u8(vm2.addr("dirty_groups")) & 0x08) == 0
+
 

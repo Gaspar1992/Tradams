@@ -407,7 +407,38 @@ describe('shouldBlockEmulatorKeydown', () => {
     );
   });
 
-  it('allows active CPC gameplay keys when the emulator stage is focused and no dialog is open', () => {
+  it('blocks Enter, Space, and gameplay keys when an interactive emulator control has focus', () => {
+    for (const key of ['Enter', ' ', 'w', 'a', 's', 'd', 'ArrowUp', 'p', 'Escape']) {
+      assert.equal(
+        shouldBlockEmulatorKeydown({
+          key,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          isSynthetic: false,
+          isDialogOpen: false,
+          isEmulatorStageFocused: true,
+          isInteractiveControlFocused: true,
+        }),
+        true,
+        `Expected key "${key}" to be blocked from RVMPlayer while an interactive control is focused`,
+      );
+    }
+
+    assert.equal(
+      shouldBlockEmulatorKeydown({
+        key: 'Enter',
+        isSynthetic: true,
+        isDialogOpen: false,
+        isEmulatorStageFocused: false,
+        isInteractiveControlFocused: true,
+      }),
+      false,
+      'Expected synthetic key events to remain unblocked even if an interactive control has focus',
+    );
+  });
+
+  it('allows active CPC gameplay keys when the emulator stage is focused and no dialog or interactive control is focused', () => {
     for (const key of ['w', 'a', 's', 'd', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'p', 'Escape', 'Enter', 'm', '1', 'k']) {
       assert.equal(
         shouldBlockEmulatorKeydown({
@@ -418,6 +449,7 @@ describe('shouldBlockEmulatorKeydown', () => {
           isSynthetic: false,
           isDialogOpen: false,
           isEmulatorStageFocused: true,
+          isInteractiveControlFocused: false,
         }),
         false,
         `Expected gameplay key "${key}" to reach RVMPlayer`,

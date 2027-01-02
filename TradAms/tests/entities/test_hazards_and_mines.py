@@ -1154,5 +1154,95 @@ def test_check_mine_collision_hoisted_aabb_edges_and_active_early_exit(vm: TradA
     assert t_3e3p < 1_500, f"3 enemy + 3 player mines scan too slow: {t_3e3p}T (expected <1500T)"
 
 
+def test_enemy_bullet_spawns_on_muzzle_edge_and_preserves_ix_iy(vm: TradAmsVM) -> None:
+    """Verify spawn_enemy_bullet_asm places 1x4 bullets on the outer muzzle edge for all 4 directions
+    and preserves IX and IY on accepted and pool-full paths."""
+    vm.call("reset_enemy_hazards_asm")
+
+    shooter = 0x9000
+    hz = vm.addr("enemy_hazards")
+
+    # Test 4x16 Sentinel/standard shooter at (36, 80)
+    ex, ew, ey, eh = 36, 4, 80, 16
+    vm.write_entity(shooter, x=ex, w=ew, y=ey, h=eh)
+    expected = [
+        # (dir, bx, by, vx_u8, vy_u8)
+        (0, ex + ((ew - 1) >> 1), ey + eh, 0, 4),          # DOWN
+        (1, ex + ((ew - 1) >> 1), ey - 4, 0, 0xFC),        # UP (-4)
+        (2, ex + ew, ey + ((eh - 4) >> 1), 2, 0),          # RIGHT
+        (3, ex - 1, ey + ((eh - 4) >> 1), 0xFE, 0),        # LEFT (-2)
+    ]
+
+    for idx, (direction, exp_x, exp_y, exp_vx, exp_vy) in enumerate(expected):
+        vm.call("spawn_enemy_bullet_asm", iy=shooter, a=direction, ix=0x5A3C)
+        assert vm.cpu.ix == 0x5A3C
+        assert vm.cpu.iy == shooter
+        slot = vm.read_bytes(hz + idx * 10, 10)
+        assert slot == bytes([1, exp_vx, exp_vy, 45, exp_x, 1, exp_x, exp_y, 4, exp_y])
+        # Verify strictly outside shooter AABB
+        overlaps = (
+            exp_x < ex + ew and exp_x + 1 > ex and exp_y < ey + eh and exp_y + 4 > ey
+        )
+        assert not overlaps, f"dir {direction} bullet ({exp_x},{exp_y}) overlapped shooter"
+
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 4
+
+    # Fill remaining 2 slots and verify pool-full path preserves IX/IY and does not overflow count
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=0, ix=0xBEEF)
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=1, ix=0xBEEF)
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 6
+    vm.call("spawn_enemy_bullet_asm", iy=shooter, a=2, ix=0xCAFE)
+    assert vm.cpu.ix == 0xCAFE
+    assert vm.cpu.iy == shooter
+    assert vm.read_u8(vm.addr("enemy_hazards_active")) == 6
+
+
+def test_enemy_bullet_bounds_guard_rejects_wall_adjacent_and_wraparound(vm: TradAmsVM) -> None:
+    """Verify inclusive playfield bounds [4, 75] x [40, 179] accept edge-valid spawns and reject
+    wall-adjacent or 8-bit wraparound spawns without leaking enemy_hazards_active."""
+    shooter = 0x9000
+    hz = vm.addr("enemy_hazards")
+
+    # Inclusive boundary cases that MUST be accepted
+    valid_cases = [
+        # (ex, ew, ey, eh, dir, exp_bx, exp_by)
+        (36, 4, 44, 16, 1, 37, 40),    # UP -> by = Min_screen_H (40)
+        (36, 4, 163, 16, 0, 37, 179),  # DOWN -> by = Max_screen_H - 4 (179)
+        (5, 4, 80, 16, 3, 4, 86),      # LEFT -> bx = Min_screen_W (4)
+        (71, 4, 80, 16, 2, 75, 86),    # RIGHT -> bx = Max_screen_W - 1 (75)
+    ]
+    for ex, ew, ey, eh, direction, exp_bx, exp_by in valid_cases:
+        vm.call("reset_enemy_hazards_asm")
+        vm.write_entity(shooter, x=ex, w=ew, y=ey, h=eh)
+        vm.call("spawn_enemy_bullet_asm", iy=shooter, a=direction, ix=0x1357)
+        assert vm.cpu.ix == 0x1357
+        assert vm.cpu.iy == shooter
+        assert vm.read_u8(vm.addr("enemy_hazards_active")) == 1
+        assert vm.read_u8(hz + 0) == 1
+        assert vm.read_u8(hz + 4) == exp_bx
+        assert vm.read_u8(hz + 7) == exp_by
+
+    # Out-of-bounds wall-adjacent and 8-bit wraparound cases that MUST be rejected
+    invalid_cases = [
+        # (ex, ew, ey, eh, dir)
+        (36, 4, 40, 16, 1),    # UP at top wall -> by = 36 < 40
+        (36, 4, 164, 16, 0),   # DOWN at bottom wall -> by = 180 > 179
+        (4, 4, 80, 16, 3),     # LEFT at left wall -> bx = 3 < 4
+        (72, 4, 80, 16, 2),    # RIGHT at right wall -> bx = 76 > 75
+        (0, 4, 80, 16, 3),     # LEFT wraparound -> bx = 255
+        (36, 4, 0, 16, 1),     # UP wraparound -> by = 252
+        (36, 4, 3, 16, 1),     # UP wraparound -> by = 255
+    ]
+    for ex, ew, ey, eh, direction in invalid_cases:
+        vm.call("reset_enemy_hazards_asm")
+        vm.write_entity(shooter, x=ex, w=ew, y=ey, h=eh)
+        vm.call("spawn_enemy_bullet_asm", iy=shooter, a=direction, ix=0x2468)
+        assert vm.cpu.ix == 0x2468
+        assert vm.cpu.iy == shooter
+        assert vm.read_u8(vm.addr("enemy_hazards_active")) == 0
+        assert vm.read_u8(hz + 0) == 0
+
+
+
 
 

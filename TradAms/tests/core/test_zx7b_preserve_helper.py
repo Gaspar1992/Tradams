@@ -17,6 +17,7 @@ def test_zx7b_decrunch_preserve_asm_is_exported(vm: TradAmsVM) -> None:
         ("init_extra_objects_sprites_asm", "ext_obj_sprites_ready"),
         ("init_doors_sprites_asm", "doors_sprites_ready"),
         ("init_world_sprites_asm", "world_sprites_ready"),
+        ("init_core_sprites_asm", "core_sprites_ready"),
     ],
 )
 def test_lazy_zx7b_init_preserves_all_registers_and_fast_path_budget(

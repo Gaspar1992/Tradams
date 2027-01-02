@@ -2644,8 +2644,10 @@ const latest = allReleases[0];
             }
           });
           link.addEventListener('keydown', (e) => {
-            if (e.key === ' ') {
+            if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+            if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
+              e.stopPropagation();
               link.click();
             }
           });
@@ -4106,56 +4108,60 @@ const latest = allReleases[0];
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
     const touchToggleBtn = document.getElementById('btn-touch-controls');
     const touchPreferenceStorage = getSessionStorage();
+    type VirtualGamepadLazyModule = typeof import('../utils/virtualGamepadLazy');
     let virtualGamepadController: VirtualGamepadController | null = null;
-    let virtualGamepadMountPromise: Promise<VirtualGamepadController | null> | null = null;
+    let virtualGamepadAssetsPromise: Promise<VirtualGamepadLazyModule> | null = null;
 
-    function ensureVirtualGamepadMounted(
-      options: { isCancelled?: () => boolean } = {},
-    ): Promise<VirtualGamepadController | null> {
-      if (!virtualGamepadEl) {
-        return Promise.resolve(null);
-      }
-      if (virtualGamepadController) {
-        return Promise.resolve(virtualGamepadController);
-      }
-      if (!virtualGamepadMountPromise) {
-        virtualGamepadMountPromise = import('../utils/virtualGamepadLazy')
-          .then(async ({ ensureVirtualGamepadStylesheet, createVirtualGamepadController }) => {
-            await ensureVirtualGamepadStylesheet(virtualGamepadEl.ownerDocument);
-            if (options.isCancelled?.()) {
-              virtualGamepadMountPromise = null;
-              return null;
-            }
-            return createVirtualGamepadController({
-              panel: virtualGamepadEl,
-              toggleButton: touchToggleBtn,
-              storage: touchPreferenceStorage,
-              getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
-              onPressStart: (source) => {
-                if (source === 'pointer') {
-                  focusEmulatorCanvas({ click: false });
-                }
-                markSessionActive();
-              },
-              onSyntheticEvent: (event) => {
-                syntheticEvents.add(event);
-              },
-              announce,
-              getAnnouncement: (visible) => tr(visible ? 'vpad.shownAnnounce' : 'vpad.hiddenAnnounce'),
-            });
-          })
-          .then((controller) => {
-            if (controller) {
-              virtualGamepadController = controller;
-            }
-            return controller;
+    function loadVirtualGamepadAssets(doc: Document): Promise<VirtualGamepadLazyModule> {
+      if (!virtualGamepadAssetsPromise) {
+        virtualGamepadAssetsPromise = import('../utils/virtualGamepadLazy')
+          .then(async (mod) => {
+            await mod.ensureVirtualGamepadStylesheet(doc);
+            return mod;
           })
           .catch((err) => {
-            virtualGamepadMountPromise = null;
+            virtualGamepadAssetsPromise = null;
             throw err;
           });
       }
-      return virtualGamepadMountPromise;
+      return virtualGamepadAssetsPromise;
+    }
+
+    async function ensureVirtualGamepadMounted(
+      options: { isCancelled?: () => boolean } = {},
+    ): Promise<VirtualGamepadController | null> {
+      if (!virtualGamepadEl) {
+        return null;
+      }
+      if (virtualGamepadController) {
+        return virtualGamepadController;
+      }
+      const { createVirtualGamepadController } = await loadVirtualGamepadAssets(
+        virtualGamepadEl.ownerDocument,
+      );
+      if (options.isCancelled?.()) {
+        return null;
+      }
+      if (!virtualGamepadController) {
+        virtualGamepadController = createVirtualGamepadController({
+          panel: virtualGamepadEl,
+          toggleButton: touchToggleBtn,
+          storage: touchPreferenceStorage,
+          getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
+          onPressStart: (source) => {
+            if (source === 'pointer') {
+              focusEmulatorCanvas({ click: false });
+            }
+            markSessionActive();
+          },
+          onSyntheticEvent: (event) => {
+            syntheticEvents.add(event);
+          },
+          announce,
+          getAnnouncement: (visible) => tr(visible ? 'vpad.shownAnnounce' : 'vpad.hiddenAnnounce'),
+        });
+      }
+      return virtualGamepadController;
     }
 
     const virtualGamepadOverlayLoader = createLazyOverlayLoader<VirtualGamepadController | null, HTMLElement>({
@@ -4886,10 +4892,27 @@ const latest = allReleases[0];
       );
     }
 
+    const EMULATOR_INTERACTIVE_CONTROL_SELECTOR =
+      '.rvmBar a, .rvmLeft a, .rvmRight a, a, button, [role="button"]';
+
+    function isInteractiveEmulatorControl(node: EventTarget | null): boolean {
+      if (!screenEl || !(node instanceof Node) || !screenEl.contains(node)) return false;
+      const el = node instanceof Element ? node : node.parentElement;
+      return Boolean(el?.closest(EMULATOR_INTERACTIVE_CONTROL_SELECTOR));
+    }
+
+    function isInteractiveEmulatorControlFocused(target: EventTarget | null): boolean {
+      return (
+        isInteractiveEmulatorControl(document.activeElement) ||
+        isInteractiveEmulatorControl(target)
+      );
+    }
+
     function isEmulatorStageFocused(target: EventTarget | null): boolean {
       if (!screenEl) return false;
       const active = document.activeElement;
       if (isEditableElement(active)) return false;
+      if (isInteractiveEmulatorControlFocused(target)) return false;
       if (active && screenEl.contains(active)) return true;
       if (target instanceof Node && screenEl.contains(target) && !(target instanceof Element && isEditableElement(target))) {
         return true;
@@ -5072,6 +5095,7 @@ const latest = allReleases[0];
           isSynthetic: false,
           isDialogOpen,
           isEmulatorStageFocused: isEmulatorStageFocused(e.target),
+          isInteractiveControlFocused: isInteractiveEmulatorControlFocused(e.target),
         })
       ) {
         e.stopPropagation();
