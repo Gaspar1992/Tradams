@@ -558,3 +558,343 @@ def test_cross_subsystem_mixing_tradams_with_github_or_docs_is_rejected() -> Non
             manifest,
         )
 
+
+def test_manifest_v1_2_0_covers_newly_registered_high_churn_files() -> None:
+    manifest = wdp.load_manifest(MANIFEST_PATH)
+    assert manifest.schema_version == "1.0"
+    assert manifest.version == "1.2.0"
+    assert len(manifest.surfaces) == 16
+    assert wdp.validate_manifest_paths(manifest, REPO_ROOT) == []
+
+    expected_surface_by_file = {
+        "web/src/styles/virtualGamepad.css": ("web-virtual-gamepad", "web"),
+        "TradAms/src/entities/player.s": ("z80-player-core", "z80"),
+        "TradAms/tests/entities/test_vram_and_ai_integrity.py": (
+            "z80-entity-integrity-tests",
+            "z80",
+        ),
+        "web/src/utils/lazyStylesheet.ts": ("web-lazy-overlay-and-guide", "web"),
+        "web/src/utils/guideDrawerClient.ts": ("web-lazy-overlay-and-guide", "web"),
+        "web/src/utils/guideDrawerLazy.ts": ("web-lazy-overlay-and-guide", "web"),
+        "web/tests/lazy-assets.test.mjs": ("web-lazy-overlay-and-guide", "web"),
+        "web/tests/guide-drawer.test.mjs": ("web-lazy-overlay-and-guide", "web"),
+        "web/src/utils/i18nPlay.ts": ("web-i18n-play", "web"),
+        "web/tests/i18n.test.mjs": ("web-i18n-play", "web"),
+    }
+    assert len(expected_surface_by_file) == 10
+
+    for file_path, (expected_surface, expected_subsystem) in expected_surface_by_file.items():
+        matched = wdp.match_file_to_surfaces(file_path, manifest)
+        assert [s.id for s in matched] == [expected_surface], (
+            f"Expected {file_path} to match {expected_surface!r}, got {[s.id for s in matched]}"
+        )
+        assert matched[0].subsystem == expected_subsystem
+        assert matched[0].phase == "wave"
+        assert matched[0].concurrency_cap == 1
+
+    # Disjoint files must remain unregistered for parallel dispatch.
+    assert wdp.match_file_to_surfaces("web/src/utils/controlsConfig.ts", manifest) == []
+    assert wdp.match_file_to_surfaces("TradAms/src/bosses/snake.s", manifest) == []
+
+
+def test_in_flight_file_defers_unregistered_file_via_api_json_and_cli(tmp_path: Path) -> None:
+    manifest = wdp.load_manifest(MANIFEST_PATH)
+    raw_tasks = [
+        {
+            "id": "ctrl-1",
+            "title": "Update default controls preset",
+            "loop": "competitor-parity",
+            "subsystem": "web",
+            "target_files": ["web/src/utils/controlsConfig.ts"],
+        },
+        {
+            "id": "snake-1",
+            "title": "Adjust snake boss movement check",
+            "loop": "code-health",
+            "subsystem": "z80",
+            "target_files": ["TradAms/src/bosses/snake.s"],
+        },
+    ]
+
+    # Direct API call with normalized path prefix.
+    tagged = wdp.validate_and_tag_tasks(raw_tasks, manifest)
+    plan = wdp.plan_wave(
+        tagged,
+        manifest,
+        in_flight_files=["./web/src/utils/controlsConfig.ts"],
+    )
+    assert plan.in_flight_files == ("web/src/utils/controlsConfig.ts",)
+    assert plan.in_flight_subsystems == ("web",)
+    assert len(plan.active_wave_blocks) == 1
+    assert plan.active_wave_blocks[0].tasks[0].id == "snake-1"
+    assert len(plan.next_wave_queue) == 1
+    assert plan.next_wave_queue[0].task.id == "ctrl-1"
+    assert plan.next_wave_queue[0].reason == "in_flight_file_cap"
+
+    plan_dict = plan.to_dict()
+    assert plan_dict["in_flight_files"] == ["web/src/utils/controlsConfig.ts"]
+    md = wdp.render_markdown(plan)
+    assert "files=['web/src/utils/controlsConfig.ts']" in md
+
+    # JSON in_flight_files via CLI.
+    json_input = tmp_path / "candidates_in_flight_files.json"
+    json_input.write_text(
+        json.dumps(
+            {
+                "in_flight_files": ["web/src/utils/controlsConfig.ts"],
+                "tasks": raw_tasks,
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_json = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--input", str(json_input), "--format", "json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_json.returncode == 0, res_json.stderr
+    payload = json.loads(res_json.stdout)
+    assert payload["in_flight_files"] == ["web/src/utils/controlsConfig.ts"]
+    assert len(payload["active_wave_blocks"]) == 1
+    assert payload["active_wave_blocks"][0]["task_ids"] == ["snake-1"]
+    assert len(payload["next_wave_queue"]) == 1
+    assert payload["next_wave_queue"][0]["task_id"] == "ctrl-1"
+    assert payload["next_wave_queue"][0]["reason"] == "in_flight_file_cap"
+
+    # CLI --in-flight-file flag.
+    cli_input = tmp_path / "candidates_cli.json"
+    cli_input.write_text(json.dumps({"tasks": raw_tasks}), encoding="utf-8")
+    res_cli = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--input",
+            str(cli_input),
+            "--in-flight-file",
+            "web/src/utils/controlsConfig.ts",
+            "--format",
+            "json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_cli.returncode == 0, res_cli.stderr
+    cli_payload = json.loads(res_cli.stdout)
+    assert cli_payload["in_flight_files"] == ["web/src/utils/controlsConfig.ts"]
+    assert len(cli_payload["next_wave_queue"]) == 1
+    assert cli_payload["next_wave_queue"][0]["task_id"] == "ctrl-1"
+    assert cli_payload["next_wave_queue"][0]["reason"] == "in_flight_file_cap"
+
+
+def test_in_flight_file_activates_registered_surface_and_z80_headroom_gate(tmp_path: Path) -> None:
+    manifest = wdp.load_manifest(MANIFEST_PATH)
+    raw_tasks = [
+        {
+            "id": "player-1",
+            "title": "Tighten player jump check",
+            "loop": "performance",
+            "subsystem": "z80",
+            "target_files": ["TradAms/src/entities/player.s"],
+        },
+        {
+            "id": "headroom-1",
+            "title": "Raise LOW_RAM_HEADROOM_MIN after wave",
+            "loop": "performance",
+            "subsystem": "z80",
+            "target_files": ["TradAms/cfg/build_config.mk"],
+        },
+        {
+            "id": "web-ok",
+            "title": "Update controlsConfig defaults",
+            "loop": "competitor-parity",
+            "subsystem": "web",
+            "target_files": ["web/src/utils/controlsConfig.ts"],
+        },
+    ]
+
+    # Case 1: Registered Z80 file via CLI --in-flight-file blocks matched surface AND headroom gate.
+    input_file = tmp_path / "registered_z80.json"
+    input_file.write_text(json.dumps({"tasks": raw_tasks}), encoding="utf-8")
+    res_reg = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--input",
+            str(input_file),
+            "--in-flight-file",
+            "TradAms/src/entities/player.s",
+            "--format",
+            "json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_reg.returncode == 0, res_reg.stderr
+    reg_payload = json.loads(res_reg.stdout)
+    assert "z80-player-core" in reg_payload["in_flight_surfaces"]
+    assert "z80" in reg_payload["in_flight_subsystems"]
+    assert reg_payload["in_flight_files"] == ["TradAms/src/entities/player.s"]
+    assert [b["task_ids"] for b in reg_payload["active_wave_blocks"]] == [["web-ok"]]
+    assert len(reg_payload["next_wave_queue"]) == 1
+    assert reg_payload["next_wave_queue"][0]["task_id"] == "player-1"
+    assert reg_payload["next_wave_queue"][0]["reason"] == "in_flight_surface_cap"
+    assert len(reg_payload["post_wave_queue"]) == 1
+    assert reg_payload["post_wave_queue"][0]["task_id"] == "headroom-1"
+    assert reg_payload["post_wave_queue"][0]["reason"] == "post_wave_headroom_gate"
+
+    # Case 2: Unregistered Z80 file via --in-flight-file still activates the post-wave headroom gate.
+    unregistered_z80_tasks = [
+        {
+            "id": "snake-1",
+            "title": "Adjust snake boss hit window",
+            "loop": "code-health",
+            "subsystem": "z80",
+            "target_files": ["TradAms/src/bosses/snake.s"],
+        },
+        {
+            "id": "headroom-2",
+            "title": "Raise LOW_RAM_HEADROOM_MIN after wave",
+            "loop": "performance",
+            "subsystem": "z80",
+            "target_files": ["TradAms/cfg/build_config.mk"],
+        },
+    ]
+    unreg_input = tmp_path / "unregistered_z80.json"
+    unreg_input.write_text(json.dumps({"tasks": unregistered_z80_tasks}), encoding="utf-8")
+    res_unreg = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--input",
+            str(unreg_input),
+            "--in-flight-file",
+            "TradAms/src/bosses/snake.s",
+            "--format",
+            "json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_unreg.returncode == 0, res_unreg.stderr
+    unreg_payload = json.loads(res_unreg.stdout)
+    assert unreg_payload["in_flight_surfaces"] == []
+    assert unreg_payload["in_flight_subsystems"] == ["z80"]
+    assert unreg_payload["in_flight_files"] == ["TradAms/src/bosses/snake.s"]
+    assert unreg_payload["active_wave_blocks"] == []
+    assert len(unreg_payload["next_wave_queue"]) == 1
+    assert unreg_payload["next_wave_queue"][0]["task_id"] == "snake-1"
+    assert unreg_payload["next_wave_queue"][0]["reason"] == "in_flight_file_cap"
+    assert len(unreg_payload["post_wave_queue"]) == 1
+    assert unreg_payload["post_wave_queue"][0]["task_id"] == "headroom-2"
+    assert unreg_payload["post_wave_queue"][0]["reason"] == "post_wave_headroom_gate"
+
+    # Case 3: Registered web file via in_flight_files blocks sibling file on the same surface.
+    web_tasks = wdp.validate_and_tag_tasks(
+        [
+            {
+                "id": "guide-1",
+                "title": "Update guide drawer client",
+                "loop": "accessibility",
+                "subsystem": "web",
+                "target_files": ["web/src/utils/guideDrawerClient.ts"],
+            }
+        ],
+        manifest,
+    )
+    web_plan = wdp.plan_wave(
+        web_tasks,
+        manifest,
+        in_flight_files=["web/tests/lazy-assets.test.mjs"],
+    )
+    assert "web-lazy-overlay-and-guide" in web_plan.in_flight_surfaces
+    assert web_plan.active_wave_blocks == ()
+    assert len(web_plan.next_wave_queue) == 1
+    assert web_plan.next_wave_queue[0].task.id == "guide-1"
+    assert web_plan.next_wave_queue[0].reason == "in_flight_surface_cap"
+
+
+def test_in_flight_files_rejects_empty_and_traversal_paths(tmp_path: Path) -> None:
+    manifest = wdp.load_manifest(MANIFEST_PATH)
+    tagged = wdp.validate_and_tag_tasks(
+        [
+            {
+                "id": "ok-1",
+                "title": "Update controlsConfig",
+                "loop": "code-health",
+                "subsystem": "web",
+                "target_files": ["web/src/utils/controlsConfig.ts"],
+            }
+        ],
+        manifest,
+    )
+
+    for bad_path in ("", "   ", "./", "../etc/passwd", "TradAms/../secret.s"):
+        with pytest.raises(wdp.ValidationError):
+            wdp.plan_wave(tagged, manifest, in_flight_files=[bad_path])
+
+    bad_json = tmp_path / "bad_in_flight.json"
+    bad_json.write_text(
+        json.dumps(
+            {
+                "in_flight_files": "web/src/utils/controlsConfig.ts",
+                "tasks": [
+                    {
+                        "id": "ok-1",
+                        "title": "Update controlsConfig",
+                        "loop": "code-health",
+                        "subsystem": "web",
+                        "target_files": ["web/src/utils/controlsConfig.ts"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_bad_type = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--input", str(bad_json)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_bad_type.returncode == 1
+    assert "in_flight_files" in res_bad_type.stderr
+
+    ok_json = tmp_path / "ok_tasks.json"
+    ok_json.write_text(
+        json.dumps(
+            {
+                "tasks": [
+                    {
+                        "id": "ok-1",
+                        "title": "Update controlsConfig",
+                        "loop": "code-health",
+                        "subsystem": "web",
+                        "target_files": ["web/src/utils/controlsConfig.ts"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    for bad_cli_path in ("", "../outside.txt"):
+        res_bad_cli = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                "--input",
+                str(ok_json),
+                "--in-flight-file",
+                bad_cli_path,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res_bad_cli.returncode == 1
+        assert "ERROR:" in res_bad_cli.stderr
+
+

@@ -142,6 +142,7 @@ class WavePlan:
     post_wave_queue: tuple[QueuedTask, ...]
     in_flight_surfaces: tuple[str, ...]
     in_flight_subsystems: tuple[str, ...]
+    in_flight_files: tuple[str, ...]
     requires_maintainer_approval: bool
     ci_workflow: str
     headroom_ci_checks: tuple[str, ...]
@@ -161,6 +162,7 @@ class WavePlan:
             },
             "in_flight_surfaces": list(self.in_flight_surfaces),
             "in_flight_subsystems": list(self.in_flight_subsystems),
+            "in_flight_files": list(self.in_flight_files),
             "ci_guardrails": {
                 "workflow": self.ci_workflow,
                 "headroom_checks": list(self.headroom_ci_checks),
@@ -478,6 +480,7 @@ def _schedule_phase_tasks(
     phase: str,
     conflict_map: dict[str, set[str]],
     in_flight_surfaces: set[str],
+    in_flight_files: set[str],
     max_tasks_per_block: int,
     active_blocks: list[_MutableBlock],
     claimed_surfaces: dict[str, _MutableBlock],
@@ -494,6 +497,21 @@ def _schedule_phase_tasks(
                     reason="in_flight_surface_cap",
                     details=(
                         f"Hotspot surface(s) {', '.join(blocked_in_flight)} already have an "
+                        f"active in-flight PR (concurrency cap = 1)."
+                    ),
+                )
+            )
+            continue
+
+        blocked_in_flight_files = sorted(f for f in task.isolated_files if f in in_flight_files)
+        if blocked_in_flight_files:
+            next_wave_queue.append(
+                QueuedTask(
+                    task=task,
+                    queue="next_wave",
+                    reason="in_flight_file_cap",
+                    details=(
+                        f"File(s) {', '.join(blocked_in_flight_files)} already have an "
                         f"active in-flight PR (concurrency cap = 1)."
                     ),
                 )
@@ -600,6 +618,7 @@ def plan_wave(
     *,
     in_flight_surfaces: Sequence[str] = (),
     in_flight_subsystems: Sequence[str] = (),
+    in_flight_files: Sequence[str] = (),
     max_tasks_per_block: int | None = None,
 ) -> WavePlan:
     """Group candidate tasks into wave work blocks while enforcing all protocol invariants."""
@@ -629,6 +648,16 @@ def plan_wave(
             raise ValidationError(f"Unknown in-flight subsystem: {sub_id!r}")
         in_flight_subsystem_set.add(sub_id)
 
+    in_flight_file_set: set[str] = set()
+    for raw_file in in_flight_files:
+        file_path = normalize_repo_path(raw_file)
+        in_flight_file_set.add(file_path)
+        for spec in match_file_to_surfaces(file_path, manifest):
+            in_flight_surface_set.add(spec.id)
+        inferred_sub = infer_subsystem_from_path(file_path)
+        if inferred_sub is not None and inferred_sub in manifest.subsystems:
+            in_flight_subsystem_set.add(inferred_sub)
+
     # Also mark the subsystem of any in-flight surface as active.
     for surf_id in in_flight_surface_set:
         in_flight_subsystem_set.add(manifest.surfaces[surf_id].subsystem)
@@ -653,6 +682,7 @@ def plan_wave(
         phase="wave",
         conflict_map=conflict_map,
         in_flight_surfaces=in_flight_surface_set,
+        in_flight_files=in_flight_file_set,
         max_tasks_per_block=effective_max_block,
         active_blocks=active_blocks,
         claimed_surfaces=claimed_surfaces,
@@ -699,6 +729,7 @@ def plan_wave(
                 phase="post_wave",
                 conflict_map=conflict_map,
                 in_flight_surfaces=in_flight_surface_set,
+                in_flight_files=in_flight_file_set,
                 max_tasks_per_block=effective_max_block,
                 active_blocks=active_blocks,
                 claimed_surfaces=claimed_surfaces,
@@ -730,6 +761,7 @@ def plan_wave(
         post_wave_queue=tuple(post_wave_queue),
         in_flight_surfaces=tuple(sorted(in_flight_surface_set)),
         in_flight_subsystems=tuple(sorted(in_flight_subsystem_set)),
+        in_flight_files=tuple(sorted(in_flight_file_set)),
         requires_maintainer_approval=any(b.requires_maintainer_approval for b in finalized_blocks),
         ci_workflow=ci_workflow,
         headroom_ci_checks=headroom_checks,
@@ -748,13 +780,23 @@ def _verify_plan_invariants(
     """Assert core safety invariants before returning any dispatch plan."""
     assigned_ids: list[str] = []
     seen_surfaces: set[str] = set()
+    in_flight_surface_set = set(plan.in_flight_surfaces)
+    in_flight_file_set = set(plan.in_flight_files)
 
     for blk in plan.active_wave_blocks:
         for surface in blk.hotspot_surfaces:
             if surface in seen_surfaces:
                 raise AssertionError(f"Concurrency cap violated for surface {surface!r}")
+            if surface in in_flight_surface_set:
+                raise AssertionError(f"Active block schedules in-flight surface {surface!r}")
             seen_surfaces.add(surface)
+        for file_path in blk.isolated_files:
+            if file_path in in_flight_file_set:
+                raise AssertionError(f"Active block schedules in-flight file {file_path!r}")
         for task in blk.tasks:
+            for file_path in task.target_files:
+                if file_path in in_flight_file_set:
+                    raise AssertionError(f"Active task {task.id!r} targets in-flight file {file_path!r}")
             assigned_ids.append(task.id)
 
     for queued in plan.next_wave_queue:
@@ -791,10 +833,11 @@ def render_markdown(plan: WavePlan) -> str:
         f"{'**YES** (cross-loop block detected)' if plan.requires_maintainer_approval else 'No (all active blocks are single-loop)'}",
     ]
 
-    if plan.in_flight_surfaces or plan.in_flight_subsystems:
+    if plan.in_flight_surfaces or plan.in_flight_subsystems or plan.in_flight_files:
         lines.append(
             f"- **In-Flight Context:** surfaces={list(plan.in_flight_surfaces)}, "
-            f"subsystems={list(plan.in_flight_subsystems)}"
+            f"subsystems={list(plan.in_flight_subsystems)}, "
+            f"files={list(plan.in_flight_files)}"
         )
 
     lines.extend(["", "## Active Wave Blocks", ""])
@@ -847,7 +890,9 @@ def render_markdown(plan: WavePlan) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _load_candidate_input(input_path: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+def _load_candidate_input(
+    input_path: Path,
+) -> tuple[list[dict[str, Any]], list[str], list[str], list[Any]]:
     if not input_path.is_file():
         raise ValidationError(f"Candidate input file not found: {input_path}")
     try:
@@ -856,16 +901,28 @@ def _load_candidate_input(input_path: Path) -> tuple[list[dict[str, Any]], list[
         raise ValidationError(f"Invalid JSON in candidate input {input_path}: {exc}") from exc
 
     if isinstance(payload, list):
-        return payload, [], []
+        return payload, [], [], []
     if isinstance(payload, dict):
         tasks = payload.get("tasks")
         if not isinstance(tasks, list):
             raise ValidationError("Input JSON object must contain a 'tasks' list")
         in_flight_surfaces = payload.get("in_flight_surfaces", [])
         in_flight_subsystems = payload.get("in_flight_subsystems", [])
-        if not isinstance(in_flight_surfaces, list) or not isinstance(in_flight_subsystems, list):
-            raise ValidationError("'in_flight_surfaces' and 'in_flight_subsystems' must be lists")
-        return tasks, [str(s) for s in in_flight_surfaces], [str(s) for s in in_flight_subsystems]
+        in_flight_files = payload.get("in_flight_files", [])
+        if (
+            not isinstance(in_flight_surfaces, list)
+            or not isinstance(in_flight_subsystems, list)
+            or not isinstance(in_flight_files, list)
+        ):
+            raise ValidationError(
+                "'in_flight_surfaces', 'in_flight_subsystems', and 'in_flight_files' must be lists"
+            )
+        return (
+            tasks,
+            [str(s) for s in in_flight_surfaces],
+            [str(s) for s in in_flight_subsystems],
+            list(in_flight_files),
+        )
 
     raise ValidationError("Candidate input JSON must be a list of tasks or an object with 'tasks'")
 
@@ -909,6 +966,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Subsystem ('z80', 'web', or 'ci-governance') with an open in-flight PR (repeatable).",
     )
     parser.add_argument(
+        "--in-flight-file",
+        action="append",
+        default=[],
+        help="Repository-relative file path modified by an open in-flight PR (repeatable).",
+    )
+    parser.add_argument(
         "--max-tasks-per-block",
         type=int,
         default=None,
@@ -945,15 +1008,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("Either --check-manifest or --input must be provided.")
 
     try:
-        raw_tasks, file_in_flight_surfaces, file_in_flight_subsystems = _load_candidate_input(
-            args.input
-        )
+        (
+            raw_tasks,
+            file_in_flight_surfaces,
+            file_in_flight_subsystems,
+            file_in_flight_files,
+        ) = _load_candidate_input(args.input)
         tagged_tasks = validate_and_tag_tasks(raw_tasks, manifest)
         plan = plan_wave(
             tagged_tasks,
             manifest,
             in_flight_surfaces=[*file_in_flight_surfaces, *args.in_flight_surface],
             in_flight_subsystems=[*file_in_flight_subsystems, *args.in_flight_subsystem],
+            in_flight_files=[*file_in_flight_files, *args.in_flight_file],
             max_tasks_per_block=args.max_tasks_per_block,
         )
     except ValidationError as exc:

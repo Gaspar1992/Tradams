@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "version": "1.1.0",
-  "updated_at": "2026-12-31",
+  "version": "1.2.0",
+  "updated_at": "2027-01-02",
   "repository": "Gaspar1992/Tradams",
   "subsystems": [
     "z80",
@@ -51,9 +51,55 @@
         "web/src/utils/virtualGamepad.ts",
         "web/src/utils/virtualGamepadConfig.ts",
         "web/src/utils/virtualGamepadLazy.ts",
+        "web/src/styles/virtualGamepad.css",
         "web/tests/virtual-gamepad.test.mjs"
       ],
       "rationale": "Virtual gamepad touch controller and tests (3 colliding PRs during the 2026-12-31 wave)."
+    },
+    {
+      "id": "web-lazy-overlay-and-guide",
+      "subsystem": "web",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "web/src/utils/lazyStylesheet.ts",
+        "web/src/utils/guideDrawerClient.ts",
+        "web/src/utils/guideDrawerLazy.ts",
+        "web/tests/lazy-assets.test.mjs",
+        "web/tests/guide-drawer.test.mjs"
+      ],
+      "rationale": "Lazy stylesheet loader, guide drawer client/lazy entrypoints, and lazy-asset/guide-drawer tests (repeated churn across PRs #310-#321)."
+    },
+    {
+      "id": "web-i18n-play",
+      "subsystem": "web",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "web/src/utils/i18nPlay.ts",
+        "web/tests/i18n.test.mjs"
+      ],
+      "rationale": "Play page i18n translation utilities and localization test suite (repeated churn across PRs #310-#321)."
+    },
+    {
+      "id": "z80-player-core",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/src/entities/player.s"
+      ],
+      "rationale": "Core Z80 player movement, state, and combat routines (3 edits across PRs #310-#321, including PR #318 regression fix)."
+    },
+    {
+      "id": "z80-entity-integrity-tests",
+      "subsystem": "z80",
+      "phase": "wave",
+      "concurrency_cap": 1,
+      "patterns": [
+        "TradAms/tests/entities/test_vram_and_ai_integrity.py"
+      ],
+      "rationale": "Shared Z80 entity VRAM and AI integrity regression test suite."
     },
     {
       "id": "z80-enemies-core",

@@ -19,7 +19,11 @@ Registered surfaces:
 | Surface ID | Subsystem | Phase | Concurrency Cap | Mapped Paths |
 | :--- | :--- | :--- | :---: | :--- |
 | `web-play-index` | `web` | `wave` | 1 | `web/src/pages/index.astro` |
-| `web-virtual-gamepad` | `web` | `wave` | 1 | `web/src/utils/virtualGamepad.ts`, `web/src/utils/virtualGamepadConfig.ts`, `web/src/utils/virtualGamepadLazy.ts`, `web/tests/virtual-gamepad.test.mjs` |
+| `web-virtual-gamepad` | `web` | `wave` | 1 | `web/src/utils/virtualGamepad.ts`, `web/src/utils/virtualGamepadConfig.ts`, `web/src/utils/virtualGamepadLazy.ts`, `web/src/styles/virtualGamepad.css`, `web/tests/virtual-gamepad.test.mjs` |
+| `web-lazy-overlay-and-guide` | `web` | `wave` | 1 | `web/src/utils/lazyStylesheet.ts`, `web/src/utils/guideDrawerClient.ts`, `web/src/utils/guideDrawerLazy.ts`, `web/tests/lazy-assets.test.mjs`, `web/tests/guide-drawer.test.mjs` |
+| `web-i18n-play` | `web` | `wave` | 1 | `web/src/utils/i18nPlay.ts`, `web/tests/i18n.test.mjs` |
+| `z80-player-core` | `z80` | `wave` | 1 | `TradAms/src/entities/player.s` |
+| `z80-entity-integrity-tests` | `z80` | `wave` | 1 | `TradAms/tests/entities/test_vram_and_ai_integrity.py` |
 | `z80-enemies-core` | `z80` | `wave` | 1 | `TradAms/src/entities/enemies.s`, `TradAms/src/entities/enemy_constants.inc`, `TradAms/src/entities/enemy_ai.s`, `TradAms/src/entities/enemy_combat.s` |
 | `z80-enemy-render` | `z80` | `wave` | 1 | `TradAms/src/entities/enemy_render.s`, `TradAms/src/entities/enemies_sprites.s` |
 | `z80-perf-stress-tests` | `z80` | `wave` | 1 | `TradAms/tests/core/test_performance_stress.py`, `TradAms/tests/benchmark_scenarios.py` |
@@ -41,6 +45,7 @@ Before calling coding task dispatch, every loop dispatcher **must** declare targ
 {
   "in_flight_surfaces": [],
   "in_flight_subsystems": [],
+  "in_flight_files": [],
   "tasks": [
     {
       "id": "perf-01",
@@ -75,7 +80,7 @@ Optional fields:
 ## 4. Grouping, Concurrency, and Post-Wave Rules
 
 1. **Same-Subsystem Grouping**: Candidate tasks that share a hotspot surface (or exact target file) are grouped into a single scoped work block when they belong to the same subsystem (`z80`, `web`, or `ci-governance`), do not conflict in behavior (`conflicts_with`), and keep the block within `max_tasks_per_block` (default `5`).
-2. **Per-Surface Concurrency Cap (`1` per wave)**: At most **one** active coding task (work block) may target any registered hotspot surface per wave. Extra tasks on that surface (due to behavioral conflict, block size cap, subsystem mismatch, or an already open in-flight PR on that surface) are placed in `next_wave_queue` rather than launched in parallel.
+2. **Per-Surface and In-Flight File Concurrency Cap (`1` per wave)**: At most **one** active coding task (work block) may target any registered hotspot surface per wave. Extra tasks on that surface (due to behavioral conflict, block size cap, subsystem mismatch, or an already open in-flight PR on that surface) are placed in `next_wave_queue` rather than launched in parallel. Open PR file paths passed via `--in-flight-file` or `in_flight_files` also defer colliding tasks on unregistered files (`in_flight_file_cap`), resolve any matching registered surface into `in_flight_surfaces`, and activate subsystem gates (such as the post-wave `z80` headroom floor gate).
 3. **Parallelism for Disjoint Surfaces**: Tasks touching disjoint surfaces (for example, `web/src/utils/controlsConfig.ts` and `TradAms/src/bosses/snake.s`) form separate active work blocks and dispatch in parallel.
 4. **Post-Wave Headroom Floor Gating**: Any task touching `TradAms/cfg/build_config.mk` or setting `modifies_headroom_floor: true` (`LOW_RAM_HEADROOM_MIN` or `LOW_RAM_CEILING`) is classified as a **post-wave** task:
    - While any Z80 wave block or in-flight Z80 PR is active, the headroom floor task is held in `post_wave_queue`.
@@ -104,12 +109,13 @@ Generate a machine-readable JSON dispatch plan for automated loop dispatchers:
 python3 scripts/wave_dispatch_planner.py --input wave-candidates.json --format json
 ```
 
-Pass currently open PR surfaces or active Z80 PRs when dispatching incrementally:
+Pass currently open PR surfaces, modified file paths, or active Z80 PRs when dispatching incrementally:
 
 ```bash
 python3 scripts/wave_dispatch_planner.py \
   --input wave-candidates.json \
   --in-flight-surface web-play-index \
+  --in-flight-file TradAms/src/entities/player.s \
   --in-flight-subsystem z80
 ```
 
