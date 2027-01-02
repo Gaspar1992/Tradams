@@ -3653,7 +3653,8 @@ const latest = allReleases[0];
         onMilestone: (stage) => {
           if (bootGeneration !== activeBootGeneration) return;
           if (stage === 'disk') {
-            updateBootProgress(25, 'Cargando disco TradAms.dsk...');
+            activeBootPhaseKey = 'boot.disk';
+            updateBootProgress(25, tr('boot.disk'));
           }
         },
       });
@@ -3917,8 +3918,8 @@ const latest = allReleases[0];
       const next = toggleAudioMute(audioConfig);
       persistAndApplyAudio(next, {
         announceText: next.muted
-          ? 'Audio silenciado.'
-          : `Audio activado al ${getDisplayVolume(next)}%.`,
+          ? tr('emu.mutedAnnounce')
+          : tr('audio.unmutedVolumeAnnounce', { pct: getDisplayVolume(next) }),
       });
       focusEmulatorCanvas();
     });
@@ -3935,7 +3936,11 @@ const latest = allReleases[0];
 
     volumeSlider?.addEventListener('change', () => {
       const pct = getDisplayVolume(audioConfig);
-      announce(audioConfig.muted ? 'Audio silenciado (0%).' : `Volumen ajustado al ${pct}%.`);
+      announce(
+        audioConfig.muted
+          ? tr('audio.mutedZeroAnnounce')
+          : tr('audio.volumeSetAnnounce', { pct }),
+      );
       if (isSliderPointerActive) {
         isSliderPointerActive = false;
         focusEmulatorCanvas();
@@ -3953,7 +3958,7 @@ const latest = allReleases[0];
     async function exitStageFullscreen() {
       try {
         if (typeof document.exitFullscreen !== 'function') {
-          announce('Tu navegador no permite salir de pantalla completa desde este botón.');
+          announce(tr('emu.fullscreenExitUnsupported'));
           focusEmulatorCanvas();
           return;
         }
@@ -3962,7 +3967,7 @@ const latest = allReleases[0];
         focusEmulatorCanvas();
       } catch {
         syncFullscreenState();
-        announce('No se pudo salir del modo de pantalla completa en este navegador.');
+        announce(tr('emu.fullscreenExitError'));
         focusEmulatorCanvas();
       }
     }
