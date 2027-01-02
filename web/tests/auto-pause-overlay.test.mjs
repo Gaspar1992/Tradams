@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
+import { createMockScreenElement, setAttrIfChanged } from './helpers/mockDom.mjs';
+
 const indexSourcePath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 
 describe('auto-pause overlay accessibility and contrast', () => {
@@ -57,26 +59,13 @@ describe('auto-pause overlay accessibility and contrast', () => {
       .join('\n')
       .replace(/:\s*boolean/g, '');
 
-    const factory = new Function(`
+    const factory = new Function(
+      'screenEl',
+      'setAttrIfChanged',
+      `
       let autoPausedByPortal = 'none';
-      const attrs = new Map();
-      const screenEl = {
-        inert: false,
-        getAttribute: (name) => attrs.get(name) ?? null,
-        hasAttribute: (name) => attrs.has(name),
-        setAttribute: (name, value) => attrs.set(name, String(value)),
-        removeAttribute: (name) => attrs.delete(name),
-      };
       const launchOverlayEl = { hidden: true };
       const autoPauseOverlayEl = { hidden: true };
-      function setAttrIfChanged(el, name, value) {
-        if (value === null || value === undefined) {
-          if (el.hasAttribute(name)) el.removeAttribute(name);
-          return;
-        }
-        const next = String(value);
-        if (el.getAttribute(name) !== next) el.setAttribute(name, next);
-      }
       ${jsSnippet}
       return {
         setLaunchOverlayVisible,
@@ -89,9 +78,10 @@ describe('auto-pause overlay accessibility and contrast', () => {
         setAutoPaused: (val) => { autoPausedByPortal = val; },
         getAutoPaused: () => autoPausedByPortal,
       };
-    `);
+    `,
+    );
 
-    const h = factory();
+    const h = factory(createMockScreenElement(), setAttrIfChanged);
 
     // 1. Showing auto-pause overlay marks #cpc-screen inert and aria-hidden
     h.showAutoPauseOverlay();

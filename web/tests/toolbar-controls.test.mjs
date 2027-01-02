@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 
 import { DISPLAY_STORAGE_KEY } from '../src/utils/displayConfig.ts';
 import { t } from '../src/utils/i18n.ts';
+import { createMockScreenElement, setAttrIfChanged } from './helpers/mockDom.mjs';
 
 const indexAstroPath = new URL('../src/pages/index.astro', import.meta.url).pathname;
 const controlsModalPath = new URL('../src/components/ControlsModal.astro', import.meta.url).pathname;
@@ -356,28 +357,15 @@ describe('emulator toolbar and fullscreen controls', () => {
     // Behavioral check: syncScreenInertState marks #cpc-screen inert while restart dialog is open and restores on close
     const syncInertMatch = source.match(/function syncScreenInertState\([\s\S]*?\n    \}/);
     assert.ok(syncInertMatch, 'Expected syncScreenInertState() in index.astro');
-    const factory = new Function(`
-      const attrs = new Map();
-      const screenEl = {
-        inert: false,
-        getAttribute: (name) => attrs.get(name) ?? null,
-        hasAttribute: (name) => attrs.has(name),
-        setAttribute: (name, value) => attrs.set(name, String(value)),
-        removeAttribute: (name) => attrs.delete(name),
-      };
+    const factory = new Function(
+      'screenEl',
+      'setAttrIfChanged',
+      `
       const launchOverlayEl = { hidden: true };
       const autoPauseOverlayEl = { hidden: true };
       let restartOpen = false;
       const restartDialogController = { isOpen: () => restartOpen };
       const restartDialog = { open: false };
-      function setAttrIfChanged(el, name, value) {
-        if (value === null || value === undefined) {
-          if (el.hasAttribute(name)) el.removeAttribute(name);
-          return;
-        }
-        const next = String(value);
-        if (el.getAttribute(name) !== next) el.setAttribute(name, next);
-      }
       ${syncInertMatch[0]}
       return {
         syncScreenInertState,
@@ -385,9 +373,10 @@ describe('emulator toolbar and fullscreen controls', () => {
         setRestartControllerOpen: (v) => { restartOpen = v; },
         setRestartNativeOpen: (v) => { restartDialog.open = v; },
       };
-    `);
+    `,
+    );
 
-    const h = factory();
+    const h = factory(createMockScreenElement(), setAttrIfChanged);
     h.syncScreenInertState();
     assert.equal(h.screenEl.inert, false);
     assert.equal(h.screenEl.getAttribute('aria-hidden'), null);
