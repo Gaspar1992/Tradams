@@ -135,6 +135,29 @@ function createMockElement(tagName, options = {}, onQuery = null) {
         });
       }
     },
+    dispatchKeydown(init = {}) {
+      const event = {
+        key: init.key ?? '',
+        ctrlKey: Boolean(init.ctrlKey),
+        metaKey: Boolean(init.metaKey),
+        altKey: Boolean(init.altKey),
+        shiftKey: Boolean(init.shiftKey),
+        repeat: Boolean(init.repeat),
+        defaultPrevented: false,
+        propagationStopped: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this.propagationStopped = true;
+        },
+      };
+      const fns = listeners.get('keydown') ?? [];
+      for (const fn of fns) {
+        fn(event);
+      }
+      return event;
+    },
     focus() {
       focused = true;
     },
@@ -336,6 +359,7 @@ function createHarness() {
     let lastFullscreenState = false;
     let pendingCanvasFocus = false;
     let syncingInternalMute = false;
+    let isProgrammaticPauseToggle = false;
     let activeSession = null;
     let displayPreferenceAppliedForSession = false;
     let isSyncingCrt = false;
@@ -343,6 +367,10 @@ function createHarness() {
     const exitFullscreenBtn = null;
     function saveDisplayConfig() {}
     function syncCrtUi() {}
+    function clearAutoPauseState() {}
+    function resumeEmulatorAudio() {}
+    function cancelTierRestore() {}
+    function syncTierProgressionUi() {}
     function applyDisplayPreferenceToEmulator() { return false; }
     const __esStrings = {
       'emu.ctrlPause': 'Pausar emulador',
@@ -730,5 +758,89 @@ describe('emulator accessibility MutationObserver optimization', () => {
       /window\.addEventListener\('pagehide',\s*(?:teardownEmulator|\(\)\s*=>\s*\{\s*teardownEmulator\(\);)/,
       'Expected pagehide listener to invoke teardownEmulator',
     );
+  });
+
+  it('activates all five RVMPlayer toolbar controls once on Enter and Space while calling preventDefault and stopPropagation', () => {
+    const h = createHarness();
+    const { pause, mute, crt, about, fullscreen } = h.mountMockPlayer();
+    h.patchEmulatorA11y(h.screenEl);
+
+    const controls = [
+      ['pause', pause.link],
+      ['mute', mute.link],
+      ['crt', crt.link],
+      ['about', about.link],
+      ['fullscreen', fullscreen.link],
+    ];
+
+    for (const [name, link] of controls) {
+      let clicks = 0;
+      link.addEventListener('click', () => {
+        clicks += 1;
+      });
+
+      const enterEvent = link.dispatchKeydown({ key: 'Enter' });
+      assert.equal(clicks, 1, `Expected Enter to activate "${name}" control once`);
+      assert.equal(enterEvent.defaultPrevented, true, `Expected Enter to call preventDefault() on "${name}"`);
+      assert.equal(enterEvent.propagationStopped, true, `Expected Enter to call stopPropagation() on "${name}"`);
+
+      const spaceEvent = link.dispatchKeydown({ key: ' ' });
+      assert.equal(clicks, 2, `Expected Space to activate "${name}" control once`);
+      assert.equal(spaceEvent.defaultPrevented, true, `Expected Space to call preventDefault() on "${name}"`);
+      assert.equal(spaceEvent.propagationStopped, true, `Expected Space to call stopPropagation() on "${name}"`);
+    }
+  });
+
+  it('ignores repeated, modified, and non-activation keydown events on RVMPlayer toolbar controls', () => {
+    const h = createHarness();
+    const { pause, mute, crt, about, fullscreen } = h.mountMockPlayer();
+    h.patchEmulatorA11y(h.screenEl);
+
+    const controls = [
+      ['pause', pause.link],
+      ['mute', mute.link],
+      ['crt', crt.link],
+      ['about', about.link],
+      ['fullscreen', fullscreen.link],
+    ];
+
+    const ignoredEvents = [
+      { key: 'Enter', repeat: true },
+      { key: ' ', repeat: true },
+      { key: 'Enter', ctrlKey: true },
+      { key: 'Enter', metaKey: true },
+      { key: 'Enter', altKey: true },
+      { key: ' ', ctrlKey: true },
+      { key: ' ', metaKey: true },
+      { key: ' ', altKey: true },
+      { key: 'Tab' },
+      { key: 'w' },
+    ];
+
+    for (const [name, link] of controls) {
+      let clicks = 0;
+      link.addEventListener('click', () => {
+        clicks += 1;
+      });
+
+      for (const init of ignoredEvents) {
+        const ev = link.dispatchKeydown(init);
+        assert.equal(
+          clicks,
+          0,
+          `Expected ${JSON.stringify(init)} not to activate "${name}" control`,
+        );
+        assert.equal(
+          ev.defaultPrevented,
+          false,
+          `Expected ${JSON.stringify(init)} not to preventDefault() on "${name}"`,
+        );
+        assert.equal(
+          ev.propagationStopped,
+          false,
+          `Expected ${JSON.stringify(init)} not to stopPropagation() on "${name}"`,
+        );
+      }
+    }
   });
 });
