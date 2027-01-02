@@ -4106,56 +4106,60 @@ const latest = allReleases[0];
     const virtualGamepadEl = document.getElementById('virtual-gamepad');
     const touchToggleBtn = document.getElementById('btn-touch-controls');
     const touchPreferenceStorage = getSessionStorage();
+    type VirtualGamepadLazyModule = typeof import('../utils/virtualGamepadLazy');
     let virtualGamepadController: VirtualGamepadController | null = null;
-    let virtualGamepadMountPromise: Promise<VirtualGamepadController | null> | null = null;
+    let virtualGamepadAssetsPromise: Promise<VirtualGamepadLazyModule> | null = null;
 
-    function ensureVirtualGamepadMounted(
-      options: { isCancelled?: () => boolean } = {},
-    ): Promise<VirtualGamepadController | null> {
-      if (!virtualGamepadEl) {
-        return Promise.resolve(null);
-      }
-      if (virtualGamepadController) {
-        return Promise.resolve(virtualGamepadController);
-      }
-      if (!virtualGamepadMountPromise) {
-        virtualGamepadMountPromise = import('../utils/virtualGamepadLazy')
-          .then(async ({ ensureVirtualGamepadStylesheet, createVirtualGamepadController }) => {
-            await ensureVirtualGamepadStylesheet(virtualGamepadEl.ownerDocument);
-            if (options.isCancelled?.()) {
-              virtualGamepadMountPromise = null;
-              return null;
-            }
-            return createVirtualGamepadController({
-              panel: virtualGamepadEl,
-              toggleButton: touchToggleBtn,
-              storage: touchPreferenceStorage,
-              getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
-              onPressStart: (source) => {
-                if (source === 'pointer') {
-                  focusEmulatorCanvas({ click: false });
-                }
-                markSessionActive();
-              },
-              onSyntheticEvent: (event) => {
-                syntheticEvents.add(event);
-              },
-              announce,
-              getAnnouncement: (visible) => tr(visible ? 'vpad.shownAnnounce' : 'vpad.hiddenAnnounce'),
-            });
-          })
-          .then((controller) => {
-            if (controller) {
-              virtualGamepadController = controller;
-            }
-            return controller;
+    function loadVirtualGamepadAssets(doc: Document): Promise<VirtualGamepadLazyModule> {
+      if (!virtualGamepadAssetsPromise) {
+        virtualGamepadAssetsPromise = import('../utils/virtualGamepadLazy')
+          .then(async (mod) => {
+            await mod.ensureVirtualGamepadStylesheet(doc);
+            return mod;
           })
           .catch((err) => {
-            virtualGamepadMountPromise = null;
+            virtualGamepadAssetsPromise = null;
             throw err;
           });
       }
-      return virtualGamepadMountPromise;
+      return virtualGamepadAssetsPromise;
+    }
+
+    async function ensureVirtualGamepadMounted(
+      options: { isCancelled?: () => boolean } = {},
+    ): Promise<VirtualGamepadController | null> {
+      if (!virtualGamepadEl) {
+        return null;
+      }
+      if (virtualGamepadController) {
+        return virtualGamepadController;
+      }
+      const { createVirtualGamepadController } = await loadVirtualGamepadAssets(
+        virtualGamepadEl.ownerDocument,
+      );
+      if (options.isCancelled?.()) {
+        return null;
+      }
+      if (!virtualGamepadController) {
+        virtualGamepadController = createVirtualGamepadController({
+          panel: virtualGamepadEl,
+          toggleButton: touchToggleBtn,
+          storage: touchPreferenceStorage,
+          getEventTarget: () => screenEl?.querySelector('canvas') ?? document,
+          onPressStart: (source) => {
+            if (source === 'pointer') {
+              focusEmulatorCanvas({ click: false });
+            }
+            markSessionActive();
+          },
+          onSyntheticEvent: (event) => {
+            syntheticEvents.add(event);
+          },
+          announce,
+          getAnnouncement: (visible) => tr(visible ? 'vpad.shownAnnounce' : 'vpad.hiddenAnnounce'),
+        });
+      }
+      return virtualGamepadController;
     }
 
     const virtualGamepadOverlayLoader = createLazyOverlayLoader<VirtualGamepadController | null, HTMLElement>({
