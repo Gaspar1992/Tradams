@@ -27,12 +27,7 @@ def test_zero_ghost_trails_all_moving_archetypes(
     vm.call("reset_enemies_room_asm")
     vm.clear_playfield_vram()
 
-    spr = vm.addr(spr_sym)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr >> 8) & 0xFF, spr & 0xFF, etype, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=w, y=96, h=h, lx=36, ly=96)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.spawn_enemy(0, etype, x=36, y=96, w=w, h=h, sprite=spr_sym, skills=[1, 2, 10, 10, 1, 0, 0, 0])
     vm.write_entity(vm.addr("player_position"), x=60, w=4, y=130, h=16, lx=60, ly=130)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
@@ -58,20 +53,24 @@ def test_moving_enemy_crossing_stationary_hopper_repaints_both(vm: TradAmsVM) ->
     vm.clear_playfield_vram()
 
     # Slot 0: stationary Hopper at (40, 100)
-    hspr = vm.addr("Tradams_Hopper_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (hspr >> 8) & 0xFF, hspr & 0xFF, 10, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=3, y=100, h=12, lx=40, ly=100)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.spawn_enemy(
+        0, 10, x=40, y=100, w=3, h=12, sprite="Tradams_Hopper_0", skills=[1, 2, 8, 8, 1, 0, 0, 0]
+    )
 
     # Slot 1: Charger moving from (36, 100) -> (40, 100) overlapping Hopper
-    cspr = vm.addr("Tradams_Charger_1")
-    vm.write_bytes(vm.addr("all_defined_enemies") + 5, [1, (cspr >> 8) & 0xFF, cspr & 0xFF, 8, 2])
-    vm.call("get_enemy_position", bc=1)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=12, lx=36, ly=100)
-    vm.call("get_enemy_skills", bc=1)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.spawn_enemy(
+        1,
+        8,
+        x=40,
+        y=100,
+        w=4,
+        h=12,
+        sprite="Tradams_Charger_1",
+        state=2,
+        lx=36,
+        ly=100,
+        skills=[1, 2, 10, 10, 1, 0, 0, 0],
+    )
 
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
@@ -93,10 +92,7 @@ def test_player_crossing_stationary_enemy_marks_enemy_dirty(vm: TradAmsVM) -> No
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
 
-    hspr = vm.addr("Tradams_Hopper_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (hspr >> 8) & 0xFF, hspr & 0xFF, 10, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=3, y=100, h=12, lx=40, ly=100)
+    vm.spawn_enemy(0, 10, x=40, y=100, w=3, h=12, sprite="Tradams_Hopper_0")
     # Player moves away from (38, 100) where it overlapped Hopper at (40, 100)
     vm.write_entity(vm.addr("player_position"), x=42, w=4, y=100, h=16, lx=38, ly=100)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
@@ -125,11 +121,7 @@ def test_stationary_overlap_breaks_mutual_redraw_loop_and_fast_draw_repaints_pla
     vm.call("reset_enemies_room_asm")
     vm.clear_playfield_vram()
 
-    hspr = vm.addr("Tradams_Hopper_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (hspr >> 8) & 0xFF, hspr & 0xFF, 10, 0])
-    vm.call("get_enemy_position", bc=0)
-    epos = vm.cpu.hl
-    vm.write_entity(epos, x=40, w=3, y=100, h=12, lx=40, ly=100)
+    epos = vm.spawn_enemy(0, 10, x=40, y=100, w=3, h=12, sprite="Tradams_Hopper_0")
     vm.write_entity(vm.addr("player_position"), x=38, w=4, y=100, h=16, lx=38, ly=100)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
     vm.write_u8(vm.addr("player_dirty_after"), 0)
@@ -183,11 +175,7 @@ def test_mole_telegraph_is_visible_and_deals_zero_contact_damage(vm: TradAmsVM) 
 
     spr0 = vm.addr("Tradams_Mole_0")
     spr1 = vm.addr("Tradams_Mole_1")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 11, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=20, w=3, y=80, h=12, lx=20, ly=80)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.spawn_enemy(0, 11, x=20, y=80, w=3, h=12, sprite=spr0, skills=[1, 2, 6, 6, 1, 0, 0, 0])
     vm.write_entity(vm.addr("player_position"), x=54, w=4, y=110, h=16, lx=54, ly=110)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
     hp_before = vm.read_u8(vm.addr("player_skills") + 2)
@@ -236,11 +224,7 @@ def test_hopper_full_lifecycle_vram_clean(vm: TradAmsVM) -> None:
 
     spr0 = vm.addr("Tradams_Hopper_0")
     spr1 = vm.addr("Tradams_Hopper_1")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 10, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=16, w=3, y=90, h=12, lx=16, ly=90)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.spawn_enemy(0, 10, x=16, y=90, w=3, h=12, sprite=spr0, skills=[1, 2, 8, 8, 1, 0, 0, 0])
     vm.write_entity(vm.addr("player_position"), x=60, w=4, y=90, h=16, lx=60, ly=90)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
@@ -327,10 +311,7 @@ def test_floor_redraw_preserves_stationary_enemy_over_decor(vm: TradAmsVM) -> No
     vm.clear_playfield_vram()
 
     # Place stationary Turret over EMBLEM_CPU_SOCKET (37..43, 100..112)
-    tspr = vm.addr("Tradams_Turret_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (tspr >> 8) & 0xFF, tspr & 0xFF, 2, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=38, w=3, y=100, h=12, lx=38, ly=100)
+    vm.spawn_enemy(0, 2, x=38, y=100, w=3, h=12, sprite="Tradams_Turret_0")
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("rebuild_active_enemies_asm")
@@ -355,11 +336,7 @@ def test_mole_emerged_animates_and_surface_does_not_erase_player(vm: TradAmsVM) 
     spr0 = vm.addr("Tradams_Mole_0")
     spr1 = vm.addr("Tradams_Mole_1")
     spr2 = vm.addr("Tradams_Mole_2")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 11, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=20, w=3, y=80, h=12, lx=20, ly=80)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.spawn_enemy(0, 11, x=20, y=80, w=3, h=12, sprite=spr0, skills=[1, 2, 6, 6, 1, 0, 0, 0])
     vm.write_entity(vm.addr("player_position"), x=50, w=4, y=110, h=16, lx=50, ly=110)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)
     vm.call("draw_player_asm")
@@ -423,12 +400,9 @@ def test_mole_telegraph_pulses_before_emerging_and_sprite_distinct_from_turret(v
     spr0 = vm.addr("Tradams_Mole_0")
     spr1 = vm.addr("Tradams_Mole_1")
     spr2 = vm.addr("Tradams_Mole_2")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (spr1 >> 8) & 0xFF, spr1 & 0xFF, 11, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=30, w=3, y=90, h=12, lx=30, ly=90)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
-    vm.call("rebuild_active_enemies_asm")
+    vm.spawn_enemy(
+        0, 11, x=30, y=90, w=3, h=12, sprite=spr1, skills=[1, 2, 6, 6, 1, 0, 0, 0], rebuild=True
+    )
     vm.write_u8(vm.addr("enemy_phase"), 2)
     vm.write_u8(vm.addr("enemy_hit_flash") + 24, 18)
 
@@ -458,14 +432,8 @@ def test_bloque_c_enemy_overlapping_other_enemy_draws_masked(vm: TradAmsVM) -> N
 
     # Slot 0: Turret at (40, 100); Slot 1: Charger at (40, 101) overlapping Turret
     # Charger_0 row 0 has transparent 0x00 in bytes 1..2; Turret_0 row 1 has 0xFF at (41, 101)
-    tspr = vm.addr("Tradams_Turret_0")
-    cspr = vm.addr("Tradams_Charger_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (tspr >> 8) & 0xFF, tspr & 0xFF, 2, 0])
-    vm.write_bytes(vm.addr("all_defined_enemies") + 5, [1, (cspr >> 8) & 0xFF, cspr & 0xFF, 8, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=3, y=100, h=12, lx=40, ly=100)
-    vm.call("get_enemy_position", bc=1)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=101, h=12, lx=40, ly=101)
+    vm.spawn_enemy(0, 2, x=40, y=100, w=3, h=12, sprite="Tradams_Turret_0")
+    vm.spawn_enemy(1, 8, x=40, y=101, w=4, h=12, sprite="Tradams_Charger_0")
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("draw_all_enemies_asm")
@@ -480,12 +448,9 @@ def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) 
     vm.call("reset_enemies_room_asm")
 
     # Hopper in leap phase (1) hits obstacle -> immediately exits leap phase
-    hspr = vm.addr("Tradams_Hopper_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (hspr >> 8) & 0xFF, hspr & 0xFF, 10, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=20, w=3, y=80, h=12, lx=20, ly=80)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.spawn_enemy(
+        0, 10, x=20, y=80, w=3, h=12, sprite="Tradams_Hopper_0", skills=[1, 2, 8, 8, 1, 0, 0, 0]
+    )
     vm.write_entity(vm.addr("player_position"), x=50, w=4, y=80, h=16, lx=50, ly=80)
     vm.write_u8(vm.addr("room_obstacles_count"), 1)
     vm.write_entity(vm.addr("room_obstacles"), x=23, w=4, y=78, h=16)
@@ -500,12 +465,9 @@ def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) 
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
     vm.call("reset_enemy_hazards_asm")
-    sspr = vm.addr("Tradams_Sentinel_0")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, (sspr >> 8) & 0xFF, sspr & 0xFF, 9, 3])  # RIGHT
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=20, w=4, y=80, h=12, lx=20, ly=80)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.spawn_enemy(
+        0, 9, x=20, y=80, w=4, h=12, sprite="Tradams_Sentinel_0", state=3, skills=[1, 2, 8, 8, 1, 0, 0, 0]
+    )  # RIGHT
     vm.write_u8(vm.addr("enemy_hit_flash") + 24, 50)
     miner = 0x9000
     vm.write_entity(miner, x=24, w=4, y=80, h=16)
@@ -521,14 +483,12 @@ def test_hopper_ends_leap_on_obstacle_and_sentinel_avoids_spikes(vm: TradAmsVM) 
 def test_overlap_helpers_preserve_registers_stack_and_memory_canaries(vm: TradAmsVM) -> None:
     """Verify fast overlap helpers preserve all callee-saved registers, SP, and neighboring memory."""
     vm.call("reset_enemies_room_asm")
-    spr0 = vm.addr("Tradams_Robot_0")
     pos_base = vm.addr("all_enemy_position")
     def_base = vm.addr("all_defined_enemies")
 
     # Populate all 8 enemy slots
     for slot in range(8):
-        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
-        vm.write_entity(pos_base + slot * 6, x=12 + slot * 6, w=4, y=80, h=16, lx=12 + slot * 6, ly=80)
+        vm.spawn_enemy(slot, 1, x=12 + slot * 6, y=80, w=4, h=16, sprite="Tradams_Robot_0")
 
     # Plant memory canaries right before and after enemy tables/scratch
     canary_pre = pos_base - 4
@@ -583,14 +543,12 @@ def test_overlap_helpers_preserve_registers_stack_and_memory_canaries(vm: TradAm
 def test_overlap_helpers_all_8_slots_and_exact_boundaries(vm: TradAmsVM) -> None:
     """Verify exact half-open AABB boundaries, inactive skip, self-exclusion, and multi-slot masks."""
     vm.call("reset_enemies_room_asm")
-    spr0 = vm.addr("Tradams_Robot_0")
     pos_base = vm.addr("all_enemy_position")
     def_base = vm.addr("all_defined_enemies")
 
     # Place all 8 slots separated horizontally (every 8 bytes: 8, 16, ..., 64)
     for slot in range(8):
-        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
-        vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
+        vm.spawn_enemy(slot, 1, x=8 + slot * 8, y=80, w=4, h=16, sprite="Tradams_Robot_0")
 
     # Exact adjacency on X (slot 0 at x=8..12, probe at lx=12..16) -> NO overlap
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0)
@@ -645,16 +603,14 @@ def test_8_enemies_crossing_and_pileup_zero_vram_corruption(vm: TradAmsVM) -> No
     player_expected = vm.read_box_vram(36, 96, 4, 16)
     mask_lut = vm.read_bytes(0x9700, 256)
 
-    spr0 = vm.addr("Tradams_Robot_0")
     def_base = vm.addr("all_defined_enemies")
     pos_base = vm.addr("all_enemy_position")
     for slot in range(8):
-        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
         x0 = 16 + (slot % 4) * 12
         y0 = 84 if slot < 4 else 108
-        vm.write_entity(pos_base + slot * 6, x=x0, w=4, y=y0, h=16, lx=x0, ly=y0)
-        vm.call("get_enemy_skills", bc=slot)
-        vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+        vm.spawn_enemy(
+            slot, 1, x=x0, y=y0, w=4, h=16, sprite="Tradams_Robot_0", skills=[1, 2, 10, 10, 1, 0, 0, 0]
+        )
     vm.call("rebuild_active_enemies_asm")
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
     vm.write_u8(vm.addr("dirty_groups"), 0xFF)
@@ -703,12 +659,9 @@ def test_8_enemies_crossing_and_pileup_zero_vram_corruption(vm: TradAmsVM) -> No
 def test_overlap_helpers_tstate_budget(vm: TradAmsVM) -> None:
     """Verify optimized overlap helpers stay under 1,800 T-states with 8 active enemies."""
     vm.call("reset_enemies_room_asm")
-    spr0 = vm.addr("Tradams_Robot_0")
     pos_base = vm.addr("all_enemy_position")
-    def_base = vm.addr("all_defined_enemies")
     for slot in range(8):
-        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
-        vm.write_entity(pos_base + slot * 6, x=8 + slot * 8, w=4, y=80, h=16, lx=8 + slot * 8, ly=80)
+        vm.spawn_enemy(slot, 1, x=8 + slot * 8, y=80, w=4, h=16, sprite="Tradams_Robot_0")
 
     vm.set_overlap_aabb(64, 4, 80, 16)
     t_med = vm.call("mark_enemies_dirty_if_overlap_aabb_asm")
@@ -727,16 +680,10 @@ def test_fast_draw_clears_only_moved_slot_dirty_bit_and_preserves_others(vm: Tra
     # Keep player far from both enemies and floor decor
     vm.write_entity(vm.addr("player_position"), x=60, w=4, y=156, h=16, lx=60, ly=156)
 
-    spr = vm.addr("Tradams_Robot_0")
-    def_base = vm.addr("all_defined_enemies")
     # Slot 0: stationary enemy at (12, 60)
-    vm.write_bytes(def_base + 0, [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=12, w=4, y=60, h=16, lx=12, ly=60)
+    vm.spawn_enemy(0, 1, x=12, y=60, w=4, h=16, sprite="Tradams_Robot_0")
     # Slot 1: non-overlapping moved enemy (54, 60) -> (56, 60) taking _cme_fast_draw
-    vm.write_bytes(def_base + 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
-    vm.call("get_enemy_position", bc=1)
-    vm.write_entity(vm.cpu.hl, x=56, w=4, y=60, h=16, lx=54, ly=60)
+    vm.spawn_enemy(1, 1, x=56, y=60, w=4, h=16, sprite="Tradams_Robot_0", lx=54, ly=60)
 
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x03)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
@@ -1006,13 +953,8 @@ def test_enemy_masked_draw_mask_caches_pass3_overlap_and_preserves_stationary_fa
     zero_idx = spr_bytes.index(0x00)
     zero_dx, zero_dy = zero_idx % 4, zero_idx // 4
 
-    def_base = vm.addr("all_defined_enemies")
     # Slot 0: enemy moving onto center floor emblem (37, 100) -> deferred with masked bit 0 cached
-    vm.write_bytes(def_base + 0, [1, (spr >> 8) & 0xFF, spr & 0xFF, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    pos0 = vm.cpu.hl
-    vm.write_entity(pos0, x=38, w=4, y=100, h=16, lx=36, ly=100)
-    vm.call("rebuild_active_enemies_asm")
+    pos0 = vm.spawn_enemy(0, 1, x=38, y=100, w=4, h=16, sprite=spr, lx=36, ly=100, rebuild=True)
 
     # Sentinel 0xFF under a transparent sprite byte (written after clean, like floor-art healing)
     sentinel_addr = vm.cpc_vram_addr(38 + zero_dx, 100 + zero_dy)
@@ -1128,12 +1070,8 @@ def test_floor_art_fast_helpers_and_width6_blitter_vram_integrity(vm: TradAmsVM)
 def _setup_floor_mask_test_enemies(vm: TradAmsVM, slots: list[tuple[int, int, int, int]]) -> None:
     """Spawn active enemies at given (x, w, y, h) tuples in slots 0..len(slots)-1."""
     vm.call("reset_enemies_room_asm")
-    tspr = vm.addr("Tradams_Turret_0")
-    base_def = vm.addr("all_defined_enemies")
     for idx, (x, w, y, h) in enumerate(slots):
-        vm.write_bytes(base_def + idx * 5, [1, (tspr >> 8) & 0xFF, tspr & 0xFF, 2, 0])
-        vm.call("get_enemy_position", bc=idx)
-        vm.write_entity(vm.cpu.hl, x=x, w=w, y=y, h=h, lx=x, ly=y)
+        vm.spawn_enemy(idx, 2, x=x, y=y, w=w, h=h, sprite="Tradams_Turret_0")
     vm.call("rebuild_active_enemies_asm")
 
 
@@ -1296,17 +1234,10 @@ def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM)
     ):
         vm.call("reset_enemies_room_asm")
         vm.clear_playfield_vram()
-        vm.write_bytes(
-            vm.addr("all_defined_enemies"),
-            [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0],
-        )
-        vm.call("get_enemy_position", bc=0)
-        epos = vm.cpu.hl
         lx, ly = 20, 64
-        vm.write_entity(epos, x=lx, w=4, y=ly, h=16, lx=lx, ly=ly)
+        epos = vm.spawn_enemy(0, 1, x=lx, y=ly, w=4, h=16, sprite=robot_spr, rebuild=True)
         vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
         vm.write_u8(vm.addr("dirty_groups"), 0x04)
-        vm.call("rebuild_active_enemies_asm")
         vm.call("draw_all_enemies_asm")
 
         nx, ny = lx + dx, ly + dy
@@ -1320,16 +1251,9 @@ def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM)
     robot_spr1 = vm.addr("Tradams_Robot_1")
     vm.call("reset_enemies_room_asm")
     vm.clear_playfield_vram()
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0],
-    )
-    vm.call("get_enemy_position", bc=0)
-    epos = vm.cpu.hl
-    vm.write_entity(epos, x=20, w=4, y=64, h=16, lx=20, ly=64)
+    epos = vm.spawn_enemy(0, 1, x=20, y=64, w=4, h=16, sprite=robot_spr, rebuild=True)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
-    vm.call("rebuild_active_enemies_asm")
     vm.call("draw_all_enemies_asm")
     vm.write_bytes(
         vm.addr("all_defined_enemies"),
@@ -1363,16 +1287,9 @@ def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM)
     hopper_spr = vm.addr("Tradams_Hopper_0")
     vm.call("reset_enemies_room_asm")
     vm.clear_playfield_vram()
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, (hopper_spr >> 8) & 0xFF, hopper_spr & 0xFF, 10, 0],
-    )
-    vm.call("get_enemy_position", bc=0)
-    epos = vm.cpu.hl
-    vm.write_entity(epos, x=20, w=3, y=64, h=12, lx=20, ly=64)
+    epos = vm.spawn_enemy(0, 10, x=20, y=64, w=3, h=12, sprite=hopper_spr, rebuild=True)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
-    vm.call("rebuild_active_enemies_asm")
     vm.call("draw_all_enemies_asm")
     vm.write_entity(epos, x=21, w=3, y=66, h=12, lx=20, ly=64)
     vm.call("clean_moved_enemies_asm")
@@ -1427,16 +1344,9 @@ def test_clean_moved_enemies_draw_then_strip_erase_vram_integrity(vm: TradAmsVM)
     # 7. Hit-flash move (flash-off, bit 1 set): full old box erased once without deferring dirty
     vm.call("reset_enemies_room_asm")
     vm.clear_playfield_vram()
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0],
-    )
-    vm.call("get_enemy_position", bc=0)
-    epos = vm.cpu.hl
-    vm.write_entity(epos, x=20, w=4, y=64, h=16, lx=20, ly=64)
+    epos = vm.spawn_enemy(0, 1, x=20, y=64, w=4, h=16, sprite=robot_spr, rebuild=True)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
-    vm.call("rebuild_active_enemies_asm")
     vm.call("draw_all_enemies_asm")
     vm.write_u8(vm.addr("enemy_hit_flash"), 3)
     vm.write_entity(epos, x=21, w=4, y=64, h=16, lx=20, ly=64)

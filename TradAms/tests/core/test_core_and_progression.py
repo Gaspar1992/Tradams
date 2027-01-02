@@ -837,13 +837,7 @@ def test_pause_restore_repaints_active_player_and_enemy_mines(vm: TradAmsVM) -> 
     solid_enemy_spr = 0xB920
     vm.write_bytes(solid_enemy_spr, b"\xFF" * (4 * 16))
     vm.call("set_enemy_skills", bc=0)
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, (solid_enemy_spr >> 8) & 0xFF, solid_enemy_spr & 0xFF, 1, 0],
-    )
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=30, w=4, y=104, h=16, lx=30, ly=104)  # overlaps mine at (31, 114)
-    vm.call("rebuild_active_enemies_asm")
+    vm.spawn_enemy(0, 1, x=30, y=104, w=4, h=16, sprite=solid_enemy_spr, rebuild=True)  # overlaps mine at (31, 114)
     vm.call("draw_pause_screen")
     vm.call("pause_restore_room_asm")
     mine_sprite = vm.read_bytes(vm.addr("TradamsMina_0"), 16)
@@ -1656,12 +1650,8 @@ def test_last_damage_source_tracks_contact_burrower_bullet_mine_and_spikes(vm: T
         vm.call("initialize_player_asm")
         assert vm.read_u8(vm.addr("last_damage_source")) == 0
         vm.call("reset_enemies_room_asm")
-        vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, enemy_type, 0])
         vm.write_u8(vm.addr("enemy_phase"), 0)
-        vm.call("get_enemy_position", bc=0)
-        vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
-        vm.call("get_enemy_skills", bc=0)
-        vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+        vm.spawn_enemy(0, enemy_type, x=40, y=92, w=4, h=16, skills=[1, 2, 8, 8, 1, 0, 0, 0])
         vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
         vm.write_u8(vm.addr("player_damage_cooldown"), 0)
         vm.call("player_enemies_collision_asm")

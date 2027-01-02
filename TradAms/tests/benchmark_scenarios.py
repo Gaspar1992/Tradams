@@ -24,31 +24,26 @@ def spawn_n_active_enemies(vm: TradAmsVM, count: int) -> None:
     """Populate 1..8 active common enemies (Bomber/Robot/Turret) across safe slots."""
     base_def = vm.addr("all_defined_enemies")
     sprites = (
-        vm.addr("ENEMY_BOMBER_SPRITE"),
-        vm.addr("ENEMY_ROBOT_SPRITE"),
-        vm.addr("ENEMY_TURRET_SPRITE"),
+        "ENEMY_BOMBER_SPRITE",
+        "ENEMY_ROBOT_SPRITE",
+        "ENEMY_TURRET_SPRITE",
     )
     for slot in range(8):
-        addr = base_def + slot * 5
         if slot >= count:
-            vm.write_u8(addr, 0)
+            vm.write_u8(base_def + slot * 5, 0)
             continue
         etype = slot % 3
-        spr = sprites[etype]
-        vm.write_u8(addr + 0, 1)
-        vm.write_u8(addr + 1, (spr >> 8) & 0xFF)
-        vm.write_u8(addr + 2, spr & 0xFF)
-        vm.write_u8(addr + 3, etype)
-        vm.write_u8(addr + 4, 0)
-
         x, y = SPAWN_SLOTS[slot]
-        vm.call("get_enemy_position", c=slot)
-        p = vm.cpu.hl
-        vm.write_bytes(p, [x, 4, x, y, 16, y])
-
-        vm.call("get_enemy_skills", c=slot)
-        s = vm.cpu.hl
-        vm.write_bytes(s, [1, 2, 12, 12, 1, 20, 2, 12])
+        vm.spawn_enemy(
+            slot,
+            etype,
+            x=x,
+            y=y,
+            w=4,
+            h=16,
+            sprite=sprites[etype],
+            skills=[1, 2, 12, 12, 1, 20, 2, 12],
+        )
 
     vm.write_u8(vm.addr("room_combat_locked"), 1)
     vm.write_u8(vm.addr("frame_redraw_dirty"), 1)

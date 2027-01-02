@@ -195,6 +195,37 @@ class TradAmsVM:
         ly = y if ly is None else ly
         self.write_bytes(addr, [x & 0xFF, w & 0xFF, lx & 0xFF, y & 0xFF, h & 0xFF, ly & 0xFF])
 
+    def spawn_enemy(
+        self,
+        slot: int,
+        enemy_type: int,
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        sprite: str | int = 0,
+        state: int = 0,
+        lx: int | None = None,
+        ly: int | None = None,
+        skills: bytes | list[int] | tuple[int, ...] | None = None,
+        rebuild: bool = False,
+    ) -> int:
+        """Spawn an enemy in slot 0..7, writing definition, position, and optional skills; return position addr."""
+        spr_addr = self.addr(sprite) if isinstance(sprite, str) else sprite
+        self.write_bytes(
+            self.addr("all_defined_enemies") + slot * 5,
+            [1, (spr_addr >> 8) & 0xFF, spr_addr & 0xFF, enemy_type & 0xFF, state & 0xFF],
+        )
+        self.call("get_enemy_position", bc=slot)
+        pos_addr = self.cpu.hl
+        self.write_entity(pos_addr, x=x, w=w, y=y, h=h, lx=lx, ly=ly)
+        if skills is not None:
+            self.call("get_enemy_skills", bc=slot)
+            self.write_bytes(self.cpu.hl, bytes(skills))
+        if rebuild:
+            self.call("rebuild_active_enemies_asm")
+        return pos_addr
+
     def set_overlap_aabb(self, lx: int, w: int, ly: int, h: int) -> None:
         """Populate shared AABB scratch bytes _ovl_ent_lx2.._ovl_ent_ly2 for *_aabb_asm routines."""
         self.write_bytes(

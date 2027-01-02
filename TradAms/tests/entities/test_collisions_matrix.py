@@ -115,9 +115,7 @@ def test_player_solid_vs_nonsolid_enemy_collisions(
     """Verify check_solid_enemy_collision_asm distinguishes solid (Miner/Turret) from non-solid enemies."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, enemy_type, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
+    vm.spawn_enemy(0, enemy_type, x=40, y=92, w=4, h=16)
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
 
     vm.call("check_solid_enemy_collision_asm", iy=vm.addr("player_position"))
@@ -131,11 +129,7 @@ def test_player_contact_damage_respects_cooldown_and_burrower_intangibility(vm: 
     """Verify player contact damage honors invulnerability cooldown and Burrower hidden phases."""
     vm.call("initialize_player_asm")
     vm.call("reset_enemies_room_asm")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])  # Robot
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    vm.spawn_enemy(0, 1, x=40, y=92, w=4, h=16, skills=[1, 2, 8, 8, 1, 0, 0, 0])  # Robot
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
 
     # Cooldown == 0 -> deals damage & sets cooldown 150
@@ -237,10 +231,8 @@ def test_piercing_bullet_hits_two_enemies_in_line(vm: TradAmsVM) -> None:
     vm.call("player_add_shot_flag_asm", a=0x01)  # SHOT_PIERCE
 
     # Two robots at (40, 80) and (50, 80)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0, 1, 0, 0, 1, 0])
     for slot, rx in ((0, 40), (1, 50)):
-        vm.call("get_enemy_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=rx, w=4, y=80, h=16)
+        vm.spawn_enemy(slot, 1, x=rx, y=80, w=4, h=16)
         vm.call("get_enemy_skills", bc=slot)
         vm.write_u8(vm.cpu.hl + 2, 15)
     vm.call("rebuild_active_enemies_asm")
@@ -303,20 +295,12 @@ def test_robot_reverts_and_stuns_on_other_enemy_or_obstacle(vm: TradAmsVM) -> No
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_enemies_room_asm")
 
-    spr0 = vm.addr("Tradams_Robot_0")
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 3, 1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0],
+    p0 = vm.spawn_enemy(
+        0, 1, x=36, y=92, w=4, h=16, sprite="Tradams_Robot_0", state=3, skills=[2, 2, 10, 10, 1, 0, 0, 0]
     )
-    vm.call("get_enemy_position", bc=0)
-    p0 = vm.cpu.hl
-    vm.write_entity(p0, x=36, w=4, y=92, h=16, lx=36, ly=92)
-    vm.call("get_enemy_position", bc=1)
-    vm.write_entity(vm.cpu.hl, x=39, w=4, y=92, h=16, lx=39, ly=92)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [2, 2, 10, 10, 1, 0, 0, 0])
-    vm.call("get_enemy_skills", bc=1)
-    vm.write_bytes(vm.cpu.hl, [1, 1, 10, 10, 1, 0, 0, 0])
+    vm.spawn_enemy(
+        1, 1, x=39, y=92, w=4, h=16, sprite="Tradams_Robot_0", skills=[1, 1, 10, 10, 1, 0, 0, 0]
+    )
     vm.write_bytes(vm.addr("enemy_ai_timer"), [20, 20])
     vm.call("rebuild_active_enemies_asm")
 
@@ -436,12 +420,8 @@ def test_fast_obstacle_and_player_enemy_collision_preserve_regs_and_budget(vm: T
     vm.write_u8(vm.addr("room_obstacles_count"), 8)
 
     # Populate all 8 active enemies away from player (12, 60) -> fast reject budgets
-    spr0 = vm.addr("Tradams_Robot_0")
-    def_base = vm.addr("all_defined_enemies")
-    pos_base = vm.addr("all_enemy_position")
     for slot in range(8):
-        vm.write_bytes(def_base + slot * 5, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 1, 0])
-        vm.write_entity(pos_base + slot * 6, x=24 + slot * 6, w=4, y=100, h=16, lx=24 + slot * 6, ly=100)
+        vm.spawn_enemy(slot, 1, x=24 + slot * 6, y=100, w=4, h=16, sprite="Tradams_Robot_0")
     vm.call("ensure_active_enemies_asm")
     vm.write_entity(vm.addr("player_position"), x=10, w=4, y=60, h=16, lx=10, ly=60)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
@@ -458,15 +438,8 @@ def test_overlapping_contact_enemies_deal_damage_once_per_frame(vm: TradAmsVM) -
     vm.call("reset_enemies_room_asm")
 
     # Two overlapping Robots (type 1, EFLAG_CONTACT_DMG) in slots 0 and 1
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
-    )
     for slot in (0, 1):
-        vm.call("get_enemy_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
-        vm.call("get_enemy_skills", bc=slot)
-        vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+        vm.spawn_enemy(slot, 1, x=40, y=92, w=4, h=16, skills=[1, 2, 8, 8, 1, 0, 0, 0])
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
 
@@ -477,15 +450,8 @@ def test_overlapping_contact_enemies_deal_damage_once_per_frame(vm: TradAmsVM) -
 
     # Non-damaging overlap in slot 0 (Turret, type 2, no EFLAG_CONTACT_DMG) must still allow slot 1 Robot to hit
     vm.call("reset_enemies_room_asm")
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, 0, 0, 2, 0, 1, 0, 0, 1, 0],
-    )
-    for slot in (0, 1):
-        vm.call("get_enemy_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=40, w=4, y=92, h=16)
-        vm.call("get_enemy_skills", bc=slot)
-        vm.write_bytes(vm.cpu.hl, [1, 2, 8, 8, 1, 0, 0, 0])
+    for slot, etype in ((0, 2), (1, 1)):
+        vm.spawn_enemy(slot, etype, x=40, y=92, w=4, h=16, skills=[1, 2, 8, 8, 1, 0, 0, 0])
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=92, h=16)
     vm.write_u8(vm.addr("player_damage_cooldown"), 0)
 
@@ -503,13 +469,8 @@ def test_non_piercing_bullet_hits_one_enemy_and_deactivates_before_draw(vm: Trad
     vm.clear_playfield_vram()
 
     # Two overlapping Robots at (40, 80)
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
-    )
     for slot in (0, 1):
-        vm.call("get_enemy_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
+        vm.spawn_enemy(slot, 1, x=40, y=80, w=4, h=16)
         vm.call("get_enemy_skills", bc=slot)
         vm.write_u8(vm.cpu.hl + 2, 15)
     vm.call("rebuild_active_enemies_asm")
@@ -559,13 +520,8 @@ def test_second_active_bullet_hits_second_enemy_after_first_bullet_dies(vm: Trad
     vm.call("reset_attacks_asm")
 
     # Two separate Robots at (20, 80) and (50, 80)
-    vm.write_bytes(
-        vm.addr("all_defined_enemies"),
-        [1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
-    )
     for slot, rx in ((0, 20), (1, 50)):
-        vm.call("get_enemy_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=rx, w=4, y=80, h=16)
+        vm.spawn_enemy(slot, 1, x=rx, y=80, w=4, h=16)
         vm.call("get_enemy_skills", bc=slot)
         vm.write_u8(vm.cpu.hl + 2, 15)
     vm.call("rebuild_active_enemies_asm")
@@ -623,12 +579,9 @@ def test_intangible_mole_and_burrower_preserve_bullets_and_take_damage_when_tang
     vm.call("reset_attacks_asm")
 
     # Slot 0: Mole (type 11) at (30, 80)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=30, w=3, y=80, h=12)
+    vm.spawn_enemy(0, 11, x=30, y=80, w=3, h=12, rebuild=True)
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 12)
-    vm.call("rebuild_active_enemies_asm")
     assert vm.read_u8(vm.addr("burrower_or_mole_mask")) == 0x01
 
     # Mole phase 2 = TELEGRAPH (intangible)
@@ -659,9 +612,7 @@ def test_intangible_mole_and_burrower_preserve_bullets_and_take_damage_when_tang
     # Also verify Burrower hidden/telegraph intangibility
     vm.call("reset_enemies_room_asm")
     vm.call("reset_attacks_asm")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 4, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=30, w=12, y=80, h=48)
+    vm.spawn_enemy(0, 4, x=30, y=80, w=12, h=48)
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 20)
     vm.write_u8(vm.addr("burrower_hidden"), 0)

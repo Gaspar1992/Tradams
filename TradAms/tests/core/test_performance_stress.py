@@ -206,16 +206,20 @@ def test_fast_get_screen_ptr_matches_cpct_across_all_rows(vm: TradAmsVM) -> None
 def _spawn_typed_enemies(vm: TradAmsVM, types_and_dims: list[tuple[int, str, int, int]]) -> None:
     """Spawn a custom list of typed enemies (etype, sprite_sym, w, h) into slots 0..7."""
     vm.call("reset_enemies_room_asm")
-    base = vm.addr("all_defined_enemies")
     for slot, (etype, spr_sym, w, h) in enumerate(types_and_dims):
-        spr = vm.addr(spr_sym)
         x = 12 + (slot % 4) * 16
         y = 56 + (slot // 4) * 56
-        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, etype, slot & 3])
-        vm.call("get_enemy_position", bc=slot)
-        vm.write_entity(vm.cpu.hl, x=x, w=w, y=y, h=h, lx=x, ly=y)
-        vm.call("get_enemy_skills", bc=slot)
-        vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+        vm.spawn_enemy(
+            slot,
+            etype,
+            x=x,
+            y=y,
+            w=w,
+            h=h,
+            sprite=spr_sym,
+            state=slot & 3,
+            skills=[1, 2, 10, 10, 1, 0, 0, 0],
+        )
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0xFF)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
     vm.call("rebuild_active_enemies_asm")
@@ -560,16 +564,19 @@ def test_perf_hazard_and_mine_zero_count_early_outs(vm: TradAmsVM) -> None:
 def test_perf_bomber_slot_staggering_spreads_updates(vm: TradAmsVM) -> None:
     """Verify multiple ENEMY_BOMBER units update on staggered frames instead of synchronizing."""
     init_playfield(vm, level=8, room_type=1)
-    base = vm.addr("all_defined_enemies")
-    spr = vm.addr("ENEMY_BOMBER_SPRITE")
     bomber_slots = (0, 3, 6)
     coords = ((16, 60), (40, 60), (60, 120))
     for slot, (x, y) in zip(bomber_slots, coords):
-        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
-        vm.call("get_enemy_position", c=slot)
-        vm.write_entity(vm.cpu.hl, x=x, w=4, y=y, h=16, lx=x, ly=y)
-        vm.call("get_enemy_skills", c=slot)
-        vm.write_bytes(vm.cpu.hl, [1, 2, 12, 12, 1, 20, 2, 12])
+        vm.spawn_enemy(
+            slot,
+            0,
+            x=x,
+            y=y,
+            w=4,
+            h=16,
+            sprite="ENEMY_BOMBER_SPRITE",
+            skills=[1, 2, 12, 12, 1, 20, 2, 12],
+        )
         vm.write_u8(vm.addr("enemy_attack_timer") + slot, 10)
     vm.call("rebuild_active_enemies_asm")
     vm.write_u8(vm.addr("miner_ai_tick"), 2)
@@ -703,8 +710,6 @@ def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None
     """Verify draw_all_enemies_asm sorts by cached Y (Snake Head=255 last) and clears _dae_draw_count when clean."""
     init_playfield(vm, level=15, room_type=9)
     vm.clear_playfield_vram()
-    base = vm.addr("all_defined_enemies")
-    spr = vm.addr("ENEMY_ROBOT_SPRITE")
     # Slot 0: Snake Head at Y=50 (must sort LAST with priority 255)
     # Slot 1: Robot at Y=140, Slot 2: Robot at Y=60, Slot 3: Robot at Y=100
     specs = [
@@ -714,9 +719,7 @@ def test_perf_cached_draw_y_sort_ordering_and_clean_count(vm: TradAmsVM) -> None
         (3, 1, 100),
     ]
     for slot, etype, y in specs:
-        vm.write_bytes(base + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, etype, 0])
-        vm.call("get_enemy_position", c=slot)
-        vm.write_entity(vm.cpu.hl, x=16 + slot * 12, w=4, y=y, h=16, lx=16 + slot * 12, ly=y)
+        vm.spawn_enemy(slot, etype, x=16 + slot * 12, y=y, w=4, h=16, sprite="ENEMY_ROBOT_SPRITE")
     vm.call("rebuild_active_enemies_asm")
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x0F)
     vm.write_u8(vm.addr("dirty_groups"), 0x04)
@@ -745,12 +748,8 @@ def test_overlap_dispatcher_parity_early_outs_and_register_preservation(vm: Trad
     vm.call("set_priced_object_screen_asm", de=(7 << 8) | 5, bc=(80 << 8) | 52)
 
     # Place 2 active enemies: slot 0 at (14, 64), slot 1 at (60, 128)
-    base_def = vm.addr("all_defined_enemies")
-    spr = vm.addr("ENEMY_BOMBER_SPRITE")
     for slot, (ex, ey) in ((0, (14, 64)), (1, (60, 128))):
-        vm.write_bytes(base_def + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
-        vm.call("get_enemy_position", c=slot)
-        vm.write_entity(vm.cpu.hl, x=ex, w=4, y=ey, h=16)
+        vm.spawn_enemy(slot, 0, x=ex, y=ey, w=4, h=16, sprite="ENEMY_BOMBER_SPRITE")
 
     # Place 1 enemy mine at (26, 130) and 1 player mine at (46, 130)
     vm.write_u8(vm.addr("enemy_mines_active"), 1)
@@ -878,12 +877,8 @@ def test_perf_mark_overlap_dirty_entity_tstate_ceilings(vm: TradAmsVM) -> None:
     vm.write_bytes(vm.addr("actual_room"), [1, 0x0F, 1, 0])
     vm.call("set_object_screen_asm", de=(6 << 8), bc=(80 << 8) | 20)
     vm.call("set_object_screen_asm", de=(7 << 8), bc=(120 << 8) | 50)
-    base_def = vm.addr("all_defined_enemies")
-    spr = vm.addr("ENEMY_BOMBER_SPRITE")
     for slot in range(4):
-        vm.write_bytes(base_def + slot * 5, [1, (spr >> 8) & 0xFF, spr & 0xFF, 0, 0])
-        vm.call("get_enemy_position", c=slot)
-        vm.write_entity(vm.cpu.hl, x=14 + slot * 14, w=4, y=64 + slot * 16, h=16)
+        vm.spawn_enemy(slot, 0, x=14 + slot * 14, y=64 + slot * 16, w=4, h=16, sprite="ENEMY_BOMBER_SPRITE")
     vm.write_u8(vm.addr("enemy_mines_active"), 1)
     vm.write_bytes(vm.addr("enemy_hazards"), [2, 0, 0, 0, 22, 2, 22, 90, 8, 90])
     vm.write_u8(vm.addr("player_mines_active"), 1)
@@ -1213,13 +1208,10 @@ def test_perf_stun_mask_dir_lut_and_miner_checks(vm: TradAmsVM) -> None:
 
     # 3. miner_state_machine active non-blocked tick with inline player AABB, single timer lookups, and sprite short-circuit
     vm.write_entity(vm.addr("player_position"), x=68, w=4, y=160, h=16, lx=68, ly=160)
-    spr0 = vm.addr("Tradams_miner_0")
     def0 = vm.addr("all_defined_enemies")
-    vm.write_bytes(def0, [1, (spr0 >> 8) & 0xFF, spr0 & 0xFF, 0, 3])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=2, y=96, h=8, lx=36, ly=96)
-    vm.call("get_enemy_skills", bc=0)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 6, 6, 1, 0, 0, 0])
+    vm.spawn_enemy(
+        0, 0, x=36, y=96, w=2, h=8, sprite="Tradams_miner_0", state=3, skills=[1, 2, 6, 6, 1, 0, 0, 0]
+    )
     vm.write_u8(vm.addr("enemy_ai_timer"), 20)
     vm.write_u8(vm.addr("enemy_attack_timer"), 50)
     t_miner = vm.call("miner_state_machine", ix=def0, bc=0)

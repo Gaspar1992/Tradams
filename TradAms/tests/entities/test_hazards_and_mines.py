@@ -76,12 +76,9 @@ def test_player_mine_arms_explodes_and_updates_blast_fx(vm: TradAmsVM) -> None:
 
     # Spawn robot at (36, 92) and player mine at (36, 92)
     vm.call("set_enemy_skills", bc=0)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=4, y=92, h=16)
+    vm.spawn_enemy(0, 1, x=36, y=92, w=4, h=16, rebuild=True)
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 10)
-    vm.call("rebuild_active_enemies_asm")
 
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16)
     vm.call("spawn_player_mine_asm")
@@ -359,10 +356,7 @@ def test_destroy_obstacles_near_batches_overlap_dirty_marks_and_skips_zero(vm: T
     vm.write_entity(vm.addr("player_position"), x=30, w=4, y=84, h=16, lx=30, ly=84)
     vm.call("spawn_player_mine_asm")  # spawns at (31, 88) overlapping obstacle 0
     vm.call("set_enemy_skills", bc=0)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16, lx=40, ly=100)
-    vm.call("rebuild_active_enemies_asm")
+    vm.spawn_enemy(0, 1, x=40, y=100, w=4, h=16, rebuild=True)
 
     vm.write_u8(vm.addr("player_dirty_after"), 0)
     vm.write_u8(vm.addr("dirty_groups"), 0)
@@ -389,12 +383,8 @@ def test_mine_contact_detects_second_enemy_when_first_is_distant(vm: TradAmsVM) 
     vm.call("reset_enemies_room_asm")
 
     # Enemy slot 0 distant at (10, 50), enemy slot 1 overlapping mine at (40, 100)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0, 1, 0, 0, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=10, w=4, y=50, h=16)
-    vm.call("get_enemy_position", bc=1)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
-    vm.call("rebuild_active_enemies_asm")
+    vm.spawn_enemy(0, 1, x=10, y=50, w=4, h=16)
+    vm.spawn_enemy(1, 1, x=40, y=100, w=4, h=16, rebuild=True)
 
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16)
     vm.call("spawn_player_mine_asm")
@@ -426,12 +416,9 @@ def test_blast_fx_erasure_marks_all_overlapping_layers_dirty(vm: TradAmsVM) -> N
 
     # Active enemy at (34, 96)
     vm.call("set_enemy_skills", bc=0)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=34, w=4, y=96, h=16, lx=34, ly=96)
+    vm.spawn_enemy(0, 1, x=34, y=96, w=4, h=16, rebuild=True)
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 20)
-    vm.call("rebuild_active_enemies_asm")
 
     # Active stairs at center (exit_position)
     vm.call("set_stairs_asm")
@@ -500,10 +487,7 @@ def test_moving_enemy_bullet_erasure_marks_overlapping_layers_dirty(vm: TradAmsV
     vm.write_entity(vm.addr("player_position"), x=36, w=4, y=92, h=16, lx=36, ly=92)
     vm.call("spawn_player_mine_asm")  # mine at (37, 96)
     vm.call("set_enemy_skills", bc=0)
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=36, w=4, y=92, h=16, lx=36, ly=92)
-    vm.call("rebuild_active_enemies_asm")
+    vm.spawn_enemy(0, 1, x=36, y=92, w=4, h=16, rebuild=True)
 
     # 1. Idle (unmoved) bullet at (38, 96): x==lx, y==ly -> skips _eh_b_erase and sets no dirty flags
     hz = vm.addr("enemy_hazards")
@@ -572,10 +556,7 @@ def test_mine_contact_ignores_intangible_burrower_and_mole_but_hits_other_slots(
     # 2. Mole (type 11) in slot 0 hidden or telegraphing (phase 2) must return A = 0
     vm.call("reset_player_mines_asm")
     vm.call("reset_enemies_room_asm")
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
-    vm.call("rebuild_active_enemies_asm")
+    vm.spawn_enemy(0, 11, x=40, y=100, w=4, h=16, rebuild=True)
 
     vm.write_entity(vm.addr("player_position"), x=40, w=4, y=100, h=16)
     vm.call("spawn_player_mine_asm")
@@ -600,12 +581,8 @@ def test_mine_contact_ignores_intangible_burrower_and_mole_but_hits_other_slots(
     assert vm.cpu.a == 1
 
     # 3. Intangible Mole in slot 0 must not block a tangible Robot in slot 1 from detonating the mine
-    vm.write_bytes(vm.addr("all_defined_enemies"), [1, 0, 0, 11, 0, 1, 0, 0, 1, 0])
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
-    vm.call("get_enemy_position", bc=1)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=100, h=16)
-    vm.call("rebuild_active_enemies_asm")
+    vm.spawn_enemy(0, 11, x=40, y=100, w=4, h=16)
+    vm.spawn_enemy(1, 1, x=40, y=100, w=4, h=16, rebuild=True)
     vm.write_u8(vm.addr("enemy_hidden_mask"), 0x01)
     vm.write_u8(vm.addr("enemy_phase"), 2)
     vm.call("mine_check_enemy_contact_asm", iy=pm + 2)

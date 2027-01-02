@@ -93,10 +93,7 @@ def test_shot_pierce_keeps_bullet_alive_and_uses_cooldown(vm: TradAmsVM) -> None
     assert vm.read_u8(vm.addr("player_shot_flags")) == 0x01
 
     # Spawn a Robot enemy in slot 0 at (40, 80) with 20 HP
-    base = vm.addr("all_defined_enemies")
-    vm.write_bytes(base, [1, 0, 0, 1, 0])  # active=1, type=1 (ROBOT)
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
+    vm.spawn_enemy(0, 1, x=40, y=80, w=4, h=16)  # ROBOT
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 20)
 
@@ -187,10 +184,7 @@ def test_combined_shot_flags_synergy_pierce_parabolic_bounce(vm: TradAmsVM) -> N
     vm.write_u8(vm.addr("room_obstacles_count"), 1)
     vm.write_entity(vm.addr("room_obstacles"), x=42, w=4, y=80, h=16)
 
-    base = vm.addr("all_defined_enemies")
-    vm.write_bytes(base, [1, 0, 0, 1, 0])  # ROBOT
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=42, w=4, y=72, h=16)
+    vm.spawn_enemy(0, 1, x=42, y=72, w=4, h=16)  # ROBOT
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 20)
 
@@ -1234,10 +1228,7 @@ def test_blink_off_full_pass1_to_pass3_leaves_no_cutout_over_enemy_and_floor_art
     vm.write_u8(vm.addr("actual_room"), 0)
 
     # Spawn a Robot enemy in slot 0 overlapping the player
-    edef = vm.addr("all_defined_enemies")
-    vm.write_bytes(edef, [1, 0, 0, 1, 0])  # active=1, type=1 (ROBOT)
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=38, w=4, y=92, h=16, lx=38, ly=92)
+    vm.spawn_enemy(0, 1, x=38, y=92, w=4, h=16)  # ROBOT
     vm.write_u8(vm.addr("active_enemy_count"), 1)
     vm.write_u8(vm.addr("active_enemy_list"), 0)
     vm.write_u8(vm.addr("enemy_dirty_mask"), 0x01)

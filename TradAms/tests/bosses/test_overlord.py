@@ -327,12 +327,16 @@ def test_overlord_summon_in_enemies_update_runs_slot2_and_compacts_list(vm: Trad
 
     # Activate an existing Robot minion in slot 2 while slot 1 is free
     base = vm.addr("all_defined_enemies")
-    robot_spr = vm.addr("Tradams_Robot_0")
-    vm.write_bytes(base + 10, [1, (robot_spr >> 8) & 0xFF, robot_spr & 0xFF, 1, 0])
-    vm.call("get_enemy_position", bc=2)
-    vm.write_entity(vm.cpu.hl, x=54, w=4, y=120, h=16, lx=54, ly=120)
-    vm.call("get_enemy_skills", bc=2)
-    vm.write_bytes(vm.cpu.hl, [1, 2, 10, 10, 1, 0, 0, 0])
+    vm.spawn_enemy(
+        2,
+        1,
+        x=54,
+        y=120,
+        w=4,
+        h=16,
+        sprite="Tradams_Robot_0",
+        skills=[1, 2, 10, 10, 1, 0, 0, 0],
+    )
     vm.write_u8(vm.addr("enemy_hit_flash") + 2, 5)
     vm.write_u8(vm.addr("enemy_ai_timer") + 2, 10)
     vm.write_u8(vm.addr("enemy_stun_timer") + 2, 0)

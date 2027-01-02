@@ -44,10 +44,7 @@ def test_all_eight_shot_flag_combinations(vm: TradAmsVM, flags: int) -> None:
     # 2. Enemy collision across all 8 combinations
     vm.call("clear_room_obstacles_asm")
     vm.call("reset_attacks_asm")
-    base = vm.addr("all_defined_enemies")
-    vm.write_bytes(base, [1, 0, 0, 1, 0])  # ROBOT
-    vm.call("get_enemy_position", bc=0)
-    vm.write_entity(vm.cpu.hl, x=40, w=4, y=80, h=16)
+    vm.spawn_enemy(0, 1, x=40, y=80, w=4, h=16)  # ROBOT
     vm.call("get_enemy_skills", bc=0)
     vm.write_u8(vm.cpu.hl + 2, 20)
 
