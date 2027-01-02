@@ -130,62 +130,86 @@ ret
 
 ;;===============================================================================
 ;; SPAWN_ENEMY_BULLET_ASM
-;; Allocates a slot in enemy_hazards (type=1, life=45) centered on the firing
-;; enemy and sets cardinal velocity from direction A.
+;; Allocates a slot in enemy_hazards (type=1, life=45) on the firing enemy's
+;; outer muzzle edge and sets cardinal velocity from direction A. Rejects spawns
+;; outside inclusive playfield bounds [Min_screen_W, Max_screen_W - 1] x
+;; [Min_screen_H, Max_screen_H - 4] without modifying enemy_hazards_active.
 ;; Input:  IY = enemy position pointer, A = direction (0=D, 1=U, 2=R, 3=L)
 ;; Output: None
-;; Preserves: IX
+;; Preserves: IX, IY
 ;;===============================================================================
 spawn_enemy_bullet_asm::
     push ix
     push af
     call find_free_enemy_hazard
-    jr z , _eh_slot_ok
-    pop af
-    jr _eb_done
-_eh_slot_ok:
+    pop bc                          ;; B = direction (0=D, 1=U, 2=R, 3=L)
+    jp nz , _eb_done
     push hl
     pop ix
-    ld 0(ix) , #1
-    ld hl , #enemy_hazards_active
-    inc (hl)
-    ld 3(ix) , #45
-    ld 5(ix) , #1
-    ld 8(ix) , #4
-    ld a , 1(iy)
+    ld a , b
+    cp #2
+    jr nc , _eb_horiz
+    ;; Vertical: 0=DOWN, 1=UP
+    ld d , #0                       ;; vx = 0
+    or a
+    jr nz , _eb_up
+    ld e , #4                       ;; vy = +4
+    ld a , 3(iy)                    ;; ey
+    add 4(iy)                       ;; by = ey + eh
+    jr _eb_chk_y
+_eb_up:
+    ld e , #-4                      ;; vy = -4
+    ld a , 3(iy)                    ;; ey
+    sub #4                          ;; by = ey - 4
+_eb_chk_y:
+    cp #Min_screen_H
+    jr c , _eb_done
+    cp #Max_screen_H - 3            ;; inclusive max: Max_screen_H - 4 (179)
+    jr nc , _eb_done
+    ld c , a                        ;; C = by
+    ld a , 1(iy)                    ;; ew
     dec a
     srl a
-    add 0(iy)
-    ld 4(ix) , a
-    ld 6(ix) , a
-    ld a , 4(iy)
-    sub #4
-    srl a
-    add 3(iy)
-    ld 7(ix) , a
-    ld 9(ix) , a
-    pop af
-    cp #1
-    jr z , _eb_up
-    cp #2
-    jr z , _eb_right
+    add 0(iy)                       ;; bx = ex + ((ew - 1) >> 1)
+    ld b , a                        ;; B = bx
+    jr _eb_commit
+_eb_horiz:
+    ;; Horizontal: 2=RIGHT, 3=LEFT
+    ld e , #0                       ;; vy = 0
     cp #3
     jr z , _eb_left
-_eb_down:
-    ld 1(ix) , #0
-    ld 2(ix) , #4
-    jr _eb_done
-_eb_up:
-    ld 1(ix) , #0
-    ld 2(ix) , #-4
-    jr _eb_done
-_eb_right:
-    ld 1(ix) , #2
-    ld 2(ix) , #0
-    jr _eb_done
+    ld d , #2                       ;; vx = +2
+    ld a , 0(iy)                    ;; ex
+    add 1(iy)                       ;; bx = ex + ew
+    jr _eb_chk_x
 _eb_left:
-    ld 1(ix) , #-2
-    ld 2(ix) , #0
+    ld d , #-2                      ;; vx = -2
+    ld a , 0(iy)                    ;; ex
+    dec a                           ;; bx = ex - 1
+_eb_chk_x:
+    cp #Min_screen_W
+    jr c , _eb_done
+    cp #Max_screen_W                ;; inclusive max: Max_screen_W - 1 (75)
+    jr nc , _eb_done
+    ld b , a                        ;; B = bx
+    ld a , 4(iy)                    ;; eh
+    sub #4
+    srl a
+    add 3(iy)                       ;; by = ey + ((eh - 4) >> 1)
+    ld c , a                        ;; C = by
+_eb_commit:
+    ld 0(ix) , #1
+    ld 1(ix) , d
+    ld 2(ix) , e
+    ld 3(ix) , #45
+    ld 4(ix) , b
+    ld 5(ix) , #1
+    ld 6(ix) , b
+    ld 7(ix) , c
+    ld 8(ix) , #4
+    ld 9(ix) , c
+    ld hl , #enemy_hazards_active
+    inc (hl)
 _eb_done:
     pop ix
 ret
