@@ -248,7 +248,6 @@
 .utility-btn {
   min-height: max(44px, calc(46px * var(--vgp-scale, 1)));
   background: #111922;
-  border-color: #253543;
 }
 .action-btn {
   min-height: 52px;
