@@ -11,6 +11,48 @@ def test_get_indexed_ptr_handles_carry_and_preserves_bc(vm: TradAmsVM) -> None:
     assert vm.cpu.de == 0x5678
 
 
+def test_get_indexed_word_handles_index_carry_and_preserves_regs(vm: TradAmsVM) -> None:
+    """Verify get_indexed_word_asm loads table[A] across 256-byte boundaries and preserves BC, DE, IX, IY."""
+    base = 0x80F8
+    words = [0x1122, 0x3344, 0x5566, 0x7788, 0x99AA, 0xBBCC]
+    for i, word in enumerate(words):
+        vm.write_bytes(base + 2 * i, word.to_bytes(2, "little"))
+
+    for idx in (0, 1, 3, 4, 5):
+        vm.call(
+            "get_indexed_word_asm",
+            hl=base,
+            a=idx,
+            bc=0x1234,
+            de=0x5678,
+            ix=0x4321,
+            iy=0x8765,
+        )
+        assert vm.cpu.hl == words[idx], f"idx={idx}: expected {words[idx]:#06x}, got {vm.cpu.hl:#06x}"
+        assert vm.cpu.bc == 0x1234
+        assert vm.cpu.de == 0x5678
+        assert vm.cpu.ix == 0x4321
+        assert vm.cpu.iy == 0x8765
+
+    # Also verify a word straddling a 256-byte page boundary (0x80FF / 0x8100).
+    straddle_base = 0x80FF
+    vm.write_bytes(straddle_base, (0xDEAD).to_bytes(2, "little"))
+    vm.call(
+        "get_indexed_word_asm",
+        hl=straddle_base,
+        a=0,
+        bc=0x1234,
+        de=0x5678,
+        ix=0x4321,
+        iy=0x8765,
+    )
+    assert vm.cpu.hl == 0xDEAD
+    assert vm.cpu.bc == 0x1234
+    assert vm.cpu.de == 0x5678
+    assert vm.cpu.ix == 0x4321
+    assert vm.cpu.iy == 0x8765
+
+
 def test_get_level_tier_asm_boundaries_and_register_preservation(vm: TradAmsVM) -> None:
     """Verify get_level_tier_asm maps boundary actual_level values to tiers 0..4 and preserves registers."""
     expected_tiers = [

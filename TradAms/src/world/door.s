@@ -186,6 +186,7 @@ glitch_return_dir::   .db #0
 .globl room_combat_locked
 .globl actual_action
 .globl get_indexed_ptr_asm
+.globl get_indexed_word_asm
 .globl hud_show_msg_asm
 .globl breached_room_id
 .globl generated_rooms
@@ -419,33 +420,14 @@ draw_door_room::
     pop  bc                 ;; Recover BC Values
     push bc                 ;; Save BC Values 
     push de                 ;; Save DE Values
-    call select_door_room   ;; Select Door
+    ld  a , b               ;; A  = Number of Door
+    ld hl , #DOORS          ;; HL = Pointer to Doors
+    call get_indexed_word_asm ;; Select Door
     pop  de 				;; Recover DE Value
 	pop  bc 				;; Recover BC Value
 	call draw_door_tile
 ret
 
-;;===============================================================================
-;; FUNCTION SELECT_DOOR_ROOM:
-;;
-;; Input parameters :  B  = Number of Door (0 = DOWN | 1 = UP | 2 = RIGHT | 3 = LEFT )
-;; Output parameters: HL  = Pointer to TileSet Door Array 
-;;===============================================================================
-select_door_room:
-    ld hl , #DOORS              ;; Pointer to Doors
-    ld a  , b                   ;; A = B
-    or a                        ;; Active Flags
-    jr z , _give_selected_door
-_loop_select_door_room:
-    inc hl                      ;; Second Part of Word
-    inc hl                      ;; First Part of Word (NEXT DOOR)
-    djnz _loop_select_door_room
-_give_selected_door:
-    ld e , (hl)                 ;; E = First Middle Door Part
-    inc hl                      ;; Next Position Array TileSet
-    ld d , (hl)                 ;; D = Second Middle Door Part
-	ex de , hl 					;; Exchange DE <-> HL                 
-ret
 ;;===============================================================================
 ;; FUNCTION DRAW_DOOR_TILE:
 ;;
