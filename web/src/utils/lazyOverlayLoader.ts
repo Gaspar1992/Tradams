@@ -20,7 +20,6 @@ export interface LazyOverlayEscapeEventLike {
 }
 
 export interface LazyOverlayLoadSignal {
-  readonly requestId: number;
   isCancelled: () => boolean;
 }
 
@@ -29,10 +28,8 @@ export interface LazyOverlayLoaderOptions<
   TTrigger extends LazyOverlayTriggerLike = LazyOverlayTriggerLike,
 > {
   busyTarget?: LazyOverlayBusyTargetLike | null;
-  getBusyTarget?: (trigger: TTrigger | null) => LazyOverlayBusyTargetLike | null | undefined;
   getDocument?: () => LazyOverlayDocumentLike | null | undefined;
   isBlocked?: () => boolean;
-  cancelOnRetrigger?: boolean;
   checkFocusShift?: boolean;
   onBeforeLoad?: (ctx: { trigger: TTrigger | null }) => void;
   load: (ctx: { signal: LazyOverlayLoadSignal; trigger: TTrigger | null }) => Promise<TResult>;
@@ -46,7 +43,6 @@ export interface LazyOverlayLoader<
   TTrigger extends LazyOverlayTriggerLike = LazyOverlayTriggerLike,
 > {
   isLoading: () => boolean;
-  getRequestId: () => number;
   trigger: (triggerEl?: TTrigger | null) => Promise<boolean>;
   cancel: (options?: { announceCancel?: boolean }) => boolean;
   handleEscape: (event: LazyOverlayEscapeEventLike) => boolean;
@@ -99,10 +95,8 @@ export function createLazyOverlayLoader<
 >(options: LazyOverlayLoaderOptions<TResult, TTrigger>): LazyOverlayLoader<TTrigger> {
   const {
     busyTarget = null,
-    getBusyTarget,
     getDocument,
     isBlocked,
-    cancelOnRetrigger = true,
     checkFocusShift = false,
     onBeforeLoad,
     load,
@@ -157,9 +151,7 @@ export function createLazyOverlayLoader<
 
   async function trigger(triggerEl: TTrigger | null = null): Promise<boolean> {
     if (loading) {
-      if (cancelOnRetrigger) {
-        cancel({ announceCancel: true });
-      }
+      cancel({ announceCancel: true });
       return false;
     }
     if (isBlocked?.()) {
@@ -167,8 +159,7 @@ export function createLazyOverlayLoader<
     }
 
     const currentRequestId = ++requestId;
-    const resolvedBusyTarget =
-      (getBusyTarget ? getBusyTarget(triggerEl) : undefined) ?? busyTarget ?? triggerEl ?? null;
+    const resolvedBusyTarget = busyTarget ?? triggerEl ?? null;
 
     loading = true;
     activeTrigger = triggerEl;
@@ -178,7 +169,6 @@ export function createLazyOverlayLoader<
     onBeforeLoad?.({ trigger: triggerEl });
 
     const signal: LazyOverlayLoadSignal = {
-      requestId: currentRequestId,
       isCancelled: () => currentRequestId !== requestId,
     };
 
@@ -220,7 +210,6 @@ export function createLazyOverlayLoader<
 
   return {
     isLoading: () => loading,
-    getRequestId: () => requestId,
     trigger,
     cancel,
     handleEscape,
