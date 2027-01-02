@@ -263,11 +263,13 @@ export interface EmulatorKeydownGuardInput {
   readonly isSynthetic?: boolean;
   readonly isDialogOpen?: boolean;
   readonly isEmulatorStageFocused: boolean;
+  readonly isInteractiveControlFocused?: boolean;
 }
 
 export function shouldBlockEmulatorKeydown(input: EmulatorKeydownGuardInput): boolean {
   if (input.isSynthetic) return false;
   if (input.isDialogOpen) return true;
+  if (input.isInteractiveControlFocused) return true;
   if (!input.isEmulatorStageFocused) return true;
   if (input.ctrlKey || input.metaKey || input.altKey) return true;
   if (input.key === 'Tab' || input.key === 'F6') return true;
