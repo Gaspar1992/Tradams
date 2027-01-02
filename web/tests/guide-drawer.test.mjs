@@ -408,9 +408,11 @@ describe('GuideDrawer component and play-page modal auto-pause integration', () 
 
     assert.match(
       clientSource,
-      /itemsList\.id = 'guide-drawer-items-list'[\s\S]*?itemsList\.setAttribute\('tabindex',\s*'0'\)[\s\S]*?itemsList\.setAttribute\('role',\s*'region'\)[\s\S]*?itemsList\.setAttribute\('aria-label',\s*'Lista de objetos y reliquias'\)/,
-      'Expected #guide-drawer-items-list to be a keyboard-focusable named region',
+      /itemsList\.id = 'guide-drawer-items-list'[\s\S]*?itemsList\.setAttribute\('tabindex',\s*'0'\)[\s\S]*?itemsList\.setAttribute\('role',\s*'region'\)[\s\S]*?itemsList\.setAttribute\('aria-label',\s*'Lista de objetos y reliquias'\)[\s\S]*?itemsList\.dataset\.i18nAria = 'guide\.itemsListAria';/,
+      'Expected #guide-drawer-items-list to be a keyboard-focusable named region with data-i18n-aria',
     );
+    assert.equal(t('guide.itemsListAria', 'es'), 'Lista de objetos y reliquias');
+    assert.equal(t('guide.itemsListAria', 'en'), 'Items and relics list');
     assert.match(
       clientSource,
       /bossesPanel\.id = 'guide-panel-bosses'[\s\S]*?bossesPanel\.setAttribute\('role',\s*'tabpanel'\)[\s\S]*?bossesPanel\.setAttribute\('aria-labelledby',\s*'guide-tab-bosses'\)[\s\S]*?bossesPanel\.setAttribute\('tabindex',\s*'0'\)/,

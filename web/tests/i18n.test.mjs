@@ -497,7 +497,7 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.equal(statusEl.textContent, 'Showing 1 of 2 items');
   });
 
-  it('splits 12 layout chrome keys into i18nCore and 288 play-page keys into i18nPlay with zero overlap', () => {
+  it('splits 12 layout chrome keys into i18nCore and 295 play-page keys into i18nPlay with zero overlap', () => {
     const coreEsKeys = Object.keys(CORE_ES_TRANSLATIONS).sort();
     const coreEnKeys = Object.keys(CORE_EN_TRANSLATIONS).sort();
     const playEsKeys = Object.keys(PLAY_ES_TRANSLATIONS).sort();
@@ -506,15 +506,15 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     assert.deepEqual(coreEnKeys, coreEsKeys);
     assert.deepEqual(playEnKeys, playEsKeys);
     assert.equal(coreEsKeys.length, 12);
-    assert.equal(playEsKeys.length, 288);
+    assert.equal(playEsKeys.length, 295);
 
     const coreSet = new Set(coreEsKeys);
     for (const key of playEsKeys) {
       assert.ok(!coreSet.has(key), `Unexpected overlapping key "${key}" between i18nCore and i18nPlay`);
     }
 
-    assert.equal(Object.keys(TRANSLATIONS.es).length, 300);
-    assert.equal(Object.keys(TRANSLATIONS.en).length, 300);
+    assert.equal(Object.keys(TRANSLATIONS.es).length, 307);
+    assert.equal(Object.keys(TRANSLATIONS.en).length, 307);
     assert.equal(tCore('nav.play', 'es'), 'Jugar CPC 6128');
     assert.equal(tCore('nav.play', 'en'), 'Play CPC 6128');
     assert.deepEqual(Object.keys(CORE_TRANSLATIONS.es).sort(), coreEsKeys);
@@ -540,6 +540,34 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
     );
     assert.equal(t('vpad.loadCancelledAnnounce', 'es'), 'Carga de los controles táctiles cancelada.');
     assert.equal(t('vpad.loadCancelledAnnounce', 'en'), 'Touch controls loading cancelled.');
+
+    // Runtime boot, audio, fullscreen exit, and guide items list keys
+    assert.equal(t('boot.disk', 'es'), 'Cargando disco TradAms.dsk...');
+    assert.equal(t('boot.disk', 'en'), 'Loading TradAms.dsk disk...');
+    assert.equal(t('audio.unmutedVolumeAnnounce', 'es', { pct: 75 }), 'Audio activado al 75%.');
+    assert.equal(t('audio.unmutedVolumeAnnounce', 'en', { pct: 75 }), 'Audio unmuted at 75%.');
+    assert.equal(t('audio.mutedZeroAnnounce', 'es'), 'Audio silenciado (0%).');
+    assert.equal(t('audio.mutedZeroAnnounce', 'en'), 'Audio muted (0%).');
+    assert.equal(t('audio.volumeSetAnnounce', 'es', { pct: 40 }), 'Volumen ajustado al 40%.');
+    assert.equal(t('audio.volumeSetAnnounce', 'en', { pct: 40 }), 'Volume set to 40%.');
+    assert.equal(t('guide.itemsListAria', 'es'), 'Lista de objetos y reliquias');
+    assert.equal(t('guide.itemsListAria', 'en'), 'Items and relics list');
+    assert.equal(
+      t('emu.fullscreenExitUnsupported', 'es'),
+      'Tu navegador no permite salir de pantalla completa desde este botón.',
+    );
+    assert.equal(
+      t('emu.fullscreenExitUnsupported', 'en'),
+      'Your browser does not allow exiting fullscreen from this button.',
+    );
+    assert.equal(
+      t('emu.fullscreenExitError', 'es'),
+      'No se pudo salir del modo de pantalla completa en este navegador.',
+    );
+    assert.equal(
+      t('emu.fullscreenExitError', 'en'),
+      'Could not exit fullscreen mode in this browser.',
+    );
   });
 
   it('translates only chrome keys in applyChromeTranslations and leaves play-page keys untouched', () => {
@@ -597,5 +625,40 @@ describe('page-level html lang scoping and shared chrome lang overrides', () => 
 
     assert.match(indexSource, /LOCALE_CHANGE_EVENT[\s\S]*?applyDocumentTranslations\(document,\s*currentLocale,\s*currentLocale\)/);
     assert.match(indexSource, /if\s*\(currentLocale === 'en'\)\s*\{\s*applyDocumentTranslations\(document,\s*currentLocale,\s*currentLocale\);/);
+  });
+
+  it('localizes boot disk milestone, audio mute/volume announcements, and fullscreen exit errors in index.astro', () => {
+    const indexSource = readFileSync(
+      new URL('../src/pages/index.astro', import.meta.url).pathname,
+      'utf8',
+    );
+
+    assert.match(
+      indexSource,
+      /if\s*\(stage === 'disk'\)\s*\{\s*activeBootPhaseKey = 'boot\.disk';\s*updateBootProgress\(25,\s*tr\('boot\.disk'\)\);\s*\}/,
+      'Expected disk milestone to set activeBootPhaseKey and localize via tr("boot.disk")',
+    );
+    assert.match(
+      indexSource,
+      /btnMute\?\.addEventListener\('click',[\s\S]*?next\.muted\s*\?\s*tr\('emu\.mutedAnnounce'\)\s*:\s*tr\('audio\.unmutedVolumeAnnounce',\s*\{\s*pct:\s*getDisplayVolume\(next\)\s*\}\)/,
+      'Expected btnMute click handler to localize mute/unmute announcements',
+    );
+    assert.match(
+      indexSource,
+      /volumeSlider\?\.addEventListener\('change',[\s\S]*?audioConfig\.muted\s*\?\s*tr\('audio\.mutedZeroAnnounce'\)\s*:\s*tr\('audio\.volumeSetAnnounce',\s*\{\s*pct\s*\}\)/,
+      'Expected volumeSlider change handler to localize muted/volume announcements',
+    );
+    assert.match(
+      indexSource,
+      /async function exitStageFullscreen\(\)[\s\S]*?announce\(tr\('emu\.fullscreenExitUnsupported'\)\)[\s\S]*?announce\(tr\('emu\.fullscreenExitError'\)\)/,
+      'Expected exitStageFullscreen() to localize unsupported and error announcements',
+    );
+
+    assert.doesNotMatch(indexSource, /updateBootProgress\(25,\s*'Cargando disco TradAms\.dsk\.\.\.'\)/);
+    assert.doesNotMatch(indexSource, /Audio activado al \$\{/);
+    assert.doesNotMatch(indexSource, /Volumen ajustado al \$\{/);
+    assert.doesNotMatch(indexSource, /Audio silenciado \(0%\)\./);
+    assert.doesNotMatch(indexSource, /Tu navegador no permite salir de pantalla completa desde este botón\./);
+    assert.doesNotMatch(indexSource, /No se pudo salir del modo de pantalla completa en este navegador\./);
   });
 });

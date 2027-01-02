@@ -480,6 +480,7 @@ export function mountGuideDrawer(options: MountGuideDrawerOptions): GuideDrawerC
   itemsList.setAttribute('tabindex', '0');
   itemsList.setAttribute('role', 'region');
   itemsList.setAttribute('aria-label', 'Lista de objetos y reliquias');
+  itemsList.dataset.i18nAria = 'guide.itemsListAria';
 
   const itemCards: HTMLElement[] = [];
   for (const item of GUIDE_ITEMS) {
